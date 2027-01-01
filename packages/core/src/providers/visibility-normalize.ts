@@ -4,10 +4,13 @@ import { Answer, shortText, type Prompt } from '@crawlfoundry/contracts/document
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import { PublicPage } from '@crawlfoundry/contracts/keywords'
 import { outboundPolicy } from '@crawlfoundry/contracts/network'
-import { mentions, type VisibilityProvider } from '@crawlfoundry/contracts/visibility'
+import { beforeCut, mentions, type VisibilityProvider } from '@crawlfoundry/contracts/visibility'
+import { googleRedirect } from './dataforseo-products.ts'
 import { ProviderError } from '../fault.ts'
 import {
   ProviderResponse,
+  chatHttp,
+  localChatOrigin,
   providerHttp,
   transportFor,
   type ProviderRequest,
@@ -60,7 +63,7 @@ export function cleanPublicUrl(raw: unknown): string | null {
   if (!trimmed || trimmed.length > 4096) return null
   let candidate = trimmed
   const outer = URL.parse(candidate)
-  if (!outer) return null
+  if (!outer || googleRedirect(trimmed)) return null
   if (outer.pathname.toLowerCase().includes('/goto') && outer.searchParams.has('url')) {
     const inner = outer.searchParams.get('url')
     if (inner) candidate = inner
@@ -73,6 +76,7 @@ export function cleanPublicUrl(raw: unknown): string | null {
   return checked.success ? checked.data : null
 }
 
+const googleHost = /(^|\.)google\.[a-z.]{2,6}$/i
 // An origin without a slash denotes a known website with no known page.
 export function googleSource(entry: {
   url?: string | null | undefined
@@ -80,14 +84,13 @@ export function googleSource(entry: {
 }) {
   const outer = URL.parse(entry.url ?? '')
   if (!outer) return null
-  const wrapper =
-    /(^|\.)google\.com$/i.test(outer.hostname) && /^\/(?:goto|url)\/?$/i.test(outer.pathname)
+  const wrapper = googleHost.test(outer.hostname) && /^\/(?:goto|url)\/?$/i.test(outer.pathname)
   if (!wrapper) return cleanPublicUrl(entry.url)
   if (outer.protocol !== 'https:' || outer.username || outer.password || outer.port) return null
   const target = cleanPublicUrl(outer.searchParams.get('url') ?? outer.searchParams.get('q'))
   if (target) return target
   const host = WebsiteDomain.safeParse(entry.domain?.toLowerCase().replace(/^www\./u, ''))
-  return host.success && host.data !== 'google.com' ? 'https://' + host.data : null
+  return host.success && !googleHost.test(host.data) ? 'https://' + host.data : null
 }
 
 export function partitionLinks(rawCitations: readonly unknown[], rawSources: readonly unknown[]) {
@@ -120,7 +123,7 @@ export function partitionLinks(rawCitations: readonly unknown[], rawSources: rea
   return { citations, sources }
 }
 
-function stripControlChars(raw: string, replacement: string) {
+function stripControlChars(raw: string, replacement: string, limit = Infinity) {
   let out = ''
   for (const ch of raw) {
     const code = ch.codePointAt(0) ?? 0
@@ -133,14 +136,21 @@ function stripControlChars(raw: string, replacement: string) {
           (code >= 0x7f && code <= 0x9f) ||
           code === 0xfffd
         : (code >= 0x00 && code <= 0x1f) || (code >= 0x7f && code <= 0x9f)
-    out += forbidden ? replacement : ch
+    const next = forbidden ? replacement : ch
+    if (!next || (!out && !next.trim())) continue
+    if (limit-- === 0) return answerPrefix(out, next)
+    out += next
   }
   return out
 }
 
+export function answerPrefix(prefix: string, next: string) {
+  // Keep a single oversized token. It is longer than any possible brand.
+  return (/^[\p{L}\p{N}\p{M}]/u.test(next) ? beforeCut(prefix) || prefix : prefix).trimEnd()
+}
+
 export function cleanResponseText(raw: string): string {
-  const cleaned = stripControlChars(raw, '').trim()
-  const truncated = Array.from(cleaned).slice(0, 48000).join('').trim()
+  const truncated = stripControlChars(raw, '', 48000).trimEnd()
   const parsed = Answer.shape.response.safeParse(truncated)
   if (!parsed.success) throw new ProviderError('invalid')
   return parsed.data
@@ -205,7 +215,7 @@ const brandName = shortText(120)
 function listedNames(line: string, match: RegExpMatchArray) {
   const start = match.index! + match[0].length
   const names: string[] = []
-  const list = line.slice(start, start + 512).split(/\s*(?:,|\bund\b|\band\b|\boder\b|\bor\b)\s*/iu, 40)
+  const list = line.slice(start, start + 512).split(/,|\bund\b|\band\b|\boder\b|\bor\b/iu, 40)
   for (const entry of list) {
     const words: string[] = []
     const tokens = entry
@@ -247,6 +257,13 @@ function companyNames(line: string) {
   return names
 }
 
+export function linkText(value: string) {
+  // Consume the remainder of an unfinished address only up to the next line.
+  return value.replace(/\[([^\][\n]+)\]\(https?:\/\/[^)\n]+(?:\)|\n|$)/gu, (match, name: string) =>
+    match.endsWith(')') ? name : match,
+  )
+}
+
 export function extractBrands(
   response: string,
   targetBrand: string,
@@ -277,8 +294,7 @@ export function extractBrands(
   for (const raw of response.split(/\r?\n/u)) {
     if (found.size >= 40) break
     if (raw.length < 4 || /^\s*#{1,6}\s/u.test(raw)) continue
-    const line = raw
-      .replace(/\[([^\][\n]+)\]\(https?:\/\/[^)\n]+\)/gu, '$1')
+    const line = linkText(raw)
       .replace(/https?:\/\/\S+/gu, ' ')
       .replace(/[*_]/gu, '')
       .replace(/\s+/gu, ' ')
@@ -296,6 +312,7 @@ export function extractBrands(
 }
 
 type JsonTransport = {
+  signal?: AbortSignal
   authorize: () => Promise<boolean>
   send?: Transport | undefined
   timeoutMs?: number | undefined
@@ -346,6 +363,56 @@ const statuses: Partial<Record<number, AiRefusal>> = {
 export const aiRefusal = ({ status, diagnostic }: ProviderResponse) =>
   refusals[diagnostic.errorCode ?? ''] ?? statuses[status]
 
+function preExecution(status: number, directAi?: boolean) {
+  return [400, 401, 403, 404, 422, 429].includes(status) || (directAi === true && status === 402)
+}
+
+export const openRouterOrigin = 'https://openrouter.ai'
+export async function dispatchStreamPost(
+  params: JsonTransport & {
+    local?: { host: string; port: number }
+    headers: Record<string, string>
+    body: unknown
+    signal: AbortSignal
+    consume: (bytes: Uint8Array) => boolean
+  },
+) {
+  let admitted = false
+  let received = 0
+  const { signal, local } = params
+  const authorize = async () => {
+    if (signal.aborted || !(await params.authorize()) || signal.aborted) return false
+    admitted = true
+    return true
+  }
+  try {
+    const origin = local ? localChatOrigin(local.host, local.port) : openRouterOrigin
+    const transport = params.send ? transportFor(authorize)(params.send) : chatHttp(local, authorize)
+    await transport({
+      url: origin + (local ? '/v1/chat/completions' : '/api/v1/chat/completions'),
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'text/event-stream', ...params.headers },
+      body: JSON.stringify(params.body),
+      signal,
+      onChunk(bytes) {
+        signal.throwIfAborted()
+        received += bytes.byteLength
+        if (received > MAX_PAYLOAD_BYTES) throw new ProviderError('invalid')
+        return params.consume(bytes)
+      },
+    })
+    return { ok: true } as const
+  } catch (error) {
+    const refused = error instanceof ProviderResponse && preExecution(error.status, true)
+    return {
+      ok: false,
+      confirmedUnbilled: !admitted || refused,
+      issue: refused ? aiRefusal(error) : undefined,
+      endpointMissing: refused && error.status === 404,
+    } as const
+  }
+}
+
 export async function dispatchJsonPost(
   params: JsonTransport & {
     directAi?: boolean
@@ -374,6 +441,7 @@ export async function dispatchJsonPost(
 
   const request: ProviderRequest = {
     url: params.url,
+    ...(params.signal && { signal: params.signal }),
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -389,9 +457,7 @@ export async function dispatchJsonPost(
     if (error instanceof ProviderResponse) {
       // HTTP 400 / 401 / 403 / 404 / 422 before billable execution = confirmed unbilled;
       // HTTP 429 is also pre-execution rate-limit; HTTP 5xx / network error is ambiguous!
-      const prebill =
-        [400, 401, 403, 404, 422, 429].includes(error.status) ||
-        (params.directAi === true && error.status === 402)
+      const prebill = preExecution(error.status, params.directAi)
       const refusal = params.directAi && prebill ? aiRefusal(error) : undefined
       return {
         ok: false,

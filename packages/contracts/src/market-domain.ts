@@ -59,4 +59,4 @@ export function marketNames(host: string): [string, ...string[]] {
   const www = 'www.' + domain
   return marketDomain(www) === domain ? [domain, www] : [domain]
 }
-export const MarketDomain = WebsiteDomain.transform(marketDomain)
+export const MarketDomain = WebsiteDomain.overwrite(marketDomain)

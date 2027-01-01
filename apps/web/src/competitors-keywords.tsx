@@ -2,7 +2,7 @@ import { Button, Icon, Loading, Segments, Select, Table } from '@crawlfoundry/ui
 import type { Relation } from '@crawlfoundry/contracts/rankings'
 import { usePage, type Search } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
-import { manyAddress, readMany, tableQuery } from './rankings-data.ts'
+import { manyAddress, manyValue, readMany, tableQuery } from './rankings-data.ts'
 import { useCompetitorHeatmap } from './rankings-depth.ts'
 import { PosChip } from './rankings-heatmap.tsx'
 import { KeywordSearch, RankPager } from './rankings-table.tsx'
@@ -10,18 +10,19 @@ import { DomainName, type Shared } from './competitors-parts.tsx'
 import { Mark, Meter } from './competitors-chart.tsx'
 import { OriginFigure } from './supplier-value.tsx'
 
-// Lücke, Überschneidung, schwächer and stärker of the own website against the pool.
 const relations = {
   gap: 'onlyThem',
   shared: 'shared',
   weaker: 'behind',
   stronger: 'ahead',
+  onlyUs: 'onlyUs',
 } as const satisfies Record<NonNullable<Search['cpRel']>, Relation | 'shared'>
 const relationLabels = {
   gap: 'caRelGap',
   shared: 'caRelShared',
   weaker: 'caRelWeaker',
   stronger: 'caRelStronger',
+  onlyUs: 'rkRelationOnlyUs',
 } as const
 
 type Source = NonNullable<Search['cpGroup']>
@@ -51,7 +52,7 @@ export function TopicView({ shared }: { shared: Shared }) {
   const source = search.cpGroup ?? defaultSource(data)
   const groups = groupsOf(data, source)
   const chosen = chosenOf(search, source)
-  const maxGap = Math.max(1, ...groups.map((x) => x.gapVolume))
+  const maxGap = Math.max(1, ...groups.flatMap((x) => x.gapVolume ?? []))
   const n = (v: number) => v.toLocaleString(locale)
   const clear = { rkTopic: undefined, rkTag: undefined, kwText: undefined, page: undefined }
   const pick = (name: string | null) => {
@@ -123,7 +124,7 @@ export function TopicView({ shared }: { shared: Shared }) {
                   const name = topic.topic ?? restName
                   const best = Math.max(...topic.top10)
                   return (
-                    <tr key={topic.topic ?? '~'} className={active ? 'ca-active' : undefined}>
+                    <tr key={manyValue(topic.topic)} className={active ? 'ca-active' : undefined}>
                       <th scope="row">
                         {topic.topic === null ? (
                           <span className="sub">{name}</span>
@@ -160,8 +161,10 @@ export function TopicView({ shared }: { shared: Shared }) {
                       })}
                       <td>
                         <span className="ca-value">
-                          <span className="ca-num">{topic.gapVolume ? n(topic.gapVolume) : '–'}</span>
-                          <Meter parts={[{ share: topic.gapVolume / maxGap, className: 'bad' }]} />
+                          <span className="ca-num">{shared.fmt.int(topic.gapVolume)}</span>
+                          {topic.gapVolume !== null && (
+                            <Meter parts={[{ share: topic.gapVolume / maxGap, className: 'bad' }]} />
+                          )}
                         </span>
                       </td>
                     </tr>
@@ -203,7 +206,7 @@ export function KeywordView({ shared, title }: { shared: Shared; title?: string 
   const topics = readMany(search.rkTopic)
   const topicOptions = [
     { value: '', label: t('caAll') },
-    ...data.topics.map((x) => ({ value: x.topic ?? '~', label: x.topic ?? t('caNoTopic') })),
+    ...data.topics.map((x) => ({ value: manyValue(x.topic), label: x.topic ?? t('caNoTopic') })),
   ]
   const order = (volume: boolean) =>
     go(
@@ -213,16 +216,10 @@ export function KeywordView({ shared, title }: { shared: Shared; title?: string 
     )
   const sideOf = (host: string) => sides.find((s) => s.host === host)
   const counts = rows?.relations
-  const count = (key: keyof typeof relations) =>
-    !counts
-      ? undefined
-      : key === 'gap'
-        ? counts.onlyThem
-        : key === 'shared'
-          ? counts.ahead + counts.behind
-          : key === 'weaker'
-            ? counts.behind
-            : counts.ahead
+  const count = (key: keyof typeof relations) => {
+    const relation = relations[key]
+    return counts && (relation === 'shared' ? counts.ahead + counts.behind : counts[relation])
+  }
   return (
     <section className="panel ca-table-card ca-keywords">
       <header className="panel-title ca-toolbar">
@@ -241,14 +238,14 @@ export function KeywordView({ shared, title }: { shared: Shared; title?: string 
         <span className="ca-grow" />
         <Select
           label={t('caTopic')}
-          value={topics.length === 1 ? (topics[0] ?? '~') : ''}
+          value={topics.length === 1 ? manyValue(topics[0] ?? null) : ''}
           options={topicOptions}
           change={(value) =>
             go(
               path,
               {
                 ...search,
-                rkTopic: value ? manyAddress([value === '~' ? null : value]) : undefined,
+                rkTopic: value || undefined,
                 page: undefined,
               },
               true,

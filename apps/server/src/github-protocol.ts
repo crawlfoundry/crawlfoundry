@@ -5,6 +5,7 @@ import { PackageId } from '@crawlfoundry/contracts/access'
 import { Instruction, ProposalId } from '@crawlfoundry/contracts/agents'
 import {
   GithubAccount,
+  ProjectHint,
   PreviewSecret,
   RepositoryConnection,
   RepositoryPreviews,
@@ -17,7 +18,12 @@ import {
   RepositoryPermit,
 } from '@crawlfoundry/contracts/repository-source'
 import { Fault } from '@crawlfoundry/core'
-import { GithubChange, GithubProposalSchema } from '@crawlfoundry/core/github-forge'
+import {
+  GithubChange,
+  GithubProposalSchema,
+  MergeBlock,
+  MergePolicy,
+} from '@crawlfoundry/core/github-forge'
 import { frame } from '@crawlfoundry/core/socket-frame'
 import { OwnOrigin } from './github-runtime-http.ts'
 import { Binding, Challenge } from './github-runtime-site.ts'
@@ -107,11 +113,13 @@ const Command = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('unbind'), workspaceId: connection.shape.workspaceId }),
   z.strictObject({ op: z.literal('protect'), connection, secret: PreviewSecret.nullable() }),
   z.strictObject({ op: z.literal('previews'), organizationId: connection.shape.organizationId }),
+  z.strictObject({ op: z.literal('detect'), connection }),
   z.strictObject({ op: z.literal('list'), connection }),
   z.strictObject({ op: z.literal('version'), connection }),
   z.strictObject({ op: z.literal('files'), connection, commit: sha, paths: RepositoryPaths }),
   z.strictObject({
     op: z.literal('inspect'),
+    versions: z.literal(true).optional(),
     connection,
     runId: z.uuid(),
     proposal: GithubProposalSchema.optional(),
@@ -144,8 +152,15 @@ export const Call = z.strictObject({
   command: Command,
 })
 const pull = { pullNumber: z.int().positive().nullable(), mergeCommit: sha.nullable() }
-const effect = z.strictObject({ ...pull, status: z.enum(['applied', 'blocked', 'acceptance_unknown']) })
+const effect = z.strictObject({
+  ...pull,
+  status: z.enum(['applied', 'blocked', 'acceptance_unknown']),
+  reason: MergeBlock.optional(),
+})
 const inspection = z.strictObject({
+  mergePolicy: MergePolicy.optional(),
+  files: z.union([RepositoryFiles, z.tuple([])]).optional(),
+  before: z.union([RepositoryFiles, z.tuple([])]).optional(),
   ...pull,
   base: sha,
   head: sha,
@@ -166,6 +181,7 @@ export const results = {
   unbind: z.literal(true),
   protect: z.literal(true),
   previews: RepositoryPreviews,
+  detect: ProjectHint.nullable(),
   list: RepositoryListing,
   version: sha,
   files: RepositoryFiles,

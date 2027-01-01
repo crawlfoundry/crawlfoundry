@@ -77,7 +77,7 @@ export type Money = { netCents: number; taxCents: number; grossCents: number }
 export type Snapshot = {
   checkoutId: string
   taxVersion: string
-  state: 'open' | 'processing' | 'paid' | 'failed' | 'expired'
+  state: 'open' | 'processing' | 'paid' | 'failed' | 'cancelled' | 'expired'
   payment: null | {
     id: string
     at: number

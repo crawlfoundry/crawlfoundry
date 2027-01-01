@@ -1,18 +1,10 @@
+import { starterPath } from '@crawlfoundry/contracts/computer'
 import { agentRoutes } from './route-access-agents.ts'
 import type { Person } from './route-access-fixture.ts'
+import { chatgptRoutes, ownAiRoutes, studyAndComparisonRoutes } from './route-access-study.ts'
 
-// Who may use which route. The rows follow the role table in docs/public/de/account.md and
-// the levels of the product description (8.5). Every route the server registers has exactly
-// one row here, a new one without a row fails the test. `site` and `team` stand for
-// /api/v1/workspaces/:workspaceId and /api/v1/organizations/:organizationId. A name in
-// brackets marks a second request to the same route that needs another level.
-//
-// Known differences between this table and the server belong in `gaps`, not in the rows.
-
-type Row = {
-  who: readonly Person[]
-  routes: readonly string[]
-}
+// Roles follow docs/public/de/account.md. Record known deviations in gaps.
+type Row = { who: readonly Person[]; routes: readonly string[] }
 
 const owner = ['owner'] as const
 const admins = [...owner, 'admin'] as const
@@ -25,19 +17,29 @@ const everyone = [...signedIn, 'guest'] as const
 const nobody = [] as const
 
 const people: readonly Row[] = [
+  ...studyAndComparisonRoutes(readers, editors, managers),
+  { who: readers, routes: ['GET site/chats'] },
+  { who: editors, routes: ['POST site/chats'] },
   {
-    // Archiving a website, for everybody who manages it.
-    who: managers,
-    routes: ['POST team/closures/preview', 'POST team/closures'],
+    who: nobody,
+    routes: [
+      'GET site/chats/:chat',
+      'POST site/chats/:chat/quote',
+      'POST site/chats/:chat/turns',
+      'POST site/chats/:chat/turns/:turn/stop',
+      'POST site/chats/:chat/turns/:turn/feedback',
+      'GET site/chats/:chat/turns/:turn/parts/:part/figures',
+      'POST site/chats/:chat/delete',
+      'GET site/chats/:chat/stream',
+    ],
   },
+  { who: managers, routes: ['POST team/closures/preview', 'POST team/closures'] },
   {
-    who: owner,
-    routes: ['POST team/closures/preview (organization)', 'POST team/closures (organization)'],
-  },
-  {
-    // Only owners manage programs and see their activity and shared budgets.
     who: owner,
     routes: [
+      'POST team/closures/preview (organization)',
+      'POST team/closures (organization)',
+      // Only owners manage programs and see their activity and shared budgets.
       'POST team/connections',
       'POST team/connections/:connectionId/change',
       'POST team/connections/:connectionId/end',
@@ -57,14 +59,14 @@ const people: readonly Row[] = [
     routes: ['GET /api/v1/account/closure', 'POST /api/v1/account/closure'],
   },
   {
-    // Lesen: sees everything of the website and changes nothing. A read notice and a saved
-    // ranking view belong to the person alone.
+    // Readers can change personal notices and views.
     who: readers,
     routes: [
       'GET team/connections',
       'GET site/purchase-approvals',
       'GET site/purchase-approvals/:number',
       'GET site/report-schedules/:id',
+      'POST site/report-release/answers',
       'GET site/report-delivery/brand',
       'GET site/report-delivery/recipients',
       'POST site/report-delivery/activity',
@@ -91,6 +93,8 @@ const people: readonly Row[] = [
       'GET site/audit-preferences',
       'GET site/audit-exceptions',
       'GET site/operations/:operationId',
+      'POST site/runs/:runId/cancel',
+      'POST team/runs/:runId/cancel',
       'GET site/crawl',
       'GET site/audits/:auditId/insights',
       'GET site/audit-stats',
@@ -109,9 +113,12 @@ const people: readonly Row[] = [
       'GET site/bing',
       'GET site/settings',
       'GET site/settings/modules',
+      'GET site/settings/chat',
+      'GET site/ai-payer',
       'GET site/keywords/orders',
       'GET site/keywords/orders/data',
       'GET site/domains/data',
+      'POST site/domains/lost-keywords',
       'GET site/domains/orders/data',
       'GET site/links/orders/data',
       'GET site/links/data',
@@ -125,6 +132,7 @@ const people: readonly Row[] = [
       'GET site/keywords/content/:auditId/:urlId',
       'POST site/content/opportunities',
       'GET site/content/scores/:pageId',
+      'POST site/content/check-text',
       'POST site/content/plan',
       'POST site/content/clicks',
       'POST site/content/links',
@@ -134,6 +142,12 @@ const people: readonly Row[] = [
       'POST site/keywords/results',
       'POST site/keywords/matrix',
       'GET site/keywords/lists',
+      'POST site/search',
+      'POST site/search/pages',
+      'GET site/search/recent',
+      'GET site/search/recent/export',
+      'POST site/search/open',
+      'POST site/search/forget',
       'POST site/keywords/search',
       'GET site/keywords/views',
       'GET site/keywords/stages',
@@ -143,6 +157,7 @@ const people: readonly Row[] = [
       'POST site/keywords/spread',
       'POST site/keywords/serp-moves',
       'GET site/keywords/suggestions',
+      'POST site/keyword-discovery/question-sources',
       'GET site/keyword-discovery/runs',
       'POST site/keyword-discovery/runs/list',
       'POST site/result-pages/list',
@@ -164,6 +179,7 @@ const people: readonly Row[] = [
       'GET site/keyword-discovery/runs/:number/orders',
       'GET site/keyword-discovery/fanout-models',
       'GET site/keyword-discovery/search-console',
+      'POST site/keyword-discovery/search-console',
       'GET site/keyword-discovery/competitors',
       'GET site/keyword-discovery/budget',
       'GET site/evaluations/orders',
@@ -176,6 +192,7 @@ const people: readonly Row[] = [
       'POST site/evaluations/profiles',
       'POST site/evaluations/reviews',
       'GET site/evaluations/reviews/:reviewId/answer',
+      'POST site/evaluations/reviews/:reviewId/answer/quote',
       'POST site/rankings/summary',
       'POST site/rankings/timeline',
       'POST site/rankings/suggestions',
@@ -202,6 +219,8 @@ const people: readonly Row[] = [
       'POST site/competitors/pool/list',
       'POST site/rankings/export',
       'POST site/competitors/analysis',
+      'POST site/competitors/gaps',
+      'POST site/competitors/export',
       'POST site/competitors/prices',
       'POST site/competitors/brand',
       'POST site/competitors/duel',
@@ -216,9 +235,11 @@ const people: readonly Row[] = [
       'POST site/backlinks/verifications',
       'POST site/backlinks/checks',
       'POST site/backlinks/merged',
+      'POST site/links/export',
       'POST site/backlinks/search-import',
       'POST site/domain-profile/export',
       'POST site/domain-profile/latest',
+      'POST site/domain-profile/recent',
       'POST site/domain-profile/target',
       'POST site/domain-profile/entities',
       'POST site/domain-profile/observations',
@@ -238,6 +259,9 @@ const people: readonly Row[] = [
       'GET team/computer',
       'GET site/tasks/:packageId',
       'GET site/tasks',
+      'GET site/suggestions',
+      'GET site/suggestions/count',
+      'GET site/suggestions/archive',
       'POST site/tasks/page-suggestions',
       'GET site/runs',
       'GET site/impact',
@@ -313,8 +337,7 @@ const people: readonly Row[] = [
     ],
   },
   {
-    // Bearbeiten: works on tasks, starts audits, buys data within the own allowance, cancels
-    // the own orders, sees receipts and pauses schedules. "Run now" is open to it for audits only.
+    // Editors buy within their allowance, cancel their own orders and run audits.
     who: editors,
     routes: [
       'GET site/trash',
@@ -325,10 +348,14 @@ const people: readonly Row[] = [
       'POST team/checks/quote',
       'POST team/checks/buy',
       'POST site/tasks',
+      'POST site/suggestions/decision',
+      'POST site/content/check-address',
       'POST site/content/briefs',
       'POST site/content/facts',
       'POST site/content/tasks',
       'POST site/content/step-tasks',
+      'POST site/content/checks',
+      'POST site/content/page-tasks',
       'POST site/content/decisions',
       'DELETE site/content/briefs/:briefId',
       'POST site/rankings/keywords/:keywordId/ahead',
@@ -400,6 +427,7 @@ const people: readonly Row[] = [
       'POST site/keyword-discovery/runs/:number/save',
       'POST site/keyword-discovery/runs/:number/orders',
       'POST site/keyword-discovery/suggest',
+      'POST site/keyword-discovery/questions',
       'POST site/evaluations/quotes',
       'POST site/evaluations/orders',
       'POST site/evaluations/checks/save',
@@ -416,6 +444,7 @@ const people: readonly Row[] = [
       'DELETE site/rankings/competitors/fixed',
       'PUT site/competitors/pool',
       'DELETE site/competitors/pool',
+      'POST site/competitors/gaps/change',
       'POST site/domain-profile/opened',
       'POST site/company/brief',
       'POST site/company/brief/text',
@@ -440,12 +469,15 @@ const people: readonly Row[] = [
       'POST site/documents/buy-market',
       'POST site/documents/fetch-market',
       'POST site/documents/take-market',
+      'POST site/documents/read-source',
       'POST site/documents/save',
       'POST site/documents/local-task',
       'POST site/documents/visibility-rivals',
       'POST site/documents/visibility-topic-move',
       'POST site/documents/visibility-topic-mark',
       'POST site/documents/visibility-topic-assign',
+      'POST site/keywords/from-questions',
+      'POST site/documents/visibility-from-keywords',
       'POST site/documents/visibility-questions',
       'POST site/documents/visibility-topic-undo',
       'POST site/documents/visibility-brand-save',
@@ -603,15 +635,14 @@ const people: readonly Row[] = [
       'POST team/report-templates/:id/trash',
     ],
   },
-  {
-    // The link of a file opens only for whoever asked for it.
-    who: owner,
-    routes: ['GET site/report-builder/files/:file'],
-  },
+  // The link of a file opens only for whoever asked for it.
+  { who: owner, routes: ['GET site/report-builder/files/:file'] },
   {
     // Admin: the organization itself, its history and the use of its money.
     who: admins,
     routes: [
+      'GET team/chat-settings',
+      'POST team/chat-settings',
       'POST team/report-brand',
       'POST team/billing-report',
       // The trash. Archiving below is open to whoever manages the target.
@@ -630,6 +661,8 @@ const people: readonly Row[] = [
       'POST site/settings/modules',
     ],
   },
+  // Managers see only their clients and delegated websites.
+  { who: [...managers, 'billing'], routes: ['GET team/budgets'] },
   {
     // Invoices and top-ups.
     who: [...admins, 'billing'],
@@ -641,10 +674,10 @@ const people: readonly Row[] = [
       'POST team/checkouts',
       'GET team/funds',
       'POST team/spending',
+      'POST team/spending/overview',
       'POST team/spending/jobs',
       'GET team/payments/page/:page',
       'POST team/payments',
-      'POST team/payments/:id/check',
       'POST team/payments/:id/document',
       'POST team/payments/:id/refund',
       'GET team/invoices/page/:page',
@@ -673,6 +706,7 @@ const people: readonly Row[] = [
     // Belongs to the person who saved it or connected the account, here the owner.
     who: owner,
     routes: [
+      'POST team/payments/:id/check',
       'DELETE site/rankings/views',
       'POST site/google/change',
       'POST site/google/forget',
@@ -711,23 +745,38 @@ const people: readonly Row[] = [
   {
     // Kunden-Sicht: shared reports and nothing else.
     who: ['client'],
-    routes: ['POST team/shared-reports/browse', 'GET team/shared-reports/:key'],
+    routes: [
+      'POST team/shared-reports/browse',
+      'GET team/shared-reports/:key',
+      'POST team/shared-reports/:key/reply',
+    ],
   },
   {
-    // The own account of everyone who belongs to an organization.
+    // Personal settings require active membership. The operator here has none.
     who: [...members, 'foreign'],
-    routes: ['GET /api/v1/account/sessions', 'GET /api/v1/account', 'POST /api/v1/account'],
+    routes: [
+      'GET /api/v1/account/extract',
+      'GET /api/v1/account/sessions',
+      'GET /api/v1/account',
+      'POST /api/v1/account',
+      'POST /api/v1/account/ai-payer',
+      'POST /api/v1/account/gemini/disconnect',
+      'GET /api/v1/account/starter',
+      'POST /api/v1/account/starter',
+    ],
   },
   {
     // Signed in is enough. The answer contains only what the person may see.
     who: signedIn,
     routes: [
+      ...ownAiRoutes,
       'GET /api/v1/account/factor',
       'POST /api/v1/account/factor',
       'POST /api/v1/organizations',
       'GET /api/v1/access-requests/notices',
       'POST /api/v1/access-requests/notices/read',
       'GET /api/v1/dashboard',
+      'GET /api/v1/dashboard/states',
       'POST /api/v1/dashboard/jobs',
       'POST /api/v1/dashboard/orders',
       'POST /api/v1/dashboard/orders/attention',
@@ -748,20 +797,14 @@ const people: readonly Row[] = [
       'GET /api/v1/connection-targets',
     ],
   },
-  {
-    // Everybody in the organization sees whether starting credit is open.
-    who: members,
-    routes: ['GET team/welcome'],
-  },
-  {
-    // Taking it needs the right to pay.
-    who: [...admins, 'billing'],
-    routes: ['POST team/welcome'],
-  },
+  // Members see the offer. Taking it needs the right to pay.
+  { who: members, routes: ['GET team/welcome'] },
+  { who: [...admins, 'billing'], routes: ['POST team/welcome'] },
   {
     // The operator of the installation.
     who: ['operator'],
     routes: [
+      ...chatgptRoutes,
       'POST /api/v1/operator/organizations',
       'GET /api/v1/operator/setup',
       'POST /api/v1/operator/setup',
@@ -781,6 +824,7 @@ const people: readonly Row[] = [
       'POST /api/v1/operator/github',
       'GET /api/v1/github/registered',
       'GET /api/v1/operator/github/setup',
+      'POST /api/v1/operator/github/setup',
       'GET /api/v1/operator/providers/setup',
       'GET /api/v1/operator/mail/setup',
       'POST /api/v1/operator/mail/check',
@@ -794,6 +838,16 @@ const people: readonly Row[] = [
       'POST /api/v1/operator/users/:userId/change',
       'GET /api/v1/operator/closures',
       'POST /api/v1/operator/closures',
+      'GET /api/v1/operator/board',
+      'GET /api/v1/operator/figures',
+      'GET /api/v1/operator/causes',
+      'GET /api/v1/operator/organizations/:organizationId',
+      'GET /api/v1/operator/queue',
+      'POST /api/v1/operator/runs',
+      'POST /api/v1/operator/sales/stop',
+      'POST /api/v1/operator/sales/stop-all',
+      'POST /api/v1/operator/connect/limit',
+      'POST /api/v1/operator/daily',
       'POST /api/v1/operator/organizations/search',
       'POST /api/v1/operator/organizations/:organizationId/credit',
       'GET /api/v1/operator/providers',
@@ -804,6 +858,9 @@ const people: readonly Row[] = [
       'POST /api/v1/operator/data-sources',
       'GET /api/v1/operator/providers/models',
       'POST /api/v1/operator/providers/models',
+      'ALL /api/v1/operator/providers/local-chat',
+      'GET /api/v1/operator/providers/local-chat',
+      'POST /api/v1/operator/providers/local-chat',
       'GET /api/v1/operator/providers/suggestions',
       'POST /api/v1/operator/providers/suggestions',
       'POST /api/v1/operator/providers/test',
@@ -825,20 +882,20 @@ const people: readonly Row[] = [
       'POST /api/v1/operator/payments/transfer',
     ],
   },
-  {
-    // The invitation is addressed to the operator in this test.
-    who: ['operator'],
-    routes: ['POST /api/v1/invitations/accept'],
-  },
+  // The invitation is addressed to the operator in this test.
+  { who: ['operator'], routes: ['POST /api/v1/invitations/accept'] },
   {
     // An invitation for somebody without an account. Whoever is signed in is somebody else.
     who: ['guest'],
     routes: ['POST /api/v1/invitations/preview', 'POST /api/v1/invitations/register'],
   },
   {
-    // Public pages, protocols and forms.
     who: everyone,
     routes: [
+      'GET /displays/compact/:name',
+      'GET /assets/*',
+      'GET ' + starterPath,
+      'GET /*',
       'GET /api/website-analytics/script',
       'GET /api/website-analytics/managed/script',
       'GET /api/website-analytics/umami.js',
@@ -853,6 +910,8 @@ const people: readonly Row[] = [
       // Without a first step these only say that there is nothing to finish.
       'POST /api/v1/login/factor',
       'POST /api/v1/signup/confirm',
+      'POST /api/v1/password-forgotten/state',
+      'POST /api/v1/password-forgotten/confirm',
       'GET /api/v1/human',
       'GET /.well-known/oauth-protected-resource/mcp',
       'GET /.well-known/oauth-protected-resource/mcp/:customer',
@@ -888,6 +947,8 @@ const people: readonly Row[] = [
     who: nobody,
     routes: [
       'GET /api/v1/workspace-binding',
+      'POST /api/v1/starter/pair',
+      'POST /api/v1/starter/messages',
       'POST /api/v1/computer/beat',
       'POST /api/v1/computer/runs/:runId/tools',
       'POST /api/v1/computer/runs/:runId/end',
@@ -899,8 +960,10 @@ const people: readonly Row[] = [
     // The secret in the request decides, not the person. The request here carries a wrong one.
     who: nobody,
     routes: [
+      'GET /.well-known/crawl-foundry-origin',
       'POST /api/v1/email-change',
       'POST /api/v1/password-reset',
+      'GET /auth/callback',
       'GET /api/v1/google/callback',
       'GET /api/v1/bing/callback',
       'POST /api/v1/setup',
@@ -914,19 +977,11 @@ const people: readonly Row[] = [
       'POST /oauth/token',
       'POST /oauth/revoke',
       'POST /api/payments/:address',
+      'POST /api/v1/github/webhook',
     ],
   },
-  {
-    // Needs the cookie of a customer link that was opened before. github-connect.test.ts
-    // asks it with one.
-    who: nobody,
-    routes: ['POST /api/v1/public/github/start'],
-  },
-  {
-    // Needs the owner who runs the installation too. The test asks this combination separately.
-    who: nobody,
-    routes: ['PUT team/agents/source'],
-  },
+  // Requires the customer cookie or the owner running the installation, respectively.
+  { who: nobody, routes: ['POST /api/v1/public/github/start', 'PUT team/agents/source'] },
   {
     // Not offered here: instructions need the hosted cloud, images need an audit over public HTTPS.
     who: nobody,

@@ -279,7 +279,7 @@ function Briefing({ topic, back }: { topic: Topic; back: () => void }) {
   const binned = useBinned()
   const agent = useAgentStart()
   const command = useCommand('content-brief')
-  const { writes, tasks } = useContentRights()
+  const { writes } = useContentRights()
   const [tab, setTab] = useState<Tab>('goal')
   const { phrase, brief } = topic
   const stored = useSiteQuery(
@@ -373,7 +373,7 @@ function Briefing({ topic, back }: { topic: Topic; back: () => void }) {
       {agent.problem}
       {command.problem}
       <div className="cx-foot">
-        {tasks && (
+        {agent.allowed && (
           <Button
             variant="primary"
             icon={agent.pending ? 'loading' : 'bot'}
@@ -384,7 +384,7 @@ function Briefing({ topic, back }: { topic: Topic; back: () => void }) {
           </Button>
         )}
         <span className="grow sub">
-          {tasks ? t('coAgentPrice') : brief && t('coSavedOn', { date: day(brief.createdAt) })}
+          {agent.allowed ? t('coAgentPrice') : brief && t('coSavedOn', { date: day(brief.createdAt) })}
         </span>
         <span className="cx-ico">
           {icon(

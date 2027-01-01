@@ -11,7 +11,7 @@ import { agent, fixed, site, task } from './action-agent-fixture.ts'
 
 const never = () => Promise.reject(new Error('unexpected call'))
 const base = '1'.repeat(40)
-const secret = 'Kunde Meier'
+const secret = 'kunde.example'
 
 await test('an approved change reaches GitHub with its kind and number, never with its text', async () => {
   await using t = await setup()
@@ -30,6 +30,8 @@ await test('an approved change reaches GitHub with its kind and number, never wi
           base,
           head: '2'.repeat(40),
           diffDigest: '3'.repeat(64),
+          before: [],
+          files: [],
           checks: 'passed',
           pullNumber: null,
           pullStatus: 'absent',

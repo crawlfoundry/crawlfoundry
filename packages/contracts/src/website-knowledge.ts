@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { Cents, Revision, WorkspaceId } from './access.ts'
 import { DocumentId, plainText } from './documents.ts'
 import { FetchFailure, PagePath } from './fetch.ts'
-import { reasonEnum } from './errors.ts'
+import { modelPriceFamily, reasonEnum } from './reason-enum.ts'
 
 export const StatementArea = z.enum([
   'brand',
@@ -109,6 +109,7 @@ export const ReviewStatements = z.strictObject({
 export const ReviewedStatements = z.strictObject({ changed: z.int().positive() })
 
 export const knowledgeFailureFamily = {
+  ...modelPriceFamily,
   no_access: 'user',
   unreachable: 'site',
   no_text: 'site',
@@ -135,7 +136,8 @@ export const AnalysisRun = z.strictObject({
   skipped: z.int().nonnegative(),
   unreadable: z.array(UnreadablePage).max(20).optional(),
   proposed: z.int().nonnegative(),
-  maximumCents: Cents,
+  // Both amounts are hidden without permission to buy.
+  maximumCents: Cents.nullable(),
   chargedCents: Cents.nullable(),
   createdAt: z.int().positive(),
   finishedAt: z.int().positive().nullable(),
@@ -152,7 +154,9 @@ export const CancelAnalysis = z.strictObject({ id: z.uuid() })
 // What the address says about a page. company: home, about, contact, team. guide: blog and help.
 export const PageGroup = z.enum(['company', 'offer', 'guide', 'other'])
 export type PageGroup = z.infer<typeof PageGroup>
+export const AnalysisPages = z.int().min(10).max(500)
 export const AnalysisInput = z.strictObject({
+  pages: AnalysisPages.default(100).describe('Maximum pages to read, 100 if omitted.'),
   language: z.enum(['de', 'en']).default('de'),
   // Without a choice pages of every group are read.
   groups: z
@@ -179,6 +183,7 @@ export const AnalysisPreview = z.strictObject({
     // Nothing to read in the chosen groups, or in the whole audit.
     'no_pages',
     'unreachable',
+    'ai_day',
     'limit',
     'balance',
     'account',

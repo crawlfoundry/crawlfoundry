@@ -2,14 +2,48 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { setTimeout } from 'node:timers/promises'
 import { sql } from 'drizzle-orm'
+import { runService } from '@crawlfoundry/core'
 import { SpendingJobsRequest } from '@crawlfoundry/contracts/spending-report'
 import { readSpending, readSpendingJobs, type Principal } from '@crawlfoundry/database'
-import { first, shop, type Place } from './domain-checks-shop.ts'
+import { connectShop, first, shop, type Place } from './domain-checks-shop.ts'
+
+await test('stopping waits for the purchase before locking its domain check', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { t, quote, accept, admin } = await shop(resources)
+  const { owner, org } = t.fixture
+  const order = await quote()
+  await accept(order.id)
+  await admin('BEGIN')
+  await admin('SELECT id FROM jobs.check_order WHERE id=$1 FOR UPDATE', [order.id])
+  const stopping = runService(t.app).organization.cancel(owner, org, order.id)
+  try {
+    const deadline = Date.now() + 5000
+    while (
+      !(
+        await admin(`SELECT pid FROM pg_stat_activity
+      WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid))`)
+      ).length
+    ) {
+      assert.ok(Date.now() < deadline, 'stop did not wait for the purchase')
+      await admin('SELECT pg_stat_clear_snapshot()')
+      await setTimeout(10)
+    }
+    const locked = await admin(
+      'SELECT id FROM data.domain_check WHERE purchase_id=$1 FOR UPDATE NOWAIT',
+      [order.id],
+    )
+    assert.equal(locked.length, 1)
+  } finally {
+    await admin('ROLLBACK')
+    assert.equal((await stopping).stopping, true)
+  }
+})
 
 await test('one reservation pays many pages and settles the receipts once', async () => {
   await using resources = new AsyncDisposableStack()
-  const { quote, accept, send, receive, settle, wallet, state, offer, input, admin } =
+  const { t, quote, accept, send, receive, settle, wallet, state, offer, input, admin } =
     await shop(resources)
   const q = await quote()
   assert.deepEqual([q.maximumCents, q.blocked, q.affordable], [25, null, true])
@@ -45,6 +79,8 @@ await test('one reservation pays many pages and settles the receipts once', asyn
     offer({ extends: 1 }),
   )
   assert.deepEqual(await accept(more.id), { state: 'ok', number: 1 })
+  // A stale cancel button still names the first order.
+  await runService(t.app).organization.cancel(t.fixture.owner, t.fixture.org, q.id)
   assert.equal(await receive((await send(more.id, 3)).id), true)
   assert.equal(await settle(more.id), 9)
   assert.equal(first(await admin('SELECT max(page) AS n FROM data.domain_check_page')).n, 3)
@@ -212,6 +248,26 @@ await test('a question inside the area of a customer follows the access to that 
   assert.equal(await page(other, a), null)
   // Reading is not buying, and the website decides the domain.
   await assert.rejects(quote(reader, ask(open), price), { code: 'forbidden' })
+  const topic = {
+    kind: 'mentions',
+    domain: open.domain,
+    site: open.site,
+    market: 'DE|de',
+    simulated: true,
+    scope: { topic: 'Rosen', rows: 10, modules: [{ module: 'storedAnswers' }] },
+  } as never
+  const topicPrice = offer({ externalUsd: '0.11', maximumCents: 16 })
+  await assert.rejects(quote(reader, topic, topicPrice), { code: 'forbidden' })
+  await assert.rejects(quote(other, topic, topicPrice), { code: 'forbidden' })
+  const held = await quote(owner, topic, topicPrice)
+  const bought = await accept(held.id, owner, 16)
+  const topics = (who: Principal) =>
+    app(who, sql`SELECT data.list_checks(${org},20,0,${open.site},'mentions') AS value`)
+  assert.deepEqual(
+    (await topics(reader)).items.map((item) => item.number),
+    [bought.number],
+  )
+  assert.equal(await topics(other), null)
   const foreign = await quote(owner, ask(open, 'fremd.example'), price)
   await assert.rejects(accept(foreign.id, owner, 1))
   await admin("UPDATE app.organization SET disabled_modules=ARRAY['visibility'] WHERE id=$1", [org])
@@ -326,6 +382,39 @@ await test('checks and websites share one limit of the own supplier account', as
   assert.equal(await spent(), 7)
 })
 
+await test('settled sample checks appear once without a new wallet entry', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { t, quote, accept, send, receive, settle, input, offer, wallet } = await shop(resources)
+  const { owner, org } = t.fixture
+  const simulated = await quote(
+    undefined,
+    input(),
+    offer({ payer: 'operator', channel: 'selfhost', maximumCents: 0 }),
+  )
+  await accept(simulated.id, undefined, 0)
+  await receive((await send(simulated.id, 1)).id)
+  assert.equal(await settle(simulated.id, 'partial', 'rejected'), 0)
+  const before = await wallet()
+  const run = await runService(t.app).organization.get(owner, org, simulated.id)
+  assert.equal(run.cost.chargedCents, 6)
+  const request = SpendingJobsRequest.parse({
+    zone: 'UTC',
+    asOf: Date.now(),
+    sort: 'time',
+    descending: false,
+    page: 1,
+    size: 50,
+  })
+  for (let read = 0; read < 2; read++) {
+    const page = await t.app.read(owner, (tx) => readSpendingJobs(tx, org, request))
+    assert.deepEqual(
+      page.rows.map((row) => [row.operationId, row.cents, row.usd]),
+      [[simulated.id, 6, null]],
+    )
+  }
+  assert.deepEqual(await wallet(), before)
+})
+
 await test('the spending report counts every check once, in the currency that was paid', async () => {
   await using resources = new AsyncDisposableStack()
   const { t, quote, accept, send, receive, settle, input, offer } = await shop(resources)
@@ -345,6 +434,9 @@ await test('the spending report counts every check once, in the currency that wa
   await receive((await send(own.id, 1)).id)
   await receive((await send(own.id, 2)).id, '0.02', null)
   assert.equal(await settle(own.id, 'partial', 'rejected'), 0)
+  const runs = runService(t.app).organization
+  assert.equal((await runs.get(owner, org, billed.id)).cost.chargedCents, 9)
+  assert.equal((await runs.get(owner, org, own.id)).cost.chargedCents, 8)
   const open = await quote(
     undefined,
     input({
@@ -497,4 +589,41 @@ await test('a check completed since the second offer opens without another reser
   assert.deepEqual(await accept(fresh.id), { state: 'ok', number: 2 })
   assert.deepEqual(await accept(second.id, reader), { state: 'ok', number: 1 })
   assert.deepEqual(await wallet(), { balance: 975, reserved: 25 })
+})
+
+await test('Connect rounds a check once, releases the unused amount and reports only the receipt', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await connectShop(resources)
+  const price = await t.quoteCheck()
+  // (0.024036 + 0.06) * 126 = 10.588536 cents. Separate pages would cost 12.
+  assert.equal(price.maximumCents, 11)
+  await assert.rejects(t.buyCheck({ ...price, maximumCents: 10 }), { code: 'conflict' })
+  const { number } = await t.buyCheck(price)
+  const before = await t.wallet()
+  const records = async () =>
+    (
+      await t.own.admin.query<object>(
+        `SELECT c.source,c.maximum,c.charged,billing.check_commitment(j)::int AS own
+       FROM jobs.check_order j JOIN billing.connect_order c USING(id) WHERE j.id=$1`,
+        [price.id],
+      )
+    ).rows
+  assert.deepEqual(await records(), [{ source: 'check', maximum: 11, charged: null, own: 0 }])
+  await t.runCheck()
+  assert.equal((await t.entry(number)).state, 'complete')
+  assert.equal(t.paths.length, 2)
+  assert.equal((await t.wallet()).reserved, before.reserved + 11)
+  await t.upkeep()
+  await t.upkeep()
+  const { charged } = await t.sale(price.id)
+  assert.ok(charged && charged < 11)
+  assert.deepEqual(await records(), [{ source: 'check', maximum: 11, charged, own: 0 }])
+  assert.deepEqual(await t.wallet(), { ...before, balance: before.balance - charged })
+  assert.equal((await t.entry(number)).cost?.spentCents, charged)
+  const run = await runService(t.own.app).organization.get(t.actor, t.team, price.id)
+  assert.equal(run.cost.chargedCents, charged)
+  const report = await t.own.app.read(t.actor, (tx) =>
+    readSpending(tx, t.team, { zone: 'Europe/Berlin' }),
+  )
+  assert.partialDeepStrictEqual(report.totals, { jobs: 1, cents: charged, usd: '0' })
 })

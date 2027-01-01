@@ -1,5 +1,14 @@
 import { WorkspaceId, type OrganizationId } from '@crawlfoundry/contracts/access'
-import { answerSources, citedSites } from '@crawlfoundry/contracts/ai-tools-report'
+import {
+  answerSources,
+  citedSites,
+  matchesQuestion,
+  questionCitation,
+  requests,
+  searches,
+  type QuestionFilter,
+} from '@crawlfoundry/contracts/ai-tools-report'
+import { questionFilters, type QuestionFinding } from '@crawlfoundry/contracts/ai-tools'
 import { aiModules, type CheckPage } from '@crawlfoundry/contracts/domain-checks'
 import { checkResult, type CheckResults } from '@crawlfoundry/contracts/domain-check-result'
 import { belongsTo } from '@crawlfoundry/contracts/market-snapshots'
@@ -31,7 +40,7 @@ export async function readAiCheck(db: Database, actor: Principal, team: Organiza
   const result = checkResult(entry, pages)
   // The raw answers leave after 183 days, their figures stay.
   const expired = !result && pages.some(({ body }) => body === null)
-  return { entry, result: result?.kind === 'links' ? null : result, expired }
+  return { entry, pages, result: result?.kind === 'links' ? null : result, expired }
 }
 
 type Row = {
@@ -40,6 +49,8 @@ type Row = {
   model: string | null
   at: number | null
   volume: number | null
+  aiRequests?: number | null
+  finding?: QuestionFinding
   cited: boolean | null
   sites: string[]
   answer: string | null
@@ -55,24 +66,72 @@ const columns = [
   column('sources', ['Quellen', 'Sources'], 'text', (r) => r.sites.join('\n')),
   column('answer', ['Antwort', 'Answer'], 'text', (r) => r.answer),
 ]
+const topicColumns = [
+  ...columns,
+  column(
+    'ai_requests',
+    ['Geschätzte KI-Anfragen', 'Estimated AI requests'],
+    'number',
+    (r) => r.aiRequests ?? null,
+  ),
+  column(
+    'mentioned',
+    ['Marke genannt', 'Brand mentioned'],
+    'text',
+    (r) => flag(r.finding?.mentioned),
+    flags,
+  ),
+  column('brand_status', ['Marke', 'Brand'], 'text', (r) => r.finding?.brandStatus ?? null, {
+    with_link: ['Mit Link', 'With link'],
+    without_link: ['Ohne Link', 'Without link'],
+    not_mentioned: ['Nicht genannt', 'Not mentioned'],
+    unknown: ['Noch unbekannt', 'Still unknown'],
+  }),
+  column('brand_reason', ['Grund', 'Reason'], 'text', (r) => r.finding?.brandReason ?? null, {
+    no_answer: ['Antwort fehlt', 'Missing answer'],
+    short_answer: ['Antwort gekürzt', 'Answer shortened'],
+    no_site: ['Keine passende Website', 'No matching website'],
+    no_brand: ['Marke fehlt', 'No brand set'],
+    no_sources: ['Genannt, Quellen fehlen', 'Mentioned, sources missing'],
+  }),
+  column(
+    'competitors',
+    ['Genannte Wettbewerber', 'Competitors mentioned'],
+    'text',
+    (r) => r.finding?.competitors?.join('\n') ?? null,
+  ),
+]
 type Live = CheckResults['prompt']['answers'][number]
 const live = (question: string, domain: string | null) => (row: Live) => ({
   ...{ question, assistant: row.engine, model: row.model ?? null, at: row.at ?? null, volume: null },
   cited: domain ? row.sources.some((source) => belongsTo(source.domain, domain)) : null,
   ...{ sites: answerSources([row]).map((source) => source.domain), answer: row.answer },
 })
-function rowsOf(result: Awaited<ReturnType<typeof readAiCheck>>['result']): Row[] {
+function rowsOf(
+  result: Awaited<ReturnType<typeof readAiCheck>>['result'],
+  filter: QuestionFilter,
+): Row[] {
+  if ((filter.brandStatus || filter.competitor) && result?.kind !== 'mentions')
+    throw new Fault('invalid_request')
   if (result?.kind === 'prompt') {
     const { answers, question, domain } = result.data
     return answers.map(live(question, domain))
   }
   if (result?.kind === 'mentions') {
     const { report, domain } = result.data
-    return report.rows.map((row) => ({
-      ...{ question: row.question, assistant: row.engine, model: null, at: row.seen ?? null },
-      ...{ volume: row.volume, answer: row.answer, sites: citedSites(row) },
-      cited: row.sources.some((source) => belongsTo(source.domain, domain)),
-    }))
+    return report.rows
+      .filter((row) => matchesQuestion(row, filter))
+      .map((row) => ({
+        ...{ question: row.question, assistant: row.engine, model: null, at: row.seen ?? null },
+        ...{
+          volume: searches(row),
+          aiRequests: requests(row),
+          answer: row.answer,
+          sites: citedSites(row),
+        },
+        cited: questionCitation(row, domain),
+        finding: row,
+      }))
   }
   if (result?.kind !== 'brand') return []
   const { answers, questions, domain } = result.data
@@ -84,13 +143,16 @@ export const aiCheckExports = (db: Database): ExportSource[] => [
   exportSource({
     kind: 'ai_visibility.check',
     level: 'organization',
-    filter: z.strictObject({ check: z.int().positive() }),
-    open: ({ actor, owner, filter: { check } }) => ({
-      file: 'ai-check-' + check,
-      columns,
-      pages: pagesOf(async function* () {
-        yield rowsOf((await readAiCheck(db, actor, organizationOf(owner), check)).result)
-      }),
-    }),
+    filter: z.strictObject({ check: z.int().positive(), ...questionFilters }),
+    async open({ actor, owner, filter: { check, ...filter } }) {
+      const { entry, result } = await readAiCheck(db, actor, organizationOf(owner), check)
+      return {
+        file: 'ai-check-' + check,
+        columns: entry.kind === 'mentions' ? topicColumns : columns,
+        pages: pagesOf(async function* () {
+          yield await Promise.resolve(rowsOf(result, filter))
+        }),
+      }
+    },
   }),
 ]

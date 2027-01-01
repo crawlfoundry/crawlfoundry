@@ -1,6 +1,6 @@
-import { fieldChecks, type ProfileNode } from './structured-profiles.ts'
+import { fieldChecks, identify, type ProfileNode } from './structured-profiles.ts'
 import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
-import { StructuredType, type StructuredFacts } from '@crawlfoundry/contracts/evidence'
+import { pageCountLimit, StructuredType, type StructuredFacts } from '@crawlfoundry/contracts/evidence'
 
 const vocabulary: ReadonlySet<string> = new Set(StructuredType.options)
 function known(value: string): value is StructuredType {
@@ -22,6 +22,17 @@ function declaredTypes(value: unknown) {
   return labels
 }
 
+function untypedBlocks(entries: ProfileNode[], index: ReturnType<typeof identify>, incomplete: boolean) {
+  const blocks = new Set<number>()
+  for (const { item, block } of entries) {
+    if (block === undefined) continue
+    const group = index.get(item)
+    if (!group || group.typed || (group.named && incomplete)) continue
+    if (Object.keys(item).some((key) => !key.startsWith('@'))) blocks.add(block)
+  }
+  return blocks.size
+}
+
 // Inspect JSON as data only. Do not fetch remote contexts, execute scripts or
 // retain values except allowlisted type names and check codes. Traversal is iterative so a
 // deeply nested block cannot exhaust the scanner's call stack.
@@ -30,7 +41,6 @@ export function structuredData(blocks: Tree.Element[]): StructuredFacts {
   let nodes = 8192
   let skipped = 0,
     malformed = 0,
-    untyped = 0,
     entities = 0,
     unknown = 0
   const counts = new Map<StructuredType, number>()
@@ -47,10 +57,10 @@ export function structuredData(blocks: Tree.Element[]): StructuredFacts {
       continue
     }
     remaining -= size
-    const queue: { value: unknown; schema: boolean }[] = []
+    const queue: { value: unknown; schema: boolean; root: boolean }[] = []
     const offset = entries.length
     try {
-      queue.push({ value: JSON.parse(source) as unknown, schema: false })
+      queue.push({ value: JSON.parse(source) as unknown, schema: false, root: true })
     } catch {
       malformed++
       continue
@@ -76,10 +86,15 @@ export function structuredData(blocks: Tree.Element[]): StructuredFacts {
         for (const label of labels) found.set(label, (found.get(label) ?? 0) + 1)
       }
       if (!Array.isArray(current))
-        entries.push({ item: current as Record<string, unknown>, schema, types: labels ?? [] })
+        entries.push({
+          item: current as Record<string, unknown>,
+          schema,
+          types: labels,
+          block: entry.root ? index : undefined,
+        })
       for (const [key, value] of Object.entries(current)) {
         if (key !== '@context' && key !== '@type' && value !== null && typeof value === 'object')
-          queue.push({ value, schema })
+          queue.push({ value, schema, root: key === '@graph' || (Array.isArray(current) && entry.root) })
       }
     }
     if (queue.length) {
@@ -87,18 +102,20 @@ export function structuredData(blocks: Tree.Element[]): StructuredFacts {
       skipped++
       continue
     }
-    if (!typed) untyped++
     entities += typed
     unknown += other
     for (const [name, n] of found) counts.set(name, Math.min(8192, (counts.get(name) ?? 0) + n))
   }
-  const profiles = fieldChecks(entries, skipped > 0 || malformed > 0)
+  const incomplete = skipped > 0 || malformed > 0
+  const index = identify(entries)
+  const profiles = fieldChecks(index, incomplete)
   return {
     ...(profiles ? { profiles } : {}),
-    blocks: blocks.length,
+    blocks: Math.min(blocks.length, pageCountLimit),
+    ...(blocks.length > pageCountLimit && { clipped: true as const }),
     malformed,
-    skipped,
-    untyped,
+    skipped: skipped - Math.max(0, blocks.length - pageCountLimit),
+    untyped: untypedBlocks(entries, index, incomplete),
     entities,
     unknown,
     types: [...counts.keys()].sort(),

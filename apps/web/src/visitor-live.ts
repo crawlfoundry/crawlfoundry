@@ -91,7 +91,7 @@ export function useVisitorLive(scope: string, source: Connection | undefined, en
     }
     document.addEventListener('visibilitychange', resume, { signal })
     for (const name of ['keydown', 'pointerdown', 'pointermove', 'scroll'])
-      window.addEventListener(name, resume, { passive: true, signal })
+      window.addEventListener(name, resume, { capture: true, passive: true, signal })
     schedule(Math.max(0, fetchedAt + 30000 - Date.now()))
     return () => {
       controller.abort()

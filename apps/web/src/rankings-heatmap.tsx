@@ -71,7 +71,7 @@ export function PosChip({ cell, title }: { cell: Cell; title: string }) {
 // hollow at the end of the scale.
 export function Dumbbell({ own, rival }: { own: number | null; rival: number | null }) {
   if (own === null && rival === null) return null
-  const x = (p: number | null) => 4 + (88 * Math.log(p ?? 101)) / Math.log(101)
+  const x = (p: number | null) => 4 + (88 * Math.log(Math.max(1, p ?? 101))) / Math.log(101)
   const tone =
     own === null ? 'down' : rival === null ? 'up' : own < rival ? 'up' : own > rival ? 'down' : ''
   return (

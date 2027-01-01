@@ -223,6 +223,19 @@
   column-gap: 10px;
   min-height: 28px;
 }
+/* Short names of runs leave the rest of the width to the bars. */
+.ax-depth-extra .as-stacked {
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  column-gap: 12px;
+  padding: 0;
+}
+.ax-depth-extra :is(.as-stacked-part, .as-dot).neutral {
+  --tone: var(--viz-neutral);
+}
+.ax-depth-extra .as-stacked li {
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+}
 .as-stacked-bar {
   display: block;
   width: 100%;

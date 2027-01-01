@@ -1,3 +1,4 @@
+import { deliveryPlan, reportAnswers, reportSchedule, shared, released } from './report-access.ts'
 import { area, tool } from './registry.ts'
 import * as reading from './report-reading.ts'
 import { lastReported } from './report-shapes.ts'
@@ -16,14 +17,14 @@ export const reports = area(
           name: 'reports_get',
           title: { de: 'Berichte lesen und vorbereiten', en: 'Read and prepare reports' },
           text: {
-            de: 'Alles zum Lesen rund um Kundenberichte. list, templates, recipients: Berichte, Vorlagen und Empfänger mit ihren Kennungen. content, links, deliveries, release: ein Bericht mit Inhalt, öffentlichen Links, Versand und Kundenzugang. template: eine Vorlage. Vor dem Erstellen: preview stellt alle Zahlen eines Zeitraums zusammen, options zeigt, was da ist, brand das Branding. Kostenlos.',
-            en: 'Everything to read about client reports. list, templates, recipients: reports, report templates and mail recipients with their IDs. content, links, deliveries, release: one report by reportId with its content, public links, mails or client access. template: one template. Start with preview before reports_save when the report gets your own words: it returns every figure to write about, the branding and the usual recipients. options: what there is in the period. brand: the branding. Without a period they cover the last full month. Free. For a file use exports_create with kind reports.report.',
+            de: 'Alles zum Lesen rund um Kundenberichte. list, templates, recipients: Berichte, Vorlagen und Empfänger mit ihren Kennungen. content, links, deliveries, release: ein Bericht mit Inhalt, öffentlichen Links, Versand und Kundenzugang. answers zeigt Zustimmungen und Fragen ohne Fragetext. template: eine Vorlage. Vor dem Erstellen: preview stellt alle Zahlen eines Zeitraums zusammen, options zeigt, was da ist, brand das Branding. Kostenlos.',
+            en: 'Read client reports. list, templates and recipients return IDs. For one reportId, use content, links, deliveries or release. answers lists approvals and questions without question text. template reads one template. Start with preview before reports_save when the report gets your own words: it returns every figure to write about, the branding and the usual recipients. options: what there is in the period. brand: the branding. Without a period they cover the last full month. Free. For a file use exports_create with kind reports.report.',
           },
         },
         {
           view: {
             ...{ list: reading.list, content: reading.content, links: reading.links },
-            ...{ deliveries: reading.deliveries, release: reading.release },
+            ...{ deliveries: reading.deliveries, release: reading.release, answers: reportAnswers },
             ...{ templates: reading.templates, template: reading.template },
             ...{ recipients: reading.recipients, options: reading.options },
             ...{ preview: reading.preview, brand: reading.brand },
@@ -94,6 +95,10 @@ export const reports = area(
       writing.teamUpdateTemplate,
       writing.removeTemplate,
       writing.restoreTemplate,
+      deliveryPlan,
+      reportSchedule,
+      shared,
+      released,
     ],
     through: lastReported,
   },

@@ -12,6 +12,7 @@ import {
   automation,
   bind,
   listScopes,
+  sessionScope,
   type Database,
   type Principal,
   type Scope,
@@ -187,6 +188,8 @@ export function automationViews(db: Database, visibilityPrices?: VisibilityServi
     const startDate = options.startDate ?? defaultStart
     const { startMs, endMs } = monthWindowMs(n, tz)
     const { fromUtcMs, toUtcMs } = calendarRange(startDate)
+    const owned = options.siteFilter === 'mine'
+    if (owned && options.workspaceId) throw new Fault('invalid_request')
     async function load(tx: Tx, scopes: Scope[]) {
       const schedules: UnifiedScheduleRow[] = []
       const runs: AutomationRunRecord[] = []
@@ -201,7 +204,7 @@ export function automationViews(db: Database, visibilityPrices?: VisibilityServi
         runs,
         startDate,
         nowMs: n,
-        ...(options.siteFilter !== undefined ? { siteFilter: options.siteFilter } : {}),
+        ...(!owned && options.siteFilter !== undefined ? { siteFilter: options.siteFilter } : {}),
         ...(options.toolFilter !== undefined ? { toolFilter: options.toolFilter } : {}),
       })
     }
@@ -209,7 +212,18 @@ export function automationViews(db: Database, visibilityPrices?: VisibilityServi
       return workspaceQuery(db, actor, options.workspaceId, CalendarResponse, (tx, scope) =>
         load(tx, [scope]),
       )
-    return db.read(actor, async (tx) => load(tx, await organizationScopes(tx, options.organizationId)))
+    return db.read(actor, async (tx) => {
+      const scopes = await organizationScopes(tx, options.organizationId)
+      if (!owned) return load(tx, scopes)
+      const { directory } = await sessionScope(tx, 'revisions')
+      const owners = new Set(
+        directory.organizations.filter((o) => o.role === 'owner').map((o) => o.organizationId),
+      )
+      return load(
+        tx,
+        scopes.filter((s) => owners.has(s.org)),
+      )
+    })
   }
 
   return { listWorkspaceSchedules, listOrganizationSchedules, getSchedule, getCalendar }

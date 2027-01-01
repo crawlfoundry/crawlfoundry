@@ -6,6 +6,8 @@ Bei Google Analytics kann dir `visitors` in `summary` für einen genau passenden
 
 Alles hier kostet nichts. Es gibt nur Summen, nie einzelne Besuche oder Personen.
 
+Bei `summary` vergleichst du mit `compare: previous` den Zeitraum davor und mit `compare: year` mit dem Vorjahr. Fehlen die Werte, nennt `missing` den Grund `no_comparison`. `availableFrom` nennt den ersten gespeicherten Tag, soweit bekannt. Besuche und Aufrufe lassen sich über Tage addieren. Für einzelne Besucher brauchst du einen Bericht für den ganzen Zeitraum.
+
 ## So fragst du
 
 - „Woher kamen letzten Monat meine Besucher und was hat sich geändert?“
@@ -31,6 +33,10 @@ Alles hier kostet nichts. Es gibt nur Summen, nie einzelne Besuche oder Personen
 
 Abschlüsse, Umsatz und die Suche auf der Website liefert nur Google Analytics. Was fehlt, steht unter `missing` mit dem Grund `not_delivered`. `next` sagt dort, was die Quelle stattdessen kennt. Die Ansicht `ai` listet bis zu 50 Seiten, `withoutPage` zählt die übrigen Besuche. Besucher mehrerer Tage lassen sich nicht zusammenzählen. Deshalb gibt es sie nur für Zeiträume, die `visitors_sync` am Stück geholt hat. Wenn du `interval` verwendest, prüfe bei niedrigeren Wochen- oder Monatssummen zuerst unter `known`, wie viele Tage erfasst wurden.
 
+Ändere die Quelle mit `visitor_source_save`, `action: change` und `sourceId` (`PATCH /visitor-sources/{sourceId}`). Prüfe vor dem Speichern `target`, `account` und `dailyFetch`.
+
+Nutze `visitors` mit `view: site_search` für Suchen auf der Website, `web_vitals` für Ladezeiten und Reaktionen oder `web_vital_pages` für Seiten je `metric`. Bei `visitors_site_read` wählst du `view: series` für `GET /visitors/series` und `view: export` für `GET /visitors/export`.
+
 ## Ziele
 
 Fehlt ein Ereignis in einer vollen Liste des Vergleichszeitraums, bleibt der frühere Wert unbekannt. In der Besucheransicht siehst du dafür einen Strich. Gespeicherte Besucherzahlen zeigen den Stand beim Abruf. Bei Ländern und Geräten erscheint ein unbekannter Anteil ab einem Prozent.
@@ -39,7 +45,7 @@ Ein Ziel ist ein Ereignis, das dir wichtig ist. Von selbst zählen Käufe und di
 
 Die Ansicht `goals` von `visitors` liefert Ziele, Käufe, Umsatz und Besuche je Tag oder Woche, jeweils mit denselben Tagen einen Zeitraum davor, dazu den Weg vom Kanal zur Einstiegsseite. Mit `from` und `to` gilt alles für einen Abschnitt, mit `channel` für einen Kanal. `goal_pages` listet die Einstiegsseiten, `goal_events` die Ereignisse. Nach einer neuen Auswahl steht `outdated` auf `true`, bis `visitors_sync` den Zeitraum neu gelesen hat.
 
-Crawl Foundry zählt für diese Ziele jedes von Google Analytics gemeldete Ereignis (`eventCount`). Mehrere Ereignisse im selben Besuch können also mehrfach zählen. Aus den Summen lässt sich nicht ablesen, wer eingewilligt hat.
+Crawl Foundry zählt für diese Ziele jedes von Google Analytics gemeldete Ereignis (Google-Kennzahl `eventCount`). Mehrere Ereignisse im selben Besuch können also mehrfach zählen. Aus den Summen lässt sich nicht ablesen, wer eingewilligt hat.
 
 ## REST-Pfade
 

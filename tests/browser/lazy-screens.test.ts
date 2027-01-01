@@ -45,28 +45,34 @@ await test('a page loads its own screen and language, others on demand, and the 
       return () => gate.resolve()
     }
 
-    // The theme chosen while the other language still loads stays.
-    const english = await hold('texts-en')
-    await page.goto(site.origin)
-    await page.getByRole('button', { name: 'Sprache wechseln · EN' }).click()
-    await page.getByRole('button', { name: 'Dunkle Darstellung' }).click()
-    await page.locator('html[data-theme=dark]').waitFor({ state: 'attached' })
-    english()
-    await page.locator('html[lang=en]').waitFor({ state: 'attached' })
-    assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
-    assert.deepEqual(texts(), ['texts-de', 'texts-en'])
-
     const login = await context.request.post(site.origin + '/api/v1/demo', {
       headers: { origin: site.origin },
       data: { profile: 'owner' },
     })
     assert.equal(login.status(), 200)
+
+    // The theme chosen while the other language still loads stays.
+    const english = await hold('texts-en')
+    const stored = page.waitForResponse(
+      (response) => response.url().endsWith('/api/v1/account') && response.request().method() === 'POST',
+    )
+    await page.goto(site.origin)
+    await page.getByRole('button', { name: /^Konto · / }).click()
+    await page.getByRole('menuitemradio', { name: 'English', exact: true }).click()
+    await stored
+    await page.getByRole('menuitemradio', { name: 'Dunkel', exact: true }).click()
+    await page.locator('html[lang=de][data-theme=dark]').waitFor({ state: 'attached' })
+    english()
+    await page.locator('html[lang=en]').waitFor({ state: 'attached' })
+    assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
+    assert.deepEqual(texts(), ['texts-de', 'texts-en'])
+    await page.waitForLoadState('networkidle')
     // Away from every link, so nothing is loaded for a hover.
     await page.mouse.move(1890, 890)
     files = []
     // A document of its own: what the first address loads is the question here.
     await page.goto(site.origin + '/o/studio-nord/w/garten-example/settings', { waitUntil: 'load' })
-    await page.locator('main .page-bar').waitFor()
+    await page.locator('main .settings-nav').waitFor()
     await page.waitForLoadState('networkidle')
     assert.deepEqual(code(), ['settings'])
     assert.deepEqual(texts(), ['texts-en'])
@@ -130,7 +136,7 @@ await test('a page loads its own screen and language, others on demand, and the 
         fits.add(bar?.dataset.fit)
       }
       spacer.remove()
-      return { narrow: picker?.dataset.narrow, wrapped: fits.has('wrap') }
+      return { narrow: picker?.dataset.narrow, wrapped: fits.has('stack') }
     })
     assert.deepEqual(head, { narrow: 'true', wrapped: false })
 
@@ -151,7 +157,8 @@ await test('a page loads its own screen and language, others on demand, and the 
     assert.equal(await page.locator('html').getAttribute('lang'), 'de')
     // The button for the missing language says what helps instead of doing nothing.
     await page.goto(site.origin + '/account', { waitUntil: 'load' })
-    await page.getByRole('button', { name: 'English', exact: true }).click()
+    await page.getByRole('button', { name: /^Konto · / }).click()
+    await page.getByRole('menuitemradio', { name: 'English', exact: true }).click()
     await page.getByRole('button', { name: 'Neu laden', exact: true }).waitFor()
     assert.deepEqual(errors, [])
     // Without both files the page names the reason and the next step in both languages.

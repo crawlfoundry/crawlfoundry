@@ -112,25 +112,26 @@ export function purchasedAnswers(db: Database, actor: Principal, id: WorkspaceId
     return [...rows.values()].map((row) => valueRow('ai_answers', row, answersLast))
   })
 }
-// The newest AI check of every question for this website. A preview reuses a complete one by
+// The newest AI check of every question or topic for this website. A preview reuses a complete one by
 // data.check_fresh and asks one with missing answers again in full.
-const checkLasts = 7 * answersLast
 export function purchasedChecks(db: Database, actor: Principal, id: WorkspaceId) {
   return moduleQuery('visibility', db, actor, id, Known, async (tx, s) => {
     const rows = new Map<string, PurchasedRow>()
     const numbers: number[] = []
     for (let page = 1, more = true; more; page++) {
-      const wanted = { site: s.site, kind: 'prompt' as const, size: 100 }
+      const wanted = { site: s.site, size: 100 }
       const found = await domainChecks.list(tx, s.org, page, wanted)
       more = !!found && found.total > page * wanted.size
       for (const { number, domain, market, asked, state, modules } of found?.items ?? []) {
-        const answers = modules?.promptAnswers
+        const answers = modules?.storedAnswers ?? modules?.promptAnswers
+        const checkLasts = (modules?.storedAnswers ? 30 : 7) * answersLast
         const key = JSON.stringify([domain, market, asked])
         if (!answers || state === 'running' || rows.has(key)) continue
         numbers.push(number)
         const at = Date.parse(answers.day)
         const current = at + checkLasts > Date.now() ? answers.rows : 0
-        const detail = typeof asked.question === 'string' ? asked.question : null
+        const subject = asked.question ?? asked.topic
+        const detail = typeof subject === 'string' ? subject : null
         const place = { ...(placeOf(market) ?? { market: null, language: null }), device: null }
         const held = { ...place, count: answers.rows, current, at, oldest: null }
         rows.set(key, {
@@ -156,13 +157,15 @@ const dataLasts = {
   business_reviews: listingLasts,
 } as const satisfies Record<agentContext.HeldData, number>
 async function dataRows(tx: Tx, s: Scope, kinds: readonly agentContext.HeldData[], now: number) {
-  const rows: PurchasedRow[] = []
-  for (const kind of kinds) {
-    const lasts = dataLasts[kind]
-    for (const row of await agentContext.heldData(tx, s, kind, now - lasts))
-      rows.push(valueRow(kind, row, lasts))
-  }
-  return rows
+  const groups = await agentContext.heldGroups(
+    tx,
+    s,
+    kinds.map((kind) => ({ kind, since: now - dataLasts[kind] })),
+  )
+  return groups.flatMap((rows, i) => {
+    const kind = kinds[i]!
+    return rows.map((row) => valueRow(kind, row, dataLasts[kind]))
+  })
 }
 const Known = z.object({ rows: z.array(Row), withheld: z.boolean() })
 const isWithheld = async (tx: Tx, parts: readonly string[]) =>

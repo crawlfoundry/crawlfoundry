@@ -3,6 +3,7 @@ import type { Market } from '@crawlfoundry/contracts/keywords'
 import type { QuoteMarket } from '@crawlfoundry/contracts/market-library'
 import { reportKind } from '@crawlfoundry/contracts/market-reports'
 import { RequestError } from './api-response.ts'
+import type { ShownLimit } from './budget-data.ts'
 import type { Line } from './competitors-data.ts'
 import type { Page } from './context.ts'
 import type { QuietPurchase } from './purchase-preference.ts'
@@ -19,6 +20,7 @@ export const keyOf = (line: Line) => [line.domain, line.module, line.rival ?? ''
 type Selection = {
   workspaceId: string
   prices: AnalysisPrices
+  checkOnly?: boolean
   lines: Line[]
   market: Market
   from: string
@@ -29,7 +31,7 @@ export type PurchaseBlock = Exclude<Awaited<ReturnType<typeof buyReviewed>>, 'do
 // Check every selected cell against the original price list before accepting any
 // offer. A saved document or an existing order never needs another reservation.
 export async function buyAnalysis(
-  { workspaceId, prices, lines, market, from, to }: Selection,
+  { workspaceId, prices, lines, market, from, to, checkOnly }: Selection,
   client: Pick<Page['client'], 'quoteMarket' | 'buyMarket'>,
   active: () => boolean,
   quiet?: QuietPurchase,
@@ -38,8 +40,8 @@ export async function buyAnalysis(
   ordered: Line[]
   blocked?: PurchaseBlock
   declined?: boolean
-  // The total that did not fit and the smallest rest of every limit.
-  short?: { needed: number; available: number }
+  // The total that did not fit, the smallest rest of every limit and the limit itself.
+  short?: { needed: number; available: number | null; limit: ShownLimit | undefined }
 }> {
   const changed = { ordered: [], blocked: 'changed' as const }
   if (
@@ -82,7 +84,7 @@ export async function buyAnalysis(
   }
   const review = reviewOffers(offers)
   if (review.invalid) return changed
-  if (offers.some((o) => o.request.refresh)) return { ordered: [], review }
+  if (checkOnly || offers.some((o) => o.request.refresh)) return { ordered: [], review }
   return acceptAnalysis(lines, review, client, active, quiet)
 }
 
@@ -107,9 +109,12 @@ export async function acceptAnalysis(
       return quote.documentId || running.has(quote.id) ? [{ ...line, orderId: quote.id }] : []
     }),
     ...(outcome === 'budget' &&
-      review.short &&
-      review.availableCents !== null && {
-        short: { needed: review.maximumCents, available: review.availableCents },
+      review.short && {
+        short: {
+          needed: review.maximumCents,
+          available: review.availableCents,
+          limit: review.limit,
+        },
       }),
     ...(declined ? { declined } : outcome !== 'done' && { blocked: outcome }),
   }

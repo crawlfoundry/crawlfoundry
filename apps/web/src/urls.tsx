@@ -2,20 +2,25 @@ import { SelectionGuide } from './audit-guide.tsx'
 import { AuditExport } from './audit-export.tsx'
 import { useQuery } from '@tanstack/react-query'
 import { AuditId, UrlId } from '@crawlfoundry/contracts/access'
+import type { AuditSummary } from '@crawlfoundry/contracts/audit'
+import { PriorityKind } from '@crawlfoundry/contracts/audit-insights'
 import { Rule } from '@crawlfoundry/contracts/evidence'
 import { Cursor } from '@crawlfoundry/contracts/reader'
 import { Button, Loading, Notice, Panel, Select } from '@crawlfoundry/ui'
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
-import { useExpired, LoadProblem } from './evidence.tsx'
+import { keepRows } from './feature-state.tsx'
+import { advice, useExpired, LoadProblem } from './evidence.tsx'
 import { FindingCards } from './findings.tsx'
 import { PageObservations } from './audit-page-detail.tsx'
 import { Inventory, inventoryLens } from './audit-pages.tsx'
 import { AffectedUrls } from './audit-affected.tsx'
-import { IssueFacts, IssueIndex, IssueExplanation, RuleHeading } from './audit-issues.tsx'
+import { RuleHistory, IssueFacts, IssueIndex, IssueExplanation, RuleHeading } from './audit-issues.tsx'
 import { auditRule } from './audit-rule.ts'
+import { FindingPage } from './audit-finding-page.tsx'
+import { ruleSubject, TaskButton } from './audit-finding.tsx'
 
-export function AuditExplorer({ large = false }: { large?: boolean }) {
+export function AuditExplorer({ result, large = false }: { result: AuditSummary; large?: boolean }) {
   const { search, site, t } = usePage()
   const run = AuditId.safeParse(search.report ?? site.latest?.auditId)
   if (!search.report && !site.latest)
@@ -25,6 +30,8 @@ export function AuditExplorer({ large = false }: { large?: boolean }) {
       </Panel>
     )
   if (!run.success) return <Unavailable />
+  const kind = search.ansicht === 'findings' && PriorityKind.safeParse(search.rule).data
+  if (kind) return <FindingPage result={result} kind={kind} />
   if (search.ansicht === 'findings') return <IssueList auditId={run.data} />
   if (search.url === undefined) {
     if (search.ansicht === 'urls' && search.rule !== undefined)
@@ -74,9 +81,11 @@ function IssueList({ auditId, affected = false }: { auditId: AuditId; affected?:
     ...(cursor ? { cursor } : {}),
   }
   const valid = checked.success && Cursor.optional().safeParse(cursor).success
+  const queryKey = ['findings', generation, site.workspaceId, site.accessRevision, auditId, filter]
   const query = useQuery({
-    queryKey: ['findings', generation, site.workspaceId, site.accessRevision, auditId, filter],
+    queryKey,
     queryFn: ({ signal }) => client.findings(auditId, filter, signal),
+    placeholderData: keepRows(queryKey),
     gcTime: 0,
     retry: false,
     enabled: valid && (!!rule || !!cursor),
@@ -88,7 +97,8 @@ function IssueList({ auditId, affected = false }: { auditId: AuditId; affected?:
   if (!valid) return <Unavailable />
   if (expired) return <Expired />
   if (checked.data && result && !query.isError) {
-    if (affected) return <AffectedUrls result={result} rule={checked.data} />
+    const waits = query.isPlaceholderData
+    if (affected) return <AffectedUrls result={result} rule={checked.data} waits={waits} />
     const row = auditRule(checked.data, result.total)
     return (
       <>
@@ -97,15 +107,37 @@ function IssueList({ auditId, affected = false }: { auditId: AuditId; affected?:
           rule={checked.data}
           row={row}
           actions={<AuditExport key={checked.data} result={result.run.summary} />}
+          main={
+            !waits &&
+            result.total > 0 && (
+              <TaskButton
+                report={auditId}
+                draft={{
+                  subject: ruleSubject(checked.data),
+                  ...(result.total === 1 &&
+                    result.findings.length === 1 &&
+                    result.findings[0]!.affectedPages === 1 && {
+                      finding: { rule: checked.data, urlId: result.findings[0]!.observation.urlId },
+                    }),
+                  goal: t(checked.data),
+                  rationale: [t(row.why), t(advice(checked.data))].join('\n'),
+                  measuredAt: result.run.summary.checkedAt,
+                  pages: result.findings.map((item) => item.observation),
+                }}
+              />
+            )
+          }
           facts={(ranked, comparison) => (
-            <div className="stack audit-rule">
+            <div className="af-page audit-rule">
+              <div className="af-column">
+                <AffectedUrls result={result} rule={checked.data!} waits={waits} embedded />
+                <RuleHistory report={auditId} rule={checked.data!} />
+              </div>
               <IssueExplanation
                 row={row}
-                report={auditId}
                 facts={<IssueFacts row={ranked} comparison={comparison} />}
                 guide={<SelectionGuide rows={result.findings.map((item) => item.observation)} />}
               />
-              <AffectedUrls result={result} rule={checked.data!} embedded />
             </div>
           )}
         />
@@ -147,7 +179,12 @@ function IssueList({ auditId, affected = false }: { auditId: AuditId; affected?:
           issues={result.findings.map((item) => item.observation)}
         >
           {result.nextCursor && (
-            <Button onClick={() => update(rule, result.nextCursor ?? undefined)}>{t('next')}</Button>
+            <Button
+              disabled={query.isPlaceholderData}
+              onClick={() => update(rule, result.nextCursor ?? undefined)}
+            >
+              {t('next')}
+            </Button>
           )}
         </FindingCards>
       )}

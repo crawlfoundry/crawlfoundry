@@ -7,8 +7,11 @@ import type {
   RankingSummary,
   RankingTimeline,
 } from '@crawlfoundry/contracts/rankings'
+import { calendarDay } from '@crawlfoundry/contracts/monitoring'
+import { earlierName } from './comparison.ts'
 import { LoadProblem } from './evidence.tsx'
 import { usePage, type Search } from './context.ts'
+import { googleEvents } from './google-events.ts'
 import { rangeName } from './period-range.ts'
 import { CompetitorCard, Delta, MoversCard, RowChange, dayLabel, weightedBy } from './rankings-cards.tsx'
 import {
@@ -133,16 +136,21 @@ function Histories({
 }) {
   const { t, locale } = usePage()
   const [hover, setHover] = useState<number>()
-  // The previous period on the same days, dashed, when comparing.
+  // The compared period on the same days, dashed.
   const previous = useTimeline(r, true)
-  const length = (Date.parse(r.period.to) - Date.parse(r.period.from)) / 86400000 + 1
+  const comparing = r.against !== 'none'
+  const back = Date.parse(r.period.from) - Date.parse(r.previous.from)
+  const events = googleEvents(
+    t,
+    points.map((p) => p.day),
+    timeline.data?.googleUpdates,
+  )
   const earlier = new Map((previous.data?.points ?? []).map((p) => [p.day, p]))
-  const before = (day: string) =>
-    earlier.get(new Date(Date.parse(day) - length * 86400000).toISOString().slice(0, 10))
+  const before = (day: string) => earlier.get(calendarDay(Date.parse(day) - back))
   const weighted = weightedBy(summary)
   const unavailable =
     weighted &&
-    r.compare &&
+    comparing &&
     previous.data?.points.length &&
     previous.data.points.every((p) => p.visibilityVolume === null)
   const now = summary.current
@@ -210,9 +218,9 @@ function Histories({
       hint: t('rkNotFoundHint', { full: now.notFound, shallow: now.beyond }),
     },
   ]
-  const tick = dayLabel(locale, r.range === '12m' || r.range === '16m')
+  const tick = dayLabel(locale, r.range)
   const day = hover === undefined ? undefined : points[hover]
-  const failed = timeline.isError ? timeline : r.compare && previous.isError ? previous : undefined
+  const failed = timeline.isError ? timeline : comparing && previous.isError ? previous : undefined
   if (failed)
     return (
       <section className="panel rk-histories" aria-label={t('rkHistories')}>
@@ -248,20 +256,21 @@ function Histories({
                 <Delta value={change} digits={item.digits} />
               </span>
             </header>
-            {!timeline.data || (r.compare && !previous.data) ? (
+            {!timeline.data ? (
               <Loading label={t('loading')} />
             ) : (
               <TimeChart
                 title={t('rkChartOf', { metric: t(item.label) })}
+                events={events}
                 source="rankings"
                 series={{
                   label: t(item.label),
                   points: points.map((p) => ({ date: p.day, value: item.value(p) })),
                 }}
                 previous={
-                  r.compare && previous.data
+                  comparing && previous.data
                     ? {
-                        label: t('prCompare'),
+                        label: earlierName(t, r.against),
                         points: points.map((p) => {
                           const old = before(p.day)
                           return { date: p.day, value: old ? item.value(old) : null }
@@ -361,7 +370,7 @@ function Distribution({
     })
   }
   const stacks = columns.map(stack)
-  const tick = dayLabel(locale, r.range === '12m' || r.range === '16m')
+  const tick = dayLabel(locale, r.range)
   const n = (v: number) => v.toLocaleString(locale)
   const latest = columns.at(-1)
   const first = columns[0]

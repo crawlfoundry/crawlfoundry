@@ -1,0 +1,345 @@
+/* A state stands inside the frame, so the tools above it keep their place. */
+.kd-results > :is(.panel, .empty-state) {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+/* The switch in the one tool row. It and the search keep their width in both views. The quick
+   filters fold their counts sooner and scroll sideways where they still do not fit. */
+.kd-area .table-filter-row > .segment {
+  flex: none;
+  flex-wrap: nowrap;
+}
+@container (min-width: 54.01rem) {
+  .kd-area .table-filters.compact .table-filter-row:has(> .segment) {
+    & > .field {
+      flex: none;
+      width: 14rem;
+    }
+    & > .table-quick {
+      flex: 0 1 auto;
+      min-width: 0;
+      margin-block: -3px;
+      padding-block: 3px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      & > * {
+        flex: none;
+      }
+    }
+    & > .table-tags.inline {
+      display: flex;
+      flex: none;
+    }
+  }
+}
+@container (min-width: 54.01rem) and (max-width: 114rem) {
+  .kd-area .table-filters.compact .table-filter-row:has(> .segment) {
+    & > .field {
+      width: 11rem;
+      & input {
+        padding-inline-end: 4px;
+      }
+    }
+    & .table-tag {
+      min-width: 0;
+      max-width: 11rem;
+    }
+    & .btn.table-chip {
+      position: relative;
+    }
+    & :is(.table-filter-label, .table-place),
+    &:has(> .table-tags.inline) .btn.table-chip b {
+      display: block;
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  }
+}
+@container (min-width: 54.01rem) and (max-width: 95rem) {
+  .kd-area .table-filters.compact .table-filter-row:has(> .segment) {
+    & .btn.table-chip {
+      padding-inline: 8px;
+    }
+    /* The count stays part of the name. */
+    & .btn.table-chip b {
+      display: block;
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    &:has(> .table-tags.inline) > .table-quick {
+      padding-inline-end: 18px;
+      mask-image: linear-gradient(to left, transparent, #000 18px);
+    }
+  }
+}
+@container (min-width: 54.01rem) and (max-width: 78rem) {
+  .kd-area .table-filters.compact .table-filter-row:has(> .segment) > .table-quick {
+    padding-inline-end: 18px;
+    mask-image: linear-gradient(to left, transparent, #000 18px);
+  }
+}
+@container (min-width: 54.01rem) and (max-width: 72rem) {
+  .kd-area .table-filters.compact .table-filter-row:has(> .segment) > .table-tags.inline {
+    display: none;
+  }
+}
+/* The topics of a keyword research. The open topic covers the columns behind the opportunity,
+   those before keep their width and their place. */
+.kd-topic-halves {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  container: topics / inline-size;
+}
+.kd-topic-list {
+  min-width: 0;
+  & table {
+    table-layout: fixed;
+  }
+  & td {
+    height: 58px;
+  }
+  & th {
+    white-space: nowrap;
+  }
+  & :is(th, td):is(.col-select) {
+    width: 44px;
+    padding-inline: 14px 0;
+  }
+  & th.col-name {
+    width: calc(53cqw - 324px);
+  }
+  & th.col-volume {
+    width: 100px;
+  }
+  & th.col-opportunity {
+    width: 180px;
+  }
+  & .col-count {
+    padding-right: 24px;
+  }
+}
+.btn.link.kd-topic-name {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  color: var(--fg);
+  font-weight: 540;
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  & > .sub {
+    overflow: hidden;
+    font-size: 12.5px;
+    font-weight: 440;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  & > .kd-topic-size {
+    display: none;
+  }
+  &:hover bdi {
+    color: var(--teal);
+  }
+}
+.kd-chance {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: center;
+  gap: 9px;
+  & > .sub {
+    font-size: 13px;
+    white-space: nowrap;
+  }
+}
+.kd-score {
+  color: var(--sub);
+  font-size: 16px;
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+  &.good {
+    color: var(--viz-good-text);
+  }
+  &.warn {
+    color: var(--viz-warn-text);
+  }
+}
+.kd-topic-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 0;
+  padding: 12px var(--pad);
+  border-top: 1px solid var(--line);
+  & .btn.link {
+    min-height: 0;
+    padding: 0;
+  }
+}
+.kd-topic-next {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  min-height: 88px;
+  padding: 12px var(--pad);
+  border-bottom: 1px solid var(--line);
+  & .kd-score {
+    font-size: 28px;
+  }
+  & p {
+    margin: 1px 0 0;
+    font-size: 13px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+}
+/* Ten rows and their head, so the button below stays where it is while they load. */
+.kd-topic-words {
+  & table {
+    table-layout: fixed;
+  }
+  & td {
+    height: 44px;
+    padding-block: 2px;
+  }
+  /* Two lines fit into a row, so another order never changes its height. */
+  & .kd-phrase {
+    min-height: 0;
+    padding-block: 0;
+    line-height: 1.3;
+    & > bdi {
+      display: -webkit-box;
+      overflow: hidden;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+    }
+  }
+  & th {
+    white-space: nowrap;
+  }
+  & :is(th, td) {
+    padding-inline: 8px;
+    &:first-child {
+      padding-left: var(--pad);
+    }
+    &:last-child {
+      padding-right: var(--pad);
+    }
+  }
+  & th.col-phrase {
+    width: auto;
+  }
+  & th.col-volume {
+    width: 92px;
+  }
+  & th.col-difficulty {
+    width: 118px;
+  }
+  & th.col-position {
+    width: 96px;
+  }
+}
+.kd-place {
+  display: inline-grid;
+  place-items: center;
+  min-width: 30px;
+  padding: 2px 7px;
+  border-radius: 7px;
+  background: var(--inset);
+  color: var(--sub);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  &.top {
+    background: color-mix(in srgb, var(--viz-good) 24%, transparent);
+    color: color-mix(in srgb, var(--viz-good-text) 80%, var(--fg));
+  }
+  &.ten {
+    background: color-mix(in srgb, var(--viz-good) 11%, transparent);
+    color: var(--viz-good-text);
+  }
+  &.near {
+    background: color-mix(in srgb, var(--viz-warn) 14%, transparent);
+    color: var(--viz-warn-text);
+  }
+}
+.kd-topic-fits {
+  min-height: 1.5em;
+  margin: 0;
+}
+@media (min-width: 1024px) {
+  .kd-topics.open .kd-topic-halves {
+    grid-template-columns: 53% minmax(0, 1fr);
+  }
+}
+/* A narrow list keeps the number of the opportunity, the open topic names the step. */
+@container topics (max-width: 860px) {
+  .kd-topic-list {
+    & th.col-name {
+      width: calc(53cqw - 218px);
+    }
+    & th.col-opportunity {
+      width: 74px;
+    }
+  }
+  .kd-chance {
+    grid-template-columns: auto;
+    & > .sub {
+      display: none;
+    }
+  }
+}
+@media (max-width: 1023px) {
+  /* The open topic takes the place of the list and leads back to it. */
+  .kd-topics.open :is(.table-filters, .kd-topic-list) {
+    display: none;
+  }
+  .kd-topic-list th.col-name {
+    width: auto;
+  }
+}
+@media (max-width: 690px) {
+  .kd-topic-list {
+    & th.col-volume {
+      width: 84px;
+    }
+    & :is(th, td) {
+      padding-inline: 6px;
+    }
+    & .col-select {
+      padding-inline: 12px 0;
+    }
+  }
+  .btn.link.kd-topic-name {
+    & > .kd-topic-size {
+      display: block;
+    }
+    & > .kd-topic-more {
+      display: none;
+    }
+  }
+  .kd-topic-next {
+    grid-template-columns: auto minmax(0, 1fr);
+    & > :last-child:not(div) {
+      grid-column: 1 / -1;
+      justify-content: center;
+    }
+  }
+  .kd-topic-words .col-difficulty {
+    display: none;
+  }
+}

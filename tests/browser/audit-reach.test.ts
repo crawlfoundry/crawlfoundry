@@ -5,6 +5,7 @@ import { AuditInsights } from '@crawlfoundry/contracts/audit-insights'
 import { local } from '../../tools/local.ts'
 import { auditPage } from './audit-page.ts'
 import { accessibility } from './checks.ts'
+import { switchLanguage } from './language.ts'
 
 const pages: Record<string, string> = {
   '/': '<html lang="de"><title>Start</title><nav><a href="/a/">A</a><a href="/b/">B</a></nav><main><p>Mehr unter <a href="/a/">A</a></p></main>',
@@ -47,28 +48,28 @@ await test('link strength filters keep the selection in history and lead to the 
       count,
     )
 
+  const group = page.getByRole('combobox', { name: 'Seiten finden' })
   await page.goto(
     t.origin + '/#/audit?site=' + a + '&report=' + auditId + '&ansicht=links&auditMap=depth',
   )
   await button('Demo öffnen').click()
-  await show('Interne Linkstärke')
-  await show(
-    'Dieser Crawl war begrenzt oder ohne Sitemap-Auswertung. URLs ohne erfasste Quellseite sind deshalb nur beobachtet. Nicht geprüfte Seiten können trotzdem auf sie verlinken.',
-  )
-  assert.equal(await page.getByRole('button', { name: /Sitemap-URL/ }).count(), 0)
-  assert.equal(await page.locator('.audit-depth-panel tbody tr').count(), 4)
-
-  await button('Ohne Link aus dem Inhalt').click()
+  // From the structure the field opens the list of one group.
+  await page.getByRole('table', { name: 'Bereiche nach Klicks von der Startseite' }).waitFor()
+  await group.selectOption('noContent')
   await page.waitForURL(/filter=noContent/)
   await show(
     'Ergänze Links im Haupttext thematisch verwandter Seiten. Links aus Navigation oder Fußzeile allein zeigen den Zusammenhang kaum.',
   )
+  await show(
+    'Dieser Crawl war begrenzt oder ohne Sitemap-Auswertung. URLs ohne erfasste Quellseite sind deshalb nur beobachtet. Nicht geprüfte Seiten können trotzdem auf sie verlinken.',
+  )
+  assert.equal(await group.locator('option[value=orphans]').count(), 0)
   await rows(1)
   assert.deepEqual(await paths(), ['/b/'])
-  assert.equal(await button('Ohne Link aus dem Inhalt').getAttribute('aria-pressed'), 'true')
+  assert.equal(await group.inputValue(), 'noContent')
   await accessibility(page)
 
-  await button('Nur eine Quellseite').click()
+  await group.selectOption('oneSource')
   await page.waitForURL(/filter=oneSource/)
   await rows(2)
   assert.deepEqual(await paths(), ['/b/', '/c/'])
@@ -93,19 +94,20 @@ await test('link strength filters keep the selection in history and lead to the 
   await page.waitForURL(
     (url) => url.searchParams.get('filter') === 'noContent' && !url.searchParams.has('url'),
   )
-  await button('Ohne Link aus dem Inhalt').waitFor()
+  await rows(1)
 
   candidates = 1
   await page.goto(page.url())
-  await button('1 Sitemap-URL ohne eingehende Links').click()
+  await group.selectOption('orphans')
   await page.waitForURL(/filter=orphans/)
   await show(/^Diese URLs stehen in der Sitemap/)
   assert.ok(filters.includes('orphans'))
-  await button('Sprache wechseln · EN').click()
-  await show('Internal link strength')
-  assert.equal(await button('1 sitemap URL without incoming links').getAttribute('aria-pressed'), 'true')
-  await button('All depths').click()
-  await page.waitForURL((url) => !url.searchParams.has('filter'))
+  await switchLanguage(page, 'EN')
+  const pick = page.getByRole('combobox', { name: 'Find pages' })
+  await pick.waitFor()
+  assert.equal(await pick.inputValue(), 'orphans')
+  await pick.selectOption('all')
+  await page.waitForURL(/filter=all/)
   await page.locator('.audit-depth-panel tbody tr').nth(3).waitFor()
   await page.unrouteAll({ behavior: 'wait' })
   assert.deepEqual(errors, [])

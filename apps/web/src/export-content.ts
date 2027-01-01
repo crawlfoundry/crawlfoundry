@@ -66,7 +66,7 @@ function columnsOf(t: Translate, domain: string): ExportColumn<Opportunity>[] {
       t('coNext'),
       'text',
       24,
-      (row) => row.next,
+      (row) => row.careAction ?? row.next,
       (row) => nextText(t, row),
     ),
   ]

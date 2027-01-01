@@ -122,6 +122,14 @@ await test('rankings read model', async (suite) => {
     // Every day shows the newest measurement of each keyword up to that day,
     // including the measurements from before the period.
     assert.equal(timeline.points.length, 14)
+    const clipped = { from: iso(today - 11), to: iso(today - 2) }
+    const middle = await service.timeline(owner, a, { period: clipped, filter: {} })
+    assert.deepEqual(middle.points, timeline.points.slice(2, -2))
+    const measured = await service.timeline(owner, a, { period: clipped, filter: {}, measured: true })
+    assert.deepEqual(
+      measured.points.map((p) => p.day),
+      [iso(today - 10)],
+    )
     assert.deepEqual(timeline.points[0], {
       ...timeline.points[0],
       day: iso(today - 13),
@@ -238,6 +246,13 @@ await test('rankings read model', async (suite) => {
     const fixed = overview.items.find((x) => x.fixed)
     assert.equal(fixed?.host, 'rival2.example')
     assert.equal(fixed?.keywords, 3)
+    const analysis = competitorAnalysisService(t.app)
+    const short = await analysis.analysis(owner, a, { period })
+    assert.equal(short.compared, 1)
+    const longer = await analysis.analysis(owner, a, { period: { ...period, from: iso(today - 20) } })
+    assert.equal(longer.compared, 3)
+    assert.equal(longer.hosts.find((h) => h.own)?.entered, 1)
+    assert.equal(longer.hosts.find((h) => h.own)?.left, 1)
     assert.ok(!overview.items.some((x) => x.host === 'garten.example'))
     assert.equal(
       await code(() => service.addCompetitor(owner, a, { domain: 'garten.example' })),
@@ -398,6 +413,7 @@ await test('list membership and duel totals include the last keyword outside the
   )
   const period = { from: iso(today), to: iso(today) }
   const analysis = await pool.analysis(owner, a, { period })
+  assert.equal(analysis.compared, 0)
   assert.equal(analysis.lists.find((l) => l.topic === 'Garten')?.keywords, 5001)
   const duel = await pool.duel(owner, a, { period, a: 'garten.example', b: rival })
   assert.equal(duel.points.length, 2000)

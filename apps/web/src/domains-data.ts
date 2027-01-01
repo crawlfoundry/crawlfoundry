@@ -178,7 +178,9 @@ export function opportunities(rows: ComparisonRow[], rival: number) {
     .filter(({ latest }) => {
       const other = latest.ranks[rival]
       const own = latest.ranks[0]
-      return other != null && other <= 10 && (own == null || own > other)
+      return (
+        latest.observed?.[0] !== false && other != null && other <= 10 && (own == null || own > other)
+      )
     })
     .sort((a, b) => (b.volume ?? -1) - (a.volume ?? -1))
 }

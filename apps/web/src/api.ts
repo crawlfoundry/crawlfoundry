@@ -4,7 +4,12 @@ import {
   type SearchRowQuery,
   type SearchRowSyncRequest,
 } from '@crawlfoundry/contracts/analytics'
-import { OrderPage, type OrderQuery } from '@crawlfoundry/contracts/orders'
+import {
+  OrderPage,
+  WebsiteStates,
+  type OrderQuery,
+  type StatesQuery,
+} from '@crawlfoundry/contracts/orders'
 import { OrderAttention, type AttentionQuery } from '@crawlfoundry/contracts/order-attention'
 import { type ConfirmMarket, MarketQuote, MarketOrder } from '@crawlfoundry/contracts/market-orders'
 import { Cancellation } from '@crawlfoundry/contracts/cancellation'
@@ -158,12 +163,8 @@ import {
   type BulkKeywords,
   Comparison,
   type ComparisonQuery,
-  type CreateListInput,
-  DeleteListResult,
-  DeleteSavedViewResult,
   Detail,
   Library,
-  KeywordLists,
   KeywordMatrix,
   type KeywordMatrixQuery,
   KeywordMatches,
@@ -171,35 +172,22 @@ import {
   type KeywordResultsQuery,
   type KeywordLookup,
   ContentRankings,
-  type ListId,
-  ListMutationResult,
   ImportResult,
   MutationResult,
   type KeywordId,
   type Filter,
   type ModifyKeywords,
   type ImportKeywords,
+  QuestionsSaved,
+  type FromQuestions,
   type AddReading,
-  type SavedViewId,
-  SavedViewMutationResult,
-  SavedViews,
-  type SaveViewInput,
-  type UpdateListInput,
-  type CreateTagInput,
-  DeleteTagResult,
   KeywordScatter,
   type KeywordScatterQuery,
   KeywordSpread,
   type KeywordSpreadQuery,
-  KeywordTags,
-  KeywordStages,
-  type SaveStagesInput,
   ListPreview,
   type ListPreviewQuery,
   SerpMoves,
-  type TagId,
-  TagMutationResult,
-  type UpdateTagInput,
 } from '@crawlfoundry/contracts/keywords'
 import { KeywordOrder, type ConfirmOrder } from '@crawlfoundry/contracts/keyword-orders'
 import type { KeywordApi } from '@crawlfoundry/server/keywords'
@@ -247,6 +235,7 @@ import {
   type AuditId,
   type UrlId,
 } from '@crawlfoundry/contracts/access'
+import { operatorPreviewHeaders } from '@crawlfoundry/contracts/operator-board'
 import {
   Capabilities,
   SessionState,
@@ -268,14 +257,16 @@ import {
   quietPurchaseHeader,
   type AccountChange,
 } from '@crawlfoundry/contracts/account'
-import { bare, read, RequestError } from './api-response.ts'
+import { bare, budgets, read, write, RequestError } from './api-response.ts'
 import { keywordOrderClient } from './keyword-order-client.ts'
 import { visibilityClient } from './visibility-client.ts'
 import { webmasterClient } from './webmaster-client.ts'
 import { areaClient } from './area-client.ts'
 import { goalsClient } from './goals-client.ts'
+import { keywordGroupsClient } from './keyword-groups-client.ts'
 export {
   read,
+  write,
   RequestError,
   retryOf,
   recentProblems,
@@ -302,7 +293,7 @@ export const api = {
       AccountSessions,
     ),
   changeAccount: (session: string, json: AccountChange) =>
-    read(account.$post({ json }, { headers: { 'X-Crawl-Session': session } }), AccountResult),
+    write(account.$post({ json }, { headers: { 'X-Crawl-Session': session } }), AccountResult),
   confirmEmail: (token: string) => read(emailChange.$post({ json: { token } }), EmailConfirmed),
   // Asks for the code alone, so nobody fills in an account that the code cannot open.
   checkSetup: (code: string) => read(sessions.setup.check.$post({ json: { code } }), SetupChecked),
@@ -311,7 +302,7 @@ export const api = {
     read(
       sessions.operator.$get(
         {},
-        { init: { signal }, headers: { 'X-Crawl-Session': session, 'X-Crawl-Diagnostics': '1' } },
+        { init: { signal }, headers: { 'X-Crawl-Session': session, ...operatorPreviewHeaders } },
       ),
       OperatorDiagnostics,
     ),
@@ -350,6 +341,14 @@ export const api = {
       ),
       OrderPage,
     ),
+  websiteStates: (session: string, query: StatesQuery, signal: AbortSignal) =>
+    read(
+      audit.dashboard.states.$get(
+        { query },
+        { init: { signal }, headers: { 'X-Crawl-Session': session } },
+      ),
+      WebsiteStates,
+    ),
   attention: (session: string, json: AttentionQuery, signal: AbortSignal) =>
     read(
       audit.dashboard.orders.attention.$post(
@@ -387,7 +386,7 @@ export const api = {
 
 // Bind both reads and retries to the identity that opened the view.
 export function workspaceApi(session: string, { workspaceId, accessRevision }: Site) {
-  const headers = { 'X-Crawl-Session': session, 'X-Crawl-Access': accessRevision }
+  const headers = { ...budgets, 'X-Crawl-Session': session, 'X-Crawl-Access': accessRevision }
   const audit = hc<AuditApi>('/', { headers }).api.v1
   const insights = hc<AuditInsightsApi>('/', { headers }).api.v1.workspaces[':workspaceId'].audits[
     ':auditId'
@@ -407,13 +406,13 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
   const settings = hc<SettingsApi>('/', { headers }).api.v1.workspaces[':workspaceId'].settings
   const param = { workspaceId }
   const auditPrefs = audit.workspaces[':workspaceId']['audit-preferences']
-  const readAuditPreferences = async (pending: Promise<Response>) => {
-    const result = await read(pending, AuditPreferences)
+  const readAuditPreferences = async (pending: Promise<Response>, saving = false) => {
+    const result = await read(pending, AuditPreferences, saving)
     if (result.workspaceId !== workspaceId) throw new RequestError('proxy')
     return result
   }
   const readSeries = async (pending: Promise<Response>, id?: string) => {
-    const result = await read(pending, MarketSeries)
+    const result = await read(pending, MarketSeries, id !== undefined)
     if (result.workspaceId !== workspaceId || (id !== undefined && result.id !== id))
       throw new RequestError('proxy')
     return result
@@ -422,7 +421,7 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
     auditPreferences: (signal: AbortSignal) =>
       readAuditPreferences(auditPrefs.$get({ param }, { init: { signal } })),
     saveAuditPreferences: (json: SaveAuditPreferences) =>
-      readAuditPreferences(auditPrefs.$post({ param, json })),
+      readAuditPreferences(auditPrefs.$post({ param, json }), true),
     marketSeries: async (page: number, signal: AbortSignal) => {
       const result = await read(
         records['market-series'].$post({ param, json: { page } }, { init: { signal } }),
@@ -460,7 +459,7 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
     businesses: (signal: AbortSignal) =>
       read(businesses.$get({ param }, { init: { signal } }), LocalBusinessPage),
     changeBusiness: (command: LocalBusinessCommand) =>
-      read(businesses.$post({ param, json: command }), LocalBusinessPage),
+      write(businesses.$post({ param, json: command }), LocalBusinessPage),
     areaRun: (schedule: string, signal: AbortSignal) =>
       read(
         businesses.runs[':schedule'].$get({ param: { ...param, schedule } }, { init: { signal } }),
@@ -478,7 +477,7 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
       read(google.find.$post({ param, json }, { init: { signal } }), GoogleFound),
     googleChoices: (json: GoogleChoicesRequest, signal: AbortSignal) =>
       read(google.choices.$post({ param, json }, { init: { signal } }), GoogleChoices),
-    googleChange: (json: GoogleChange) => read(google.change.$post({ param, json }), AccountList),
+    googleChange: (json: GoogleChange) => write(google.change.$post({ param, json }), AccountList),
     googleForget: (json: Forget) => read(google.forget.$post({ param, json }), AccountList),
     inspectionHistory: async (json: HistoryRequest, signal: AbortSignal) => {
       const result = await read(
@@ -561,7 +560,7 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
       return result
     },
     updateSource: async (json: UpdateRequest, signal: AbortSignal) => {
-      const result = await read(
+      const result = await write(
         sources.update.$post({ param, json }, { init: { signal } }),
         UpdateReceipt,
       )
@@ -669,17 +668,17 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
         records[':kind'][':id'].$get({ param: { workspaceId, kind, id } }, { init: { signal } }),
         Stored,
       ),
-    save: (json: SaveDocument | SaveCheck) => read(records.save.$post({ param, json }), Stored),
-    remove: (json: DeleteDocument) => read(records.remove.$post({ param, json }), Removed),
+    save: (json: SaveDocument | SaveCheck) => write(records.save.$post({ param, json }), Stored),
+    remove: (json: DeleteDocument) => write(records.remove.$post({ param, json }), Removed),
     connections: (signal: AbortSignal) =>
       read(settings.connections.$get({ param }, { init: { signal } }), Connections),
     removeConnection: (json: RemoveConnection) =>
-      read(settings.connections.remove.$post({ param, json }), Connections),
+      write(settings.connections.remove.$post({ param, json }), Connections),
     modules: (signal: AbortSignal) =>
       read(settings.modules.$get({ param }, { init: { signal } }), Modules),
-    toggleModule: (json: Toggle) => read(settings.modules.$post({ param, json }), Modules),
+    toggleModule: (json: Toggle) => write(settings.modules.$post({ param, json }), Modules),
     arrangeOverview: (json: ArrangeOverview) =>
-      read(settings.overview.$post({ param, json }), ArrangedOverview),
+      write(settings.overview.$post({ param, json }), ArrangedOverview),
     compare: (json: ComparisonQuery, signal: AbortSignal) =>
       read(terms.compare.$post({ param, json }, { init: { signal } }), Comparison),
     contentRankings: (auditId: AuditId, urlId: UrlId, since: number, signal: AbortSignal) =>
@@ -707,40 +706,7 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
       read(terms.search.$post({ param, json }, { init: { signal } }), Library),
     keywordMatrix: (json: KeywordMatrixQuery, signal: AbortSignal) =>
       read(terms.matrix.$post({ param, json }, { init: { signal } }), KeywordMatrix),
-    keywordLists: (signal: AbortSignal) =>
-      read(terms.lists.$get({ param }, { init: { signal } }), KeywordLists),
-    createKeywordList: (json: CreateListInput) =>
-      read(terms.lists.$post({ param, json }), ListMutationResult),
-    updateKeywordList: (listId: ListId, json: UpdateListInput) =>
-      read(terms.lists[':listId'].$patch({ param: { workspaceId, listId }, json }), ListMutationResult),
-    deleteKeywordList: (listId: ListId) =>
-      read(terms.lists[':listId'].$delete({ param: { workspaceId, listId } }), DeleteListResult),
-    keywordViews: (signal: AbortSignal) =>
-      read(terms.views.$get({ param }, { init: { signal } }), SavedViews),
-    createKeywordView: (json: SaveViewInput) =>
-      read(terms.views.$post({ param, json }), SavedViewMutationResult),
-    updateKeywordView: (viewId: SavedViewId, json: SaveViewInput) =>
-      read(
-        terms.views[':viewId'].$patch({ param: { workspaceId, viewId }, json }),
-        SavedViewMutationResult,
-      ),
-    deleteKeywordView: (viewId: SavedViewId) =>
-      read(terms.views[':viewId'].$delete({ param: { workspaceId, viewId } }), DeleteSavedViewResult),
-    keywordStages: (signal: AbortSignal) =>
-      read(terms.stages.$get({ param }, { init: { signal } }), KeywordStages),
-    saveKeywordStages: (json: SaveStagesInput) =>
-      read(
-        terms.stages.$put({ param, json: { stages: json.stages, moves: json.moves ?? [] } }),
-        KeywordStages,
-      ),
-    keywordTags: (signal: AbortSignal) =>
-      read(terms.tags.$get({ param }, { init: { signal } }), KeywordTags),
-    createKeywordTag: (json: CreateTagInput) =>
-      read(terms.tags.$post({ param, json }), TagMutationResult),
-    updateKeywordTag: (tagId: TagId, json: UpdateTagInput) =>
-      read(terms.tags[':tagId'].$patch({ param: { workspaceId, tagId }, json }), TagMutationResult),
-    deleteKeywordTag: (tagId: TagId) =>
-      read(terms.tags[':tagId'].$delete({ param: { workspaceId, tagId } }), DeleteTagResult),
+    ...keywordGroupsClient(headers, param),
     previewKeywordList: (json: ListPreviewQuery, signal: AbortSignal) =>
       read(terms['list-preview'].$post({ param, json }, { init: { signal } }), ListPreview),
     keywordScatter: (json: KeywordScatterQuery, signal: AbortSignal) =>
@@ -751,13 +717,16 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
       read(terms['serp-moves'].$post({ param, json: { id } }, { init: { signal } }), SerpMoves),
     keyword: (id: KeywordId, signal: AbortSignal) =>
       read(terms[':id'].$get({ param: { workspaceId, id } }, { init: { signal } }), Detail),
-    importKeywords: (json: ImportKeywords) => read(terms.import.$post({ param, json }), ImportResult),
-    modifyKeywords: (json: ModifyKeywords) => read(terms.modify.$post({ param, json }), MutationResult),
-    bulkKeywords: (json: BulkKeywords) => read(terms.bulk.$post({ param, json }), BulkResult),
-    addReading: (json: AddReading) => read(terms.readings.$post({ param, json }), MutationResult),
+    // Watched questions become keywords, each answer names what stayed out.
+    saveQuestions: (json: FromQuestions) =>
+      write(terms['from-questions'].$post({ param, json }), QuestionsSaved),
+    importKeywords: (json: ImportKeywords) => write(terms.import.$post({ param, json }), ImportResult),
+    modifyKeywords: (json: ModifyKeywords) => write(terms.modify.$post({ param, json }), MutationResult),
+    bulkKeywords: (json: BulkKeywords) => write(terms.bulk.$post({ param, json }), BulkResult),
+    addReading: (json: AddReading) => write(terms.readings.$post({ param, json }), MutationResult),
     settings: (signal: AbortSignal) => read(settings.$get({ param }, { init: { signal } }), Settings),
-    register: (json: RegisterSite) => read(settings.sites.$post({ param, json }), RegisteredSite),
-    preferences: (json: PreferencePatch) => read(settings.$post({ param, json }), Settings),
+    register: (json: RegisterSite) => write(settings.sites.$post({ param, json }), RegisteredSite),
+    preferences: (json: PreferencePatch) => write(settings.$post({ param, json }), Settings),
     readers: (signal: AbortSignal) =>
       read(settings.readers.$get({ param }, { init: { signal } }), Readers),
     oauthConnections: (signal: AbortSignal) =>
@@ -768,7 +737,7 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
         ),
         OAuthConnections,
       ),
-    revokeReader: (id: string) => read(settings.readers.revoke.$post({ param, json: { id } }), Revoked),
+    revokeReader: (id: string) => write(settings.readers.revoke.$post({ param, json: { id } }), Revoked),
     cancelAudit: (operationId: OperationId) =>
       read(
         audit.workspaces[':workspaceId'].operations[':operationId'].cancel.$post({
@@ -824,7 +793,7 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
         PerformanceSettings,
       ),
     savePerformanceSettings: (labPages: number) =>
-      read(
+      write(
         performance['audit-performance'].$put({ param: { workspaceId }, json: { labPages } }),
         PerformanceSettings,
       ),
@@ -923,16 +892,8 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
         ),
         DataWorkList,
       ),
-    createDataWork: () =>
-      read(
-        audit.workspaces[':workspaceId']['work-packages'].data.$post({
-          param: { workspaceId },
-          json: {},
-        }),
-        DataWorkList,
-      ),
     changeDataWork: (packageId: PackageTarget['packageId'], json: ChangeDataWork) =>
-      read(
+      write(
         audit.workspaces[':workspaceId']['work-packages'][':packageId'].data.$post({
           param: { workspaceId, packageId },
           json,
@@ -940,7 +901,7 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
         DataWorkPackage,
       ),
     createSearchWork: (json: CreateSearchWork) =>
-      read(
+      write(
         audit.workspaces[':workspaceId']['work-packages'].search.$post({ param: { workspaceId }, json }),
         SearchWorkPackage,
       ),
@@ -953,12 +914,12 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
         ActionPackage,
       ),
     createPackage: (json: CreatePackage) =>
-      read(
+      write(
         audit.workspaces[':workspaceId']['work-packages'].$post({ param: { workspaceId }, json }),
         WorkPackage,
       ),
     decide: (packageId: PackageTarget['packageId'], json: DecidePackage | ManageWork) =>
-      read(
+      write(
         audit.workspaces[':workspaceId']['work-packages'][':packageId'].decision.$post({
           param: { workspaceId, packageId },
           json,
@@ -966,9 +927,9 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
         ActionPackage,
       ),
     edit: (json: ChangeExample) =>
-      read(audit.workspaces[':workspaceId'].sample.$post({ param: { workspaceId }, json }), Updated),
+      write(audit.workspaces[':workspaceId'].sample.$post({ param: { workspaceId }, json }), Updated),
     importSite: (key: string, json: SiteImport) =>
-      read(
+      write(
         audit.workspaces[':workspaceId'].imports.$post(
           { param, json },
           { headers: { 'Idempotency-Key': key } },

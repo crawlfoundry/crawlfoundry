@@ -97,9 +97,32 @@ await test('a direct keyword purchase stops at the limits of its website and cus
   await limit('customer', 'monthly', 100)
   const first = await quote('rosen')
   assert.equal(first.availability?.reason, 'limit')
+  assert.deepEqual(first.limit, {
+    scope: 'workspace',
+    period: 'daily',
+    remainingCents: 1,
+    canRaise: false,
+    raise: null,
+  })
   await assert.rejects(buy(first), { code: 'limit_reached' })
   await limit('workspace', 'daily', 100)
   await limit('customer', 'monthly', 1)
+  assert.deepEqual((await quote('iris')).limit, {
+    scope: 'customer',
+    period: 'monthly',
+    remainingCents: 1,
+    canRaise: true,
+    raise: {
+      budgetKind: 'customer',
+      target: customerA,
+      revision: (
+        await db.query<{ revision: number }>('SELECT revision FROM app.organization WHERE id=$1', [org])
+      ).rows[0]!.revision,
+      currentCents: 1,
+      ceilingCents: null,
+      neededCents: 2,
+    },
+  })
   await assert.rejects(buy(first), { code: 'limit_reached' })
   await limit('customer', 'monthly', 3)
   await buy(first)

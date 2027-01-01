@@ -127,13 +127,22 @@ await test('members read the live state, request log, timeline and history of a 
     assert.ok(done.part === 'live' && done.progress === null)
 
     // The request log in fetch order across cursor pages, both directions.
-    const read = async (order: 'asc' | 'desc') => {
+    const read = async (order: 'asc' | 'desc', size?: number) => {
       const rows: Extract<AuditCrawlLog, { part: 'pages' }>['rows'] = []
       let cursor: string | null | undefined
       let total: number
       do {
-        const result = await ask({ part: 'pages', auditId, order, ...(cursor ? { cursor } : {}) })
+        const result = await ask({
+          part: 'pages',
+          auditId,
+          order,
+          ...(cursor ? { cursor } : {}),
+          ...(size ? { size: String(size) } : {}),
+        })
         assert.ok(result.part === 'pages')
+        // Never more than was asked for, and a full page as long as another one follows.
+        assert.ok(result.rows.length <= (size ?? 100), String(result.rows.length))
+        if (result.next) assert.equal(result.rows.length, size ?? 100)
         total = result.total
         assert.equal(result.logged, total)
         rows.push(...result.rows)
@@ -155,6 +164,11 @@ await test('members read the live state, request log, timeline and history of a 
       newest.rows.map((r) => r.ordinal),
       oldest.rows.map((r) => r.ordinal).reverse(),
     )
+    // Smaller pages, as the app reads them, are the same list in the same order.
+    assert.deepEqual(await read('asc', 20), oldest)
+    assert.deepEqual(await read('desc', 20), newest)
+    for (const size of ['0', '-1', '1.5', '101', 'x'])
+      assert.equal(CrawlLogQuery.safeParse({ part: 'pages', auditId, size }).success, false, size)
     const entry = oldest.rows.find((r) => r.ordinal === 0)
     assert.equal(entry?.depth, 0)
     assert.equal(entry?.path, '/')

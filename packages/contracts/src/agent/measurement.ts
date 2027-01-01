@@ -50,6 +50,7 @@ export const measuredOf = <T extends z.ZodType>(values: T) =>
 export const performanceOf = <T extends z.ZodType, C extends z.ZodType>(values: T, change: C) =>
   z.strictObject({
     source: MeasuredSource,
+    availableFrom: Day.nullable().optional(),
     current: measuredOf(values),
     // The same number of delivered days of the period compared with.
     compare: measuredOf(values).nullable(),

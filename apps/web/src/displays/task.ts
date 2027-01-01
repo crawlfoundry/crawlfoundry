@@ -1,3 +1,4 @@
+import type { Compact } from '../display/compact.ts'
 import { h, type Child } from '../display/dom.ts'
 import {
   button,
@@ -37,6 +38,7 @@ const words = {
   implemented: ['Schon umgesetzt', 'Already live'],
   ready: ['Wartet auf Freigabe', 'Waits for approval'],
   approved: ['Freigegeben', 'Approved'],
+  returned: ['Zurückgegeben', 'Returned'],
   superseded: ['Durch eine Anweisung überholt', 'Outdated by an instruction'],
   withdrawn: ['Zurückgezogen', 'Withdrawn'],
   from: ['vom {date}', 'of {date}'],
@@ -107,7 +109,7 @@ type Status =
 type Result = {
   id: string
   kind: 'instruction' | 'research' | 'artifact' | 'pull_request' | 'implemented'
-  state: 'ready' | 'approved' | 'superseded' | 'withdrawn'
+  state: 'ready' | 'approved' | 'returned' | 'superseded' | 'withdrawn'
   summary: string
   createdAt: string
   approvedAt: string | null
@@ -171,12 +173,12 @@ function places(view: V, { group, items, total }: Brief['affected'][number]): Ch
   const named = items.filter(({ before, after }) => before === null && after === null)
   return h(
     'section',
-    { class: 'group' },
+    { class: 'task-group' },
     h('h3', null, group),
     written.map(({ target, before, after }) =>
       h(
         'div',
-        { class: 'swap' },
+        { class: 'task-change' },
         h('p', { class: 'strong' }, pathOf(target)),
         side('before', before),
         side('after', after),
@@ -233,6 +235,7 @@ function brief(view: V, answer: Answer<Brief>, go: Go): Paint {
       h(
         'textarea',
         {
+          class: 'instruction',
           ...{ id: 'instruction', 'data-key': 'instruction', rows: 3, maxlength: 2000, disabled: busy },
           on: {
             input: ({ target }) => {
@@ -420,7 +423,7 @@ const events = (view: V, answer: Answer<{ items: Step[] }>): Paint => {
 }
 
 // One task: its result, what changes on which page and what a person can do about it.
-export default display({
+export default /* @__PURE__ */ display({
   shows: ['actions_get'],
   calls: ['actions_get', 'actions_save'],
   words,
@@ -435,3 +438,25 @@ export default display({
       return () => plainCard(view, answer)
     }),
 })
+
+export const compact: Compact = (answer, { t }) => {
+  const data = typed<Brief | { items: Step[] }>(answer).data
+  if ('affected' in data)
+    return {
+      title: data.task.title ?? t('task'),
+      label: t('group'),
+      metric: t('count'),
+      rows: [
+        [t('changes'), data.affected.reduce((sum, group) => sum + group.total, 0)],
+        [t('questions'), data.questions.length],
+        [t('instructions'), data.instructions.length],
+        [t('evidence'), data.evidence.length],
+      ],
+    }
+  return {
+    title: t('task'),
+    label: t('changes'),
+    metric: t('step'),
+    rows: (data.items ?? []).map((row) => [row.text, row.step]),
+  }
+}

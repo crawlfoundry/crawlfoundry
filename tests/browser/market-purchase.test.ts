@@ -4,6 +4,7 @@ import { MarketOffers, QuoteMarket } from '@crawlfoundry/contracts/market-librar
 import { MarketOrder, MarketQuote } from '@crawlfoundry/contracts/market-orders'
 import { OrderQuery } from '@crawlfoundry/contracts/orders'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 await test('review one market module, recover a dropped receipt and reuse the result before paying for a refresh', async () => {
   await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
@@ -148,7 +149,7 @@ await test('review one market module, recover a dropped receipt and reuse the re
   assert.equal(receipts.length, 1)
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await page.locator('html[lang=en]').waitFor()
   await page.goto(site.origin + '/#/backlinks' + region)
   await click('Get link data')

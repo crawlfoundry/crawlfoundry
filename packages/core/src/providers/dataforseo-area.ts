@@ -11,7 +11,7 @@ import type { Refusal } from './dataforseo-client.ts'
 import { keywordAccount } from './dataforseo-keywords.ts'
 import { searchReceipts } from './dataforseo-lookup.ts'
 import { mapsListings, mapsPoint, mapsPrice, mapsRequest, matchesMaps } from './dataforseo-maps.ts'
-import { apiRoot, mapsResultRoot, products, resultRoot } from './dataforseo-products.ts'
+import { apiRoot, googleRedirect, mapsResultRoot, products, resultRoot } from './dataforseo-products.ts'
 import { keywordTag, taskId } from './dataforseo-protocol.ts'
 import {
   areaData,
@@ -103,6 +103,7 @@ function request(target: AreaTarget) {
     max_crawl_pages: target.depth / 10,
     tag: target.tag,
     priority: 1,
+    resolve_goto_urls: true,
     resolve_poisoned_results: false,
     load_async_ai_overview: false,
   }
@@ -352,11 +353,12 @@ function urlsOf(raw: unknown, target: AreaTarget) {
       page = row.page
     }
     if (row.type !== 'organic') continue
+    if (row.rank_group !== ++rank) return null
+    if (googleRedirect(row.url)) continue
     const safe = publicUrl(row.url, row.domain)
     if (
       !safe ||
       !PublicPage.safeParse(safe.url).success ||
-      row.rank_group !== ++rank ||
       (row.domain !== undefined && row.domain !== new URL(safe.url).hostname)
     )
       return null

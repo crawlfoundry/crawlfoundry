@@ -1,7 +1,7 @@
 import type { z } from 'zod'
-import { instant } from '@crawlfoundry/contracts/agent/common'
+import { instant, type Missing } from '@crawlfoundry/contracts/agent/common'
 import type { Deleted, FileReady, Restored } from '@crawlfoundry/contracts/agent/items'
-import type { ExportFormat } from '@crawlfoundry/contracts/exports'
+import type { ExportFile } from '@crawlfoundry/contracts/exports'
 import type { TrashEntry } from '@crawlfoundry/contracts/trash'
 import { addresses, exportService, exportSources, Fault, trashService } from '../index.ts'
 import type { Call } from './registry.ts'
@@ -43,17 +43,38 @@ export async function fromTrash(
   } while (cursor)
   throw new Fault('not_found')
 }
+export function fileReady(file: ExportFile, url: string): z.infer<typeof FileReady> {
+  const { id, name, format, rows, bytes, expiresAt, missingLists } = file
+  return {
+    ...{ id, name, format, rows, bytes, url },
+    expiresAt: instant(expiresAt),
+    ...(missingLists && { missingLists }),
+  }
+}
 export async function asFile(
   { db, actor, site, origin }: Call,
   kind: string,
-  format: ExportFormat = 'csv',
+  format: ExportFile['format'] = 'csv',
   filter: Record<string, unknown> = {},
+  missing?: (reason: Missing['reason']) => void,
 ): Promise<z.infer<typeof FileReady>> {
-  const { id, name, rows, bytes, expiresAt } = await exportService(db, exportSources(db)).create(
-    actor,
-    site.id,
-    { kind, format, filter },
-  )
-  const url = addresses.appUrl(origin, `/api/v1/sites/${site.id}/exports/${id}`)
-  return { id, name, format, rows, bytes, url, expiresAt: instant(expiresAt) }
+  const file = await exportService(db, exportSources(db), missing).create(actor, site.id, {
+    kind,
+    format,
+    filter,
+  })
+  return fileReady(file, addresses.appUrl(origin, `/api/v1/sites/${site.id}/exports/${file.id}`))
+}
+
+export async function measurementFile(
+  call: Call,
+  kind: string,
+  format?: ExportFile['format'],
+  filter?: Record<string, unknown>,
+) {
+  const missing: Missing[] = []
+  const data = await asFile(call, kind, format, filter, (reason) => {
+    missing.push({ fields: ['rows'], reason })
+  })
+  return { data, missing }
 }

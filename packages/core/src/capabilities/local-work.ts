@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import { resolveBusinessReference } from '../local-businesses.ts'
 import { instant } from '@crawlfoundry/contracts/agent/common'
 import { Deleted, FileReady, Restored } from '@crawlfoundry/contracts/agent/items'
 import {
@@ -24,6 +26,8 @@ import {
 import { TaskCreated } from '@crawlfoundry/contracts/task-work'
 import { NoInput } from '@crawlfoundry/contracts/agent/rankings'
 import {
+  MapsReferenceInput,
+  MapsResolution,
   AreaLocationQuery,
   AreaLocations,
   AreaMeasurement,
@@ -384,6 +388,24 @@ const places = capability({
     return placesOf({ ...found, blocked }, service)
   },
 })
+const resolveListing = capability({
+  id: 'local.resolve',
+  right: 'read',
+  outward: true,
+  title: { de: 'Karteneintrag erkennen', en: 'Identify a Maps listing' },
+  text: {
+    de: 'Lies einen Karteneintrag aus einem Link oder einer Kennung, ohne ihn zu speichern.',
+    en: 'Resolve a Google Maps URL, CID or Place ID without saving it. Short links contact Google.',
+  },
+  input: MapsReferenceInput,
+  output: z.strictObject({ result: MapsResolution }),
+  rest: { method: 'POST', path: '/local/businesses/resolve' },
+  untrusted: ['result'],
+  example: { reference: '12368344280360434539' },
+  async run({ db, actor, site }, { reference }) {
+    return { data: { result: await resolveBusinessReference(db, actor, site.id, reference) } }
+  },
+})
 const loadPlaces = capability({
   id: 'local.places_load',
   right: 'run',
@@ -559,6 +581,7 @@ export const localWork = {
           ...profiles.views,
           places,
           locations,
+          resolve: resolveListing,
         },
       },
     ),

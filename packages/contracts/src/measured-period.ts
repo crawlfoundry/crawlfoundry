@@ -1,7 +1,7 @@
 import { searchSummary, type Window } from './analytics.ts'
 import type { Measures } from './measures.ts'
 import type { AnalyticsDay, PeriodSeries, ReportData } from './monitoring.ts'
-import { calendarDay, measurementTime, shiftDay } from './period-data.ts'
+import { calendarDay, measurementTime, previousYear } from './period-data.ts'
 
 // Figures of one period from a stored measurement: the measured totals of its own window, or
 // the sum of the stored days for any other one. Reports, the overview and the server read them here.
@@ -138,7 +138,7 @@ function slice(data: ReportData, period: Window): Measures | undefined {
 export type Baseline = 'previous' | 'year' | 'none' | Window
 function baselineOf(data: ReportData, period: Window, native: boolean, baseline: Baseline) {
   if (baseline === 'none') return
-  if (baseline === 'year') return { from: shiftDay(period.from, -365), to: shiftDay(period.to, -365) }
+  if (baseline === 'year') return previousYear(period)
   if (baseline !== 'previous') return baseline
   return native ? comparison(data)?.period : previousPeriod(period)
 }

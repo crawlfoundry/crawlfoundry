@@ -1,3 +1,4 @@
+import type { SiteJobs } from './dashboard-figures.ts'
 import { selectedSpan } from './period.ts'
 import { searchSummary } from './analytics-data.ts'
 import { measurementTime } from './monitor-report-data.ts'
@@ -5,6 +6,7 @@ import { olderData } from './window-report-data.ts'
 import type { OrderStatus } from '@crawlfoundry/contracts/orders'
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import type { PeriodResult } from '@crawlfoundry/contracts/sources'
+import type { Against } from './comparison.ts'
 import {
   dashboardStart,
   calendarDay as stamp,
@@ -359,13 +361,14 @@ export function liveWebsite(
   period: Period,
   useVisits = false,
   extra?: SavedReadings,
+  against: Against = 'previous',
 ): Website {
   const { traffic, search } = site.indicators ?? {}
   const savedTraffic = traffic?.history?.previousAccount ? undefined : extra?.b,
     savedSearch = search?.history?.previousAccount ? undefined : extra?.g
   const counts: Counts = { ...site.counts }
   if (!site.counts) for (const { status } of site.operations) counts[status] = (counts[status] ?? 0) + 1
-  return {
+  const row: Website = {
     id: site.workspaceId,
     org: site.organizationId,
     organization: site.organization,
@@ -404,6 +407,39 @@ export function liveWebsite(
           )
         : searchReading(search, period, extra?.more?.g),
   }
+  return {
+    ...row,
+    b: compared(row.b, against, savedTraffic),
+    g: compared(row.g, against, savedSearch),
+  }
+}
+
+// The reading as the page compares now. Against the year before every row counts visits, because
+// visitors cannot be added up from the days of that year.
+function compared(
+  reading: Reading | null | undefined,
+  against: Against,
+  result: PeriodResult | undefined,
+): Reading | null | undefined {
+  if (!reading || against === 'previous') return reading
+  const year = result?.comparison
+  if (against === 'none' || reading.limited || !year || 'reason' in year) {
+    const plain = { ...reading, change: null }
+    delete plain.previous
+    return plain
+  }
+  const { values } = year
+  const previous: Values =
+    'views' in values
+      ? [values.visits, values.views, values.bounce, values.duration]
+      : [values.clicks, values.impressions, values.ctr ?? null, values.position]
+  return { ...reading, previous, change: delta(reading.values[0], previous[0]) }
+}
+
+export function currentFailures(row: Website, jobs: SiteJobs | undefined): Website {
+  const audit = jobs?.get(row.id)?.audit ?? []
+  const failed = audit.find((entry) => entry.state === 'failed')?.count ?? 0
+  return { ...row, counts: { ...row.counts, failed } }
 }
 
 export function countJobs(rows: Website[], status?: State) {

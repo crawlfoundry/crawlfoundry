@@ -1,3 +1,4 @@
+import { operatorBoardService } from '@crawlfoundry/core/operator-board'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
@@ -168,6 +169,17 @@ await test('balanced postings are immutable, role-restricted, scoped, idempotent
   const dispute = randomUUID()
   await w.call('reverse', org, dispute, lot, 500, now, null, true)
   assert.equal((await w.current(now)).debtCents, 350)
+  await t.admin.query('UPDATE app.installation SET operator_id=$1', [person])
+  const figures = async () =>
+    (await operatorBoardService(t.app).figures(owner, { from: now, until: now + 1 })).total
+  assert.partialDeepStrictEqual(await figures(), {
+    revenueCents: 350,
+    refundCents: 500,
+    chargebackCents: 500,
+    paymentFeeCents: 20,
+    uncoveredCents: 350,
+    marginCents: -20,
+  })
   assert.equal((await w.current(now)).balanceCents, 0)
   const extra = randomUUID()
   await w.paid(randomUUID(), extra, person, 150, now)
@@ -181,6 +193,12 @@ await test('balanced postings are immutable, role-restricted, scoped, idempotent
   await w.call('reinstate', org, returned, dispute, 200, now)
   await w.call('reinstate', org, returned, dispute, 200, now)
   assert.equal((await w.current(now)).debtCents, 150)
+  assert.partialDeepStrictEqual(await figures(), {
+    restoredCents: 200,
+    uncoveredCents: 150,
+    paymentFeeCents: 40,
+    marginCents: 160,
+  })
   await w.call('reinstate', org, randomUUID(), dispute, 300, now)
   await assert.rejects(w.call('reinstate', org, randomUUID(), dispute, 1, now), denied)
   assert.equal((await w.tranche(lot, now)).reversedCents, 500)
@@ -253,6 +271,57 @@ await test('one gift day spans paying organizations, actors and channels, includ
   assert.equal((await other.current(expires + 1)).balanceCents, 0)
   assert.equal((await other.current(expires + 1)).matched, true)
   assert.equal((await source.current(expires + 1)).availableCents, 0)
+})
+
+await test('operator balances match the per-wallet funding calculation at each gift posting', async () => {
+  await using t = await setup()
+  const { owner, other, org, foreignOrg } = t.fixture
+  await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+  const board = operatorBoardService(t.app)
+  const a = book(t.admin, org)
+  const b = book(t.admin, foreignOrg)
+  const start = Date.now() - 60000
+  const expires = start + 30000
+  const lot = randomUUID()
+  const hold = randomUUID()
+  const job = randomUUID()
+  const check = async (expected: number) => {
+    const { rows } = await t.admin.query<{ balance: number; reserved: number; gifts: number }>(
+      `SELECT sum(w.balance)::int AS balance,sum(w.reserved)::int AS reserved,
+         sum(least(w.balance,greatest(0,g.remaining))) FILTER(WHERE w.balance>0)::int AS gifts
+       FROM billing.wallet w CROSS JOIN LATERAL (
+         SELECT sum(f.available+f.reserved+f.blocked) AS remaining
+         FROM billing.funding(w.organization_id) f WHERE f.kind='gift'
+       ) g`,
+    )
+    const figures = await board.figures(owner, { from: start, until: expires })
+    assert.equal(rows[0]!.gifts, expected)
+    assert.deepEqual(
+      {
+        balance: figures.balanceCents,
+        reserved: figures.reservedCents,
+        gifts: figures.balanceGiftCents,
+      },
+      rows[0],
+    )
+    return figures
+  }
+  await a.gift(lot, owner.subject, start, start + 86400000)
+  await b.gift(randomUUID(), other.subject, start, expires)
+  await a.call('hold', org, hold, lot, 100, start)
+  assert.equal(await a.reserve(job, owner.subject, 180, 0, start), true)
+  await check(1000) // Includes the expired lot, the hold and the reservation.
+  assert.equal(await a.settle(job, 80, start + 1), true)
+  const partial = await check(920)
+  assert.equal(partial.total.giftCents, 80)
+  assert.equal(
+    partial.daily.reduce((sum, day) => sum + day.giftCents, 0),
+    80,
+  )
+  await a.call('reverse', org, randomUUID(), lot, 60, start + 2, hold, false)
+  await check(860)
+  assert.equal(await b.call('expire_gifts', foreignOrg, expires), '500')
+  await check(360)
 })
 
 await test('worker cleanup skips a locked or inconsistent payer and expires only free gift amounts', async () => {

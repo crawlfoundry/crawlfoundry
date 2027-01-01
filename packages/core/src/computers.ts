@@ -19,7 +19,7 @@ import type { AgentRunId } from '@crawlfoundry/contracts/agents'
 import { computers, type Database, type Principal } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
 import { team as organizationOf } from './agents.ts'
-import { computerState } from './computer-state.ts'
+import { computerState, computerSubscriptions } from './computer-state.ts'
 import { digest } from './digest.ts'
 
 // The own computer of an organization (docs/external-agent.md). Members see
@@ -30,7 +30,7 @@ export type ComputerOptions = {
   // Address of the package. Without it nobody can connect a computer, because
   // the command would lead nowhere.
   package: string | null
-  // Signing in with a subscription is a preview and off by default.
+  // Operators can disable personal sign-ins for the whole installation.
   subscription: boolean
 }
 export function computerOptions(env: NodeJS.ProcessEnv): ComputerOptions {
@@ -38,7 +38,7 @@ export function computerOptions(env: NodeJS.ProcessEnv): ComputerOptions {
   // The address becomes part of a command that a person runs.
   if (address && !/^[A-Za-z0-9][A-Za-z0-9:/._@-]{0,199}$/.test(address))
     throw new Error('Invalid computer package address')
-  return { package: address, subscription: env.CF_COMPUTER_SUBSCRIPTION === '1' }
+  return { package: address, subscription: computerSubscriptions(env) }
 }
 function composeOf(options: ComputerOptions) {
   if (!options.package) throw new Fault('not_found')
@@ -99,6 +99,8 @@ export function issueComputerCode(
 ) {
   const input = IssueComputerCode.parse(raw)
   const compose = composeOf(options)
+  if (input.allowScheduled && (!options.subscription || input.program === 'gemini'))
+    throw new Fault('invalid_request')
   const code = pairingCode()
   return db.write(actor, async (tx) => {
     const team = await organizationOf(tx, actor, id)
@@ -142,9 +144,10 @@ export async function computerBeat(
   const key = freshKey()
   const found = await db.entry((tx) => computers.beat(tx, device, digest(key), input, Date.now()))
   if (!found) throw new Fault('unauthorized')
+  const disabled = !options.subscription && input.signIn.method !== 'key'
   return ComputerBeatReply.parse({
-    run: found.run,
-    stop: found.stop,
+    run: disabled ? null : found.run,
+    stop: found.stop || (disabled && input.run !== null),
     key: found.renewed ? key : null,
     subscription: options.subscription,
   })

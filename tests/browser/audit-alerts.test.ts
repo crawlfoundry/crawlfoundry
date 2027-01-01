@@ -6,6 +6,7 @@ import { processAudit } from '@crawlfoundry/core/worker'
 import { samples } from '@crawlfoundry/worker/sample'
 import { publicSite } from '../public-https.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 await test('Audit profiles require fresh consent and preserve the site and schedule alert rules', async () => {
   await using p = await product()
@@ -52,8 +53,9 @@ await test('Audit profiles require fresh consent and preserve the site and sched
   await website.getByLabel('Welche Befunde zählen?').selectOption('warning')
   const threshold = website.getByLabel(/Mindestanzahl pro Prüfung/)
   await threshold.fill('10001')
-  assert.ok(await dialog.getByRole('button', { name: 'Speichern' }).isDisabled())
+  assert.ok(await dialog.getByRole('button', { name: 'Weiter' }).isDisabled())
   await threshold.fill('1')
+  await accept('Weiter')
   await dialog.getByLabel('Eigene Regel für geplante Prüfungen').check()
   await dialog
     .getByRole('group', { name: 'Geplante Prüfungen' })
@@ -111,7 +113,7 @@ await test('Audit profiles require fresh consent and preserve the site and sched
   await processAudit(worker, samples(undefined, grant.fetch), operationId)
   await crawlerSettings()
   await page.getByRole('button', { name: 'Ergebnis öffnen' }).first().waitFor()
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await page.getByRole('heading', { name: 'Audit alerts' }).waitFor()
   assert.equal(starts.length, 1)
   p.clean()

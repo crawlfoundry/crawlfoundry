@@ -1,18 +1,19 @@
+import { cpcText } from './keyword-discovery-table.tsx'
 import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Dialog, Loading, Notice, Select, TimeChart, UrlLink, urlPath } from '@crawlfoundry/ui'
 import type { KeywordHistory, RankingRow } from '@crawlfoundry/contracts/rankings'
-import type { KeywordId } from '@crawlfoundry/contracts/keywords'
 import { errorLabel } from './api.ts'
 import { usePage } from './context.ts'
+import { googleEvents } from './google-events.ts'
+import { Paged } from './paged.tsx'
 import { CutAddress } from './cut-address.tsx'
-import { Delta, RowChange } from './rankings-cards.tsx'
+import { Delta, RowChange, dayLabel } from './rankings-cards.tsx'
 import { DoubtNote, SearchedNote, useDoubtText } from './rank-doubt.tsx'
 import { Features, Place } from './rankings-table.tsx'
 import { useHistory, type Rankings } from './rankings-data.ts'
 import { rangeName } from './period-range.ts'
 import { priceText, type Price } from './rankings-measure.tsx'
-import { cpcText } from './keyword-discovery-table.tsx'
 import { OriginFigure } from './supplier-value.tsx'
 
 const day = 86400000
@@ -23,7 +24,8 @@ const day = 86400000
 // Arrow keys move through the table.
 export function RankingDetail({
   r,
-  rows,
+  row,
+  count,
   index,
   move,
   close,
@@ -32,7 +34,8 @@ export function RankingDetail({
   untrack,
 }: {
   r: Rankings
-  rows: RankingRow[]
+  row: RankingRow
+  count: number
   index: number
   move: (index: number) => void
   close: () => void
@@ -41,14 +44,12 @@ export function RankingDetail({
   untrack: ((id: string) => void) | undefined
 }) {
   const { t, locale, client, site, generation } = usePage()
-  const row = rows[index]
-  const history = useHistory(r, row?.id)
+  const history = useHistory(r, row.id)
   const doubtText = useDoubtText()
   // Only for the cost per click, the history carries everything else.
   const detail = useQuery({
-    queryKey: ['rankings', generation, site.workspaceId, site.accessRevision, 'keyword', row?.id],
-    queryFn: ({ signal }) => client.keyword((row?.id ?? '') as KeywordId, signal),
-    enabled: !!row,
+    queryKey: ['rankings', generation, site.workspaceId, site.accessRevision, 'keyword', row.id],
+    queryFn: ({ signal }) => client.keyword(row.id, signal),
     retry: false,
   })
   const [shown, setShown] = useState<string[]>([])
@@ -57,120 +58,132 @@ export function RankingDetail({
     const keys = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
       if (target?.closest('input, select, textarea')) return
-      if (event.key === 'ArrowRight' && index < rows.length - 1) move(index + 1)
+      if (event.key === 'ArrowRight' && index < count - 1) move(index + 1)
       if (event.key === 'ArrowLeft' && index > 0) move(index - 1)
     }
     window.addEventListener('keydown', keys)
     return () => window.removeEventListener('keydown', keys)
-  }, [index, rows.length])
-  useEffect(() => setPoint(undefined), [row?.id])
-  if (!row) return null
+  }, [index, count, move])
+  useEffect(() => setPoint(undefined), [row.id])
   const device = t(row.device === 'mobile' ? 'rkMobile' : 'rkDesktop')
   const data = history.data
   const known = detail.data?.entry.metrics ?? undefined
   const cpc = row.cpc ?? known?.value.cpc
+  const parts = [
+    <div key="course" className="rk-detail-course">
+      <div className="rk-detail-head">
+        <div>
+          <span className="rk-label">{t('rkPositionOn', { device })}</span>
+          <span className="rk-big">
+            <b>{row.position ?? '–'}</b>
+            <RowChange row={row} />
+          </span>
+          <DoubtNote doubt={row.doubt} />
+        </div>
+        <div className="rk-detail-url">
+          <span className="rk-label">{t('rkUrl')}</span>
+          {row.url ? (
+            <UrlLink url={row.url} />
+          ) : row.position !== null ? (
+            <CutAddress />
+          ) : (
+            <span className="rk-nil">
+              {row.depth === null
+                ? t(row.measurement === 'measuring' ? 'rkMeasuring' : 'rkNeverMeasured')
+                : t('rkNotFound', { depth: row.depth })}
+            </span>
+          )}
+        </div>
+      </div>
+      {row.doubt && <p className="sub">{doubtText(row)}</p>}
+      <SearchedNote searched={row.doubt ? row.doubt.searched : detail.data?.results?.value.searched} />
+      {history.isError ? (
+        <Notice tone="red" title={t(errorLabel(history.error))} />
+      ) : !data ? (
+        <Loading label={t('loading')} />
+      ) : (
+        <Timeline
+          data={data}
+          r={r}
+          doubted={!!row.doubt}
+          shown={shown}
+          toggle={(h) => setShown(shown.includes(h) ? shown.filter((x) => x !== h) : [...shown, h])}
+        />
+      )}
+    </div>,
+    <section key="top" className="rk-serp">
+      {data ? (
+        <TopTen row={row} history={data} day={point} pick={setPoint} />
+      ) : (
+        !history.isError && <Loading label={t('loading')} />
+      )}
+      <dl className="rk-facts">
+        <div>
+          <dt>{t('rkVolume')}</dt>
+          <dd>
+            {row.volume === null ? (
+              '–'
+            ) : (
+              <OriginFigure field="volume" source={row.volumeSource}>
+                {row.volume.toLocaleString(locale)}
+              </OriginFigure>
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>{t('rkCpc')}</dt>
+          <dd>
+            {cpc ? (
+              <OriginFigure
+                field="cpc"
+                source={row.cpc ? row.cpcSource : known}
+                original={cpc.currency === 'USD' ? cpcText(cpc, locale) : undefined}
+              >
+                {cpcText(cpc, locale, site.eurPerUsd)}
+              </OriginFigure>
+            ) : (
+              '–'
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>{t('rkPlace')}</dt>
+          <dd>
+            <Place row={row} />
+          </dd>
+        </div>
+        <div>
+          <dt>{t('rkSerp')}</dt>
+          <dd>
+            <Features row={row} />
+          </dd>
+        </div>
+        <div>
+          <dt>{t('rkBest')}</dt>
+          <dd>{data?.urls.length ? Math.min(...data.urls.map((u) => u.best)) : '–'}</dd>
+        </div>
+        {row.searchConsole && (
+          <>
+            <div>
+              <dt>{t('rkGscClicks')}</dt>
+              <dd>{row.searchConsole.clicks.toLocaleString(locale)}</dd>
+            </div>
+            <div>
+              <dt>{t('rkGscImpressions')}</dt>
+              <dd>{row.searchConsole.impressions.toLocaleString(locale)}</dd>
+            </div>
+          </>
+        )}
+      </dl>
+    </section>,
+  ]
   return (
     <Dialog title={row.phrase} close={close} closeLabel={t('close')} dismissible settled>
       <div className="rk-detail">
-        <div className="rk-detail-head">
-          <div>
-            <span className="rk-label">{t('rkPositionOn', { device })}</span>
-            <span className="rk-big">
-              <b>{row.position ?? '–'}</b>
-              <RowChange row={row} />
-            </span>
-            <DoubtNote doubt={row.doubt} />
-          </div>
-          <div className="rk-detail-url">
-            <span className="rk-label">{t('rkUrl')}</span>
-            {row.url ? (
-              <UrlLink url={row.url} />
-            ) : row.position !== null ? (
-              <CutAddress />
-            ) : (
-              <span className="rk-nil">
-                {row.depth === null
-                  ? t(row.measurement === 'measuring' ? 'rkMeasuring' : 'rkNeverMeasured')
-                  : t('rkNotFound', { depth: row.depth })}
-              </span>
-            )}
-          </div>
-        </div>
-        {row.doubt && <p className="sub">{doubtText(row)}</p>}
-        <SearchedNote searched={row.doubt ? row.doubt.searched : detail.data?.results?.value.searched} />
-        {history.isError ? (
-          <Notice tone="red" title={t(errorLabel(history.error))} />
-        ) : !data ? (
-          <Loading label={t('loading')} />
-        ) : (
-          <Timeline
-            data={data}
-            r={r}
-            shown={shown}
-            toggle={(h) => setShown(shown.includes(h) ? shown.filter((x) => x !== h) : [...shown, h])}
-          />
-        )}
-        <section className="rk-serp">
-          {data ? (
-            <TopTen row={row} history={data} day={point} pick={setPoint} />
-          ) : (
-            !history.isError && <Loading label={t('loading')} />
-          )}
-        </section>
-        <dl className="rk-facts">
-          <div>
-            <dt>{t('rkVolume')}</dt>
-            <dd>
-              {row.volume === null ? (
-                '–'
-              ) : (
-                <OriginFigure field="volume" source={row.volumeSource}>
-                  {row.volume.toLocaleString(locale)}
-                </OriginFigure>
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt>{t('rkCpc')}</dt>
-            <dd>
-              {cpc ? (
-                <OriginFigure field="cpc" source={row.cpc ? row.cpcSource : known}>
-                  {cpcText(cpc, locale)}
-                </OriginFigure>
-              ) : (
-                '–'
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt>{t('rkPlace')}</dt>
-            <dd>
-              <Place row={row} />
-            </dd>
-          </div>
-          <div>
-            <dt>{t('rkSerp')}</dt>
-            <dd>
-              <Features row={row} />
-            </dd>
-          </div>
-          <div>
-            <dt>{t('rkBest')}</dt>
-            <dd>{data?.urls.length ? Math.min(...data.urls.map((u) => u.best)) : '–'}</dd>
-          </div>
-          {row.searchConsole && (
-            <>
-              <div>
-                <dt>{t('rkGscClicks')}</dt>
-                <dd>{row.searchConsole.clicks.toLocaleString(locale)}</dd>
-              </div>
-              <div>
-                <dt>{t('rkGscImpressions')}</dt>
-                <dd>{row.searchConsole.impressions.toLocaleString(locale)}</dd>
-              </div>
-            </>
-          )}
-        </dl>
+        {/* Side by side, and one after the other where the screen is too small for both. */}
+        <Paged items={parts} most={2}>
+          {(shown) => <div className="rk-detail-parts">{shown}</div>}
+        </Paged>
         <div className="actions">
           {untrack && (
             <Button variant="ghost" icon="unwatch" onClick={() => untrack(row.id)}>
@@ -178,7 +191,7 @@ export function RankingDetail({
             </Button>
           )}
           <span className="sub rk-detail-step">
-            {t('rkStep', { index: index + 1, count: rows.length })} · {rangeName(t, r.range)}
+            {t('rkStep', { index: index + 1, count })} · {rangeName(t, r.range)}
           </span>
           {measure && (
             <Button icon="refresh" className="rk-price-button" onClick={() => measure(row.id)}>
@@ -195,20 +208,19 @@ export function RankingDetail({
 function Timeline({
   data,
   r,
+  doubted,
   shown,
   toggle,
 }: {
   data: KeywordHistory
   r: Rankings
+  doubted: boolean
   shown: string[]
   toggle: (host: string) => void
 }) {
   const { t, locale } = usePage()
   const days = data.points.map((p) => p.day)
-  const tick = (d: string) =>
-    new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit', timeZone: 'UTC' }).format(
-      Date.parse(d),
-    )
+  const tick = dayLabel(locale, r.range)
   const others = data.competitors
     .filter((c) => shown.includes(c.host))
     .map((c) => {
@@ -217,7 +229,7 @@ function Timeline({
     })
   const urls = [...new Set(data.points.flatMap((p) => (p.url ? [p.url] : [])))]
   return (
-    <section className="rk-history">
+    <section className="rk-detail-history">
       <header className="rk-detail-bar">
         <span className="rk-label">{t('rkHistoryRange', { range: rangeName(t, r.range) })}</span>
         <span className="rk-chips" role="group" aria-label={t('rkCompetitorLines')}>
@@ -232,10 +244,11 @@ function Timeline({
                   : '')
               }
               aria-pressed={shown.includes(c.host)}
+              title={c.host}
               onClick={() => toggle(c.host)}
             >
               <i aria-hidden="true" />
-              {c.host}
+              <bdi>{c.host}</bdi>
             </Button>
           ))}
         </span>
@@ -249,6 +262,7 @@ function Timeline({
                 label: t('rkOwnPosition'),
                 points: data.points.map((p) => ({ date: p.day, value: p.position })),
               }}
+              events={googleEvents(t, days, data.googleUpdates)}
               others={others}
               source="rankings"
               display={(v) => String(Math.round(v))}
@@ -256,7 +270,8 @@ function Timeline({
               tick={tick}
               reverse
               floor={1}
-              height={170}
+              // Beside the top ten there is room for more, a doubt needs it for its reason.
+              height={(innerWidth < 900 ? 160 : 200) - (doubted ? 70 : 0)}
             />
           </div>
           {urls.length > 0 && <UrlBand data={data} urls={urls} tick={tick} />}
@@ -395,35 +410,39 @@ function TopTen({
   return (
     <>
       {head}
-      <ol className="rk-top">
-        {rows.map((x) => {
-          const old = earlier
-            ? (earlier.find((r) => r.url === x.url)?.position ??
-              earlier.find((r) => r.host === x.host)?.position ??
-              null)
-            : undefined
-          return (
-            <li
-              key={x.position + x.url}
-              className={x.own ? 'own' : undefined}
-              aria-current={x.own ? 'true' : undefined}
-            >
-              <span className="rk-num">{x.position}</span>
-              <b className="rk-truncate">{x.host}</b>
-              {x.cut ? <CutAddress /> : <UrlLink url={x.url} />}
-              {x.own && latest ? (
-                <RowChange row={row} />
-              ) : old === undefined ? (
-                <span className="rk-nil">–</span>
-              ) : old === null ? (
-                <span className="rk-state blue">{t('rkNew')}</span>
-              ) : (
-                <Delta value={old - x.position} />
-              )}
-            </li>
-          )
-        })}
-      </ol>
+      <Paged items={rows} most={rows.length}>
+        {(shown) => (
+          <ol className="rk-top">
+            {shown.map((x) => {
+              const old = earlier
+                ? (earlier.find((r) => r.url === x.url)?.position ??
+                  earlier.find((r) => r.host === x.host)?.position ??
+                  null)
+                : undefined
+              return (
+                <li
+                  key={x.position + x.url}
+                  className={x.own ? 'own' : undefined}
+                  aria-current={x.own ? 'true' : undefined}
+                >
+                  <span className="rk-num">{x.position}</span>
+                  <b className="rk-truncate">{x.host}</b>
+                  {x.cut ? <CutAddress /> : <UrlLink url={x.url} />}
+                  {x.own && latest ? (
+                    <RowChange row={row} />
+                  ) : old === undefined ? (
+                    <span className="rk-nil">–</span>
+                  ) : old === null ? (
+                    <span className="rk-state blue">{t('rkNew')}</span>
+                  ) : (
+                    <Delta value={old - x.position} />
+                  )}
+                </li>
+              )
+            })}
+          </ol>
+        )}
+      </Paged>
     </>
   )
 }

@@ -14,6 +14,7 @@ import { exampleRates, confirmation } from '../keyword-orders.ts'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 import { accessibility, verifyLayout, windowEverywhere } from './checks.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 async function products(site: Awaited<ReturnType<typeof product>>['site']) {
   const owner = await featureClient(site, 'owner')
@@ -53,7 +54,7 @@ async function fund(site: Awaited<ReturnType<typeof product>>['site'], resources
 
 await test('one explicitly confirmed quote covers grouped saved rows and survives a lost connection and reload', async () => {
   await using p = await product({ keywordRates: exampleRates() })
-  const { site, page, dialog, click, visible, accept, screens } = p
+  const { site, page, dialog, click, accept, screens } = p
   const { add, library, base, owner } = await products(site)
   await using resources = new AsyncDisposableStack()
   const db = await fund(site, resources)
@@ -73,8 +74,14 @@ await test('one explicitly confirmed quote covers grouped saved rows and survive
     return route.fallback()
   })
   await page.goto(library)
-  await visible('Datenabrufe')
+  await page.getByRole('button', { name: /^Datenabrufe/ }).waitFor()
+  await page.route(base + 'quotes', (route) => route.abort(), { times: 1 })
   await page.getByRole('checkbox', { name: 'Seite auswählen' }).check()
+  const selection = page.getByRole('region', { name: 'Auswahl' })
+  const retry = selection.getByRole('button', { name: 'Preis kostenlos erneut prüfen' })
+  await retry.waitFor()
+  assert.ok(await selection.getByRole('button', { name: 'Daten abrufen' }).isDisabled())
+  await retry.click()
   // The price stands next to the button before anyone clicks it.
   await page
     .getByRole('region', { name: 'Auswahl' })
@@ -93,10 +100,11 @@ await test('one explicitly confirmed quote covers grouped saved rows and survive
   assert.equal(quote.maximumCents, 3)
   // The second step names every item, the payer and the end of the price. Nothing is hidden.
   const fact = (text: string | RegExp) => dialog.locator('.rk-add-facts > div', { hasText: text })
-  await fact(/^Neue Abfragen · 2\szu\s7,50\s€\sje\s1\.0000,015\s€$/).waitFor()
-  await fact(/^Grundpreis0,015\s€$/).waitFor()
+  await fact(/^Neue Abfragen · 2\szu\s7,50\s€\sje\s1\.0000,01\s€$/).waitFor()
+  await fact(/^Grundpreis0,02\s€$/).waitFor()
   await fact(/^Gleichwertig, nur einmal abgerufen · ein Keywordkostenlos$/).waitFor()
-  await fact(/^ZahlerGuthaben von /).waitFor()
+  assert.equal(quote.simulated, true)
+  await fact(/^ZahlerTestguthaben von /).waitFor()
   await fact(/^Aktuell verfügbar10,00\s€$/).waitFor()
   await fact(/^Preis gültig bis\d{2}:\d{2} Uhr$/).waitFor()
   assert.match(await dialog.locator('.kd-order').innerText(), /0,03\s*€\s*höchstens/)
@@ -155,7 +163,7 @@ await test('a long selection keeps the window within every screen and survives g
     ['', 'Daten abrufen', 'Preis prüfen', 'Zurück'],
     ['-en', 'Get data', 'Check price', 'Back'],
   ] as const) {
-    if (name) await click('Sprache wechseln · EN')
+    if (name) await switchLanguage(page, 'EN')
     await page.getByRole('checkbox', { name: name ? 'Select page' : 'Seite auswählen' }).setChecked(true)
     await click(open)
     await kind.selectOption('serp')
@@ -282,7 +290,7 @@ await test('detail applies quote expiry, cached data, depth, scope and own-accou
   await using p = await product({
     keywordRates: exampleRates({ channel: 'selfhost', serp100: '0.101234' }),
   })
-  const { site, page, dialog, click, accept, visible } = p
+  const { site, page, dialog, click, accept } = p
   const { owner, base, library, add } = await products(site)
   const row = await add('Rosen')
   await add('Tulpen', false, { market: 'AT' })
@@ -321,7 +329,7 @@ await test('detail applies quote expiry, cached data, depth, scope and own-accou
   // the place of the reviewed quote in the handler above.
   const previewed = () => page.locator('.kl-price').filter({ visible: true }).first().waitFor()
   await page.goto(library)
-  await visible('Datenabrufe')
+  await page.getByRole('button', { name: /^Datenabrufe/ }).waitFor()
   await page.getByRole('checkbox', { name: 'Rosen DE mobile auswählen' }).check()
   await page.getByRole('checkbox', { name: 'Tulpen AT mobile auswählen' }).check()
   await click('Daten abrufen')
@@ -362,12 +370,10 @@ await test('detail applies quote expiry, cached data, depth, scope and own-accou
   await dialog.getByRole('combobox', { name: 'Geprüfte Tiefe' }).selectOption('100')
   mode = 'normal'
   await accept('Preis prüfen')
-  await dialog
-    .getByText(/0,11 USD/)
-    .first()
-    .waitFor()
-  await dialog.getByText('1 USD = 0,95 EUR').waitFor()
-  await dialog.getByText('Reservierung im Tagesbudget').waitFor()
+  // The amounts are in euros, what the supplier invoices in dollars stands in their tip.
+  await dialog.locator('[aria-description*="1 USD = 0,95 EUR"]').first().waitFor()
+  assert.match(await dialog.innerText(), /0,1\d\s€/)
+  assert.doesNotMatch(await dialog.innerText(), /USD/)
   await windowEverywhere(page, 'abruf-eigener-zugang')
   assert.deepEqual(requests.at(-1), {
     kind: 'tracking',
@@ -378,17 +384,13 @@ await test('detail applies quote expiry, cached data, depth, scope and own-accou
   await accessibility(page)
   await page.keyboard.press('Escape')
   await click('Verwerfen')
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await click('Get data')
   await dialog.getByRole('combobox').selectOption('serp')
   await accept('Check price')
-  await dialog
-    .getByText(/0\.02 USD/)
-    .first()
-    .waitFor()
-  await dialog.getByText('1 USD = 0.95 EUR').waitFor()
-  await dialog.getByText('Daily budget reservation').waitFor()
+  await dialog.locator('[aria-description*="1 USD = 0.95 EUR"]').first().waitFor()
+  assert.match(await dialog.innerText(), /€0\.0\d/)
   assert.equal(requests.at(-1)?.depth, 10)
   await page.setViewportSize({ width: 375, height: 845 })
   await verifyLayout(page, 'Keyword order on mobile')
@@ -415,7 +417,7 @@ await test('detail applies quote expiry, cached data, depth, scope and own-accou
   )
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await dialog.waitFor({ state: 'hidden' })
-  assert.equal(await page.getByText(/0\.02 USD/).count(), 0)
+  assert.equal(await page.getByText(/€0\.0\d/).count(), 0)
   assert.equal(await page.getByRole('button', { name: 'Get data' }).count(), 0)
   await page.reload()
   await previewed()

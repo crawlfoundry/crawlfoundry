@@ -4,17 +4,16 @@ import { useNavigate } from '@tanstack/react-router'
 import { pendingView } from './paths.ts'
 import { Brand, Button, Field, PageHeader, Loading, Notice, Panel } from '@crawlfoundry/ui'
 import type { SignupStarted } from '@crawlfoundry/contracts/signup'
-import { api, errorLabel, RequestError } from './api.ts'
+import { api, RequestError } from './api.ts'
 import { displayDate, type Shell } from './context.ts'
-import { Appearance } from './appearance.tsx'
+import { EntryLanguage } from './appearance.tsx'
 import type { Feed } from './live.ts'
-import type { Label } from './messages.ts'
 import { invitationLink } from './invitation-link.ts'
 import { directoryApi } from './organization-api.ts'
 import { accessText } from './organization-activity.ts'
 import { EntryPage, Password } from './entry.tsx'
 import { SecondStep } from './login.tsx'
-import { CodeStep } from './signup.tsx'
+import { CodeStep, entryError, Problem, type EntryError } from './signup.tsx'
 import { signupApi } from './signup-api.ts'
 
 export function InvitationPage({
@@ -38,7 +37,7 @@ export function InvitationPage({
   // The server never says whether the address has an account. The person knows.
   const [returning, setReturning] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<Label>()
+  const [error, setError] = useState<EntryError>()
   const [secret, setSecret] = useState('')
   // A hosted installation asks a new person for a mailed code first.
   const [started, setStarted] = useState<SignupStarted>()
@@ -98,7 +97,7 @@ export function InvitationPage({
         const result =
           mode === 'register'
             ? await directoryApi.register(token, name.trim(), password)
-            : await directoryApi.accept(token, session!)
+            : await directoryApi.accept(token, session!, invitationLink.receipt())
         await enter(result.organizationId)
       }
       feed.restart()
@@ -108,7 +107,7 @@ export function InvitationPage({
           ? mode === 'register'
             ? 'orgInviteRefused'
             : 'orgInviteError'
-          : errorLabel(e),
+          : entryError(e),
       )
       setBusy(false)
     }
@@ -121,6 +120,7 @@ export function InvitationPage({
         <CodeStep
           shell={shell}
           started={started}
+          receipt={invitationLink.receipt()}
           password={secret}
           done={() => {
             enter()
@@ -148,7 +148,7 @@ export function InvitationPage({
   return (
     <div className="entry entry-page">
       <div className="entry-controls">
-        <Appearance {...shell} />
+        <EntryLanguage {...shell} />
       </div>
       <div className="entry-wrap">
         <Brand home={back} />
@@ -234,7 +234,7 @@ export function InvitationPage({
                   fresh={mode === 'register'}
                 />
               )}
-              {error && <Notice alert title={t(error)} />}
+              <Problem t={t} error={error} />
               {mode === 'member' ? (
                 <p>{t('orgInviteMember')}</p>
               ) : (

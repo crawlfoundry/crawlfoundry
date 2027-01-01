@@ -467,6 +467,46 @@ export function OwnPicture({ app, panels }: { app: PictureApp; panels: readonly 
     </App>
   )
 }
+// The first email somebody receives: the code for the account.
+export function LetterPicture({
+  sender,
+  words,
+}: {
+  // The own mail server. Without it the letter comes through Connect.
+  sender: string | undefined
+  words: {
+    via: string
+    title: string
+    text: string
+    asked: string
+    block: string | undefined
+    ignore: string
+  }
+}) {
+  return (
+    <div className="sl">
+      <div className="sl-page back" />
+      <div className="sl-page">
+        <header>
+          <span className="sl-from">
+            {sender ? <Icon name="mail" /> : <span className="brand-mark" />}
+          </span>
+          <div>
+            <strong>{sender ?? 'Crawl Foundry'}</strong>
+            <small>{words.via}</small>
+          </div>
+          <time>17:42</time>
+        </header>
+        <h3>{words.title}</h3>
+        <p>{words.text}</p>
+        <b className="sl-code">482 913</b>
+        <footer>
+          {words.asked} {words.block ? <u>{words.block}</u> : words.ignore}
+        </footer>
+      </div>
+    </div>
+  )
+}
 export function PaymentsPicture({ app, seller }: { app: PictureApp; seller: string }) {
   const { words } = app
   return (

@@ -17,9 +17,10 @@ import {
   startAudit,
   storeDocument,
 } from '@crawlfoundry/core'
-import { openDatabase, visibilityEvidence } from '@crawlfoundry/database'
-import { moduleQuery } from '../../packages/core/src/modules.ts'
+import { answerLab, LabDelivery, openDatabase, visibilityEvidence } from '@crawlfoundry/database'
+import { moduleCommand, moduleQuery } from '../../packages/core/src/modules.ts'
 import { setup, standard } from '../setup.ts'
+import { labPrice } from './answer-lab-fixture.ts'
 import { visibilityRows } from './visibility-rows.ts'
 
 const signal = new AbortController().signal
@@ -137,6 +138,12 @@ await test('answers leave countable rows', async (suite) => {
     await countAnswers(t.app, signal)
     const first = await counted()
     assert.equal(first.length, 5)
+    const pending = await rows(
+      `SELECT c.answer FROM data.answer_lab_check c JOIN data.visibility_answer a USING(workspace_id,answer)
+      WHERE c.workspace_id=$1 AND c.dirty AND c.version=a.version AND c.answer=ANY($2::uuid[])`,
+      [a, answers],
+    )
+    assert.equal(pending.length, 5)
     for (const row of first)
       assert.partialDeepStrictEqual(row, {
         mentioned: true,
@@ -318,7 +325,12 @@ await test('answers leave countable rows', async (suite) => {
   await suite.test('erasing an answer erases its rows', async () => {
     const id = answers[0]!
     await t.admin.query('DELETE FROM data.document WHERE workspace_id=$1 AND id=$2', [a, id])
-    for (const table of ['visibility_answer', 'visibility_citation', 'visibility_mention'])
+    for (const table of [
+      'visibility_answer',
+      'visibility_citation',
+      'visibility_mention',
+      'answer_lab_check',
+    ])
       assert.deepEqual(await rows(`SELECT answer FROM data.${table} WHERE answer=$1`, [id]), [], table)
   })
 })
@@ -352,4 +364,148 @@ await test('counting between two pages of the order list keeps the list valid', 
   assert.equal(first.rows.length + second.rows.length, first.total)
   assert.ok(second.previous)
   assert.deepEqual(await ordersPage(t.app, owner, { view, cursor: second.previous }), first)
+})
+
+await test('lab requests, leases and content are scoped and deliveries are single use', async () => {
+  await using t = await setup()
+  const { owner, a, b, org, foreignOrg } = t.fixture
+  const input = {
+    request: randomUUID(),
+    question: { text },
+    own: { kind: 'draft' as const, text: 'Only this website.' },
+  }
+  const start = (question = text) =>
+    moduleCommand('visibility', t.app, owner, a, (tx, s, q) =>
+      answerLab.start(tx, s, q, { ...input, question: { text: question } }),
+    )
+  const [first, second] = await Promise.all([start(), start()])
+  assert.equal(first.id, second.id)
+  assert.equal(first.state, 'queued')
+  assert.equal(first.chargedCents, null)
+  assert.deepEqual(first.trials, [])
+  assert.equal(first.checks[0]?.result.verdict, 'tooFew')
+  assert.ok(!JSON.stringify(first).includes(input.own.text))
+  assert.ok(!('request_hash' in first || 'actor' in first))
+  await assert.rejects(start('Something else?'), { code: 'conflict' })
+  const { id } = first
+  const denied = await moduleCommand('visibility', t.app, owner, b, (tx, s) =>
+    answerLab.read(tx, s, { id }),
+  )
+  assert.equal(denied, null)
+  const { rows } = await t.admin.query<{ job: unknown }>(
+    'SELECT jobs.answer_lab_delivery(j) AS job FROM jobs.answer_lab j WHERE j.run_id=$1',
+    [id],
+  )
+  assert.equal(rows.length, 1)
+  const job = LabDelivery.parse(rows[0]?.job)
+  assert.equal(job.org, org)
+  const worker = await t.worker()
+  try {
+    assert.equal(await answerLab.claim(worker, { ...job, org: foreignOrg }), null)
+    assert.equal(await answerLab.claim(worker, { ...job, site: b }), null)
+    assert.equal(await answerLab.claim(worker, { ...job, id: randomUUID() }), null)
+    const lease = await answerLab.claim(worker, job)
+    assert.ok(lease)
+    assert.equal(await answerLab.claim(worker, job), null)
+    assert.equal(await answerLab.allowed(worker, { ...lease, generation: randomUUID() }, false), false)
+    const basis = await answerLab.basis(worker, lease)
+    assert.equal(basis.pages[0]?.text, input.own.text)
+    await moduleCommand('visibility', t.app, owner, a, (tx, s) => answerLab.stop(tx, s, { id }))
+    assert.equal(await answerLab.allowed(worker, lease, false), false)
+    await answerLab.sweep(t.app)
+    assert.equal(await answerLab.claim(worker, job), null)
+    const stopped = await moduleCommand('visibility', t.app, owner, a, (tx, s) =>
+      answerLab.read(tx, s, { number: first.number }),
+    )
+    assert.equal(stopped?.state, 'stopped')
+    await moduleCommand('visibility', t.app, owner, a, (tx, s) => answerLab.remove(tx, s, { id }))
+    assert.equal(
+      await moduleCommand('visibility', t.app, owner, a, (tx, s) => answerLab.read(tx, s, { id })),
+      null,
+    )
+  } finally {
+    await worker.close()
+  }
+})
+
+await test('a late direct receipt after stop settles once, without another dispatch', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const run = await moduleCommand('visibility', t.app, owner, a, (tx, s, q) =>
+    answerLab.start(tx, s, q, { request: randomUUID(), question: { text } }),
+  )
+  const operationId = randomUUID()
+  const now = Date.now()
+  const plan = {
+    id: run.id,
+    revision: run.revision,
+    channel: 'selfhost' as const,
+    rate: '0.9',
+    maximumCents: 10,
+    purpose: 'rewrite' as const,
+    count: 1,
+    digest: 'same',
+    priceHash: 'fixed',
+    price: labPrice('chosen'),
+    model: 'chosen',
+    expiresAt: now + 60000,
+  }
+  // Simulate the durable state after a missing reply, including the original account hold.
+  await t.admin.query("SELECT set_config('cf.epoch',$1,false)", [t.epoch])
+  const jobs = await t.admin.query<{ id: string }>(
+    `UPDATE jobs.answer_lab SET state='unknown',purpose='rewrite',stop=false,
+    reason='unknown_receipt',generation=gen_random_uuid(),lease_until=$2,order_id=id,
+    plan=$3::jsonb WHERE run_id=$1 RETURNING id`,
+    [run.id, now, JSON.stringify(plan)],
+  )
+  const order = jobs.rows[0]!.id
+  await t.admin.query(
+    `INSERT INTO app.provider_usage(id,kind,maximum_cents,created_at)
+    VALUES($1,'openrouter',10,$2)`,
+    [order, now],
+  )
+  await t.admin.query(
+    `INSERT INTO jobs.company_brief(id,workspace_id,organization_id,customer_id,actor,automatic,source,created_at,maximum_cents)
+    SELECT id,workspace_id,organization_id,customer_id,actor,false,'answer_lab',created_at,10 FROM jobs.answer_lab WHERE id=$1`,
+    [order],
+  )
+  await t.admin.query(
+    `INSERT INTO jobs.answer_lab_part(workspace_id,organization_id,job_id,part,operation_id,state,sent_at,unbilled)
+    SELECT workspace_id,organization_id,id,1,$2,'unknown',$3,false FROM jobs.answer_lab WHERE id=$1`,
+    [order, operationId, now],
+  )
+  const repeat = () =>
+    moduleCommand('visibility', t.app, owner, a, (tx, s, q) => answerLab.admit(tx, s, q, order, plan))
+  const confirmations = await Promise.all([repeat(), repeat()])
+  assert.deepEqual(
+    confirmations.map((row) => row.orderId),
+    [order, order],
+  )
+  assert.equal(
+    (await t.admin.query('SELECT FROM jobs.answer_lab_part WHERE job_id=$1', [order])).rowCount,
+    1,
+  )
+  await moduleCommand('visibility', t.app, owner, a, (tx, s) => answerLab.stop(tx, s, { id: run.id }))
+  const prior = await answerLab.receipt(t.app, order)
+  assert.ok(prior)
+  assert.equal(prior.operationId, operationId)
+  assert.equal(await answerLab.allowed(t.app, prior.lease, true), false)
+  const finish = (op: string, usd: string) =>
+    answerLab.finish(
+      t.app,
+      prior.lease,
+      { part: 1, reason: 'invalid_response', sentences: [] },
+      { operationId: op, receiptId: 'invoice-1', usd, confirmedUnbilled: false },
+    )
+  await finish(randomUUID(), '0.02')
+  assert.deepEqual(await answerLab.receipt(t.app, order), prior)
+  await Promise.all([finish(operationId, '0.035'), finish(operationId, '0.035')])
+  await finish(operationId, '0.01')
+  assert.equal(await answerLab.receipt(t.app, order), null)
+  const paid = await t.admin.query(
+    `SELECT b.charged_cents,u.cost_cents,p.result,p.state FROM jobs.company_brief b
+    JOIN app.provider_usage u ON u.id=b.id JOIN jobs.answer_lab_part p ON p.job_id=b.id WHERE b.id=$1`,
+    [order],
+  )
+  assert.deepEqual(paid.rows, [{ charged_cents: 4, cost_cents: 4, result: null, state: 'finished' }])
 })

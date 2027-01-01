@@ -304,7 +304,13 @@ await test('the bound simulation delivers every module as its own purchased docu
   assert.equal(standard.body.source, 'Simulation')
 })
 
-function liveTransport(path: string, metadata: Record<string, string>, result: unknown, cost: string) {
+function liveTransport(
+  path: string,
+  metadata: Record<string, string>,
+  result: unknown,
+  cost: string,
+  taskFields = {},
+) {
   const sent: Record<string, unknown>[] = []
   const transport: Transport = (request) => {
     if (request.method === 'GET') return Promise.resolve(priceReply())
@@ -319,6 +325,7 @@ function liveTransport(path: string, metadata: Record<string, string>, result: u
       data: { ...body, ...metadata },
       result_count: 1,
       result: [result],
+      ...taskFields,
     }
     const raw = JSON.stringify({
       status_code: 20000,
@@ -353,6 +360,7 @@ async function labs(
   result: unknown,
   cost = '0.012',
   echo: Record<string, string> = {},
+  taskFields = {},
 ) {
   const plan = terms({ selection: keywords, refresh: false, report: { type } }, wide)
   const operation = type === 'pages' ? 'relevant_pages' : 'ranked_keywords'
@@ -361,6 +369,7 @@ async function labs(
     { api: 'dataforseo_labs', function: operation, se_type: 'google', ...echo },
     result,
     cost,
+    taskFields,
   )
   const outcome = await nativeMarket(wide, randomUUID(), plan, null, false, allow, transport)
   assert.equal(sent.length, 1)
@@ -412,16 +421,59 @@ await test('empty relevant pages can omit a known total without inventing a zero
   for (const change of [
     { target: 'other.example' },
     { location_code: 2840 },
-    { total_count: undefined },
+    { total_count: -1 },
+    { total_count: undefined, items_count: undefined },
     { items_count: 1 },
     { items: undefined },
     { items: [{ ...scope, page_address: 'https://' + domain, metrics: {} }], items_count: 1 },
+    {
+      items: [{ ...scope, page_address: 'https://' + domain, metrics: { organic: { count: 1 } } }],
+      items_count: 0,
+    },
   ])
     unreadable(await labs('pages', { ...unknown, ...change }), '0.012')
   unreadable(await labs('pages', unknown, '0.01212'), '0.01212')
-  unreadable(await labs('paid', unknown), '0.012')
+  unreadable(await labs('paid', unknown, '0.01212'), '0.01212')
+  for (const total_count of [null, undefined]) {
+    const pages = await labs('pages', { ...unknown, total_count })
+    assert.ok(pages.state === 'complete' && !('total' in pages.body))
+    for (const locale of [scope, empty]) {
+      const paid = await labs('paid', { ...unknown, ...locale, total_count })
+      assert.ok(paid.state === 'complete' && paid.body.kind === 'domainSnapshot')
+      const { item } = marketEntry(grant, paid.body, 'purchase')
+      assert.deepEqual([item.count, paid.body.total, paid.externalUsd], [0, 0, '0.012'])
+      assert.equal(paid.body.source, 'Paid keywords')
+    }
+  }
+  const plan = terms({ selection: keywords, refresh: false, report: { type: 'paid' } }, wide)
+  const kept = {
+    id: randomUUID(),
+    status_code: 20000,
+    cost: '0.012',
+    path: ['v3', 'dataforseo_labs', 'google', 'ranked_keywords', 'live'],
+    data: scope,
+    result_count: 1,
+    result: [unknown],
+  }
+  const recovered = rereadMarket(randomUUID(), plan, today, kept)
+  assert.ok(recovered?.body.kind === 'domainSnapshot')
+  assert.deepEqual([recovered.body.rows, recovered.body.total, recovered.externalUsd], [[], 0, '0.012'])
+  assert.equal(rereadMarket(randomUUID(), plan, today, { ...kept, result_count: 0 }), null)
   const raw = JSON.stringify(unknown).replace('"total_count":null', '"total_count":0.0')
   unreadable(await labs('pages', invoiceJson(raw)), '0.012')
+})
+
+await test('an empty Live task needs a matching echo, zero groups and no row charges', async () => {
+  for (const result of [null, [], undefined]) {
+    const task = { result_count: 0, result }
+    const paid = await labs('paid', null, '0.012', {}, task)
+    assert.ok(paid.state === 'complete' && paid.body.kind === 'domainSnapshot')
+    assert.deepEqual(paid.body.rows, [])
+    unreadable(await labs('paid', null, '0.01212', {}, task), '0.01212')
+    const foreign = await labs('paid', null, '0.012', { language_code: 'en' }, task)
+    assert.equal(foreign.state, 'pending')
+    assert.equal((await labs('paid', null, '0.012', {}, { result })).state, 'failed')
+  }
 })
 
 await test('unreadable deliveries identify safe field shapes without logging provider data', async (t) => {
@@ -497,6 +549,11 @@ await test('an ad on a path we do not store keeps its keyword and position', asy
     )
   const login = ad('https://shop.example/account/secret', 'konto')
   const shoes = ad('https://shop.example/shoes', 'shoes')
+  const unknown = { ...scope, target: domain, items: [shoes], items_count: 1, total_count: null }
+  const adPage = await labs('paid', unknown, '0.01212')
+  assert.ok(adPage.state === 'complete' && adPage.body.kind === 'domainSnapshot')
+  assert.equal(adPage.body.rows[0]?.paid?.[0]?.position, 1)
+  assert.ok(!('total' in adPage.body))
   const both = await read(login, shoes)
   assert.ok(both.state === 'complete' && both.body.kind === 'domainSnapshot')
   assert.deepEqual(
@@ -538,7 +595,7 @@ await test('one invalid backlink leaves 99 publishable links at the original 100
   const read = async (
     items: unknown[],
     cost = '0.0276',
-    index = items.length,
+    index: number | null = items.length,
     received = items.length,
     request = plan,
   ) => {
@@ -608,6 +665,20 @@ await test('one invalid backlink leaves 99 publishable links at the original 100
   assert.partialDeepStrictEqual(mixed, { state: 'failed', reason: 'oversized' })
   assert.ok(!('kept' in mixed))
   assert.doesNotMatch(JSON.stringify(mixed), /withheld/)
+  const uncounted = await read([link], '0.024036', null)
+  assert.ok(uncounted.state === 'complete' && uncounted.body.kind === 'marketLinks')
+  assert.equal(uncounted.list?.received, 1)
+  assert.equal(uncounted.list?.total, undefined)
+  assert.ok(!('backlinkRows' in uncounted) && !('total' in uncounted.body))
+  const hidden = await read(
+    [invalid, ...Array.from({ length: 999 }, () => long)],
+    '0.06',
+    null,
+    1000,
+    large,
+  )
+  assert.partialDeepStrictEqual(hidden, { state: 'failed', reason: 'oversized' })
+  assert.ok(!('kept' in hidden))
   const valid = good.slice(0, 98)
   for (const [received, cost] of [
     [100, '0.0276'],
@@ -666,6 +737,9 @@ await test('one invalid backlink leaves 99 publishable links at the original 100
   const overcharged = await read([])
   unreadable(overcharged, '0.0276')
   assert.partialDeepStrictEqual(overcharged, { backlinkRows: { index: 0, received: 0, valid: 0 } })
+  const noIndex = await read([], '0.024', null)
+  assert.ok(noIndex.state === 'complete' && noIndex.body.kind === 'marketLinks')
+  assert.deepEqual(noIndex.backlinkRows, { index: 0, received: 0, valid: 0 })
   const none = await read([], '0.024')
   assert.ok(none.state === 'complete' && none.body.kind === 'marketLinks')
   assert.deepEqual([none.body.links.length, none.body.total], [0, 0])

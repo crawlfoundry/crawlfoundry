@@ -11,8 +11,8 @@ import {
   ruleVersion,
 } from '@crawlfoundry/contracts/evidence'
 import { auditPageLimit, ownedPageLimit } from '@crawlfoundry/contracts/audit'
-import { ruleText } from '@crawlfoundry/contracts/audit-export'
-import { analyze, check } from '../../packages/core/src/rules.ts'
+import { checkGap, ruleText } from '@crawlfoundry/contracts/audit-export'
+import { analyze, check, comparisonView } from '../../packages/core/src/rules.ts'
 import {
   RenderPlanner,
   compareRender,
@@ -53,6 +53,13 @@ await test('path patterns keep language and section, replace slugs and ids', () 
   assert.equal(pathPattern('/shop/42'), '/shop/*')
 })
 
+await test('comparison signs in attributes leave the page signals intact', () => {
+  const page =
+    '<main title="2 < 3" class="shop"><script title="2 < 3" src="/a">shop()</script>Books</main>' +
+    '<div title="2 < 3" id="root"></div><noscript title="2 < 3">Please enable JavaScript</noscript>'
+  assert.deepEqual(rawSignals(page), rawSignals(page.replaceAll('< 3', 'under 3')))
+})
+
 await test('skeletons group pages of one template and part different templates', () => {
   const a1 = rawSignals(article(1))
   const a2 = rawSignals(article(7))
@@ -65,6 +72,11 @@ await test('skeletons group pages of one template and part different templates',
 })
 
 await test('quick rules render app shells, noscript hints and empty framework pages', () => {
+  const hint = rawSignals(
+    '<style>p {color: red}</style><noscript lang="en">Please enable JavaScript.</noscript>' +
+      '<template>Shop</template><script src="/shop.js"></script>',
+  )
+  assert.deepEqual([hint.words, hint.noscript, hint.scripts], [3, true, 1])
   const shell = rawSignals(
     '<html><body><div id="root"></div><script src="/app.js"></script></body></html>',
   )
@@ -192,6 +204,43 @@ await test('two templates under one path pattern are decided apart', () => {
     ['/*', 'html', 6],
     ['/*', 'render', 6],
   ])
+  // The same pattern twice: a page that differs names the template that needs JavaScript.
+  assert.match(summary.list.find((g) => g.decision === 'render')?.example ?? '', /^\/p\d*[02468]$/)
+  assert.equal(summary.list.find((g) => g.decision === 'html')?.example, undefined)
+})
+
+await test('a stored summary keeps the templates that need JavaScript', () => {
+  // More templates than the summary holds. The ones that differ are the smallest.
+  const area = (group: number) => '/bereich-' + String.fromCharCode(97 + (group >> 4), 97 + (group & 15))
+  const site = (deep: string) =>
+    Array.from({ length: 50 }, (_, group) =>
+      Array.from({ length: group < 45 ? 5 : 3 }, (_, i): [string, string] => [
+        area(group) + deep + '/seite-' + i,
+        article(i),
+      ]),
+    ).flat()
+  const small = new Set(Array.from({ length: 5 }, (_, i) => area(45 + i)))
+  const planner = new RenderPlanner({ mode: 'auto', seed: 'many' })
+  crawl(planner, site(''), (path) =>
+    small.has(path.slice(0, area(0).length)) ? { failed: false, reasons: ['content'] } : equal,
+  )
+  const summary = RenderSummary.parse(planner.summary(undefined, 0))
+  assert.equal(summary.groups, 50)
+  assert.equal(summary.list.length, 40)
+  const differing = summary.list.filter((g) => g.decision === 'render')
+  assert.equal(differing.length, 5)
+  assert.ok(differing.every((g) => g.example?.startsWith(g.pattern.slice(0, -1))))
+  assert.deepEqual(
+    summary.list.map((g) => g.pages),
+    summary.list.map((g) => g.pages).toSorted((a, b) => b - a),
+  )
+  // The column holds 16 KB. Without room the examples go, the decisions stay.
+  const crowded = new RenderPlanner({ mode: 'auto', seed: 'many' })
+  crawl(crowded, site('/a'.repeat(65)), () => ({ failed: false, reasons: ['content'] }))
+  const full = RenderSummary.parse(crowded.summary(undefined, 0))
+  assert.equal(full.list.length, 40)
+  assert.ok(full.list.every((g) => g.decision === 'render' && g.example === undefined))
+  assert.ok(JSON.stringify(full).length <= 16_384, String(JSON.stringify(full).length))
 })
 
 await test('a single deviating page is caught only by the control sample, deterministically', () => {
@@ -321,13 +370,83 @@ await test('rule set 11 judges only rendered pages and never older runs', () => 
   assert.deepEqual(rules({ why: 'sample', links: 20, added: 5 }), ['rendered_links_delta'])
   assert.deepEqual(rules({ why: 'sample', links: 200, added: 5 }), [])
   assert.deepEqual(rules({ why: 'sample', errors: 1, hydration: 2 }), ['render_script_error'])
-  // A failed render judges only the scripts robots.txt blocks.
+  // An abort retains observed script errors and blocked dependencies.
   assert.deepEqual(rules({ why: 'sample', failure: 'timeout', blocked: 2, errors: 3 }), [
     'render_resource_blocked',
+    'render_script_error',
   ])
   for (const rule of eleven) {
     assert.ok(ruleText(rule).title && ruleText(rule).fix, rule)
     assert.equal(ruleLevel(rule), 'warning', rule)
+  }
+})
+
+await test('accessible headings survive rendering without a content change', () => {
+  const after = comparisonView('<h1>Blumen</h1>', origin, '/')
+  for (const html of [
+    '<h1 aria-label="Blumen"><span aria-hidden="true">Blumen</span></h1>',
+    '<h1 aria-labelledby="name"></h1><span id="name" hidden>Blumen</span>',
+  ]) {
+    const raw = comparisonView(html, origin, '/')
+    assert.equal(raw.facts.heading, 'Blumen')
+    const render = { why: 'all' as const, ...compareRender(raw, after).facts }
+    const issues = check({ ...raw.facts, render }).map(({ rule }) => rule)
+    assert.ok(!issues.includes('heading_missing') && !issues.includes('rendered_content_delta'))
+  }
+})
+
+await test('only complete renders prove the loss of 800 words and 40 internal targets', () => {
+  const links = Array.from({ length: 40 }, (_, i) => '<a href="/p' + i + '"></a>').join('')
+  const nav =
+    '<nav>' + Array.from({ length: 450 }, (_, i) => '<a href="/n' + i + '">N</a>').join('') + '</nav>'
+  const raw = comparisonView(nav + '<main>' + 'Wort '.repeat(800) + links + '</main>', origin, '/')
+  const after = comparisonView(nav + '<main></main>', origin, '/')
+  const delta = compareRender(raw, after)
+  assert.equal(delta.facts.removed, 40)
+  assert.equal(delta.facts.words, 0)
+  assert.deepEqual(delta.added, [])
+  const render = { why: 'all' as const, ...delta.facts }
+  const changes = (patch: Partial<RenderFacts>) =>
+    check({ ...raw.facts, render: { ...render, ...patch } })
+      .map((issue) => issue.rule)
+      .filter((rule) => eleven.includes(rule))
+  assert.deepEqual(changes({}), ['rendered_content_delta', 'rendered_links_delta'])
+  assert.deepEqual(changes({ deadline: true }), [])
+  assert.deepEqual(changes({ unserved: 1 }), [])
+  assert.deepEqual(changes({ incomplete: true }), [])
+  assert.equal(compareRender(raw, { ...after, limited: true }).facts.removed, undefined)
+  const incomplete = compareRender(raw, after, false)
+  assert.equal(incomplete.facts.words, undefined)
+  assert.equal(incomplete.facts.removed, undefined)
+  assert.deepEqual(incomplete.reasons, [])
+  assert.equal(
+    checkGap('rendered_links_delta', {
+      status: 200,
+      issues: [],
+      facts: { ...raw.facts, render: { ...render, deadline: true } },
+    }),
+    'render',
+  )
+})
+
+await test('external canonicals and title changes at character 161 are compared without storing them', () => {
+  const html = (title: string, target: string) =>
+    '<title>' +
+    'abc '.repeat(40) +
+    title +
+    '</title><link rel="canonical" href="https://hidden.example/' +
+    target +
+    '">'
+  const before = comparisonView(html('A', 'one'), origin, '/')
+  for (const [title, target, reason] of [
+    ['B', 'one', 'title'],
+    ['A', 'two', 'canonical'],
+  ] as const) {
+    const after = comparisonView(html(title, target), origin, '/')
+    const delta = compareRender(before, after)
+    assert.deepEqual(delta.reasons, [reason])
+    assert.deepEqual(rules({ why: 'all', ...delta.facts }), ['rendered_metadata_delta'])
+    assert.doesNotMatch(JSON.stringify(delta.facts), /hidden\.example|abc [AB]/u)
   }
 })
 

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { scheduledCrawl } from '@crawlfoundry/contracts/automation'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import type {
   AutomationRunId,
@@ -11,7 +12,8 @@ import type {
   ScheduleScope,
   TrackingScopeConfig,
 } from '@crawlfoundry/contracts/automation'
-import type { ConnectMail } from '@crawlfoundry/contracts/connect-link'
+import { AlertContent } from '@crawlfoundry/contracts/connect-link'
+import { MailAddress } from '@crawlfoundry/contracts/mail'
 import type { Keyword } from '@crawlfoundry/contracts/keywords'
 import { OrderId, type RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { visibilityRunCents } from '@crawlfoundry/contracts/visibility'
@@ -20,7 +22,6 @@ import {
   automation,
   bind,
   keywordOrders,
-  mail as outbox,
   providerSettings,
   type Database,
   type Scope,
@@ -42,12 +43,10 @@ import {
 import { lowBudget } from './automation-alerts.ts'
 import {
   alertText,
-  digestTexts,
   failedText,
   finishedText,
   type Language,
   lowText,
-  mailText,
   type Message,
   reasonText,
   words,
@@ -65,6 +64,7 @@ export type EstimateOutcome = {
   priceValidUntil: number | null
   rateVersion: number | null
   lines?: RunLine[]
+  linkLists?: { list: 'referrers' | 'lostLinks'; rows: number; maximumCents: number }[]
   // Where answers cost up to a maximum: the smallest limit that covers a run and the advised one.
   needCents?: number
   advisedCents?: number
@@ -144,6 +144,20 @@ export function trackingCost(
     rateVersion: rates?.priceVersion ?? null,
   }
 }
+export async function checkScheduledCrawl(tx: Tx, scope: Scope, config: ScheduleScope) {
+  if (config.kind !== 'audit') return
+  if (!scheduledCrawl(config)) {
+    if (config.mode === 'render' || config.mode === 'sample' || config.render)
+      throw new Fault('invalid_request', {
+        fields: [{ path: config.render ? 'scope.render' : 'scope.mode', issue: 'not_supported' }],
+      })
+    const path = config.mode === 'list' || config.urls ? 'scope.urls' : 'scope'
+    throw new Fault('invalid_request', { fields: [{ path, issue: 'invalid_value' }] })
+  }
+  const issue = await automation.auditScheduleIssue(tx, scope, config)
+  if (issue) throw new Fault('invalid_request', { fields: [{ path: 'scope', issue }] })
+}
+
 export async function estimateScopeCost(
   tx: Tx,
   scope: Scope,
@@ -153,6 +167,11 @@ export async function estimateScopeCost(
   getMarket?: MarketLookup,
   getVisibility?: VisibilityLookup,
 ): Promise<EstimateOutcome> {
+  if (toolKind === 'audit') {
+    if (config.kind !== 'audit') throw new Fault('invalid_request')
+    await checkScheduledCrawl(tx, scope, config)
+    return { ...free, itemCount: config.urls?.length ?? config.maxPages }
+  }
   if (toolKind === 'tracking' && config.kind === 'tracking') {
     const keywords = await automation.loadTrackingKeywordsForSchedule(tx, scope.site, config)
     const known = await vulnerable(tx, scope.site, config, keywords, rates)
@@ -181,9 +200,18 @@ export async function estimateScopeCost(
   }
 
   if (toolKind === 'links') {
-    const plan = await linkEstimate(tx, scope, getMarket)
+    const plans = await linkEstimate(tx, scope, getMarket, config.kind === 'links' && config.lostLinks)
+    const plan = plans?.[0]
     return {
-      estimatedRunCents: plan?.maximumCents ?? 0,
+      estimatedRunCents: plans?.reduce((sum, item) => sum + item.maximumCents, 0) ?? 0,
+      ...(plans &&
+        plans.length > 1 && {
+          linkLists: plans.map(({ lost, rows, maximumCents }) => ({
+            list: lost ? ('lostLinks' as const) : ('referrers' as const),
+            rows,
+            maximumCents,
+          })),
+        }),
       itemCount: plan?.rows ?? 0,
       cachedCount: 0,
       priceValidUntil: plan?.validUntil ?? null,
@@ -204,7 +232,7 @@ export async function estimateScopeCost(
     }
   }
 
-  // Site audits, reports and the index watch cost nothing. The other tools belong to their areas.
+  // Reports and the index watch cost nothing. The other tools belong to their areas.
   return free
 }
 
@@ -258,25 +286,26 @@ export function defaultRulesForCreator(
   }))
 }
 
-function noticeTemplate(
-  event: NotificationEvent,
-  tool: AutomationToolKind,
-): ConnectMail['template'] | null {
-  if (event === 'budget_low') return 5
-  if (event !== 'finished') return null
-  if (tool === 'reports') return 1
-  if (tool === 'audit') return 2
-  return 3
-}
-
-function connectNotice(
+async function sendAlert(
   tx: Tx,
   queue: Database['queue'],
-  run: string,
-  template: ConnectMail['template'],
+  ids: string[],
+  template: 'alert' | 'digest',
+  key: string,
+  recipient: string,
   language: Language,
+  type: NotificationEvent,
+  domain: string,
 ) {
-  return outbox.enqueueNotice(tx, queue, `auto:${run}:${template}:connect`, template, language, run)
+  const to = MailAddress.parse(recipient)
+  const data = AlertContent.parse({ type, domain, count: ids.length })
+  await automation.enqueueAutomationMail(tx, queue, ids, {
+    key,
+    template,
+    language,
+    to,
+    domain: data.domain,
+  })
 }
 
 async function emitForDecision(
@@ -298,8 +327,6 @@ async function emitForDecision(
   const ctx = await automation.notificationContext(tx, scheduleId)
   if (!ctx) return
   let delivered = 0
-  const notice = noticeTemplate(event, ctx.toolKind)
-  let route: 'smtp' | 'connect' | undefined
 
   const matchingRules = ctx.rules.filter(
     (r) => r.enabled && r.event === event && (!onlyRule || r.id === onlyRule),
@@ -335,56 +362,24 @@ async function emitForDecision(
           },
         ]
 
-  async function immediate(userId: string, to: string, language: Language, title: string, body: string) {
-    if (route === 'connect') return false
-    const result = await automation.enqueueAutomationMail(tx, queue, {
-      key: `auto:${occasion}:${event}:${userId}`,
-      to,
-      subject: `[CrawlFoundry] ${title}`,
-      text: body,
-    })
-    if (result.queued || result.full) route = 'smtp'
-    // A payer notice is not a delivery to the rule's local recipient.
-    if (!route && notice) {
-      const queued = await connectNotice(tx, queue, occasion, notice, language)
-      if (queued && 'issue' in queued) return 'pending' as const
-      if (queued) route = 'connect'
-    }
-    return result.queued
-  }
-
-  for (const target of targets) {
+  // Prefer one immediate message when two rules match the same event.
+  const selected = new Set<string>()
+  for (const target of targets.sort(
+    (a, b) => Number(b.bundling === 'immediate') - Number(a.bundling === 'immediate'),
+  )) {
     const wantsInApp = target.channels.includes('in_app')
     const wantsEmail = target.channels.includes('email')
     if (!wantsInApp && !wantsEmail) continue
     for (const userId of new Set(target.recipients)) {
       if (!allowed(userId)) continue
-      let emailSent = false
-      let digestStatus: 'pending' | null = null
-      let digestDue: number | null = null
       const language = languageOf(userId)
       const { title, message } = text(language)
-
-      const email = wantsEmail ? ctx.memberEmails[userId] : undefined
-      if (email && target.bundling === 'immediate') {
-        const sent = await immediate(
-          userId,
-          email,
-          language,
-          title,
-          mailText(message, ctx.domain, ctx.scheduleName, language),
-        )
-        if (sent === 'pending') {
-          digestStatus = 'pending'
-          digestDue = nowMs
-        } else emailSent = sent
-      } else if (wantsEmail && target.bundling !== 'immediate') {
-        digestStatus = 'pending'
-        digestDue = nextDigestDueAt(nowMs, target.bundling, timeZone)
-      }
-
+      const email = wantsEmail && !selected.has(userId) ? ctx.memberEmails[userId] : undefined
+      if (!email && !wantsInApp) continue
+      if (email) selected.add(userId)
+      const immediate = target.bundling === 'immediate'
       delivered++
-      await automation.recordNotification(tx, {
+      const id = await automation.recordNotification(tx, {
         workspaceId: ctx.workspaceId,
         organizationId: ctx.organizationId,
         scheduleId: ctx.scheduleId,
@@ -393,12 +388,28 @@ async function emitForDecision(
         event,
         title,
         message,
-        detail: notice ? { ...detail, runId: occasion } : detail,
+        detail: event === 'threshold_reached' ? detail : { ...detail, runId: occasion },
         deliveredInApp: wantsInApp,
-        deliveredEmail: emailSent,
-        emailDigestStatus: digestStatus,
-        emailDigestDueAt: digestDue,
+        deliveredEmail: false,
+        emailDigestStatus: email ? 'pending' : null,
+        emailDigestDueAt: email
+          ? immediate
+            ? nowMs
+            : nextDigestDueAt(nowMs, target.bundling, timeZone)
+          : null,
       })
+      if (email && immediate)
+        await sendAlert(
+          tx,
+          queue,
+          [id],
+          'alert',
+          `auto:${occasion}:${event}:${userId}`,
+          email,
+          language,
+          event,
+          ctx.domain,
+        )
     }
   }
   if (delivered > 0 || !reachReaders) return
@@ -578,6 +589,7 @@ type SlotSchedule = Pick<
 const pauses = (tool: SlotSchedule['toolKind'], reason: string | null) =>
   reason === 'creator_permission' ||
   reason === 'agent_access' ||
+  (tool === 'links' && reason === 'total_cap_exceeded') ||
   (tool === 'visibility' && reason === 'price_changed')
 
 // One slot of one schedule, planned by the worker or started by "Run now". A planned date
@@ -612,30 +624,38 @@ export async function runSlot(
     }
   }
   const claim =
-    schedule.toolKind === 'links'
+    schedule.toolKind === 'audit' && schedule.scope.kind === 'audit'
       ? await automation.claimAndAdmitSlot(
           tx,
           queue,
           schedule.id,
           slotAt,
-          await linkPlans(tx, schedule, nowMs, getMarket),
+          scheduledCrawl(schedule.scope),
         )
-      : schedule.toolKind === 'metrics'
+      : schedule.toolKind === 'links'
         ? await automation.claimAndAdmitSlot(
             tx,
             queue,
             schedule.id,
             slotAt,
-            await metricPlans(tx, schedule, slotAt, nowMs, getRates),
+            await linkPlans(tx, schedule, nowMs, getMarket),
           )
-        : await claimTracking(
-            tx,
-            queue,
-            schedule.id,
-            slotAt,
-            await trackingPlans(tx, schedule, slotAt, nowMs, second, getRates),
-            requester !== null,
-          )
+        : schedule.toolKind === 'metrics'
+          ? await automation.claimAndAdmitSlot(
+              tx,
+              queue,
+              schedule.id,
+              slotAt,
+              await metricPlans(tx, schedule, slotAt, nowMs, getRates),
+            )
+          : await claimTracking(
+              tx,
+              queue,
+              schedule.id,
+              slotAt,
+              await trackingPlans(tx, schedule, slotAt, nowMs, second, getRates),
+              requester !== null,
+            )
   if (!claim) throw new Fault('not_found')
 
   const lastRes = claimSummary(claim)
@@ -665,8 +685,8 @@ export async function runSlot(
       'budget_low',
       words(schedule.name, 'quota', (language) =>
         language === 'de'
-          ? `Geplante Ausführung wurde wegen Monatskontingent blockiert (${claim.reason}).`
-          : `The scheduled run was blocked by the monthly quota (${claim.reason}).`,
+          ? `Der Lauf ist gesperrt. Du hast die Monatsgrenze erreicht. Plane seltener.`
+          : `Monthly limit reached. The run was blocked. Schedule fewer runs.`,
       ),
       { runId: claim.runId, reason: claim.reason },
       nowMs,
@@ -860,6 +880,9 @@ async function reportRun(db: Database, runId: AutomationRunId, nowMs: number) {
       const outcome = {
         cents: facts.costCents ?? 0,
         partial: facts.toolKind === 'links' && facts.summary?.complete !== true,
+        lostPartial: facts.summary?.lostPartial === true || facts.links?.partial === true,
+        lostMissing: facts.summary?.lostMissing === true,
+        noComparison: facts.toolKind === 'links' && !facts.links,
         unchecked: facts.toolKind === 'index' && !facts.index,
       }
       // Looking around is no news of its own.
@@ -883,46 +906,21 @@ async function reportRun(db: Database, runId: AutomationRunId, nowMs: number) {
   })
 }
 
-// A mail body may have 100,000 characters. Longer digests name the rest by number.
-const digestLength = 90_000
-
 async function sendDigest(db: Database, entries: automation.PendingDigestItem[]) {
   const first = entries[0]!
-  const text = digestTexts[first.language]
-  const lines: string[] = []
-  let length = 0
-  for (const e of entries) {
-    const line = `- [${e.domain}] ${e.scheduleName}: ${e.title} (${e.message})`
-    length += line.length + 1
-    if (length > digestLength) break
-    lines.push(line)
-  }
-  const rest = entries.length - lines.length
-  if (rest) lines.push('', text.rest(rest))
-  await db.process(async (tx) => {
-    const mail = await automation.enqueueAutomationMail(tx, db.queue, {
-      // The first entry keeps a second organization in the same hour from being dropped as a duplicate.
-      key: `auto-digest:${first.recipientUserId}:${first.organizationId}:${first.id}`,
-      to: first.recipientEmail,
-      subject: `[CrawlFoundry] ${text.subject(entries.length)}`,
-      text: `${text.intro}\n\n${lines.join('\n')}`,
-    })
-    // A full queue is retried on the next tick. A Connect notice carries no digest contents.
-    if (mail.full) return
-    if (!mail.queued) {
-      for (const entry of entries) {
-        const template = noticeTemplate(entry.event, entry.toolKind)
-        if (!template || !entry.runId) continue
-        const result = await connectNotice(tx, db.queue, entry.runId, template, entry.language)
-        if (result && 'issue' in result) return
-      }
-    }
-    await automation.markDigestSent(
+  await db.process((tx) =>
+    sendAlert(
       tx,
-      entries.map((e) => e.id),
-      mail.queued,
-    )
-  })
+      db.queue,
+      entries.map((entry) => entry.id),
+      'digest',
+      `auto-digest:${first.recipientUserId}:${first.organizationId}:${first.id}`,
+      first.recipientEmail,
+      first.language,
+      first.event,
+      first.domain,
+    ),
+  )
 }
 
 export async function reconcileAutomationCompletions(db: Database, clock: () => number = Date.now) {
@@ -939,11 +937,10 @@ export async function reconcileAutomationCompletions(db: Database, clock: () => 
     }
   }
 
-  // Flush due 08:00 / weekly email digests, one per recipient and organization. Each has its own
+  // Flush due 08:00 / weekly email digests, one per recipient, site and event. Each has its own
   // transaction, so a broken one never holds back the others.
-  const digests = Map.groupBy(
-    await automation.pendingDigests(db, n),
-    (entry) => `${entry.recipientUserId}:${entry.organizationId}`,
+  const digests = Map.groupBy(await automation.pendingDigests(db, n), (entry) =>
+    JSON.stringify([entry.recipientUserId, entry.organizationId, entry.workspaceId, entry.event]),
   )
   for (const entries of digests.values()) {
     try {

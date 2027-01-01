@@ -6,6 +6,10 @@ import type { Prepared } from './prepared.ts'
 
 const code = 'the reason as a code of this server, never a sentence'
 const written = 'a sentence this server writes from figures and dates'
+export const googleUpdateTexts = {
+  'googleUpdates.name': 'a name from the fixed list in contracts/src/google-updates.ts',
+  'googleUpdates.source': 'a Google status URL from the same fixed list',
+}
 // Free texts nobody else can write (tests/capabilities/untrusted.test.ts), by capability and path.
 export const plainTexts: Record<string, Record<string, string>> = {
   'rankings.summary': { verdict: written },
@@ -13,7 +17,9 @@ export const plainTexts: Record<string, Record<string, string>> = {
   'rankings.change': { note: written },
   'rankings.bulk': { note: written },
   'rankings.stop': { note: written },
-  'rankings.history': { 'points.readingId': 'an ID' },
+  'rankings.timeline': googleUpdateTexts,
+  'rankings.competitor_timeline': googleUpdateTexts,
+  'rankings.history': { ...googleUpdateTexts, 'points.readingId': 'an ID' },
   'rankings.results': { 'items.type': 'the kind of an element, letters and underscores' },
   'rankings.measurements': { 'items.reason': code },
   'rankings.measurement': { reason: code },

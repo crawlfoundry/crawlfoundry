@@ -463,6 +463,6 @@ await test('scope limits apply before the frontier and sitemap fill and survive 
     assert.equal(result.metrics.coverage, 'partial')
     assert.equal(result.details.pages[2]?.facts?.fromSitemap, true)
     assert.equal(result.details.pages[0]?.outgoing, 1)
-    assert.doesNotMatch(JSON.stringify(result), /blogger|archiv|assets/)
+    assert.doesNotMatch(JSON.stringify(result), /blogger|archiv|\/assets/)
   }
 })

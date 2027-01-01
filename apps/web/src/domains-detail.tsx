@@ -13,6 +13,7 @@ import { rankedPages, standing } from './domains-data.ts'
 import { useCommand, ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { Intent, MarketInfo } from './keyword-library.tsx'
 import { readingLabel } from './keyword-library-data.ts'
+import { Paged } from './paged.tsx'
 
 export function LandingPages({
   row,
@@ -83,38 +84,54 @@ export function LandingPages({
                 {t('kwDepth')} {row.latest.depth}
               </div>
             </div>
-            <ul className="feature-plain dm-pages">
-              {pages.map(({ domain, hit }, i) => (
-                <li key={domain}>
-                  <div className="feature-row split">
-                    <strong>
-                      <bdi>{domain}</bdi>
-                    </strong>
-                    {hit ? (
-                      <Badge tone={i === 0 ? 'teal' : i === rival ? 'blue' : 'neutral'}>
-                        {t('kwOrganic')} {hit.organic} · {t('kwAbs')} {hit.absolute}
-                      </Badge>
-                    ) : (
-                      <span className="sub">{t('kwNoHit', { n: row.latest.depth })}</span>
-                    )}
-                  </div>
-                  {hit?.title && (
-                    <div>
-                      <bdi>{hit.title}</bdi>
-                    </div>
-                  )}
-                  {hit?.cut ? (
-                    <CutAddress host={new URL(hit.url).hostname} />
-                  ) : (
-                    hit && (
-                      <a href={hit.url} target="_blank" rel="noopener noreferrer">
-                        <bdi>{hit.url}</bdi>
-                      </a>
-                    )
-                  )}
-                </li>
-              ))}
-            </ul>
+            <Paged items={pages} most={4}>
+              {(shown, first) => (
+                <ul className="feature-plain dm-pages">
+                  {shown.map(({ domain, hit }, i) => (
+                    <li key={domain}>
+                      <div className="feature-row split">
+                        <strong>
+                          <bdi>{domain}</bdi>
+                        </strong>
+                        {hit ? (
+                          <Badge
+                            tone={first + i === 0 ? 'teal' : first + i === rival ? 'blue' : 'neutral'}
+                          >
+                            {t('kwOrganic')} {hit.organic} · {t('kwAbs')} {hit.absolute}
+                          </Badge>
+                        ) : (
+                          <span className="sub">
+                            {row.latest.observed?.[first + i] === false
+                              ? t('dmUncertain')
+                              : t('kwNoHit', { n: row.latest.depth })}
+                          </span>
+                        )}
+                      </div>
+                      {hit?.title && (
+                        <div className="truncate" title={hit.title}>
+                          <bdi>{hit.title}</bdi>
+                        </div>
+                      )}
+                      {hit?.cut ? (
+                        <CutAddress host={new URL(hit.url).hostname} />
+                      ) : (
+                        hit && (
+                          <a
+                            className="truncate"
+                            href={hit.url}
+                            title={hit.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            <bdi>{hit.url}</bdi>
+                          </a>
+                        )
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Paged>
             <p className="sub">{t('kwRankingHint')}</p>
             {entry.metrics && (entry.metrics.value.intent || entry.metrics.value.volume !== null) && (
               <div className="feature-row">
@@ -232,17 +249,23 @@ export function KeywordList({
             )}
           </div>
           {rows.length > 100 && <div className="sub">{t('dmSelectLimit')}</div>}
-          <div className="dm-list" role="group" aria-label={t('kwTotal')}>
-            {rows.map(({ id, phrase }) => (
-              <Check
-                key={id}
-                label={phrase}
-                checked={ids.includes(id)}
-                disabled={disabled || (ids.length >= 100 && !ids.includes(id))}
-                change={(checked) => select(checked ? [...ids, id] : ids.filter((item) => item !== id))}
-              />
-            ))}
-          </div>
+          <Paged items={rows} most={9}>
+            {(shown) => (
+              <div className="dm-list" role="group" aria-label={t('kwTotal')}>
+                {shown.map(({ id, phrase }) => (
+                  <Check
+                    key={id}
+                    label={phrase}
+                    checked={ids.includes(id)}
+                    disabled={disabled || (ids.length >= 100 && !ids.includes(id))}
+                    change={(checked) =>
+                      select(checked ? [...ids, id] : ids.filter((item) => item !== id))
+                    }
+                  />
+                ))}
+              </div>
+            )}
+          </Paged>
         </div>
         {problem}
         <div className="actions end">

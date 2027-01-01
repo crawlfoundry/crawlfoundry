@@ -1,12 +1,47 @@
 // AI visibility: overview, questions, topics and sources with their windows.
 export const visibilityAreaMessages = {
+  kvGoogleAi: ['Google-KI-Antworten', 'Google AI answers'],
+  kvAiClicks: ['Google-KI-Klicks', 'Google AI clicks'],
+  kvAiImpressions: ['Google-KI-Einblendungen', 'Google AI impressions'],
+  kvAiShown: ['Einblendungen', 'Impressions'],
+  kvAiPrior: ['Davor', 'Previous'],
+  kvAiDelta: ['Änderung', 'Change'],
+  kvAiPages: ['Häufig gezeigte Seiten', 'Most shown pages'],
+  kvAiIncluded: [
+    'Diese Werte sind in den Zahlen der Google-Suche enthalten. Google zeigt nicht immer alle Seiten.',
+    'These figures are included in Google Search totals. Google may omit some pages.',
+  ],
+  kvAiUnknown: [
+    'Noch keine Messung. Beim nächsten Abruf prüfen wir die Werte wieder.',
+    'No measurement yet. We’ll check again at the next import.',
+  ],
+  kvAiUnsupported: [
+    'Für diese Website stellt Google die KI-Zahlen noch nicht bereit.',
+    'Google does not yet provide AI figures for this property.',
+  ],
+  kvAiNoPrior: ['Für den Vergleich fehlen Werte.', 'Some comparison figures are missing.'],
+  kvAiNoRows: ['Google hat keine Seiten gemeldet.', 'Google reported no pages.'],
+  kvAiNoPage: [
+    'Google hat für diese Seite keinen Wert gemeldet.',
+    'Google reported no figure for this page.',
+  ],
+  kvAiAsk: [
+    'Bitte jemanden mit Zugriffsrechten, Google zu verbinden.',
+    'Ask someone with access to connect Google.',
+  ],
+  kvAiReading: ['Wir holen die Werte von Google.', 'Reading figures from Google.'],
+  kvAiGaps: ['Die Summe umfasst nur die gemeldeten Tage.', 'The total covers reported days only.'],
+  kvAiShow: ['Beispiel ansehen', 'View example'],
+  kvAiHide: ['Beispiel schließen', 'Close example'],
+  kvAiExample: ['Beispiel für Google-KI-Antworten', 'Example of Google AI answers'],
+  kvAiLink: ['Google verbinden', 'Connect Google'],
   kvTabOverview: ['Übersicht', 'Overview'],
   kvTabQuestions: ['Fragen', 'Questions'],
   kvTabTopics: ['Themen', 'Topics'],
   kvTabSources: ['Quellen', 'Sources'],
   kvRunsAndPlan: ['Messungen und Zeitplan', 'Measurements and schedule'],
-  kvChooseAssistants: ['Assistenten wählen', 'Choose assistants'],
   kvMeasureNow: ['Jetzt messen', 'Measure now'],
+  kvMeasureTitle: ['KI-Sichtbarkeit messen', 'Measure AI visibility'],
   kvMeasure: ['Messen', 'Measure'],
   kvAgain: ['Nochmal messen', 'Measure again'],
   kvRetry: ['Nachholen', 'Try again'],
@@ -43,6 +78,10 @@ export const visibilityAreaMessages = {
   kvAsk: ['Deine Fragen', 'Your questions'],
   kvAskPlaceholder: ['Was fragen deine Kunden eine KI?', 'What do your customers ask an AI?'],
   kvAskExample: ['Welche Anbieter sind empfehlenswert?', 'Which providers can you recommend?'],
+  kvLongLine: [
+    'Kürze die Frage in Zeile {line} auf höchstens 1.200 Zeichen.',
+    'Shorten the question on line {line} to at most 1,200 characters.',
+  ],
   kvAskLines: ['Mehrere Fragen? Eine je Zeile.', 'Several questions? One per line.'],
   kvAskCount: [
     '{count, plural, one {Eine Frage} other {# Fragen}}',
@@ -70,14 +109,11 @@ export const visibilityAreaMessages = {
   kvAssistants: ['Assistenten', 'Assistants'],
   kvAssistant: ['Assistent', 'Assistant'],
   kvAssistantsMore: ['Weitere Assistenten', 'More assistants'],
-  kvOneRun: [
-    'Eine Messung mit {count, plural, one {einer Frage} other {# Fragen}}: höchstens {amount}',
-    'One measurement with {count, plural, one {one question} other {# questions}}: at most {amount}',
-  ],
+  kvOnly: ['Nur', 'Only'],
+  kvOnlyOne: ['Nur {name}', 'Only {name}'],
+  kvWithoutOne: ['Ohne {name} höchstens {amount}', 'At most {amount} without {name}'],
   kvAssistantsNote: ['Gilt auch für die nächsten Messungen.', 'Also applies to the next measurements.'],
   kvAllAssistants: ['Alle Assistenten', 'All assistants'],
-  kvPerAnswer: ['höchstens {price} je Antwort', 'at most {price} per answer'],
-  kvDone: ['Fertig', 'Done'],
   kvIdeas: ['Das könnten deine Kunden auch fragen', 'Your customers might also ask'],
 
   // Price and purchase
@@ -85,7 +121,7 @@ export const visibilityAreaMessages = {
     '{count, plural, one {Eine Antwort} other {# Antworten}}, etwa {amount}',
     '{count, plural, one {One answer} other {# answers}}, about {amount}',
   ],
-  kvPriceLine: ['{count, number} × {price}', '{count, number} × {price}'],
+  kvUsually: ['etwa {amount}', 'about {amount}'],
   kvPriceWait: ['Preis …', 'Price …'],
   kvPriceAgain: ['Preis neu laden', 'Reload price'],
   kvFromBalance: ['Aus dem Guthaben.', 'From the balance.'],
@@ -102,11 +138,16 @@ export const visibilityAreaMessages = {
     'It has changed since it was shown. Nothing has been ordered so far.',
   ],
   kvMeasureFor: ['Für höchstens {amount} messen', 'Measure for at most {amount}'],
+  kvMeasureFree: ['Kostenlos messen', 'Measure for free'],
   kvTopUpOthers: [
     'Guthaben lädt auf, wer bei euch die Abrechnung verwaltet.',
     'Whoever manages billing in your team can top up the balance.',
   ],
   kvNotStarted: ['Nicht gestartet', 'Not started'],
+  kvMaybeStarted: [
+    'Unklar, ob die Messung läuft. Eine Wiederholung kauft nichts doppelt.',
+    'It is unclear whether the measurement is running. Repeating it buys nothing twice.',
+  ],
 
   // Figures
   kvNamed: ['Genannt', 'Mentioned'],

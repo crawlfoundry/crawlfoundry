@@ -1,3 +1,5 @@
+import type { Payer } from '@crawlfoundry/contracts/order-money'
+import type { Supply } from './balance-wording.ts'
 import { organizationCatalog } from './organization-catalog.ts'
 import { shellMessages } from './shell-messages.ts'
 import { translate, type Texts } from './translator.ts'
@@ -13,9 +15,10 @@ export const messages: Readonly<Record<Label, readonly [string, string]>> = {
   ...shellMessages,
   ...websiteCatalog,
 }
-export type Translate = (key: Label, args?: Record<string, string | number>) => string
+export type Translate = (key: Label, args?: Record<string, string | number>, payer?: Payer) => string
 const pick = (side: 0 | 1) =>
   Object.fromEntries(Object.entries(messages).map(([key, pair]) => [key, pair[side]])) as Texts
 const loaded: Partial<Record<Locale, Texts>> = {}
 export const texts = (locale: Locale) => (loaded[locale] ??= pick(locale === 'de' ? 0 : 1))
-export const translator = (locale: Locale, linked = false) => translate(texts(locale), locale, linked)
+export const translator = (locale: Locale, linked: Supply = false) =>
+  translate(texts(locale), locale, linked)

@@ -1,9 +1,11 @@
 import { useMemo } from 'react'
 import { Dialog, Loading } from '@crawlfoundry/ui'
-import type {
-  BacklinkTable,
-  BacklinkTableName,
-  BacklinkTableQuery,
+import {
+  backlinkExportKey,
+  sameBacklinkList,
+  type BacklinkTable,
+  type BacklinkTableName,
+  type BacklinkTableQuery,
 } from '@crawlfoundry/contracts/backlinks'
 import { usePage } from './context.ts'
 import { RequestError } from './api.ts'
@@ -14,13 +16,13 @@ import { useSiteQuery } from './feature-state.tsx'
 import { ownSources, useBacklinkMerged, useBacklinks, type BacklinkTarget } from './backlinks-state.ts'
 
 const pageSize = 100
-type Saved<R> = { date: string | null; total: number; page: number; rows: R[]; workspaceId: string }
+type Saved<R> = Omit<BacklinkTable, 'table' | 'rows'> & { rows: R[] }
 
-// Every page of one saved list. Another day or size in between is another list.
+// Every page must still belong to the list on display.
 function useCollect() {
   const { feed, generation, site } = usePage()
   return async <R,>(
-    first: { date: string | null; total: number },
+    first: BacklinkTable,
     read: (page: number) => Promise<Saved<R>>,
     signal: AbortSignal,
     progress: (done: number) => void,
@@ -31,12 +33,7 @@ function useCollect() {
       signal.throwIfAborted()
       if (feed.getSnapshot().generation !== generation || batch.workspaceId !== site.workspaceId)
         throw new RequestError('forbidden')
-      if (
-        batch.date !== first.date ||
-        batch.total !== first.total ||
-        batch.page !== page ||
-        !batch.rows.length
-      )
+      if (!sameBacklinkList(first, batch) || batch.page !== page || !batch.rows.length)
         throw new RequestError('conflict')
       rows.push(...batch.rows)
       progress(rows.length)
@@ -51,7 +48,7 @@ function useCollect() {
 function useCollectParts() {
   const { feed, generation, site } = usePage()
   return async <T extends BacklinkTableName>(
-    first: Pick<BacklinkTable, 'date' | 'excerpt'>,
+    first: BacklinkTable,
     { sort, descending = true }: BacklinkTableQuery,
     read: (pick: { part: number } | { rest: number }) => Promise<Page<T>>,
     signal: AbortSignal,
@@ -65,14 +62,11 @@ function useCollectParts() {
       signal.throwIfAborted()
       if (feed.getSnapshot().generation !== generation || batch.workspaceId !== site.workspaceId)
         throw new RequestError('forbidden')
-      if (
-        batch.date !== first.date ||
-        batch.rows.length !== batch.total ||
-        (step <= parts && (batch.excerpt?.parts !== parts || batch.excerpt.rows !== stored))
-      )
+      if (!sameBacklinkList(first, batch) || batch.rows.length !== batch.total)
         throw new RequestError('conflict')
       // The pages of a supplier can overlap. Every entry leaves once.
-      for (const row of batch.rows) if (!found.has(nameOf(row))) found.set(nameOf(row), row)
+      for (const row of batch.rows)
+        if (!found.has(backlinkExportKey(row))) found.set(backlinkExportKey(row), row)
       progress(step <= parts ? Math.min(step * 1000, stored) : found.size)
     }
     const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
@@ -89,20 +83,10 @@ function useCollectParts() {
     })
   }
 }
-const nameOf = (row: AnyBacklink) =>
-  'from' in row
-    ? row.from + '\n' + row.to
-    : 'domain' in row
-      ? row.domain
-      : 'url' in row
-        ? row.url
-        : JSON.stringify(row.anchor)
 
 type Query<T> = BacklinkTableQuery & { table: T }
 // One page of the list the query names. The server answers with that list only.
-type Page<T extends BacklinkTableName> = Omit<BacklinkTable, 'table' | 'rows'> & {
-  rows: BacklinkRows[T][]
-}
+type Page<T extends BacklinkTableName> = Saved<BacklinkRows[T]>
 const pageOf = <T extends BacklinkTableName>(table: T, data: BacklinkTable): Page<T> => {
   if (data.table !== table) throw new RequestError('conflict')
   const rows: AnyBacklink[] = data.rows

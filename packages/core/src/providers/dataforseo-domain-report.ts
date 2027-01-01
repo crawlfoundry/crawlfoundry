@@ -1,13 +1,15 @@
 import { z } from 'zod'
 import { DomainReport } from '@crawlfoundry/contracts/domain-report'
 import { belongsTo } from '@crawlfoundry/contracts/documents'
+import { Phrase } from '@crawlfoundry/contracts/keywords'
 import { MarketSelection } from '@crawlfoundry/contracts/market-library'
 import type { MarketTarget } from '@crawlfoundry/contracts/market-target'
 import { RivalFilter } from '@crawlfoundry/contracts/market-reports'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import { locationCodes } from './dataforseo-products.ts'
+import { sorts } from './dataforseo-target.ts'
 import { place, reaches } from './dataforseo-market-values.ts'
-import { metrics, publicUrl, WithheldRows } from './keyword-data-values.ts'
+import { metrics, publicUrl, utc, WithheldRows } from './keyword-data-values.ts'
 
 type Module = DomainReport['type']
 type Fields = Record<string, unknown>
@@ -51,6 +53,21 @@ export function domainReportParams(
   }
 
   const base = { offset: 0, include_clickstream_data: false }
+  if (type === 'lostKeywords') {
+    return {
+      body: {
+        ...target,
+        ...base,
+        limit: rows,
+        historical_serp_mode: 'lost',
+        item_types: ['organic'],
+        filters: ['ranked_serp_element.serp_item.rank_group', '<=', 100],
+        order_by: sorts.position,
+      },
+      defaults: base,
+      optional: { ...optional, load_rank_absolute: false },
+    }
+  }
   if (type === 'gap') {
     if (
       !rival ||
@@ -136,28 +153,23 @@ const scope = z.object({
   language_code: z.string(),
   device: desktop,
 })
+const itemScope = z.looseObject({
+  se_type: google.nullish(),
+  device: z.literal('desktop').nullish(),
+  language_code: z.string().nullish(),
+  location_code: z.int().nullish(),
+})
 const result = scope.extend({
   target: z.string().optional(),
   target1: z.string().optional(),
   target2: z.string().optional(),
-  total_count: count,
+  total_count: count.nullish(),
   items_count: count,
   offset: z.literal(0).optional(),
-  items: z
-    .array(
-      z.looseObject({
-        se_type: google.nullish(),
-        device: z.literal('desktop').nullish(),
-        language_code: z.string().nullish(),
-        location_code: z.int().nullish(),
-      }),
-    )
-    .max(1000)
-    .nullable(),
+  items: z.array(itemScope).max(1000).nullable(),
 })
-// An empty relevant_pages response can carry an explicit null total.
-// Enforce zero returned rows below and keep the supplier total unknown.
-const pageResult = result.extend({ total_count: count.nullable() })
+// Keep every slot for the count check. An invalid hit cannot supply a keyword.
+const lostResult = result.extend({ items: z.array(itemScope.catch({})).max(1000).nullable() })
 const history = z.object({
   year: z.int().min(2020).max(9999),
   month: z.int().min(1).max(12),
@@ -172,6 +184,51 @@ const competitor = z.object({
   competitor_metrics: summary.nullish(),
   full_domain_metrics: summary.nullish(),
 })
+const lostKeyword = z.object({
+  keyword_data: scope.partial().extend({ keyword: Phrase }),
+  ranked_serp_element: z
+    .object({
+      se_type: google.nullish(),
+      is_lost: z.literal(true).nullish(),
+      last_updated_time: utc.nullish(),
+      serp_item: z
+        .object({
+          se_type: google.nullish(),
+          type: z.literal('organic').nullish(),
+          is_malicious: z.literal(false).nullish(),
+          domain: z.string().nullish(),
+          url: z.string().nullish(),
+          rank_group: z.int().positive().max(100).nullish(),
+        })
+        .nullish(),
+    })
+    .nullish(),
+})
+
+function lostRow(
+  item: unknown,
+  data: z.infer<typeof scope>,
+  domain: string,
+  day: string,
+  address: (raw: string, expected: string, host?: string) => string | null | undefined,
+) {
+  const parsed = lostKeyword.safeParse(item)
+  if (!parsed.success) return []
+  const { keyword_data: keyword, ranked_serp_element } = parsed.data
+  const hit = ranked_serp_element?.serp_item
+  if (
+    (keyword.location_code ?? data.location_code) !== data.location_code ||
+    (keyword.language_code ?? data.language_code) !== data.language_code ||
+    (ranked_serp_element?.last_updated_time &&
+      new Date(ranked_serp_element.last_updated_time).toISOString().slice(0, 10) > day) ||
+    (hit?.domain != null && !belongsTo(hit.domain, domain))
+  )
+    return []
+  const url = hit?.url == null ? undefined : address(hit.url, domain, hit.domain ?? undefined)
+  if (url === null) return []
+  return [{ phrase: keyword.keyword, position: hit?.rank_group ?? null, url: url ?? null }]
+}
+
 const gap = z.object({
   keyword_data: scope.loose().extend({ keyword: z.string() }),
   first_domain_serp_element: z.object({
@@ -199,9 +256,10 @@ function opened(
 ) {
   const { domain, market, page: number, from, to, kind } = MarketSelection.parse(selection)
   const { body } = domainReportParams(type, domain, limit, day, rival, domains)
-  const data = (type === 'pages' ? pageResult : result).parse(value)
+  const schema = type === 'lostKeywords' ? lostResult : result
+  const data = schema.parse(value)
   const items = data.items ?? []
-  const total = data.total_count ?? 0
+  const total = data.total_count
   if (
     kind === 'marketLinks' ||
     number !== 1 ||
@@ -216,15 +274,18 @@ function opened(
     data.target2 !== body.target2 ||
     data.items_count !== items.length ||
     items.length > limit ||
-    items.length > total ||
-    (!items.length && total !== 0) ||
-    items.some(
-      (item) =>
-        (item.location_code != null && item.location_code !== data.location_code) ||
-        (item.language_code != null && item.language_code !== data.language_code),
-    )
+    (total != null && (items.length > total || (!items.length && total !== 0)))
   )
     throw new Error('Invalid domain report scope or counts')
+  for (const [i, item] of items.entries()) {
+    if (
+      (item.location_code ?? data.location_code) === data.location_code &&
+      (item.language_code ?? data.language_code) === data.language_code
+    )
+      continue
+    if (type !== 'lostKeywords') throw new Error('Invalid domain report item scope')
+    items[i] = {}
+  }
   return { domain, data, items, total }
 }
 
@@ -238,7 +299,7 @@ export function readTargetPages(
   target: MarketTarget,
 ) {
   const { domain, items, total } = opened('pages', selection, value, day, limit)
-  let partial = items.length < total
+  let partial = total == null ? items.length > 0 : items.length < total
   let outside = 0
   const rows = items.flatMap((item) => {
     const row = page.parse(item)
@@ -265,12 +326,11 @@ export function readDomainReport(
   limit: number,
   rival?: string,
   domains?: readonly string[],
-): { report: DomainReport; total?: number; partial: boolean } {
+): { report: DomainReport; total?: number; partial: boolean; skipped?: number } {
   const { domain, data, items, total } = opened(type, selection, value, day, limit, rival, domains)
-  let partial = items.length < total
-  // A foreign or malformed address rejects the delivery. A page on the expected
-  // host whose address is not publishable, such as a token-like path, is withheld
-  // without rewriting it and the report is marked partial.
+  let partial = total == null ? items.length > 0 : items.length < total
+  // A foreign host rejects a lost hit or the entire delivery for other reports.
+  // Withhold private paths on valid hosts without rewriting them.
   function url(raw: string, expected: string, host?: string) {
     const actual = URL.parse(raw)
     if (
@@ -278,8 +338,10 @@ export function readDomainReport(
       !/^https?:$/.test(actual.protocol) ||
       !belongsTo(actual.hostname, expected) ||
       (host !== undefined && actual.hostname !== host)
-    )
+    ) {
+      if (type === 'lostKeywords') return null
       throw new Error('Invalid report page host')
+    }
     const clean = publicUrl(raw)
     partial ||= !clean || clean.reduced
     return clean?.url
@@ -292,9 +354,16 @@ export function readDomainReport(
       ...(rival && { rival }),
       ...(domains && { domains: [...domains] }),
     })
-    return { report, ...(data.total_count !== null && { total: count }), partial }
+    return { report, ...(count != null && { total: count }), partial }
   }
 
+  if (type === 'lostKeywords') {
+    const rows = items.flatMap((item) => lostRow(item, data, domain, day, url))
+    const skipped = items.length - rows.length
+    if (skipped && !rows.length) throw new Error('Invalid lost keywords')
+    partial ||= skipped > 0
+    return { ...output(rows), skipped }
+  }
   if (type === 'totals') return output(items.map((item) => summary.parse(item.metrics)))
   if (type === 'history') {
     const { date_from, date_to } = historyWindow(day, limit)
@@ -336,7 +405,7 @@ export function readDomainReport(
         ...(row.competitor_metrics && { shared: row.competitor_metrics }),
         ...(row.full_domain_metrics && { full: row.full_domain_metrics }),
       })),
-      total - (items.length - rows.length),
+      total == null ? total : total - (items.length - rows.length),
     )
   }
   if (!rival) throw new Error('Missing rival')

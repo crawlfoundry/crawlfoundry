@@ -82,7 +82,7 @@ function entries(a: string, b: string): Entry[] {
     job(1, 13, 'tracking', 'failed'),
     job(1, 14, 'metrics', 'running', connection),
     job(1, 15, 'visibility', 'completed', jonas, b),
-    change(2, 9, 'addCustomer', 'Fotostudio Ramahi', null, null, null, jonas),
+    change(2, 9, 'addCustomer', 'fotostudio.example', null, null, null, jonas),
     {
       ...change(2, 12, 'program', 'content.brief_save', null, null, a, connection),
       title: { de: 'Briefing speichern', en: 'Save a briefing' },
@@ -300,7 +300,7 @@ await test('activity of a young, a busy and an unused organization', async () =>
   await area.locator('.activity-missing').getByRole('link', { name: 'Alle Aufträge' }).click()
   await page.waitForURL(/\/jobs\?.*service=serp/)
 
-  // Research and local rankings are not in that list. They open on their page of the website.
+  // A single job opens on its page of the website, what is missing in the list of all jobs.
   await page.unrouteAll()
   const research = (kind: 'discovery' | 'area', minute: number): Entry => ({
     is: 'job',
@@ -315,7 +315,8 @@ await test('activity of a young, a busy and an unused organization', async () =>
   await page.goto(address)
   await area.getByRole('button', { name: /2 lokale Messungen/ }).click()
   await area.getByText('Noch 1 Auftrag an diesem Tag.').waitFor()
-  assert.equal(await area.locator('.activity-missing').getByRole('link').count(), 0)
+  const missing = area.locator('.activity-missing').getByRole('link', { name: 'Alle Aufträge' })
+  assert.match((await missing.getAttribute('href')) ?? '', /\/jobs\?.*service=area/)
   const single = area.locator('.activity-row', { hasText: 'Keyword-Ideen' })
   assert.match(await single.innerText(), /läuft/)
   const target = async (name: string) =>

@@ -3,6 +3,7 @@ import {
   searchSummary,
   type SearchRowFocus,
   type SearchRowItem,
+  type SearchRowPage,
 } from '@crawlfoundry/contracts/analytics'
 import type { searchMetrics } from './analytics-data.ts'
 import { searchTypes } from './analytics-labels.ts'
@@ -15,6 +16,30 @@ import { inFocus } from '@crawlfoundry/contracts/measures'
 import { searchComparison, searchCoverage } from '@crawlfoundry/contracts/content-signals'
 import { searchEntry, sortEntries, type SearchEntry } from './monitor-report-data.ts'
 export { overlappingQueries } from '@crawlfoundry/contracts/content-signals'
+
+// Every page must still belong to the result shown when export was requested.
+export function sameExportPage(shown: SearchRowPage, batch: SearchRowPage, page: number) {
+  return (
+    batch.source !== 'none' &&
+    batch.source === shown.source &&
+    batch.workspaceId === shown.workspaceId &&
+    batch.dimension === shown.dimension &&
+    batch.fetchedAt === shown.fetchedAt &&
+    batch.total === shown.total &&
+    batch.unfilteredTotal === shown.unfilteredTotal &&
+    batch.limited === shown.limited &&
+    batch.availableFrom === shown.availableFrom &&
+    batch.hasOverlap === shown.hasOverlap &&
+    batch.comparisonReason === shown.comparisonReason &&
+    batch.hasComparison === shown.hasComparison &&
+    batch.unavailable === shown.unavailable &&
+    JSON.stringify([batch.period, batch.previousPeriod, batch.beside]) ===
+      JSON.stringify([shown.period, shown.previousPeriod, shown.beside]) &&
+    batch.page === page &&
+    batch.pageSize === 1000 &&
+    batch.items.length === Math.min(1000, batch.total - (page - 1) * 1000)
+  )
+}
 
 export type Group = SearchGroup | 'queryPage'
 export type Pivot = { field: 'query' | 'page'; value: string }
@@ -161,7 +186,12 @@ export function selectRows(
 
 // A download must still refer to the displayed grant, source and snapshot.
 // Reading the stored source rechecks access without starting a Google refresh.
-export function sameSearchReport(current: SourceState, workspaceId: string, shown: Connection) {
+export function sameSearchReport(
+  current: SourceState,
+  workspaceId: string,
+  shown: Connection,
+  same = (left: GoogleReport, right: GoogleReport) => JSON.stringify(left) === JSON.stringify(right),
+) {
   const fresh = current.source
   return (
     current.workspaceId === workspaceId &&
@@ -174,11 +204,14 @@ export function sameSearchReport(current: SourceState, workspaceId: string, show
     fresh.fetchedAt === shown.fetchedAt &&
     fresh.restored === shown.restored &&
     fresh.snapshot?.kind === 'search' &&
-    JSON.stringify(fresh.snapshot) === JSON.stringify(shown.snapshot)
+    shown.snapshot?.kind === 'search' &&
+    same(fresh.snapshot, shown.snapshot)
   )
 }
 
-export function toSearchRow(item: SearchRowItem): DetailedSearchRow {
+// Without a comparison a row keeps its figures and forgets the earlier ones.
+export function toSearchRow(item: SearchRowItem, compared = true): DetailedSearchRow {
+  const { previous } = item
   return {
     id: item.id,
     name: item.name,
@@ -188,10 +221,10 @@ export function toSearchRow(item: SearchRowItem): DetailedSearchRow {
     impressions: item.impressions,
     ctr: item.ctr,
     position: item.position,
-    prior: item.previous ? searchSummary([item.previous]) : null,
-    clicksChange: item.clicksChange,
-    impressionsChange: item.impressionsChange,
-    positionChange: item.positionChange,
+    prior: compared && previous ? searchSummary([previous]) : null,
+    clicksChange: compared ? item.clicksChange : null,
+    impressionsChange: compared ? item.impressionsChange : null,
+    positionChange: compared ? item.positionChange : null,
     ...(item.overlap ? { overlap: true } : {}),
     ...(item.bing !== undefined ? { bing: item.bing } : {}),
   }

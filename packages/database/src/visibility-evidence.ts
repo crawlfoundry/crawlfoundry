@@ -19,6 +19,7 @@ const Waiting = z.strictObject({
       // Read by the caller. One unreadable answer must not hold up the others.
       body: z.unknown(),
       origin: AnswerOrigin,
+      cut: z.boolean(),
       brand: Prompt.shape.brand.nullable(),
     }),
   ),

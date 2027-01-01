@@ -8,6 +8,7 @@ import {
   Fetched,
   fetchRequestBytes,
   type FetchPage,
+  type Permit,
 } from '@crawlfoundry/contracts/fetch'
 import { boundedText } from './http.ts'
 import type { HttpsGateway, SiteGateway } from './proxy.ts'
@@ -92,8 +93,9 @@ export async function serveBridge(socket: string, source?: FetchPage | HttpsGate
         if (!response.writableFinished) controller.abort()
       })
     watch(res)
-    const permit = () => {
+    const permit: Permit = (request) => {
       const response = current
+      if (job.study && !request) return Promise.resolve(false)
       if (!response || signal.aborted) return Promise.resolve(false)
       current = undefined
       const ticket = randomUUID()
@@ -111,7 +113,7 @@ export async function serveBridge(socket: string, source?: FetchPage | HttpsGate
         })
         signal.addEventListener('abort', cancel, { once: true })
         response.writeHead(202, { 'Content-Type': 'application/json' })
-        response.end(JSON.stringify({ ticket }))
+        response.end(JSON.stringify({ ticket, ...(job.study && { request }) }))
       })
     }
     try {

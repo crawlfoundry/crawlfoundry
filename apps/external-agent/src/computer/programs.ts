@@ -4,6 +4,13 @@ import type { ProgramId, ProblemCode, Run } from './protocol.ts'
 export const mcpName = 'crawlfoundry'
 export const mcpUrl = 'http://gate:8700/mcp'
 export const toolName = (name: string) => `mcp__${mcpName}__${name}`
+export function offeredTools(program: ProgramId, tools: Run['tools']) {
+  const names = new Set(tools.map((tool) => toolName(tool.name)))
+  // Claude retains this built-in even with --tools ''. It only ends the conversation.
+  if (program === 'claude') names.add('EndConversation')
+  return names
+}
+
 export type Line = {
   text?: string
   // A part of a longer answer.
@@ -61,7 +68,7 @@ const claude: Adapter = {
     '-p',
     ...['--output-format', 'stream-json'],
     '--verbose',
-    // No built-in tools at all: no shell, no files, no web.
+    // Disable shell, files and web. Claude can still end the conversation.
     ...['--tools', ''],
     '--strict-mcp-config',
     ...['--mcp-config', files.mcp],
@@ -78,6 +85,16 @@ const claude: Adapter = {
   line(event) {
     if (event.type === 'system' && event.subtype === 'init')
       return { tools: z.array(z.string()).catch(['?']).parse(event.tools) }
+    if (event.type === 'assistant') {
+      const blocks = object(event.message).content
+      if (Array.isArray(blocks))
+        return {
+          tools: blocks
+            .map(object)
+            .filter((block) => block.type === 'tool_use' || block.type === 'server_tool_use')
+            .map((block) => string(block.name) ?? '?'),
+        }
+    }
     if (event.type === 'system' && event.subtype === 'api_retry') {
       const at = count(object(event.usage_limit).resets_at)
       return at ? { until: at * 1000 } : {}

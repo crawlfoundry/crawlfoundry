@@ -91,7 +91,7 @@ await test('an existing observation distinguishes citations, additional sources 
   await visible('Nennen dich ChatGPT und Google?')
   await open('Übersicht')
   // The head of the tracking has the same words as the tab and stays until the next page is here.
-  await page.getByRole('main').getByRole('heading', { name: 'Übersicht', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Übersicht', exact: true }).waitFor()
   await page.getByRole('main').getByText('KI-Sichtbarkeit', { exact: true }).first().click()
   await visible('Wie sichtbar bist du in KI?')
   await open('Werkzeuge')

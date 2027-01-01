@@ -98,7 +98,9 @@ export function Discover({
                     <span>
                       {latest.ranks[0]
                         ? t('kwPosition') + ' ' + latest.ranks[0]
-                        : t('kwNoHit', { n: latest.depth })}
+                        : latest.observed?.[0] === false
+                          ? t('srpUnknown')
+                          : t('kwNoHit', { n: latest.depth })}
                     </span>
                   </span>
                 </span>

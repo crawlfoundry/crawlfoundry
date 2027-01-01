@@ -178,6 +178,44 @@ const change = {
 const command = { op: 'apply', connection, change }
 const request = { profile: digest(JSON.stringify(profile)), command }
 const effect = { status: 'applied', pullNumber: 14, mergeCommit: null }
+await test('inspection works across a rolling broker upgrade in either order', async (t) => {
+  const cmd = { op: 'inspect', connection, runId: change.runId }
+  const legacy = {
+    base: change.base,
+    head,
+    diffDigest: change.diffDigest,
+    pullNumber: null,
+    pullStatus: 'absent',
+    mergeCommit: null,
+    checks: 'passed',
+  }
+  const current = { ...legacy, files: [], before: [] }
+  const path = await listen(t, githubServer({ profile, perform: () => Promise.resolve(current) }))
+  const socket = createConnection(path)
+  socket.write(JSON.stringify({ ...request, command: cmd }) + '\n')
+  const reply = await frame(socket, AbortSignal.timeout(5000))
+  socket.destroy()
+  assert.deepEqual(JSON.parse(reply), { result: legacy })
+  const inspect = async (endpoint: string) =>
+    (await githubClient(context, endpoint)).integration.forge.inspectResult(
+      connection,
+      change.runId,
+      undefined,
+    )
+  assert.deepEqual(await inspect(path), current)
+  const calls: string[] = []
+  const old = githubServer({
+    profile,
+    perform(command) {
+      calls.push(command.op)
+      if ('versions' in command) return Promise.reject(new Error('Unsupported request'))
+      return Promise.resolve(legacy)
+    },
+  })
+  assert.deepEqual(await inspect(await listen(t, old)), legacy)
+  assert.deepEqual(calls, ['inspect', 'inspect'])
+})
+
 await test('broker asks separately for each effect, never retries a lost reply and keeps recovery read-only', async (t) => {
   let writes = 0,
     recoveries = 0,

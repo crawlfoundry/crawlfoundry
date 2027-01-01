@@ -14,11 +14,7 @@ export const targetMessages = {
     'There is no data for {path}. Choose a public folder or a public page.',
   ],
   tgWhole: ['Ganze Domain', 'Whole domain'],
-  tgViews: ['Ansichten für {target}', 'Views for {target}'],
-  tgOverview: ['Überblick', 'Overview'],
   tgBack: ['{target} · Zurück zur ganzen Domain', '{target} · Back to the whole domain'],
-  tgOther: ['Andere Domain, Ordner oder Seite …', 'Other domain, folder or page …'],
-  tgCheck: ['Domain, Ordner oder Seite prüfen', 'Check a domain, folder or page'],
   tgOf: ['{count} von {loaded}', '{count} of {loaded}'],
   tgOfLoaded: [
     '{count} von {loaded} geladenen, {total} insgesamt',

@@ -1,4 +1,12 @@
-import { meteredCall, RunBudget, StaleLease, type AgentMeter, type Lease } from './agent-call.ts'
+import {
+  fitsFileRound,
+  meteredCall,
+  RunBudget,
+  StaleLease,
+  type AgentMeter,
+  type Lease,
+} from './agent-call.ts'
+import { fileHistory, replyRound } from './model-round.ts'
 import { deliverInstruction } from './agent-instruction.ts'
 import { assessCanonical } from './agent-repository-check.ts'
 import type { PackageId, WorkspaceId } from '@crawlfoundry/contracts/access'
@@ -11,7 +19,7 @@ import {
   type ModelProvider,
 } from '@crawlfoundry/contracts/agents'
 import type { ConnectAgentReceipt } from '@crawlfoundry/contracts/connect'
-import type { agents } from '@crawlfoundry/database'
+import { sqlState, type agents } from '@crawlfoundry/database'
 import type { ConnectAgents, RemoteRun, RemoteTurn } from './agent-connect.ts'
 import { deskModels, priceProof, type ModelDesk } from './agent-model-catalog.ts'
 import { agentLabel, playbook, playbookVersion, roleSpecs, stepText } from './agent-roles.ts'
@@ -20,6 +28,7 @@ import { callTool, closeSteps, StepLog } from './agent-steps.ts'
 export type { AgentSandbox } from './agent-sandbox.ts'
 import {
   defaultToolChars,
+  eventTool,
   toolSpecs,
   platformTools,
   type runToolCall,
@@ -36,7 +45,7 @@ import {
   type CatalogReads,
   type ToolRun,
 } from './agent-tools.ts'
-import { assignableModels, type RemoteDesk } from './platform-catalog.ts'
+import { assignableModels, modelTariff, type RemoteDesk } from './platform-catalog.ts'
 import {
   companyNotice,
   companySummary,
@@ -342,12 +351,12 @@ function approvedModel(
   changed: boolean,
 ) {
   if (run.connect && changed) return false
-  const binding = run.cloud ?? run.direct
+  const binding = run.sale ?? run.cloud ?? run.direct
   return (
     !binding ||
     (!changed &&
       model.account?.grantId === binding.grantId &&
-      model.account.version === (run.cloud?.version ?? run.priceVersion) &&
+      model.account.version === (run.sale?.version ?? run.cloud?.version ?? run.priceVersion) &&
       model.eurPerUsd === binding.eurPerUsd &&
       model.price.inputUsdPer1M === binding.inputUsdPer1M &&
       model.price.outputUsdPer1M === binding.outputUsdPer1M)
@@ -373,9 +382,9 @@ async function prepareSession(agenda: Agenda, deps: LoopDeps, lease: Lease, step
     ]),
   )
   const own = info.packageId ? tasks.get(info.packageId) : undefined
-  if ((info.direct || info.connect) && !own) return null
+  if ((info.direct || info.sale || info.connect) && !own) return null
   const choice: ModelChoice | null =
-    kept || info.direct || info.cloud || info.connect
+    kept || info.direct || info.sale || info.cloud || info.connect
       ? {
           ...{ provider: info.provider, model: info.model, chosenBy: info.chosenBy, connectionId: null },
           ...{ reason: 'Model and price of the order', fellBack: false, wanted: null },
@@ -407,7 +416,7 @@ async function prepareSession(agenda: Agenda, deps: LoopDeps, lease: Lease, step
   }
   const ctx: ToolContext = {
     runId,
-    directTask: info.direct || info.connect ? info.packageId : null,
+    directTask: info.direct || info.sale || info.connect ? info.packageId : null,
     startedFor: info.packageId,
     agent,
     tasks,
@@ -457,7 +466,7 @@ function modelEvent(round: number, model: string, outcome: ChatOutcome, costCent
     inputTokens: usage?.inputTokens ?? null,
     outputTokens: usage?.outputTokens ?? null,
     costCents,
-    tools: outcome.ok ? outcome.toolCalls.slice(0, 10).map((c) => c.name.slice(0, 40)) : [],
+    tools: outcome.ok ? outcome.toolCalls.slice(0, 10).map((c) => eventTool(c.name)) : [],
   }
 }
 
@@ -471,7 +480,15 @@ async function runPrice(agenda: Agenda, deps: LoopDeps): Promise<RunPrice | null
     !!run.connect !== (channel === 'connect') ||
     (run.direct && channel !== 'selfhost') ||
     (run.cloud && channel !== 'cloud') ||
-    (!deps.models.simulated && channel !== 'selfhost' && !run.cloud && !run.connect)
+    (run.sale &&
+      (channel !== 'cloud' ||
+        run.cloud ||
+        !run.price?.tariff ||
+        !run.packageId ||
+        run.price.tariff !== modelTariff('cloud', run.sale.eurPerUsd, run.price.hash) ||
+        run.price.eurPerUsd !== run.sale.eurPerUsd ||
+        run.maximumCents > 500)) ||
+    (!deps.models.simulated && channel !== 'selfhost' && !run.cloud && !run.sale && !run.connect)
   )
     return null
   return {
@@ -511,6 +528,10 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
   let billed = false
   let steps: StepLog | null = null
   let remote: RemoteRun | null = null
+  let sale = false
+  // A diagnostic stop message is not a delivered result.
+  const callClosing = (state: Settle['state'], step?: StepInput | null) =>
+    sale && state !== 'completed' ? null : (step ?? null)
   const settle = async (
     state: Settle['state'],
     failure?: string,
@@ -528,7 +549,7 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
       tokensOut = receipt.outputTokens
     }
     const run = { store, lease, steps, clock }
-    if (await closeSteps(run, pausing, billed ? charged : undefined, closing ?? null)) {
+    if (await closeSteps(run, pausing, billed ? charged : undefined, callClosing(state, closing))) {
       state = 'cancelled'
       failure = 'stopped'
       repositoryExplanation = undefined
@@ -548,10 +569,12 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
       },
       clock(),
     )
-    if (settled === 'cancelled') {
+    if (settled === 'waived' || settled === 'cancelled_free') charged = 0
+    if (settled === 'cancelled' || settled === 'cancelled_free') {
       state = 'cancelled'
       failure = 'stopped'
-    } else if (settled !== 'settled' && settled !== 'same') throw new StaleLease()
+    } else if (settled !== 'waived' && settled !== 'settled' && settled !== 'same')
+      throw new StaleLease()
     return {
       status: 'settled' as const,
       state,
@@ -562,6 +585,7 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
     }
   }
   const settleError = async (error: unknown): Promise<LoopResult> => {
+    if (sale && sqlState(error) === '40P01') throw error
     try {
       // A pause refuses the next write as well. Its run still ends here.
       const stale = error instanceof StaleLease
@@ -577,6 +601,7 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
     if (await pausing()) return await settle('cancelled', 'stopped')
     const agenda = await store.agenda(lease)
     const info = agenda.run
+    sale = !!info.sale
     const agent = agenda.agent
     const role: AgentRole = agent.role
     // Billed when admitted with a price version and a maximum. The channel
@@ -599,6 +624,7 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
       budget,
       price,
       meter: deps.meter,
+      sale: info.sale ? { usd: 0n } : undefined,
       model,
       renew: async () => !deps.shutdown?.aborted && store.renew(lease, clock()),
     }
@@ -625,7 +651,7 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
       await steps.record(info.packageId!, closingStep(role, result.summary))
       return await settle('completed')
     }
-    if (!info.connect)
+    if (!info.connect && !sale)
       ctx.sandbox = await sandboxFor(
         deps.sandbox,
         lease,
@@ -644,10 +670,17 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
       if (result === 'unknown') return uncertain()
       return await settle(result.state, result.failure, null, result.explanation)
     }
-    const { offered, notice } = await platformTools(ctx, info, lease, store.catalog)
+    const { offered, notice, files } = await platformTools(
+      ctx,
+      info,
+      lease,
+      agenda.workspaceId,
+      store.catalog,
+      deps.connect,
+    )
     const specs = toolSpecs(offered)
     const messages: ChatMessage[] = [
-      { role: 'system', content: playbook(agent) + notice },
+      { role: 'system', content: playbook(agent, files) + notice },
       { role: 'user', content: contextMessage(ctx, agenda, info, limits.contextChars) },
     ]
     const specChars = JSON.stringify(specs).length
@@ -667,6 +700,7 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
         evidence: EvidenceKind.options.filter((kind) => !!ctx.evidence[kind]),
         knowledge: !!ctx.knowledge,
         company: hasCompany(ctx.company),
+        ...(files && { files: true as const }),
       }
       const terms = relayTerms(price, model.eurPerUsd)
       remote = deps.connect.run(runId, info.maximumCents, profile, terms)
@@ -681,22 +715,55 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
     // The next prompt must describe exactly the calls we accepted this round.
     // Only a final answer or an explicit handover ends the conversation.
     const applyReply = async (outcome: Extract<ChatOutcome, { ok: true }>) => {
-      const text = outcome.text.slice(0, 4000)
-      const calls = outcome.toolCalls.slice(0, limits.toolCalls)
-      messages.push({ role: 'assistant', content: text, toolCalls: calls })
-      if (!outcome.toolCalls.length) return text
-      const results = await runCalls(ctx, offered, calls, pausing, (call) =>
-        callTool(store, ctx, steps, offered, call, limits.toolChars),
+      const finish = await replyRound(
+        messages,
+        outcome,
+        limits.toolCalls,
+        4000,
+        async (calls) => {
+          const reads = calls.filter((c) => c.name === 'read_files').length
+          const results = await runCalls(ctx, offered, calls, pausing, (item) => {
+            const max =
+              item.name === 'read_files' ? Math.floor(limits.toolChars / reads) : limits.toolChars
+            return callTool(store, ctx, steps, offered, item, max)
+          })
+          if (reads && !results.some((r) => r.finish)) {
+            const next: ChatMessage[] = results.map(({ content }, index) => ({
+              role: 'tool',
+              toolCallId: calls[index]!.id,
+              content,
+            }))
+            const request = {
+              model: choice.model,
+              messages: fileHistory([...messages, ...next], limits.toolChars),
+              tools: specs,
+            }
+            if (!fitsFileRound(call, request, limits.minOutputTokens)) {
+              for (const result of results) {
+                if (result.event.name !== 'read_files' || !result.event.ok) continue
+                result.content = JSON.stringify({ error: 'too_large' })
+                result.event = {
+                  ...result.event,
+                  ok: false,
+                  error: 'too_large',
+                  chars: result.content.length,
+                }
+              }
+            }
+          }
+          return results
+        },
+        async (result) => {
+          await store.event(lease, 'tool', result.event, clock())
+          if (result.policy)
+            await store.event(
+              lease,
+              'policy',
+              { reason: result.policy, name: result.event.name },
+              clock(),
+            )
+        },
       )
-      calls.length = results.length
-      let finish: string | undefined
-      for (const [index, result] of results.entries()) {
-        messages.push({ role: 'tool', toolCallId: calls[index]!.id, content: result.content })
-        await store.event(lease, 'tool', result.event, clock())
-        if (result.policy)
-          await store.event(lease, 'policy', { reason: result.policy, name: result.event.name }, clock())
-        finish ??= result.finish
-      }
       if (outcome.toolCalls.length > limits.toolCalls)
         await store.event(
           lease,
@@ -714,6 +781,7 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
         authorize &&
         billed &&
         !remote &&
+        !info.sale &&
         rounds > 0 &&
         rounds < limits.rounds &&
         deadline !== null &&
@@ -725,7 +793,12 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
         const last = await meteredCall({
           ...call,
           round: ++rounds,
-          request: { model: choice.model, messages, tools: [], maxOutputTokens: limits.minOutputTokens },
+          request: {
+            model: choice.model,
+            messages: fileHistory(messages, limits.toolChars),
+            tools: [],
+            maxOutputTokens: limits.minOutputTokens,
+          },
           specChars: 2,
           minOutputTokens: limits.minOutputTokens,
           authorizeClose: async (ref) => !deps.shutdown?.aborted && authorize(lease, ref),
@@ -734,6 +807,18 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
         if (typeof last !== 'string') await record(last.outcome, last.cost)
       }
       return settle('cancelled', 'stopped')
+    }
+    // A paid run needs a result to count as finished.
+    const complete = (summary: string) =>
+      sale && !summary
+        ? settle('failed', 'model_unavailable')
+        : settle('completed', undefined, closingStep(role, summary))
+    const endCall = (response: string) => {
+      if (response === 'unknown') return uncertain()
+      if (response === 'stopped') return settle('cancelled', 'stopped')
+      if (response === 'budget')
+        return settle('budget_exhausted', undefined, closingStep(role, 'Stopped at the cost limit'))
+      return settle('failed', response)
     }
     let failures = 0
     let finish: string | undefined
@@ -756,22 +841,14 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
             round: rounds,
             request: {
               model: choice.model,
-              messages,
+              messages: fileHistory(messages, limits.toolChars),
               tools: specs,
               maxOutputTokens: limits.outputTokens,
             },
             specChars,
             minOutputTokens: limits.minOutputTokens,
           })
-      if (response === 'unknown') return uncertain()
-      if (response === 'stopped') return await settle('cancelled', 'stopped')
-      if (response === 'budget')
-        return await settle(
-          'budget_exhausted',
-          undefined,
-          closingStep(role, 'Stopped at the cost limit'),
-        )
-      if (typeof response === 'string') return await settle('failed', response)
+      if (typeof response === 'string') return await endCall(response)
       const { outcome } = response
       const cost = 'spentCents' in response ? remoteCost(response.spentCents) : response.cost
       await record(outcome, cost)
@@ -784,7 +861,7 @@ export async function runAgent(runId: AgentRunId, deps: LoopDeps): Promise<LoopR
       if (await pausing()) return await stop()
     }
     const summary = finish.trim().slice(0, agentLimits.stepSummary)
-    return await settle('completed', undefined, closingStep(role, summary))
+    return await complete(summary)
   } catch (error) {
     return settleError(error)
   }
@@ -828,7 +905,8 @@ async function runCalls(
       if (await pausing()) return results.slice(0, index + 1)
     }
     // A handover ends the approved brief. No later write may use that approval.
-    if (ctx.directTask && results[index]?.finish !== undefined) return results.slice(0, index + 1)
+    if ((ctx.directTask || call.name === 'propose_change') && results[index]?.finish !== undefined)
+      return results.slice(0, index + 1)
   }
   return results
 }

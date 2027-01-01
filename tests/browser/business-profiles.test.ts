@@ -8,6 +8,7 @@ import { openOn, storeBusiness, type StoredBusiness } from '../business-rows.ts'
 import { pictures } from './browser.ts'
 import { accessibility, verifyLayout, windowEverywhere } from './checks.ts'
 import { evaluationOrders, places } from './evaluation-orders.ts'
+import { switchLanguage } from './language.ts'
 import { product } from './product.ts'
 
 const shots = '.agent-work/staging/business-profiles/'
@@ -282,6 +283,8 @@ await test('business profiles: comparison, next steps, reviews, answer and purch
     const deliver = shop.hold()
     await dialog.getByRole('button', { name: 'Übernehmen und Werte laden' }).click()
     await dialog.getByRole('heading', { name: 'Profile und Rezensionen laden' }).waitFor()
+    const next = dialog.getByRole('button', { name: 'Weiter', exact: true })
+    await next.click()
     await dialog.getByLabel('Land').waitFor()
     const window = 'dialog[open], dialog[open] .lp-buy-list, dialog[open] .actions'
     const waiting = await places(page, window)
@@ -292,6 +295,7 @@ await test('business profiles: comparison, next steps, reviews, answer and purch
     assert.deepEqual(shop.asked.at(-1), {
       ...{ kind: 'local.profiles', businessIds: [unread], market: 'DE', language: 'de' },
     })
+    await dialog.getByRole('button', { name: 'Zurück', exact: true }).click()
     await dialog.getByRole('button', { name: 'Abbrechen' }).click()
     assert.equal(new URL(page.url()).searchParams.get('beside'), 'c2001,c2002,c2004')
     await main.locator('.lp-compare thead').getByText('Beetfreunde').waitFor()
@@ -299,6 +303,7 @@ await test('business profiles: comparison, next steps, reviews, answer and purch
 
     // Updating asks for both kinds with one price and one button.
     await main.getByRole('button', { name: 'Aktualisieren' }).click()
+    await next.click()
     await buy.waitFor()
     assert.deepEqual(await places(page, window), waiting)
     await dialog.getByText('4 Profile und Rezensionen').waitFor()
@@ -361,7 +366,7 @@ await test('business profiles: comparison, next steps, reviews, answer and purch
 
     // The same page in English.
     await page.goto(site.origin + '/account')
-    await main.getByRole('button', { name: 'English', exact: true }).click()
+    await switchLanguage(page, 'EN')
     await page.goto(base)
     await main.getByText('What customers write about').waitFor()
     await looks('englisch', true)

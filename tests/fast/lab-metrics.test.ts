@@ -7,6 +7,29 @@ import { auditPerformance as perf } from '@crawlfoundry/core'
 
 const origin = 'https://garten.example'
 
+await test('resource counts continue after an incomplete picture description', () => {
+  const rest =
+    '<script src="/shop.js"></script><link rel="stylesheet" href="/shop.css">' +
+    '<img src="/blue"><img src="/green"><iframe src="/sizes"></iframe>'
+  for (const alt of ['alt="Monitor 27""', "alt='it's'", 'alt=2<3']) {
+    const result = perf.pageResources('<img ' + alt + '>' + rest, origin)
+    assert.deepEqual([result.scripts, result.stylesheets, result.images, result.iframes], [1, 1, 2, 1])
+  }
+})
+
+await test('resource counts include embedded images and the following file', () => {
+  const image = 'data:image/png;base64,' + 'AQID'.repeat(16_384)
+  const result = perf.pageResources('<img src="' + image + '"><img src="/cover.png">', origin)
+  assert.equal(result.images, 2)
+  assert.equal(result.thirdParty, 0)
+})
+
+await test('resource counts keep quoted attributes together', () => {
+  const page = '<style>@font-face {font-family:book}</style><img alt="Books > guides" src="/a.png">'
+  const result = perf.pageResources(page, origin)
+  assert.deepEqual([result.inlineStyles, result.fonts, result.images], [1, 1, 1])
+})
+
 await test('resource counts read the head without executing anything', () => {
   const html =
     '<html><head><script src="/a.js"></script><script src="/b.js" defer></script>' +
@@ -146,4 +169,12 @@ await test('blocking files count distinct pages and the longest delay on each pa
       ['', 1, 30],
     ],
   )
+})
+
+await test('an external base makes a relative script foreign and template images are inert', () => {
+  const counts = perf.pageResources(
+    '<base href="https://cdn.example/"><script src="shop.js"></script><template><img src="/a.png"></template>',
+    origin,
+  )
+  assert.deepEqual([counts.scripts, counts.thirdParty, counts.images], [1, 1, 0])
 })

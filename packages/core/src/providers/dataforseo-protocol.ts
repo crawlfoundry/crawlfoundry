@@ -14,6 +14,28 @@ export const free = {
   cost: DecimalAmount.refine((amount) => units(amount) === 0n),
 }
 
+// Only a zero count can stand in for an omitted result.
+export function emptyResult(task: { result_count?: number | null | undefined; result?: unknown }) {
+  return (
+    task.result_count === 0 &&
+    (task.result == null || (Array.isArray(task.result) && !task.result.length))
+  )
+}
+
+// Labs can omit the locale of an empty list. Only a verified echo can restore it.
+export const emptyList = z.looseObject({
+  total_count: z.literal(0).nullish(),
+  items_count: z.literal(0),
+  items: z.tuple([]).nullable(),
+})
+
+export function withMarket(value: unknown, market: Record<string, unknown>) {
+  const empty = emptyList.safeParse(value).data
+  if (!empty || empty.location_code !== null || empty.language_code !== null) return value
+  const { location_code, language_code } = market
+  return { ...empty, location_code, language_code }
+}
+
 export function invoiceJson(raw: string) {
   return receiptJson(raw, (key, value, source) => {
     if (key === 'balance' || key === 'cost' || key === 'cpc' || key === 'competition')
@@ -21,7 +43,9 @@ export function invoiceJson(raw: string) {
     // A non-canonical number must never manufacture the explicit nulls used
     // to prove an empty Labs result. These fields cannot contain a boolean.
     if (typeof value === 'number' && Number.isInteger(value) && source !== String(value))
-      return ['items', 'location_code', 'language_code', 'total_count'].includes(key) ? false : null
+      return ['result', 'items', 'location_code', 'language_code', 'total_count'].includes(key)
+        ? false
+        : null
     return value
   })
 }

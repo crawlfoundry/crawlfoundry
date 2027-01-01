@@ -343,35 +343,34 @@ export function ProgramWindows({
     )
   const aim = shown.kind === 'reach' ? shown : undefined
   const closeReach = () => (aim?.under ? setOpen({ kind: 'rights', id: picked.id }) : close())
+  const picker = aim && (
+    <ReachDialog
+      title={t('vaWhere', { program: picked.label })}
+      tree={tree}
+      reach={aim.start ?? reaching.reach(picked)}
+      only={isBound(picked) ? tree.find(({ id }) => id === picked.customerId) : undefined}
+      shell={{ t, locale }}
+      pending={reaching.pending}
+      problem={reaching.problem}
+      take={(next) => reaching.change(picked, next, closeReach)}
+      cut={() => setOpen({ kind: 'last', id: picked.id })}
+      close={closeReach}
+    />
+  )
+  if (aim && !aim.under) return picker
   return (
-    <>
-      {(!aim || aim.under) && (
-        <RightsDialog
-          organization={making.organization}
-          connection={picked}
-          tree={tree}
-          reach={reaching.reach(picked)}
-          openReach={() => setOpen({ kind: 'reach', id: picked.id, under: true })}
-          activity={() => activity(picked)}
-          cut={() => setOpen({ kind: 'cut', id: picked.id })}
-          close={close}
-        />
-      )}
-      {aim && (
-        <ReachDialog
-          title={t('vaWhere', { program: picked.label })}
-          tree={tree}
-          reach={aim.start ?? reaching.reach(picked)}
-          only={isBound(picked) ? tree.find(({ id }) => id === picked.customerId) : undefined}
-          shell={{ t, locale }}
-          pending={reaching.pending}
-          problem={reaching.problem}
-          take={(next) => reaching.change(picked, next, closeReach)}
-          cut={() => setOpen({ kind: 'last', id: picked.id })}
-          close={closeReach}
-        />
-      )}
-    </>
+    <RightsDialog
+      organization={making.organization}
+      connection={picked}
+      tree={tree}
+      reach={reaching.reach(picked)}
+      openReach={() => setOpen({ kind: 'reach', id: picked.id, under: true })}
+      activity={() => activity(picked)}
+      cut={() => setOpen({ kind: 'cut', id: picked.id })}
+      close={close}
+    >
+      {picker}
+    </RightsDialog>
   )
 }
 

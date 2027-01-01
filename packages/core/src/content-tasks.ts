@@ -11,12 +11,19 @@ import { ruleText } from '@crawlfoundry/contracts/audit-export'
 import { careTexts } from '@crawlfoundry/contracts/content-signals'
 import { Rule } from '@crawlfoundry/contracts/evidence'
 import { CreateTask } from '@crawlfoundry/contracts/task-work'
-import { content, type Database, type Principal, type Scope, type Tx } from '@crawlfoundry/database'
+import {
+  content,
+  taskWork,
+  type Database,
+  type Principal,
+  type Scope,
+  type Tx,
+} from '@crawlfoundry/database'
 import { z } from 'zod'
 import { Fault } from './access.ts'
 import { openLinks } from './content-links.ts'
 import { pageScore } from './content-opportunities.ts'
-import { decided, describe, inventory, namedPage, type Inventory } from './content.ts'
+import { contentKey, decided, describe, inventory, namedPage, type Inventory } from './content.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { openTask } from './task-work.ts'
 
@@ -25,7 +32,7 @@ import { openTask } from './task-work.ts'
 
 type Language = 'de' | 'en'
 type Texts = readonly [de: string, en: string]
-const Planned = z.array(z.strictObject({ id: z.string(), task: CreateTask }))
+const Planned = z.array(z.strictObject({ id: z.string(), task: CreateTask, findingKey: z.string() }))
 type Planned = z.input<typeof Planned>
 const priority = { high: 'high', medium: 'normal', low: 'low' } as const
 const linkReasons: Record<LinkSuggestion['reason'], Texts> = {
@@ -83,8 +90,10 @@ function careTask(page: ContentPage, language: Language, basis: Inventory['basis
       subject: 'care:' + page.pageId,
       goal: say(careTexts[action]) + ': ' + short(page.path),
       rationale: text ? text.why + ' ' + text.fix : say(careTexts[reason as keyof typeof careTexts]),
-      // A rule was read by the audit, every other reason comes from the search data.
-      measuredAt: rule.success ? basis.audit?.checkedAt : basis.search?.fetchedAt,
+      measuredAt:
+        rule.success || action === 'remove' || action === 'redirect'
+          ? basis.audit?.checkedAt
+          : basis.search?.fetchedAt,
       pages: [page.url],
       evidence: [
         ...stated(['Klicks', 'Clicks'], page.search?.clicks),
@@ -108,14 +117,17 @@ async function openTasks(
   workspace: WorkspaceId,
   plan: (tx: Tx, s: Scope, site: Inventory, language: Language) => Promise<Planned>,
 ) {
+  let revision = -1
   const planned = await moduleQuery('content', db, reader, workspace, Planned, async (tx, s) => {
+    revision = s.revision
     const { language } = await content.place(tx, s)
     return plan(tx, s, await inventory(tx, s), language === 'de' ? 'de' : 'en')
   })
   return moduleCommand('agents', db, writer, workspace, async (tx, s) => {
+    if ((await taskWork.reviewLock(tx, s)).revision !== revision) throw new Fault('conflict')
     const tasks = []
-    for (const { id, task } of planned) {
-      const { packageId, status } = await openTask(tx, s, task)
+    for (const { id, task, findingKey } of planned) {
+      const { packageId, status } = await openTask(tx, s, task, undefined, findingKey)
       tasks.push({ id, taskId: packageId, status })
     }
     return tasks
@@ -128,12 +140,16 @@ export const careTasks = (db: Database, hands: Hands, workspace: WorkspaceId, na
     return names.map((name, i) => {
       const found = namedPage(site, name)
       if (!found) throw new Fault('not_found')
-      const page = describe(site, found, decisions)
+      const page = describe(site, found, decisions, true)
       if (page.care.urgency === null || page.decision)
         throw new Fault('invalid_request', {
           fields: [{ path: `pages.${i}`, issue: 'not_on_care_list' }],
         })
-      return { id: page.pageId, task: careTask(page, language, site.basis) }
+      return {
+        id: page.pageId,
+        task: careTask(page, language, site.basis),
+        findingKey: contentKey(found.readingKey, page.care.reason),
+      }
     })
   })
 
@@ -143,6 +159,7 @@ export const linkTasks = (db: Database, hands: Hands, workspace: WorkspaceId, id
     const links = await openLinks(tx, s, site, ids)
     return links.map(({ id, source, target, idea }) => ({
       id,
+      findingKey: contentKey(site.byPath.get(source.path)?.readingKey, id),
       task: {
         from: 'free',
         task: {
@@ -235,7 +252,7 @@ export async function stepTask(db: Database, hands: Hands, workspace: WorkspaceI
     if (actions && steps.length < actions.length)
       throw new Fault('invalid_request', { fields: [{ path: 'actions', issue: 'not_a_step' }] })
     // It has nothing left to do.
-    if (!steps.length) throw new Fault('conflict')
+    if (!steps.length) throw new Fault('conflict', { reason: 'no_open_steps' })
     const [first] = steps
     const page = site.pages.find(({ urlId }) => urlId === pageId)!
     const { row } = site.search.values(page.path)
@@ -267,7 +284,7 @@ export async function stepTask(db: Database, hands: Hands, workspace: WorkspaceI
         acceptance: steps.map((step) => say(stepTexts[step.action].done(step)).slice(0, 300)),
       },
     }
-    return [{ id: pageId, task }]
+    return [{ id: pageId, task, findingKey: contentKey(page.readingKey, names.join('+')) }]
   })
   const { taskId: packageId, status } = opened!
   return { packageId, status }

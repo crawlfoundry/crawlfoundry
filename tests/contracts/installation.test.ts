@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { operatorPreviewHeaders } from '@crawlfoundry/contracts/operator-board'
 import { test } from 'node:test'
 import { Readable } from 'node:stream'
 import { Client } from 'pg'
@@ -183,7 +184,7 @@ await test('an empty installation can be claimed once with a live local ticket a
       fetch(root + '/operator', { headers: { cookie, 'X-Crawl-Diagnostics': '1' } })
     const requestPreview = () =>
       fetch(root + '/operator', {
-        headers: { cookie, 'X-Crawl-Diagnostics': '1', 'X-Crawl-Update-Preview': '1' },
+        headers: { cookie, ...operatorPreviewHeaders },
       })
     const preview = async () => OperatorDiagnostics.parse(await (await requestPreview()).json()).update
     assert.equal(await preview(), undefined)
@@ -430,6 +431,7 @@ await test('browser language respects regional tags, weights and excluded langua
   const language = (value: string) =>
     requestLanguage(new Request('https://studio.example', { headers: { 'accept-language': value } }))
   assert.equal(language('fr, de-AT;q=0.8, en;q=0.2'), 'de')
+  assert.equal(language('de-CH  ; q=0.9 , en;q=0.4'), 'de')
   assert.equal(language('de;q=0, fr'), 'en')
   assert.equal(language('de;q=0.2,en-US'), 'en')
 })

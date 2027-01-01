@@ -8,6 +8,7 @@ import { analyticsFixture } from '../tracking.ts'
 import { verifyLayout, windowFits } from './checks.ts'
 import { guided } from './guide.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 const connect = { domain: 'garten.example', origin: 'https://metrics.example', location: 'Helsinki' }
 
@@ -219,7 +220,7 @@ await test('Connect recovers an interrupted start, checks a visit and retires a 
     return route.fulfill({ headers, json: state })
   })
   await page.goto(site.origin + '/#/uebersicht?tab=besucher&site=' + workspaceId)
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await page.setViewportSize({ width: 375, height: 812 })
   await click('Set up monitoring')
   const guide = guided(page, 'connect-retry')
@@ -290,7 +291,7 @@ await test('other options keep existing Umami and local tracking separate from C
     if (request.url().endsWith('/sources/connect')) sent.push(Attach.parse(request.postDataJSON()))
   })
   await page.goto(site.origin + '/#/uebersicht?tab=besucher&site=' + site.fixture.a)
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await click('Set up monitoring')
   const guide = guided(page, 'connect-besucher')
   const release = await page.locator('meta[name=cf-release]').getAttribute('content')
@@ -414,7 +415,7 @@ await test('monitoring connects a managed site, checks its tag, disconnects, and
   await choice.title('Es fehlt noch der erste Besuch')
   await choice.looks('wartet')
   await choice.press('Trennen')
-  await dialog.last().getByRole('button', { name: 'Verbindung trennen', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Verbindung trennen', exact: true }).click()
   await visible('Noch keine Besucherdaten')
   await click('Monitoring einrichten')
   await choice.window.getByRole('radio', { name: /Umami/ }).check({ force: true })

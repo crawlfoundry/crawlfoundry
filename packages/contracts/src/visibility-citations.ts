@@ -100,7 +100,7 @@ const evidence = {
   // Questions with at least one of these answers.
   answered: count,
   // Every assistant of the origin, also while one is chosen.
-  sources: z.array(CitationSource).max(100),
+  sources: z.array(CitationSource),
 }
 export const VisibilityCitations = z.strictObject({
   ...evidence,
@@ -153,7 +153,7 @@ export const CitationDetail = z.strictObject({
         // Answers with this link and all answers to the question.
         answers: count,
         of: count,
-        sources: z.array(Assistant).max(100),
+        sources: z.array(Assistant),
         // The newest answer with this link.
         answer: DocumentId,
         last: time,

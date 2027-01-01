@@ -68,7 +68,13 @@ export function MonitorReport({
       ) : (
         <>
           {!Object.keys(data.groups).length && <Notice title={t('msNoBreakdowns')} />}
-          <VisitorTables key={'tables' + scope} data={data} google={source?.provider === 'ga4'} />
+          <VisitorTables
+            source={source}
+            saved={saved}
+            key={'tables' + scope}
+            data={data}
+            google={source?.provider === 'ga4'}
+          />
           <VisitorShares key={'shares' + scope} data={data} />
           {current && (
             <VisitorLive

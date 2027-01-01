@@ -27,7 +27,7 @@ const organization = {
   billing: true,
   solo: true,
 }
-const first = { name: 'Müller', id: randomUUID() },
+const first = { name: 'Mülvox', id: randomUUID() },
   second = { ...first, id: randomUUID() }
 function site(domain: string) {
   return WorkspaceOverview.parse({

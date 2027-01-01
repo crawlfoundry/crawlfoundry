@@ -11,6 +11,7 @@ import {
   Removed,
   Browse,
   ownerOf,
+  visibleAnswer,
   type DocumentBody,
 } from '@crawlfoundry/contracts/documents'
 import {
@@ -19,6 +20,7 @@ import {
   VisibilityQuery,
   answerLinks,
   answerPages,
+  countableAnswer,
   evidence,
   ownNames,
 } from '@crawlfoundry/contracts/visibility'
@@ -37,6 +39,7 @@ import {
 } from '@crawlfoundry/database'
 import { Fault, digest } from './access.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
+import { keywordOfQuestion } from './question-links.ts'
 import { withLinkOrigin } from './report-origin.ts'
 
 // Market data is found under both spellings of the domain. A website's own links, visitors
@@ -215,6 +218,7 @@ export async function store(
   if (body.kind === 'answer' && (await documents.duplicateObservation(tx, s, draft.id, body)))
     throw new Fault('conflict')
   const result = await documents.save(tx, s, draft, fingerprint)
+  if (result === 'prompt_answered') throw new Fault('conflict', { reason: result })
   if (result === 'not_found' || result === 'conflict') throw new Fault(result)
   await modules.ensure(tx, s, feature)
   const stored =
@@ -253,13 +257,19 @@ export function visibility(
     const byId = new Map(questions.map((q) => [q.id, q.body]))
     const spelling = await visibilityBrand.spelling(tx, s)
     let availableBytes = 512 * 1024
-    const observations = answers.map(({ id, body, localRun, source }) => {
+    const readable = answers.filter(({ body }) => body.kind !== 'answer' || visibleAnswer(body.response))
+    const observations = readable.map(({ id, body, localRun, source, cut }) => {
       if (body.kind !== 'answer') throw new Fault('internal_error')
       const { prompt, model, observedAt } = body
       const question = byId.get(prompt)
       if (!question) throw new Fault('conflict')
       const links = answerLinks(answerPages(body, source))
-      const counts = evidence(body, ownNames(question.brand, spelling), s.domain, links)
+      const counts = evidence(
+        countableAnswer(body, cut),
+        ownNames(question.brand, spelling),
+        s.domain,
+        links,
+      )
       const observations = {
         id,
         origin: source,
@@ -281,6 +291,16 @@ export function visibility(
       availableBytes -= size
       return { ...observations, ...links }
     })
-    return { workspaceId: s.site, questions, total, observations, observationsTotal }
+    const link =
+      query.prompt && questions[0] && actor.kind !== 'own_agent' && actor.kind !== 'chat'
+        ? await keywordOfQuestion(tx, s, questions[0].body)
+        : undefined
+    return {
+      workspaceId: s.site,
+      questions: link ? questions.map((row) => ({ ...row, ...link })) : questions,
+      total,
+      observations,
+      observationsTotal: observationsTotal - (answers.length - readable.length),
+    }
   })
 }

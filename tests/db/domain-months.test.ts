@@ -10,6 +10,8 @@ import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { MarketSelection } from '@crawlfoundry/contracts/market-library'
 import { buyMarket, quoteMarket } from '@crawlfoundry/core'
 import { domainProfileService } from '@crawlfoundry/core/domain-profile'
+import { freshTerms } from '../../packages/core/src/market-plan.ts'
+import { marketPrice } from '../../packages/core/src/providers/dataforseo-config.ts'
 import { setup, type TestSystem } from '../setup.ts'
 
 const today = new Date().toISOString().slice(0, 10)
@@ -95,6 +97,61 @@ await test('monthly histories buy missing months and purchases never pay twice',
   const config = marketSupplier(t, a)
   const config2 = marketSupplier(t, a2)
   const profile = domainProfileService(t.app)
+
+  await suite.test(
+    'optional keyword modules have their own ceilings outside the regular total',
+    async () => {
+      const preview = domainProfileService(t.app, config)
+      const request = { domain: 'ads.example', group: 'keywords' as const, market }
+      const { items } = await preview.prices(owner, a, request)
+      const status = await preview.status(owner, a, request)
+      const rows = config.domainSnapshot!.rows
+      const { maximumCents } = marketPrice(
+        'domainSnapshot',
+        rows,
+        config.dataforseo!.eurPerUsd,
+        undefined,
+        'connect',
+      )
+      const connect = {
+        ...config,
+        wallet: { channel: 'connect' as const, scope: 'a'.repeat(64) },
+        domainSnapshot: { rows, maximumCents },
+        marketLinks: undefined,
+      }
+      const choice = { selection: selection('domainSnapshot', request.domain), refresh: true }
+      assert.throws(() => freshTerms({ ...choice, report: { type: 'lostKeywords' } }, connect), {
+        code: 'not_configured',
+      })
+      const connected = await domainProfileService(t.app, connect).status(owner, a, request)
+      assert.partialDeepStrictEqual(
+        connected.modules.find((m) => m.module === 'lostKeywords'),
+        {
+          state: 'missing',
+          reason: 'not_configured',
+          price: null,
+        },
+      )
+      assert.ok(connected.modules.find((m) => m.module === 'ranked')?.price)
+      const extras = ['paid', 'lostKeywords']
+      for (const module of extras) {
+        const row = items.find((item) => item.module === module)
+        assert.ok(row && row.maximumCents > 0)
+        assert.deepEqual(status.modules.find((item) => item.module === module)?.price, {
+          rows: row.rows,
+          maximumCents: row.maximumCents,
+        })
+      }
+      assert.equal(
+        status.dueCents,
+        items
+          .filter((item) => !extras.includes(item.module))
+          .reduce((sum, item) => sum + item.maximumCents, 0),
+      )
+      assert.deepEqual((await preview.prices(t.fixture.reader, a, request)).items, [])
+      await assert.rejects(preview.prices(t.fixture.other, a, request), { code: 'not_found' })
+    },
+  )
 
   await suite.test('a stale history buys only the months after the stored ones', async () => {
     // Another website of the customer bought eleven months up to three months ago.

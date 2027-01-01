@@ -7,6 +7,7 @@ import {
   Field,
   Loading,
   Notice,
+  Pager,
   Segments,
   SuggestField,
 } from '@crawlfoundry/ui'
@@ -15,9 +16,10 @@ import { promptLimit, Topic } from '@crawlfoundry/contracts/visibility'
 import type { MeasuredQuestion, MeasuredTopics } from '@crawlfoundry/contracts/visibility-measured'
 import { topicMoveLimit, type TopicUndo } from '@crawlfoundry/contracts/visibility-export'
 import { usePage } from './context.ts'
-import { Pages } from './documents.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { useCommand } from './feature-state.tsx'
+import { pagerText } from './overview-pager.ts'
+import { Paged } from './paged.tsx'
 import { useQuestions } from './visibility-measured.ts'
 import { sameTopic, useReload } from './visibility-topics-query.ts'
 import './closure.css'
@@ -32,14 +34,11 @@ export type Note = {
 // What just happened, with the way back while the server can go it.
 export function TopicNote({
   note,
-  raised,
   pending,
   undo,
   say,
 }: {
   note: Note
-  // Above the actions of a selection.
-  raised: boolean
   pending: boolean
   undo: () => void
   say: (note: Note | undefined) => void
@@ -50,7 +49,7 @@ export function TopicNote({
     return () => clearTimeout(timer)
   }, [note, say])
   return (
-    <div className={'closure-toast' + (raised ? ' kt-raised' : '')} role="status">
+    <div className="closure-toast" role="status">
       <span>{note.text}</span>
       {(note.undo ?? note.marks) && (
         <span className="closure-toast-links">
@@ -99,17 +98,21 @@ export function JoinTopics({
       }}
     >
       <div className="stack">
-        <ChoiceRows
-          legend={t('ktJoinName')}
-          value={name}
-          change={choose}
-          disabled={pending}
-          options={topics.map((row) => ({
-            value: row.topic,
-            title: row.topic,
-            fact: t('ktQuestions', { count: row.questions }),
-          }))}
-        />
+        <Paged items={topics} most={7} at={topics.indexOf(largest)}>
+          {(shown) => (
+            <ChoiceRows
+              legend={t('ktJoinName')}
+              value={name}
+              change={choose}
+              disabled={pending}
+              options={shown.map((row) => ({
+                value: row.topic,
+                title: row.topic,
+                fact: t('ktQuestions', { count: row.questions }),
+              }))}
+            />
+          )}
+        </Paged>
         {/* Every text takes its room, so another choice never moves the window. */}
         <div className="kt-same">
           {topics.map(({ topic }) => (
@@ -142,6 +145,9 @@ export function JoinTopics({
   )
 }
 
+// The server hands out ten questions at once, the window shows them in two halves.
+const loaded = 10
+const rows = loaded / 2
 export function AssignQuestions({
   names,
   close,
@@ -151,7 +157,7 @@ export function AssignQuestions({
   close: () => void
   done: (note: Note) => void
 }) {
-  const { t, client } = usePage()
+  const { t, locale, client } = usePage()
   const reload = useReload()
   const { run, pending, problem } = useCommand('assign')
   const [view, look] = useState<'without' | 'all'>('without')
@@ -162,8 +168,8 @@ export function AssignQuestions({
   const words = text.trim()
   const list = useQuestions(
     {
-      page,
-      size: 10,
+      page: Math.ceil(page / 2),
+      size: loaded,
       text: words,
       sort: 'text',
       descending: false,
@@ -171,30 +177,31 @@ export function AssignQuestions({
     },
     'assign',
   )
-  const questions = list.data?.rows ?? []
+  const from = page % 2 ? 0 : rows
+  const questions = (list.data?.rows ?? []).slice(from, from + rows)
   const next = Topic.safeParse(name)
   const topic = next.success
     ? (names.find((row) => sameTopic(row.topic, next.data))?.topic ?? next.data)
     : undefined
-  const toggle = (rows: readonly MeasuredQuestion[], on: boolean) => {
+  const toggle = (some: readonly MeasuredQuestion[], on: boolean) => {
     const chosen = new Map(picked)
-    for (const row of rows)
+    for (const row of some)
       if (!on) chosen.delete(row.prompt)
       else if (chosen.size < promptLimit) chosen.set(row.prompt, row)
     pick(chosen)
   }
   const send = () => {
     if (!topic || !picked.size) return
-    const rows = [...picked.values()]
+    const chosen = [...picked.values()]
     run(
-      () => client.assignTopic({ prompts: rows.map((row) => row.prompt), topic }),
+      () => client.assignTopic({ prompts: chosen.map((row) => row.prompt), topic }),
       ({ done: moved }) => {
         // What each question had before goes back with one click.
         const former = new Map<string | null, DocumentId[]>()
-        for (const row of rows)
+        for (const row of chosen)
           if (moved.includes(row.prompt) && !sameTopic(row.topic, topic))
             former.set(row.topic, [...(former.get(row.topic) ?? []), row.prompt])
-        const lost = rows.length - moved.length
+        const lost = chosen.length - moved.length
         reload()
         done({
           text: [
@@ -295,7 +302,16 @@ export function AssignQuestions({
                   change={(on) => toggle([row], on)}
                 />
               ))}
-              <Pages page={page} total={list.data.total} limit={10} change={turn} />
+              {list.data.total > rows && (
+                <Pager
+                  compact
+                  page={page}
+                  pageSize={rows}
+                  total={list.data.total}
+                  text={pagerText(t, locale)}
+                  change={(next) => turn(next.page)}
+                />
+              )}
             </>
           )}
         </div>

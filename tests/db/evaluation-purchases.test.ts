@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { exportService, exportSources, Fault } from '@crawlfoundry/core'
 import { saveBusinessReference } from '@crawlfoundry/core/local-businesses'
 import { agentServer } from '../agent.ts'
+import { samePendingOrder } from '../purchases.ts'
 import { evaluations, evaluationShop, place, refused, type Evaluation } from '../evaluations.ts'
 import { setup } from '../setup.ts'
 
@@ -40,7 +41,7 @@ for (const kind of kinds)
     await suite.test('confirming twice orders once', async () => {
       const bought = await t.confirm(program, offer.previewId)
       assert.deepEqual([bought.state, bought.runs.length], ['accepted', 1])
-      assert.deepEqual(await t.confirm(program, offer.previewId), bought)
+      samePendingOrder(bought, await t.confirm(program, offer.previewId))
       assert.deepEqual(await t.wallet(), { balance: 1000, reserved: offer.maximumCents })
       // Another program sees that it is on its way.
       assert.partialDeepStrictEqual(await t.price(second, kind, wish), {

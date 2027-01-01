@@ -170,7 +170,12 @@ export const agentStates = {
   connect_balance: { title: 'awConnectBalance', fix: 'connect', button: 'awCheckBalance' },
   wallet_balance: { title: 'awWallet', fix: 'funds', button: 'awTopUp' },
   site_cap: { title: 'awSiteCap', fix: 'cap', button: 'awChangeLimit' },
-  organization_limit: { title: 'awOrgLimit', fix: 'funds', button: 'awCheckLimit' },
+  organization_limit: {
+    title: 'awOrgLimit',
+    how: 'awOrgLimitHow',
+    fix: 'funds',
+    button: 'awCheckLimit',
+  },
   spending: { title: 'awSpending', fix: 'spending', button: 'awAskMore' },
   approver: {
     title: 'awApprover',
@@ -202,6 +207,7 @@ export const agentStates = {
   rate_missing: { title: 'awRateMissing', fix: 'key', button: 'awComplete' },
   limit_missing: { title: 'awLimitMissing', fix: 'key', button: 'awComplete' },
   settings_invalid: { title: 'awSettingsInvalid', fix: 'key', button: 'awComplete' },
+  model_price: { title: 'aiModelPrice', fix: 'model', button: 'aiPricePreview' },
   model_price_changed: { title: 'awPriceChanged', fix: 'providers', button: 'awCheckPrice' },
   service_never: { title: 'awServiceNever', fix: 'system', button: 'awSystem' },
   service_silent: { title: 'agBlockService', fix: 'system', button: 'awSystem' },
@@ -265,6 +271,10 @@ export function reasonOf(
   if (!readiness) return undefined
   const { source, place, reason, checks } = readiness
   const team = () => {
+    // A silent service also closes the Cloud sale.
+    const service = place.blockedBy[0]
+    if (reason === 'cloud_unreleased' && (service === 'service_silent' || service === 'service_never'))
+      return service
     if (reason) return known(reason, source.kind)
     if (reason === null) return null
     const option =

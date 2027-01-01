@@ -23,6 +23,19 @@ import { checkCounts, rowCounts } from '../../deploy/backup-counts.ts'
 import { archiveName, inventory, prune } from '../../deploy/backup-files.ts'
 import { setup, standard, type TestSystem } from '../setup.ts'
 import { installation, work } from '@crawlfoundry/database'
+import { inCloud } from './signup-fixture.ts'
+
+await test('both status queries require the hosted operator’s second factor', async () => {
+  await using t = await setup()
+  const { owner } = t.fixture
+  await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+  await using cloud = await inCloud(t)
+  const { app } = cloud.system
+  for (const release of [undefined, '1.0.0'])
+    assert.equal(await installation.operatorStatus(app, owner, release), null)
+  await t.admin.query('UPDATE auth."user" SET "twoFactorEnabled"=true WHERE id=$1', [owner.subject])
+  for (const release of [undefined, '1.0.0']) assert.ok(await operatorStatus(app, owner, release))
+})
 
 await test('only the operator sees distinct crawl and isolated preview readiness', async () => {
   await using t = await setup()

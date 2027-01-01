@@ -10,6 +10,17 @@ const line = (max: number) =>
     .min(1)
     .max(max)
     .refine((value) => !control.test(value))
+// 30 symbols, just under 59 bits per code.
+export const resetLetters = '23456789ABCDEFGHJKMNPQRTUVWXYZ'
+export const ResetCode = z.string().regex(new RegExp('^[' + resetLetters + ']{12}$'))
+export const cleanResetCode = (value: string) => value.replace(/[\s\p{Pd}]/gu, '').toUpperCase()
+export const groupResetCode = (value: string) => value.match(/.{1,4}/g)?.join(' ') ?? ''
+
+export const InvitationReceipt = z
+  .string()
+  .regex(/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\.[0-9a-f]{64}$/)
+export const ReportConsent = z.enum(['new', 'asked', 'confirmed', 'declined', 'blocked'])
+export const LinkDelivery = z.enum(['pending', 'sent', 'failed'])
 export const MailAddress = z
   .email()
   .max(254)
@@ -108,8 +119,30 @@ export const MailTest = z.strictObject({
   createdAt: z.int(),
   finishedAt: z.int().nullable(),
 })
+export const MailKind = z.enum(['codes', 'notices', 'invitations', 'alerts', 'reports'])
+export const MailKindStatus = z.strictObject({
+  kind: MailKind,
+  way: z.enum(['smtp', 'connect', 'link', 'off']),
+  today: z.int().nonnegative(),
+  limit: z.int().nonnegative().nullable(),
+  shared: z.literal(true).optional(),
+  sharedWith: z.array(MailKind).optional(),
+  poolUsed: z.int().nonnegative().optional(),
+  codesFull: z.literal(true).optional(),
+  ownUsed: z.int().nonnegative().optional(),
+  reason: z.literal('mail_unavailable').optional(),
+})
 export const MailSettings = z.strictObject({
+  kinds: z
+    .array(MailKindStatus)
+    .length(MailKind.options.length)
+    .refine(
+      (rows) =>
+        new Set(rows.map(({ kind }) => kind)).size === rows.length &&
+        rows.every(({ way, reason }) => (way === 'off') === !!reason),
+    ),
   connect: z.literal(true).optional(),
+  connectTest: z.boolean().optional(),
   configured: z.boolean(),
   version: z.int().min(0),
   host: z.string().nullable(),

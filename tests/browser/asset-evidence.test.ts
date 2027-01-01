@@ -19,6 +19,7 @@ import { ok } from '../features.ts'
 import { verifyLayout } from './checks.ts'
 import { publicSite } from '../public-https.ts'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 type Send = NonNullable<Parameters<typeof publicHttpsGateway>[2]>['send']
 
@@ -43,7 +44,7 @@ const pages: Record<string, string> = {
     '</body></html>',
 }
 
-await test('Resource status stays opt-in and shows measured HTTP codes in the URL evidence', async () => {
+await test('Resource checks require consent, can be deselected and show measured HTTP codes', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
   await using handles = new AsyncDisposableStack()
   const { site, page, dialog, visible } = p
@@ -64,6 +65,13 @@ await test('Resource status stays opt-in and shows measured HTTP codes in the UR
       return Promise.resolve({ status: 404, body: 'Nicht gefunden' })
     if (url.pathname === '/js/app.js')
       return Promise.resolve({ status: 301, body: '', location: '/js/neu.js' })
+    if (url.pathname === '/css/garten.css' && resource === 'asset')
+      return Promise.resolve({
+        status: 200,
+        body: marker,
+        assetBytes: 0,
+        delivery: { type: 'html', cache: false, ttfb: 801 },
+      })
     if (resource) return Promise.resolve({ status: 200, body: 'body{color:#123}/*' + marker + '*/' })
     const html = pages[url.pathname]
     return Promise.resolve(html ? { status: 200, body: html } : { status: 404, body: '' })
@@ -104,13 +112,29 @@ await test('Resource status stays opt-in and shows measured HTTP codes in the UR
   await page.goto(root)
   await p.click('Website über HTTPS prüfen')
   const assets = dialog.getByRole('checkbox', { name: /Ressourcenstatus prüfen/ })
-  const consent = dialog.getByRole('checkbox', { name: /Ich bin Inhaber/ })
+  const consent = dialog.getByRole('checkbox', {
+    name: `Ich bin Inhaber dieser Website und erlaube den öffentlichen Abruf und bis zu ${assetRequestLimit} zusätzliche Dateiabrufe für diese Prüfung.`,
+    exact: true,
+  })
+  const plainConsent = dialog.getByRole('checkbox', {
+    name: 'Ich bin Inhaber dieser Website und erlaube den öffentlichen Abruf für diese Prüfung.',
+    exact: true,
+  })
   const start = dialog.getByRole('button', { name: 'Prüfung starten' })
 
-  // Default: no resource requests. This attempt never reaches the server.
-  assert.equal(await assets.isChecked(), false)
-  await page.route(api, (route) => route.abort())
+  // Files are selected by default, but changing the scope cancels consent.
+  assert.equal(assetRequestLimit, 500)
+  assert.equal(await assets.isChecked(), true)
+  assert.equal(await consent.isChecked(), false)
+  assert.equal(await start.isDisabled(), true)
   await consent.check()
+  await assets.uncheck()
+  assert.equal(await assets.isChecked(), false)
+  assert.equal(await plainConsent.isChecked(), false)
+  assert.equal(await start.isDisabled(), true)
+  // This attempt never reaches the server.
+  await page.route(api, (route) => route.abort())
+  await plainConsent.check()
   const plainSent = page.waitForRequest(api)
   await start.click()
   await dialog.getByRole('alert').waitFor()
@@ -118,17 +142,14 @@ await test('Resource status stays opt-in and shows measured HTTP codes in the UR
   assert.equal('assets' in plain, false)
   await page.unroute(api)
 
-  // Explicit opt-in shows the bounded extra requests and their price before consent.
+  // Adding files back also requires fresh consent.
   await dialog.getByLabel('Seitenlimit für diese Prüfung').selectOption('25')
+  await plainConsent.check()
   await assets.check()
   assert.equal(await consent.isChecked(), false)
   assert.equal(await start.isDisabled(), true)
-  await dialog
-    .getByText(/500 zusätzliche Dateiabrufe/)
-    .first()
-    .waitFor()
+  await dialog.getByText('Bis zu 500 zusätzliche Dateiabrufe · 0 €', { exact: true }).waitFor()
   assert.match(await dialog.innerText(), /(?<![\d,.])0(?:,00)?\s€/)
-  assert.equal(assetRequestLimit, 500)
   await consent.check()
   const response = page.waitForResponse(api)
   await start.click()
@@ -149,7 +170,7 @@ await test('Resource status stays opt-in and shows measured HTTP codes in the UR
   const { operationId } = Accepted.parse(await done.json())
   await processAudit(worker, samples(undefined, fetchPage), operationId)
 
-  // Rule set 13 samples each page on desktop too. Resources are still measured only once.
+  // Both devices share one resource check.
   for (const device of [undefined, 'desktop'] as const) {
     const pageRequests = sent.filter(
       (s) => !s.resource && s.path !== '/robots.txt' && s.device === device,
@@ -197,9 +218,16 @@ await test('Resource status stays opt-in and shows measured HTTP codes in the UR
   await row('/js/app.js')
     .getByText(/HTTP 301 · Weiterleitung, nicht verfolgt/)
     .waitFor()
+  const css = await row('/css/garten.css').innerText()
+  assert.match(css, /0 B · Webseite · 801 ms/)
+  assert.match(
+    css,
+    /Datei ist leer · Falscher Dateityp · Angabe zum Speichern fehlt · Lange Wartezeit auf Datei/,
+  )
+  assert.doesNotMatch(await row('/js/app.js').innerText(), /Angabe zum Speichern fehlt/)
   // Only the 404 counts. The 301 and the blocked path are no error responses.
   await page
-    .getByText('Status gemessen bei 3 von 4 Beispielen · 1 Fehlerantwort (4xx/5xx)', { exact: true })
+    .getByText('Status gemessen bei 3 von 4 Beispielen · 1 Fehlerantwort', { exact: true })
     .waitFor()
   const body = await page.locator('body').innerText()
   assert.match(
@@ -211,8 +239,8 @@ await test('Resource status stays opt-in and shows measured HTTP codes in the UR
   assert.doesNotMatch(body, new RegExp(marker))
 
   // English, dark and 375px: the same evidence, reached by keyboard, without a status for the blocked path.
-  await p.click('Sprache wechseln · EN')
-  await p.click('Dark theme')
+  await switchLanguage(p.page, 'EN')
+  await switchTheme(p.page, 'dark')
   await page.locator('html[lang=en][data-theme=dark]').waitFor()
   await page.setViewportSize({ width: 375, height: 900 })
   const tabs = page.getByRole('navigation', { name: 'URL sections' })
@@ -223,13 +251,17 @@ await test('Resource status stays opt-in and shows measured HTTP codes in the UR
   await row('/js/app.js')
     .getByText(/HTTP 301 · Redirect, not followed/)
     .waitFor()
+  assert.match(
+    await row('/css/garten.css').innerText(),
+    /Empty file · Wrong file type · Missing cache instructions · Slow file response/,
+  )
   await verifyLayout(page, 'resource status EN dark 375')
   await groups.getByRole('button', { name: 'Images · 2' }).press('Enter')
   await row('/privat/foto.png')
     .getByText(/Status not measurable/)
     .waitFor()
   assert.doesNotMatch(await row('/privat/foto.png').innerText(), /HTTP \d/)
-  await visible('Status measured for 3 of 4 examples · 1 error response (4xx/5xx)')
+  await visible('Status measured for 3 of 4 examples · 1 error response')
   await verifyLayout(page, 'resource evidence EN dark 375')
   p.clean()
 })

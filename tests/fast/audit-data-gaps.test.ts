@@ -3,7 +3,7 @@ import { IncomingMessage } from 'node:http'
 import { Socket } from 'node:net'
 import { test } from 'node:test'
 import { Fetched, PageResponse, responseValueLimit } from '@crawlfoundry/contracts/fetch'
-import { pageResponse, readResponse } from '../../apps/worker/src/gateway/http.ts'
+import { pageResponse, readResponse, securityHeaders } from '../../apps/worker/src/gateway/http.ts'
 
 function message(fields: Record<string, string[]>, body: string) {
   const response = new IncomingMessage(new Socket())
@@ -21,6 +21,39 @@ function message(fields: Record<string, string[]>, body: string) {
   response.push(null)
   return response
 }
+
+await test('204 is an empty page response and never an absent robots policy', async () => {
+  const page = message({}, '')
+  page.statusCode = 204
+  assert.deepEqual(await readResponse(page, false), { status: 204, body: '' })
+  const policy = message({}, '')
+  policy.statusCode = 204
+  await assert.rejects(readResponse(policy, true), { message: 'unsupported' })
+})
+
+await test('the first byte arrives after 700 ms and headers complete after 1900 ms', async (t) => {
+  t.mock.method(performance, 'now', () => 1900)
+  const page = await readResponse(message({}, '<html></html>'), false, undefined, false, 0, 700)
+  const asset = await readResponse(message({}, ''), false, 'asset', false, 0, 700)
+  assert.equal(page.response?.ttfb, 700)
+  assert.equal(asset.delivery?.ttfb, 700)
+})
+
+await test('inactive HSTS, invalid framing and a late frame-ancestors are evaluated before truncation', () => {
+  const invalid = { 'strict-transport-security': ['max-age=0'], 'x-frame-options': ['anything'] }
+  assert.equal(securityHeaders(invalid), undefined)
+  const csp = "default-src 'self'; " + ' '.repeat(201) + "frame-ancestors 'none'"
+  const fields = { ...invalid, 'content-security-policy': [csp] }
+  assert.equal(securityHeaders(fields), 2 | 8)
+  const answer = pageResponse(message(fields, ''), 0, 700)
+  assert.equal(answer.frameAncestors, true)
+  assert.ok(!answer.csp?.includes('frame-ancestors'))
+  assert.equal(securityHeaders({ 'content-security-policy': ['frame-ancestors *'] }), 2)
+  assert.equal(
+    securityHeaders({ 'strict-transport-security': ['max-age=1'], 'x-frame-options': ['DENY'] }),
+    9,
+  )
+})
 
 await test('a page answer keeps a fixed, bounded header selection and never cookies', async () => {
   const fields = {

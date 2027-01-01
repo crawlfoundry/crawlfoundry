@@ -39,7 +39,7 @@
 .dv-card.c12 {
   grid-column: span 12;
 }
-@media (max-width: 1100px) {
+@container page (max-width: 1085px) {
   .dv-card.c3,
   .dv-card.c4,
   .dv-card.c5,
@@ -231,7 +231,7 @@
   grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 8px;
 }
-@media (max-width: 1100px) {
+@container page (max-width: 1085px) {
   .dv-kpis {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -427,6 +427,13 @@ circle.dv-dot {
   gap: 10px;
   font-size: 0.86rem;
 }
+@media (max-width: 560px) {
+  /* The name stays whole, the small line gives way. */
+  .dv-bars li {
+    grid-template-columns: minmax(5.6rem, 11rem) minmax(24px, 1fr) auto minmax(3.2rem, auto);
+    gap: 8px;
+  }
+}
 .dv-bars-label {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -436,7 +443,6 @@ circle.dv-dot {
   color: var(--sub);
   font-size: 0.78rem;
   text-align: end;
-  white-space: nowrap;
 }
 .dv-bars li .dv-num {
   text-align: end;

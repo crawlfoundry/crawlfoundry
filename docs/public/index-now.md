@@ -6,7 +6,7 @@ With IndexNow you tell search engines which pages of your website are new, chang
 
 You need an account that may edit and access to the files of your website. The operator does not have to store anything.
 
-1. Open the settings of the website, then **Connections**, and select **Set up IndexNow** next to IndexNow.
+1. Open the settings of the website, then **Connections**, and select **Connect** next to IndexNow.
 2. Select **Create the key file** and download the file.
 3. Put it unchanged into the main folder of your website. It has to be reachable directly at the address shown, without a redirect.
 4. Select **Check the file**. If Crawl Foundry finds the file, reports are possible.
@@ -17,7 +17,7 @@ The file proves to the search engines that the reports come from you. Leave it i
 
 Open the **Action Center**, then **Reports**. Every change that went live in the last six weeks takes the same way here: live, reported, at Google, measured. Where something is missing stands the button for it.
 
-- **Report** opens the pages of a change. You can leave out single pages. **Report pages** at the top takes all open ones, a selection only the selected changes. If the key file is still missing, you create it in the same window.
+- **Report** opens the pages of a change. You can leave out single pages. The button shows the number of pages, for example **Report 3 pages**. It covers all open changes unless you select specific ones. If the key file is still missing, you create it in the same window.
 - **Check at Google** asks your connected Search Console whether a page is in the index and when Google last fetched it. If a page is not in the index, you see the reason and the date of the check. Google accepts no reports of single pages, so the check only shows the state and speeds up nothing.
 - Google allows 2,000 checks per property within 24 hours. The line below the table names today's use.
 - A change has arrived when all its pages are in the index and Google fetched them after the change. Reports and checks from before the change do not count.
@@ -25,7 +25,7 @@ Open the **Action Center**, then **Reports**. Every change that went live in the
 
 Crawl Foundry reports nothing by itself. A [connected program](mcp.md) with the right `run` in the area Audit can report too. `actions_get` with `view: reports` reads the same table, with `open` only what still waits for a report or for Google.
 
-When a change from the Action Center goes live, `actions_get` and `actions_list` with `view: changes` name its pages under `next`. `report_pages` means that `index_now_submit` can report them, `place_key_file` that the key file is still missing. The suggestion stays for 14 days or until the pages are reported. Only people who may edit and connections with the right `run` in the area Audit see it.
+When a change from the Action Center goes live, use `actions_get` with `view: change` and `taskId` for one change. Use `actions_list` with `view: changes` for the list. Look under `next` for the pages. `report_pages` means that `index_now_submit` can report them, `place_key_file` that the key file is still missing. The suggestion stays for 14 days or until the pages are reported. Only people who may edit and connections with the right `run` in the area Audit see it.
 
 | Tool               | What it does                                                                | Right  | REST under `/api/v1/sites/{siteId}`               |
 | ------------------ | --------------------------------------------------------------------------- | ------ | ------------------------------------------------- |

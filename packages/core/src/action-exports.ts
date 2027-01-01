@@ -1,12 +1,25 @@
-import type { Database } from '@crawlfoundry/database'
+import { z } from 'zod'
+import { WorkspaceId } from '@crawlfoundry/contracts/access'
+import { listScopes, taskWork, type Database } from '@crawlfoundry/database'
+import { Fault } from './access.ts'
+import { connectionDirectory } from './agent-context.ts'
+import { moduleQuery } from './modules.ts'
 import {
   ImpactQuery,
+  ReviewEntry,
   TaskQuery,
   type TaskItem,
   type WorkImpact,
 } from '@crawlfoundry/contracts/task-work'
 import { workImpact } from './agent-impact.ts'
-import { cursorPages, exportSource, siteOf, type ExportColumn, type ExportSource } from './exports.ts'
+import {
+  cursorPages,
+  exportSource,
+  siteOf,
+  organizationOf,
+  type ExportColumn,
+  type ExportSource,
+} from './exports.ts'
 import { listTasks } from './task-work.ts'
 
 // Tasks and what they brought as files. Every page checks the access itself.
@@ -58,6 +71,7 @@ const states = {
 const task = columnOf<TaskItem>()
 const taskColumns = [
   task('number', ['Nummer', 'Number'], 'number', 10, (r) => r.number),
+  task('title', ['Aufgabe', 'Task'], 'text', 50, (r) => r.title),
   task('subject', ['Thema', 'Subject'], 'text', 40, (r) => r.subject),
   task('goal', ['Ziel', 'Goal'], 'text', 60, (r) => r.goal),
   task('pages', ['Seiten', 'Pages'], 'text', 50, (r) => r.pages.join(' ')),
@@ -133,8 +147,59 @@ const impactColumns = [
   change('cost_cents', ['Kosten in Cent', 'Cost in cents'], 'number', 14, (r) => r.chargedCents),
 ]
 
+type ReviewRow = z.infer<typeof ReviewEntry> & { website: string }
+const decision = columnOf<ReviewRow>()
+const reviewColumns = [
+  decision('website', ['Website', 'Website'], 'text', 32, (r) => r.website),
+  decision('ref', ['Vorschlag', 'Suggestion'], 'text', 64, (r) => r.ref ?? null),
+  decision('number', ['Aufgabe', 'Task'], 'number', 12, (r) => r.number ?? null),
+  decision('action', ['Schritt', 'Action'], 'text', 20, (r) => r.action ?? null),
+  decision('reason', ['Grund', 'Reason'], 'text', 20, (r) => r.reason),
+  decision('actor', ['Entschieden von', 'Decided by'], 'text', 36, (r) => r.actor ?? null),
+  decision('at', ['Zeitpunkt', 'Time'], 'text', 25, (r) => isoTime(r.at)),
+  decision('until', ['Bis', 'Until'], 'text', 25, (r) => isoTime(r.until ?? null)),
+]
 const paging = { limit: true, cursor: true } as const
 export const actionExports = (db: Database): ExportSource[] => [
+  exportSource({
+    kind: 'actions.suggestions',
+    level: 'organization',
+    filter: z.strictObject({ sites: z.array(WorkspaceId).min(1).max(500).optional() }),
+    async open({ owner, actor, filter }) {
+      const org = organizationOf(owner)
+      const sites =
+        actor.kind === 'session'
+          ? await db.read(actor, async (tx) =>
+              (await listScopes(tx)).filter((s) => s.org === org).map((s) => s.site),
+            )
+          : (await connectionDirectory(db, actor)).sites.map((s) => WorkspaceId.parse(s.id))
+      const wanted = new Set(filter.sites ?? sites)
+      if ([...wanted].some((id) => !sites.includes(id))) throw new Fault('not_found')
+      async function* pages() {
+        for (const id of wanted) {
+          for (let start = 0; ; start += 500) {
+            const rows = await moduleQuery(
+              'agents',
+              db,
+              actor,
+              id,
+              z.array(ReviewEntry.extend({ website: z.string() })),
+              async (tx, s) => {
+                if (s.org !== org) throw new Fault('not_found')
+                return (await taskWork.reviewExport(tx, s, start)).map((r) => ({
+                  ...r,
+                  website: s.domain,
+                }))
+              },
+            )
+            yield rows
+            if (rows.length < 500) break
+          }
+        }
+      }
+      return { file: 'suggestions', columns: reviewColumns, pages: pages() }
+    },
+  }),
   exportSource({
     kind: 'actions.tasks',
     filter: TaskQuery.omit(paging),

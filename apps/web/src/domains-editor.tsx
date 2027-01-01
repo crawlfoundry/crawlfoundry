@@ -211,7 +211,7 @@ export function DomainEditor({
       >
         <DomainField t={t} label={t('docDomain')} value={text} change={setText} disabled={disabled} />
         {error === 'dmDuplicate' && <Notice tone="amber" title={t(error)} />}
-        <div className="stack compact">
+        <div className="dm-brand">
           <Field
             type="text"
             label={t('dmBrand')}
@@ -222,20 +222,20 @@ export function DomainEditor({
             optional
             disabled={disabled}
           />
-          <p className="sub">
-            {t(typed === undefined && offer && brand === offer ? 'dmBrandKnown' : 'dmBrandHelp')}
-          </p>
+          <div className="field">
+            <span>{t('kwMarket')}</span>
+            <Select
+              label={t('kwMarket')}
+              options={marketNames(locale)}
+              value={market}
+              change={setMarket}
+              disabled={disabled}
+            />
+          </div>
         </div>
-        <div className="stack compact">
-          <span className="sub">{t('kwMarket')}</span>
-          <Select
-            label={t('kwMarket')}
-            options={marketNames(locale)}
-            value={market}
-            change={setMarket}
-            disabled={disabled}
-          />
-        </div>
+        <p className="sub">
+          {t(typed === undefined && offer && brand === offer ? 'dmBrandKnown' : 'dmBrandHelp')}
+        </p>
         <TextArea
           label={t('docNotes')}
           value={note}
@@ -259,7 +259,7 @@ export function DomainEditor({
           </ResultPanel>
         )}
         {problem}
-        <div className="actions">
+        <div className="actions end">
           <Button onClick={cancel} disabled={pending}>
             {t('cancel')}
           </Button>

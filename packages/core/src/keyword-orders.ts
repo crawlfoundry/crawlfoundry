@@ -17,6 +17,7 @@ import {
   keywords,
   keywordOrders as orders,
   settings,
+  spendLimits,
   type Database,
   type Principal,
   type Tx,
@@ -177,9 +178,12 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
         if (!(await orders.offer(tx, s, { ...plan, quote }))) throw new Fault('rate_limited')
         const availability = (await orders.availability(tx, s, [quote.id])).get(quote.id)
         if (!availability) throw new Fault('conflict')
-        return { ...plan.quote, breakdown: breakdown(card, request), availability }
+        // The admission checks the higher of both, so the preview does too.
+        const cents = Math.max(plan.quote.maximumCents, plan.exposureCents)
+        const { limit } = await spendLimits.purchase(tx, s, cents, 'keywords')
+        return { ...plan.quote, breakdown: breakdown(card, request), availability, limit }
       }
-      return plan.quote
+      return { ...plan.quote, limit: null }
     })
   }
 

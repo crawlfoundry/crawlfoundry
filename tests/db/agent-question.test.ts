@@ -2,14 +2,43 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { ProposalId, TaskReview } from '@crawlfoundry/contracts/agents'
+import { dashboard, dashboardStates, ordersPage } from '@crawlfoundry/core'
 import { defaultAgentModel, runAgent } from '@crawlfoundry/core/agent-loop'
-import { InstructionAdded, TaskBoard } from '@crawlfoundry/core/tasks'
+import { addInstruction, InstructionAdded, TaskBoard } from '@crawlfoundry/core/tasks'
 import { agents } from '@crawlfoundry/database'
 import { runStore } from '../../apps/worker/src/agent/store.ts'
 import { call, fakeModels, reply } from '../fast/agent-loop-fixture.ts'
 import { setup } from '../setup.ts'
 import { admission, agent, org } from './action-agent-fixture.ts'
 import { externalAgentLab } from './external-agent-fixture.ts'
+
+await test('a full task reserves one answer for its open question', async () => {
+  await using t = await setup()
+  await using stack = new AsyncDisposableStack()
+  const { owner, reader, a } = t.fixture
+  const { work, current } = await externalAgentLab(t, stack, 0, 'unused', defaultAgentModel)
+  const id = await work()
+  const instruction = () => addInstruction(t.app, owner, a, id, { key: randomUUID(), text: 'Keep.' })
+  for (let n = 1; n < 50; n++) await instruction()
+  await assert.rejects(instruction(), { code: 'limit_reached' })
+  await t.admin.query(
+    `INSERT INTO data.task_step(workspace_id,package_id,seq,at,actor,kind,summary,brief_version)
+     SELECT $1,$2,n,1,'system',CASE WHEN n=200 THEN 'asked' ELSE 'worked' END,'Title?',1
+     FROM generate_series((SELECT max(seq)+1 FROM data.task_step WHERE workspace_id=$1 AND package_id=$2),200) n`,
+    [a, id],
+  )
+  const answer = { key: randomUUID(), text: 'Garten', replyTo: 200 }
+  await assert.rejects(addInstruction(t.app, reader, a, id, answer), { code: 'forbidden' })
+  assert.equal((await addInstruction(t.app, owner, a, id, answer)).status, 'added')
+  assert.equal((await addInstruction(t.app, owner, a, id, answer)).status, 'same')
+  const task = await current(id)
+  assert.partialDeepStrictEqual(task.steps.at(-1), { seq: 201, kind: 'answered', replyTo: 200 })
+  assert.equal(task.summary?.userInstructions.length, 51)
+  await assert.rejects(instruction(), { code: 'limit_reached' })
+  await assert.rejects(addInstruction(t.app, owner, a, id, { ...answer, key: randomUUID() }), {
+    code: 'conflict',
+  })
+})
 
 await test('a question survives later checks and only the instructed result can be approved', async () => {
   await using t = await setup()
@@ -84,6 +113,38 @@ await test('a question survives later checks and only the instructed result can 
   assert.deepEqual(latest.progress, { handbacks: 0, waitingForUser: true })
   await store.settle(lease, { state: 'completed', chargedCents: 0 }, Date.now())
 
+  const { view } = await dashboard(t.app, owner)
+  assert.ok(view)
+  const filter = { view, workspaceId: a }
+  const { agents: counts, items } = await dashboardStates(t.app, owner, { ...filter, figures: '1' })
+  assert.equal(items?.[0]?.agents?.costCents, 0)
+  assert.deepEqual(counts, { running: 0, waiting: 1, completed: 2 })
+  // The same task succeeded later. What the failed run cost still belongs to the total.
+  const book = (state: string, cents: number) =>
+    t.admin.query(
+      'UPDATE jobs.agent_run SET state=$2,maximum_cents=$3,charged_cents=$3,price_version=NULLIF($3,0) WHERE id=$1',
+      [earlier.runId, state, cents],
+    )
+  await book('failed', 4)
+  const paid = await dashboardStates(t.app, owner, { ...filter, figures: '1' })
+  assert.equal(paid.items?.[0]?.agents?.costCents, 4)
+  assert.ok(!paid.states.some((row) => row.state === 'failed'))
+  await book('completed', 0)
+  const waiting = await ordersPage(t.app, owner, { ...filter, agentState: 'waiting' })
+  assert.equal(waiting.total, 1)
+  assert.partialDeepStrictEqual(waiting.rows[0], { kind: 'agent', detail: { agentId: lead.agentId } })
+  const live = await dashboardStates(t.app, owner, {
+    ...filter,
+    from: Date.now() + 1,
+    currentAgents: 'yes',
+    figures: '1',
+  })
+  assert.deepEqual(live.agents, { running: 0, waiting: waiting.total, completed: 0 })
+  assert.equal(live.items?.[0]?.agents, undefined)
+  const span = { ...filter, from: 0, to: 1 }
+  assert.equal((await dashboardStates(t.app, owner, span)).agents.completed, 0)
+  assert.equal((await ordersPage(t.app, owner, { ...span, agentState: 'completed' })).total, 0)
+
   const plan = call('plan_task', {
     packageId,
     goal: 'Shorten the title',
@@ -104,6 +165,16 @@ await test('a question survives later checks and only the instructed result can 
   assert.equal((await respond(answer, reader)).status, 403)
   const added = InstructionAdded.parse(await (await respond(answer)).json())
   assert.equal(added.status, 'added')
+  await assert.rejects(dashboardStates(t.app, owner, filter), { code: 'conflict' })
+  const { view: updated } = await dashboard(t.app, owner)
+  assert.ok(updated && updated !== view)
+  const refreshed = { ...filter, view: updated }
+  assert.deepEqual((await dashboardStates(t.app, owner, refreshed)).agents, {
+    running: 0,
+    waiting: 0,
+    completed: 4,
+  })
+  assert.equal((await ordersPage(t.app, owner, { ...refreshed, agentState: 'waiting' })).total, 0)
   assert.equal(added.briefVersion, brief.version + 1)
   assert.deepEqual(InstructionAdded.parse(await (await respond(answer)).json()), {
     ...added,
@@ -129,7 +200,8 @@ await test('a question survives later checks and only the instructed result can 
     const params = { revision, briefVersion, proposalId: proposal.proposalId }
     const proof = await api(path + '/review', params)
     assert.equal(proof.status, 200)
-    return { ...params, target: 'result', ...TaskReview.parse(await proof.json()) }
+    const { key, expiresAt } = TaskReview.parse(await proof.json())
+    return { ...params, target: 'result', key, expiresAt }
   }
   const stale = await review()
   const writing = await claim(maker)

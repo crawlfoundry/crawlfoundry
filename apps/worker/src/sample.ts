@@ -118,6 +118,16 @@ function twinName(origin: string) {
   return PublicHttpsOrigin.safeParse(twin).success ? twin : undefined
 }
 
+function movedToTwin(result: { ok: boolean }) {
+  return (
+    !result.ok &&
+    'reason' in result &&
+    result.reason === 'redirect' &&
+    'redirectCause' in result &&
+    result.redirectCause === 'twin'
+  )
+}
+
 function isPublicHtml(input: AuditJobInput, own: boolean) {
   return own && !input.render && !input.packageId
 }
@@ -241,6 +251,17 @@ function httpRequests(
     permitted,
     linkFetch,
     canFetch,
+    reuse:
+      publicApprovalId && target.accessRevision
+        ? {
+            organizationId,
+            workspaceId,
+            approvalId: publicApprovalId,
+            revision: target.accessRevision,
+            authorize: canFetch,
+            fresh: !!input.urls || !!input.scope || input.pageLimit === 1,
+          }
+        : undefined,
   }
 }
 
@@ -402,7 +423,7 @@ export function samples(
       const resumed = own && !!crawl?.journal?.replay.length
       let crawlOrigin = origin
       let result = await crawlSite(crawlOrigin)
-      if (own && !resumed && !result.ok && result.reason === 'redirect') {
+      if (own && !resumed && movedToTwin(result)) {
         const twin = twinName(origin)
         if (twin) {
           crawlOrigin = twin
@@ -493,7 +514,7 @@ export function samples(
           signal,
           crawl?.stopAt,
           phase,
-          target.organizationId,
+          access.reuse,
         )
         await writing
         details = checked.details

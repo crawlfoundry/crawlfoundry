@@ -1,6 +1,6 @@
 import type { AreaRunReport, AreaSchedule } from '@crawlfoundry/contracts/documents'
 import { failureView, type FailureInput } from './failure-view.ts'
-import { euro, unitPrice } from './order-money.tsx'
+import { euro, supplierAmount } from './order-money.tsx'
 import type { Locale, Translate } from './messages.ts'
 
 const reasons = {
@@ -28,7 +28,7 @@ const states = {
 export const runTitle = (report: AreaRunReport, t: Translate) => t(states[report.state])
 
 // Why it stopped, and what it cost. Without a reported amount the cost stays open.
-export function runFacts(report: AreaRunReport, t: Translate, locale: Locale) {
+export function runFacts(report: AreaRunReport, t: Translate, locale: Locale, rate?: string) {
   const { chargedCents, chargedUsd, state } = report
   // The reason belongs to the schedule. It explains a refused run, after any other one it
   // only says why the next date is off.
@@ -44,7 +44,7 @@ export function runFacts(report: AreaRunReport, t: Translate, locale: Locale) {
   })
   const amount =
     chargedUsd != null
-      ? unitPrice(chargedUsd, locale)
+      ? supplierAmount(chargedUsd, locale, rate, false, chargedCents)
       : chargedUsd === undefined && chargedCents !== null
         ? euro(chargedCents, locale)
         : null

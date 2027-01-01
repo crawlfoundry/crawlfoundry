@@ -1,6 +1,7 @@
 import { familyOf } from '@crawlfoundry/contracts/reasons'
 import type { LocalVolumeFailure } from '@crawlfoundry/contracts/local-volume'
 import {
+  collectLocalVolume,
   findLocalVolume,
   playedAccount,
   readLocalVolume,
@@ -99,6 +100,8 @@ export function localVolumeProcessor(db: Database, stop: AbortSignal, source: Vo
     const payer = config.simulated ? playedAccount(config, volumeRate(config)) : config
     const order = { id, locationCode: place, language }
     if (sentAt) {
+      const recovered = await collectLocalVolume(payer, { ...order, phrases, sentAt })
+      if (recovered) return store(claim, recovered)
       const receipt = await findLocalVolume(payer, { ...order, ordered, sentAt }, stop, send)
       if (!receipt) await wait()
       else if (await localVolume.settle(db, claim, { outcome: 'lost', receipt })) {
@@ -138,8 +141,8 @@ export function localVolumeProcessor(db: Database, stop: AbortSignal, source: Vo
     for (let i = 0; i < rereadsPerMinute && !stop.aborted; i++) {
       const kept = await localVolume.keptAnswer(db, started)
       if (!kept) return
-      const { id, place, language, phrases, answer } = kept
-      const read = readLocalVolume(answer, { id, locationCode: place, language, phrases })
+      const { id, place, language, phrases, answer, sentAt } = kept
+      const read = readLocalVolume(answer, { id, locationCode: place, language, phrases, sentAt })
       if (
         read.state === 'answered' &&
         (await localVolume.deliverAnswer(db, id, read.receipt, read.rows))

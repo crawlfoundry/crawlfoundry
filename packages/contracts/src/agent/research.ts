@@ -1,15 +1,24 @@
+import { questionMeasures } from '../keywords.ts'
+import { Exclusion } from '../settings.ts'
 import { z } from 'zod'
 import { ExportFormat } from '../exports.ts'
 import { DifficultyBand, figuresLimit, RunSide } from '../research.ts'
 import { MetricDetails } from '../keywords.ts'
 import { Month } from '../schedules.ts'
+import { CourseUnknown } from './serp-lookups.ts'
 import {
+  CandidateFilter,
   CandidateSort,
+  CandidateTab,
+  QuestionGroup,
+  QuestionGroups,
+  Rejections,
   DiscoveryIssue,
   DiscoveryKind,
   DiscoveryLanguage,
   DiscoveryOrderId,
   DiscoveryOrderState,
+  DiscoveryReceipt,
   DiscoverySource,
   ExpansionGroup,
   liveMinimum,
@@ -98,6 +107,10 @@ export const Towns = z.strictObject({
   ),
 })
 export const NoInput = z.strictObject({})
+export const StartsInput = z.strictObject({
+  market: market.optional(),
+  language: language.optional(),
+})
 export const Starts = z.strictObject({
   // Of the last stored period of Search Console.
   from: Day.nullable(),
@@ -135,7 +148,7 @@ export const Models = z.strictObject({
       model: text,
       // observed: it shows the searches it ran. stated: it only names them. none: neither.
       searches: z.enum(['observed', 'stated', 'observed_or_stated', 'none']),
-      maximumCents: total.describe('Most one question costs, in euro cents.'),
+      maximumCents: total.nullable().describe('Most one question costs, in euro cents.'),
     }),
   ),
 })
@@ -172,7 +185,7 @@ export const ResearchRow = z.strictObject({
   // Not in keywords. The filter hidden lists them.
   hidden: total,
   withVolume: total,
-  spentCents: total,
+  spentCents: total.nullable(),
   createdAt: Instant,
   updatedAt: Instant,
 })
@@ -183,11 +196,13 @@ export const ListResearch = z.strictObject({
 export const ResearchRows = z.strictObject({ items: z.array(ResearchRow) })
 export const RunOnly = z.strictObject({ run })
 export const ResearchSummary = ResearchRow.omit({ spentCents: true }).extend({
+  rejected: Rejections.optional(),
   sources: z.array(
     z.strictObject({
       source: DiscoverySource,
       state: SourceState,
       found: total,
+      omitted: total.optional(),
       issue: SourceIssue.nullable(),
     }),
   ),
@@ -206,9 +221,20 @@ export const EditResearch = z
 const least = (max: number) => z.int().min(0).max(max).optional()
 export const ResearchFilter = describedBy(
   z.strictObject({
-    include: z.array(Phrase).min(1).max(10).optional().describe('Only phrases with one of these texts.'),
-    exclude: z.array(Phrase).min(1).max(10).optional().describe('No phrase with one of these texts.'),
-    starts: Phrase.optional().describe('Begins with this text.'),
+    tab: CandidateTab.optional().describe('Quick filter of the research.'),
+    include: z
+      .array(Phrase)
+      .min(1)
+      .max(10)
+      .optional()
+      .describe('Only phrases with all these texts. Use a letter or number in each.'),
+    except: z.array(Phrase).min(1).max(runLimits.saved).optional().describe('Skip these whole phrases.'),
+    exclude: z
+      .array(Exclusion)
+      .max(100)
+      .optional()
+      .describe('Replaces website exclusions. Send [] to include all.'),
+    starts: Phrase.optional().describe('Begins with this text. Include a letter or number.'),
     volumeMin: least(10000000000),
     volumeMax: least(10000000000),
     trendMin: z.int().min(-100).optional().describe('Minimum year-over-year change in percent.'),
@@ -221,7 +247,11 @@ export const ResearchFilter = describedBy(
     wordsMax: least(40),
     intents: z.array(Intent).min(1).max(4).optional(),
     sources: z.array(DiscoverySource).min(1).max(12).optional(),
-    topics: z.array(TopicId).min(1).max(20).optional().describe('IDs from the view topics.'),
+    topics: CandidateFilter.shape.topics.describe('Topic IDs or null for keywords without a topic.'),
+    groupedQuestions: z
+      .literal(true)
+      .optional()
+      .describe('Group similar questions before paging. Ranked by demand.'),
     question: z.literal(true).optional().describe('Only questions.'),
     questionWords: z.array(z.string().min(1).max(20)).min(1).max(20).optional(),
     saved: z.literal(false).optional().describe('Only keywords the website has not saved yet.'),
@@ -259,6 +289,7 @@ const row = {
   position: number,
 }
 export const ResearchItem = z.strictObject({
+  ...questionMeasures,
   ...row,
   ...MetricDetails,
   topic: text.nullable(),
@@ -277,12 +308,19 @@ export type ResearchItem = z.infer<typeof ResearchItem>
 export const ResearchItems = z.strictObject({
   // Matches of the filter per source and intent.
   counts: z.strictObject({
+    excluded: total,
     questions: total,
     unsaved: total,
     sources: z.partialRecord(DiscoverySource, total),
     intents: z.partialRecord(Intent, total),
   }),
-  items: z.array(ResearchItem),
+  groups: QuestionGroups.optional(),
+  items: z.array(
+    ResearchItem.extend({
+      group: QuestionGroup.optional(),
+      variants: z.array(ResearchItem).optional(),
+    }),
+  ),
 })
 export const PhraseInput = z.strictObject({ run, phrase: Phrase })
 const Related = z.strictObject({ phrase: text, volume: number, opportunity: number })
@@ -369,17 +407,30 @@ export const FanoutRows = z.strictObject({
     }),
   ),
 })
+export const ResearchOrdersInput = RunOnly.extend({
+  orderId: DiscoveryOrderId.optional().describe('One order with its receipt. Requires buy.'),
+})
 export const ResearchOrders = z.strictObject({
+  receipt: z
+    .strictObject({
+      area: DiscoveryReceipt.shape.area,
+      lines: DiscoveryReceipt.shape.items,
+      acceptedAt: Instant.nullable(),
+      heldUntil: Instant.nullable(),
+    })
+    .optional(),
   items: z.array(
     z.strictObject({
       id: Id,
       kind: DiscoveryKind,
+      googleQuestions: z.literal(true).optional(),
+      broaderSeed: text.optional(),
       state: DiscoveryOrderState,
       found: total,
-      maximumCents: total,
-      // Null: not settled yet.
+      maximumCents: total.nullable(),
+      // Null until settled or without buying rights.
       chargedCents: number,
-      heldCents: total,
+      heldCents: total.nullable(),
       issue: DiscoveryIssue.nullable(),
       createdAt: Instant,
       finishedAt: Instant.nullable(),
@@ -498,7 +549,8 @@ export const SerpView = z.strictObject({
   keywordId: Id,
   phrase: text,
   measuredAt: Instant.nullable(),
-  // Own organic place. Null with a depth: not among the first depth results.
+  // Null is inconclusive while a place has no known owner.
+  unknown: z.array(z.int().min(1).max(100)).min(1).max(100).optional(),
   position: number,
   url: text.nullable(),
   depth: number,
@@ -547,6 +599,7 @@ export const SerpHistoryView = z.strictObject({
       from: z.enum(['measured', 'archive']),
       position: number,
       depth: z.int(),
+      unknown: CourseUnknown,
       entered: top,
       left: top,
     }),
@@ -568,9 +621,10 @@ export const SerpCourseView = z.strictObject({
       month: Month,
       measuredAt: Instant.nullable(),
       from: z.enum(['measured', 'archive']).nullable(),
+      unknown: CourseUnknown,
     }),
   ),
-  // One place for each of months. Null: not among the first ten of that month.
+  // One place for each of months. Null: no confirmed position. See unknown for unreadable places.
   sites: z.array(z.strictObject({ host: text, own: z.boolean(), positions: z.array(number) })),
 })
 export const SerpChangesInput = z.strictObject({
@@ -631,6 +685,7 @@ export const SerpRows = z.strictObject({
       position: number,
       url: text.nullable(),
       depth: z.int(),
+      unknown: SerpView.shape.unknown,
       types: z.array(SerpType),
     }),
   ),

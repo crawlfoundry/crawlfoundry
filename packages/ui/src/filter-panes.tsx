@@ -8,11 +8,12 @@ import {
   rangeText,
   TextField,
   type FilterField,
+  type FilterPages,
   type FilterValue,
   type FilterValues,
   type TableFilterText,
 } from './filter-fields.tsx'
-import { Button } from './primitives.tsx'
+import { Button, Icon } from './primitives.tsx'
 
 export type PanePreview = {
   // Matches of the unsaved choice.
@@ -48,6 +49,7 @@ export function PanesDialog({
   values,
   text,
   preview,
+  pages,
   close,
   apply,
 }: {
@@ -55,6 +57,7 @@ export function PanesDialog({
   values: FilterValues
   text: TableFilterText
   preview: PanePreview
+  pages: FilterPages
   close: () => void
   apply: (values: FilterValues) => void
 }) {
@@ -64,14 +67,15 @@ export function PanesDialog({
   const list = useRef<HTMLDivElement>(null)
   const { watch, total, spread } = preview
   const key = JSON.stringify(Object.fromEntries(Object.entries(draft).filter(([, v]) => active(v))))
-  useEffect(() => watch({ values: JSON.parse(key) as FilterValues, id: at }), [watch, key, at])
-  useEffect(() => () => watch(undefined), [watch])
-  // On phones the list is a strip: keep the open condition in sight.
+  const overflow = fields.find((f) => {
+    const v = draft[f.id]
+    if (f.kind !== 'range' || f.max === undefined || v?.kind !== 'range') return false
+    return (v.from !== null && v.from > f.max) || (v.to !== null && v.to > f.max)
+  })?.id
   useEffect(() => {
-    list.current
-      ?.querySelector('[aria-selected="true"]')
-      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [at])
+    watch(overflow ? undefined : { values: JSON.parse(key) as FilterValues, id: at })
+  }, [watch, key, at, overflow])
+  useEffect(() => () => watch(undefined), [watch])
   const field = fields.find((f) => f.id === at)
   if (!field) return null
   const value = draft[field.id]
@@ -98,9 +102,22 @@ export function PanesDialog({
         className="filter-panes"
         onSubmit={(e) => {
           e.preventDefault()
+          if (overflow) return setAt(overflow)
           apply(JSON.parse(key) as FilterValues)
         }}
       >
+        {/* On phones the list has no room beside the pane. */}
+        <label className="select filter-pick">
+          <span className="sr">{text.filter}</span>
+          <select value={at} onChange={(e) => setAt(e.currentTarget.value)}>
+            {fields.map((f) => (
+              <option key={f.id} value={f.id}>
+                {[f.label, summary(f, draft[f.id], text)].filter(Boolean).join(' · ')}
+              </option>
+            ))}
+          </select>
+          <Icon name="expand" />
+        </label>
         <div
           ref={list}
           className="filter-list"
@@ -154,7 +171,7 @@ export function PanesDialog({
             />
           )}
           {field.kind === 'range' && <RangeField field={field} {...part} />}
-          {field.kind === 'choice' && <ChoiceField field={field} {...part} />}
+          {field.kind === 'choice' && <ChoiceField field={field} pages={pages} {...part} />}
           {field.kind === 'text' && <TextField field={field} {...part} />}
         </div>
         <div className="actions end">

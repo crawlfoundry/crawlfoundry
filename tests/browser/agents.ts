@@ -46,7 +46,6 @@ export async function fits(page: Page, what: string) {
     await page.setViewportSize({ width, height })
     const hidden = await page
       .locator('dialog[open]')
-      .last()
       .evaluate((box) =>
         [box, ...box.querySelectorAll('*')]
           .filter(
@@ -172,7 +171,7 @@ export async function manySites({ site }: Pick<Product, 'site'>) {
   const cafe = randomUUID()
   const own = randomUUID()
   await db.query(
-    `UPDATE app.customer SET name=CASE id WHEN $1::uuid THEN 'Gartenbau Lindner' ELSE 'Radhaus Nord' END
+    `UPDATE app.customer SET name=CASE id WHEN $1::uuid THEN 'gartenbau.example' ELSE 'Radhaus Nord' END
      WHERE id=ANY(ARRAY[$1,$2]::uuid[])`,
     [customerA, customerB],
   )

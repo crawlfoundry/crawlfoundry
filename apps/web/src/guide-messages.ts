@@ -35,6 +35,7 @@ export const guideMessages = {
 
   gdStartsWith: ['Beginnt mit {prefix}', 'Starts with {prefix}'],
   gdKeyHere: ['Schlüssel hier einfügen', 'Paste the key here'],
+  gdCheckStoredKey: ['Gespeicherten Schlüssel prüfen', 'Check the stored key'],
   gdKeyCopy: ['Kopiere den fertigen Schlüssel.', 'Copy the finished key.'],
   gdKeyNow: [
     'Bisher gilt der Schlüssel auf {hint}. [remove|Zugang entfernen]',

@@ -1,11 +1,14 @@
+import { answerLab } from '@crawlfoundry/core/answer-lab'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { OrderQuery } from '@crawlfoundry/contracts/orders'
-import { dashboard, ordersPage } from '@crawlfoundry/core'
+import { dashboard, Fault, ordersPage } from '@crawlfoundry/core'
 import { company, readSpending } from '@crawlfoundry/database'
+import { maintain } from '@crawlfoundry/database/operator'
 import { setPurchaseChannel } from '../../packages/database/src/purchase-channel.ts'
+import { labId, labRows } from '../capabilities/ai-visibility.ts'
 import { agreedCloud } from '../cloud-purchase.ts'
 import { answer, briefSystem, click, dearer, usage, useful, written } from './company-brief-fixture.ts'
 
@@ -35,7 +38,14 @@ await test('in the Cloud a click pays from the balance, and only for a usable te
   const { rows } = await cash.query<{ hash: string }>('SELECT billing.model_account() AS hash')
   await agree({ supplier: 'openrouter', products: ['agent'], accountHash: rows[0]!.hash })
   assert.deepEqual(await offer(), {
-    ...{ maximumCents: 4, stored: false, automatic: false, balance: 'enough', address: false },
+    ...{
+      way: 'wallet',
+      maximumCents: 4,
+      stored: false,
+      automatic: false,
+      balance: 'enough',
+      address: false,
+    },
   })
 
   // Nothing starts by itself, whatever the browser asks for.
@@ -147,6 +157,108 @@ await test('in the Cloud a click pays from the balance, and only for a usable te
   assert.deepEqual(await wallet(foreignOrg), { balance: 0, reserved: 0 })
 })
 
+async function modelShop(resources: AsyncDisposableStack, funded: boolean) {
+  const cloud = await agreedCloud(resources, funded)
+  const { app, worker, cash, owner, agree, epoch, urls } = cloud
+  const sales = await briefSystem({ app, worker, admin: cash, owner })
+  const { rows } = await cash.query<{ hash: string }>('SELECT billing.model_account() AS hash')
+  const accountHash = rows[0]!.hash
+  assert.match(accountHash, /^[a-f0-9]{64}$/)
+  assert.deepEqual(await maintain(urls.migrate, epoch, { action: 'model-account' }), { accountHash })
+  await agree({ supplier: 'openrouter', products: ['agent'], accountHash })
+  await setPurchaseChannel(cash, {
+    channel: 'cloud',
+    supplier: 'openrouter',
+    open: true,
+    by: 'operator',
+  })
+  if (!funded) await cloud.gift(500)
+  sales.play.reply = () => Promise.resolve(answer({ enough: false }, '0.0101'))
+  return { ...cloud, ...sales, buy: () => sales.briefs.write(owner, cloud.a, click(4)) }
+}
+
+await test('two gift purchases share the last three supplier cents until a real top-up', async () => {
+  await using resources = new AsyncDisposableStack()
+  const s = await modelShop(resources, false)
+  await s.cash.query(
+    `UPDATE app.provider_setting SET settings=settings||'{"monthlyLimitCents":30}' WHERE kind='openrouter'`,
+  )
+  const attempts = await Promise.allSettled([s.buy(), s.buy()])
+  assert.equal(attempts.filter((a) => a.status === 'fulfilled').length, 1)
+  const refusal = attempts.find((a) => a.status === 'rejected')
+  assert.ok(refusal?.reason instanceof Fault)
+  assert.deepEqual(
+    [refusal.reason.code, refusal.reason.details],
+    ['limit_reached', { reason: 'ai_month' }],
+  )
+  assert.equal(s.sent.length, 1)
+  assert.deepEqual(await usage(s.cash), [{ maximum: 3, cost: 2 }])
+  assert.deepEqual(await s.wallet(), { balance: 500, reserved: 0 })
+  await s.bank.credit()
+  assert.equal((await s.buy()).status, 'little')
+  assert.equal(s.sent.length, 2)
+  assert.deepEqual(await s.wallet(), { balance: 1500, reserved: 0 })
+  // The earlier gift still consumes its share. A different team cannot use our payment.
+  const check = await s.cash.query(
+    `SELECT billing.trial_ai_spent(billing.now_ms())::int AS used,
+       billing.reserve_trial_ai($1,gen_random_uuid(),3,billing.now_ms()) AS allowed`,
+    [s.foreignOrg],
+  )
+  assert.deepEqual(check.rows, [{ used: 2, allowed: false }])
+  await assert.rejects(s.briefs.write(s.other, s.a, click(4)))
+  assert.equal(s.sent.length, 2)
+})
+
+await test('an unresolved trial hold follows the UTC month boundary, a receipt does not', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { cash } = await agreedCloud(resources)
+  const boundary = Date.UTC(2028, 0, 1)
+  await cash.query(
+    `WITH held AS (
+       INSERT INTO app.provider_usage(id,kind,maximum_cents,cost_cents,created_at,settled_at)
+       VALUES(gen_random_uuid(),'openrouter',8,5,$1::bigint-1,$1::bigint-1),
+             (gen_random_uuid(),'openrouter',7,NULL,$1::bigint-1,NULL) RETURNING id)
+     INSERT INTO app.system_event(at,event,target) SELECT $1::bigint-1,'openrouter_trial',id FROM held`,
+    [boundary],
+  )
+  const totals = await cash.query(
+    `SELECT billing.trial_ai_spent($1::bigint-1)::int AS december,
+       billing.trial_ai_spent($1)::int AS january`,
+    [boundary],
+  )
+  assert.deepEqual(totals.rows, [{ december: 12, january: 7 }])
+})
+
+await test('pending unusable texts count against the same rolling euro for a paying team', async () => {
+  await using resources = new AsyncDisposableStack()
+  const s = await modelShop(resources, true)
+  const held = randomUUID()
+  await s.cash.query(
+    `WITH u AS (INSERT INTO app.provider_usage(id,kind,maximum_cents,created_at)
+       VALUES($1,'openrouter',97,$2) RETURNING id)
+     INSERT INTO jobs.company_brief(id,workspace_id,organization_id,customer_id,actor,automatic,source,
+       created_at,maximum_cents,price_version)
+     SELECT u.id,w.id,w.organization_id,w.customer_id,$3,false,'document',$2,146,2
+     FROM app.workspace w,u WHERE w.id=$4`,
+    [held, Date.now(), s.owner.subject, s.a],
+  )
+  const attempts = await Promise.allSettled([s.buy(), s.buy()])
+  assert.equal(attempts.filter((a) => a.status === 'fulfilled').length, 1)
+  const refusal = attempts.find((a) => a.status === 'rejected')
+  assert.ok(refusal?.reason instanceof Fault)
+  assert.deepEqual(
+    [refusal.reason.code, refusal.reason.details],
+    ['limit_reached', { reason: 'ai_day' }],
+  )
+  assert.equal(s.sent.length, 1)
+  assert.deepEqual(await s.wallet(), { balance: 1000, reserved: 0 })
+  const room = await s.cash.query<{ foreign_room: boolean }>(
+    'SELECT billing.cloud_text_fits($1,billing.now_ms(),100) AS foreign_room',
+    [s.foreignOrg],
+  )
+  assert.equal(room.rows[0]?.foreign_room, true)
+})
+
 await test('the last check before a reservation knows the call and its agreement', async () => {
   await using resources = new AsyncDisposableStack()
   const cloud = await agreedCloud(resources)
@@ -192,4 +304,32 @@ await test('the last check before a reservation knows the call and its agreement
   assert.equal(await reserve(org, id), true)
   assert.equal(await reserve(foreignOrg, id), false, 'call of another organization')
   assert.equal(await reserve(org, randomUUID()), false, 'missing call')
+})
+
+await test('answer lab has no Cloud sale even when the ordinary model channel is open', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { app, worker, cash, owner, a, org, fixture, wallet } = await agreedCloud(resources)
+  const { sent, options } = await briefSystem({ app, worker, admin: cash, owner })
+  await labRows({ app, admin: cash, owner, site: a, org, customer: fixture.customerA })
+  await setPurchaseChannel(cash, {
+    channel: 'cloud',
+    supplier: 'openrouter',
+    open: true,
+    by: 'operator',
+  })
+  const lab = answerLab(app, options)
+  const before = await wallet()
+  for (const purpose of ['answers', 'rewrite'] as const) {
+    const offer = await lab(owner, a, 'preview', {
+      purpose,
+      count: purpose === 'answers' ? 5 : 1,
+      revision: 1,
+      id: labId,
+    })
+    assert.equal(offer.unavailable, 'closed')
+    assert.equal(offer.previewId, null)
+    assert.deepEqual(offer.items, [])
+  }
+  assert.deepEqual(await wallet(), before)
+  assert.deepEqual(sent, [])
 })

@@ -26,7 +26,7 @@ const prompt = Prompt.parse({
   text: 'Welche Buchhaltungssoftware eignet sich fuer kleine Unternehmen?',
   market: 'DE',
   language: 'de',
-  brand: 'Lexware',
+  brand: 'Buchstern',
   tracked: true,
 })
 const scope = {
@@ -47,14 +47,15 @@ const recorded = {
       native_finish_reason: 'completed',
       message: {
         role: 'assistant',
-        content: 'Lexware und sevDesk werden oft empfohlen [lexware.de](https://lexware.de/).',
+        content:
+          'Buchstern und buchWiese werden oft empfohlen [buchstern.example](https://buchstern.example/).',
         refusal: null,
         annotations: [
           {
             type: 'url_citation',
             url_citation: {
-              url: 'https://lexware.de/?utm_source=openrouter',
-              title: 'Lexware',
+              url: 'https://buchstern.example/?utm_source=openrouter',
+              title: 'Buchstern',
               content: 'Buchhaltung für kleine Unternehmen',
               start_index: 40,
               end_index: 71,
@@ -127,7 +128,7 @@ await test('an OpenRouter answer searches the web within the price cap and keeps
   assert.equal(outcome.kind, 'completed')
   if (outcome.kind !== 'completed') return
   assert.equal(outcome.provider, 'openrouter')
-  assert.deepEqual(outcome.citations, ['https://lexware.de/'])
+  assert.deepEqual(outcome.citations, ['https://buchstern.example/'])
   // usage.cost already includes the search fee.
   assert.equal(outcome.actualUsd, '0.0135905')
   assert.deepEqual(outcome.receipt.supplier, {
@@ -136,7 +137,7 @@ await test('an OpenRouter answer searches the web within the price cap and keeps
     usd: '0.0135905',
   })
   assert.ok(!JSON.stringify(outcome.receipt).includes(recorded.id))
-  assert.ok(outcome.brands.includes('Lexware'))
+  assert.ok(outcome.brands.includes('Buchstern'))
 
   // Cover even the entire model context, 2048 output tokens and Exa.
   const { prompt: input, completion } = body.provider.max_price

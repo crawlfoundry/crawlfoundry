@@ -1,14 +1,16 @@
+import { locationName } from '@crawlfoundry/contracts/settings'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import { Keyword, normalize, type KeywordId } from '@crawlfoundry/contracts/keywords'
+import { Keyword, keywordIssue, normalize, type KeywordId } from '@crawlfoundry/contracts/keywords'
 import { RankDepth } from '@crawlfoundry/contracts/keyword-orders'
 import { apiRoot, locationCodes, products, resultRoot } from './dataforseo-products.ts'
 import { logEvent } from '../log.ts'
+import { units } from '../amount.ts'
+import { emptyList, withMarket } from './dataforseo-protocol.ts'
 import { ProviderError } from '../fault.ts'
 import { asJson, type Transport } from './provider-http.ts'
 import {
   encodePhrase,
-  hasOperator,
   matches,
   receiptData,
   rejected,
@@ -41,10 +43,7 @@ export type KeywordDataBatch = { costUsd: string | null; items: KeywordDataOutco
 
 // DataForSEO location names list the place, its region and its country,
 // separated by commas, for example "Munich,Bavaria,Germany".
-export const locationName = z
-  .string()
-  .regex(/^[^,]+(?:,[^,]+){1,4}$/u)
-  .refine((value) => !/\p{Cc}/u.test(value) && value.split(',').every((part) => /\p{L}/u.test(part)))
+export { locationName }
 
 function invalid(): never {
   throw new ProviderError('invalid')
@@ -66,15 +65,8 @@ function targetsFor(request: KeywordDataRequest) {
       invalid()
     const key = normalize(phrase)
     const metrics = request.kind === 'metrics'
-    if (metrics) {
-      if (
-        first.market !== market ||
-        first.language !== language ||
-        Array.from(encodePhrase(phrase)).length > 80 ||
-        phrase.split(' ').length > 10
-      )
-        invalid()
-    } else if (hasOperator(key)) invalid()
+    if (metrics && (first.market !== market || first.language !== language)) invalid()
+    if (keywordIssue(phrase, request.kind)) invalid()
     const identity = metrics ? key : JSON.stringify([key, market, language, device, location])
     if (phrases.has(identity)) invalid()
     phrases.add(identity)
@@ -95,9 +87,15 @@ function metadata(target: Target, t: Task): KeywordDataTicket {
 }
 
 function overview(t: Task, targets: readonly Target[]): KeywordDataOutcome[] {
-  const values = t.status_code === 20000 && t.result_count ? readOverview(t.result?.[0], targets) : []
+  const raw = t.result?.[0]
+  const empty = t.result_count === 0 || emptyList.safeParse(raw).success
+  const overcharged = empty && units(t.cost) > units(products.metrics.baseUsd)
+  const values =
+    t.status_code === 20000 && t.result_count ? readOverview(withMarket(raw, t.data), targets) : []
   return targets.map((target, i) => {
     const item = { id: target.id, ticket: metadata(target, t) }
+    if (overcharged && (t.status_code === 20000 || t.status_code === 40102))
+      return { ...item, state: 'failed' }
     if (t.status_code === 20000) return { ...item, ...(values[i] ?? { state: 'empty' }) }
     if (t.status_code === 40102) return { ...item, state: 'empty' }
     if (t.status_code === 40106) return { ...item, state: 'partial' }
@@ -189,6 +187,7 @@ export function prepareKeywordData(input: KeywordDataRequest) {
         max_crawl_pages: depth / 10,
         tag: tagFor(t),
         priority: 1,
+        resolve_goto_urls: true,
         resolve_poisoned_results: protect,
         load_async_ai_overview: false,
       }))
@@ -201,6 +200,7 @@ export function prepareKeywordData(input: KeywordDataRequest) {
       return (
         tag === groupTag &&
         data.include_clickstream_data === false &&
+        data.resolve_goto_urls === undefined &&
         data.keyword === undefined &&
         data.device === undefined &&
         data.depth === undefined &&

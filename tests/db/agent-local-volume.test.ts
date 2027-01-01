@@ -2,12 +2,13 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
 import { importKeywords } from '@crawlfoundry/core'
+import { quoteLocalVolume } from '@crawlfoundry/core/local-volume'
 import { MarketSupplier } from '@crawlfoundry/core/market-supplier'
 import type { Program, Reply } from '../agent.ts'
-import { buying } from '../purchases.ts'
+import { buying, samePendingOrder } from '../purchases.ts'
 import { researchShop } from '../research-purchases.ts'
 import { setup } from '../setup.ts'
-import { account, run, supplier, town, towns } from './local-volume-fixture.ts'
+import { account, ask, run, supplier, town, towns } from './local-volume-fixture.ts'
 
 // Programs buy the search volume of one town, for saved keywords and for a research.
 const refused = ({ status, body }: Reply) => [status, body.error]
@@ -34,6 +35,62 @@ async function shop(resources: AsyncDisposableStack) {
   }
   return { ...t, permit: agree, sent, deliver }
 }
+
+await test('Cloud quotes a town in the app and MCP without reserving or sending', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await shop(resources)
+  const { owner, a, org } = t.fixture
+  const program = await t.server.connect('mcp')
+  await t.agree(program)
+  const keywordIds = await t.add(['zahnarzt'])
+  const before = await t.wallet()
+  const quote = await quoteLocalVolume(t.app, owner, a, ask(['garten']), t.account)
+  assert.partialDeepStrictEqual(quote.place, { code: town, town: 'Teststadt0' })
+  const { offer } = quote
+  assert.ok(offer)
+  // USD 0.09 at parity plus 50%, rounded once.
+  assert.partialDeepStrictEqual(offer, {
+    payer: 'wallet',
+    maximumCents: 14,
+    priceVersion: 2,
+    availableCents: 1000,
+    short: null,
+    busy: false,
+  })
+  const preview = await t.preview(program, { ...local, place: town + 1, keywordIds })
+  assert.partialDeepStrictEqual(preview, {
+    state: 'ready',
+    payer: 'wallet',
+    currency: 'EUR',
+    maximumCents: 14,
+    availableCents: 1000,
+    budget: { perPurchaseCents: 200, periodLeftCents: 2000, totalLeftCents: 6000 },
+  })
+  assert.ok(preview.previewId && preview.expiresAt)
+  const now = Date.now()
+  for (const until of [offer.expiresAt, Date.parse(preview.expiresAt)])
+    assert.ok(until > now && until <= now + 300_000)
+
+  const { rows } = await t.admin.query<{ id: string; place: number; state: string }>(
+    'SELECT id,place,state FROM jobs.local_volume_order WHERE workspace_id=$1 ORDER BY place',
+    [a],
+  )
+  assert.deepEqual(
+    rows.map(({ place, state }) => [place, state]),
+    [
+      [town, 'quoted'],
+      [town + 1, 'quoted'],
+    ],
+  )
+  await t.deliver(rows.map(({ id }) => id))
+  assert.deepEqual(t.sent, [])
+  assert.deepEqual(await t.wallet(), before)
+  const entries = await t.admin.query(
+    "SELECT kind FROM billing.ledger_event WHERE organization_id=$1 AND source='local_volume'",
+    [org],
+  )
+  assert.deepEqual(entries.rows, [])
+})
 
 await test('a program buys the search volume of a town once and inside its budget', async (suite) => {
   await using resources = new AsyncDisposableStack()
@@ -65,7 +122,7 @@ await test('a program buys the search volume of a town once and inside its budge
   await suite.test('confirming twice orders once', async () => {
     const bought = await t.confirm(program, offer.previewId)
     assert.deepEqual([bought.state, bought.runs.length], ['accepted', 1])
-    assert.deepEqual(await t.confirm(program, offer.previewId), bought)
+    samePendingOrder(bought, await t.confirm(program, offer.previewId))
     assert.deepEqual(await t.wallet(), { balance: 1000, reserved: offer.maximumCents })
     assert.partialDeepStrictEqual(await t.preview(second, wish), {
       ...{ state: 'nothing_to_buy', previewId: null, running: bought.runs, maximumCents: 0 },

@@ -151,10 +151,18 @@ await test('every kind of the dialog is priced, saved and stopped by one service
     await due(plan.id)
     const stopped = await service.get(manager, a, plan.id)
     assert.partialDeepStrictEqual(stopped, {
+      state: 'paused',
       last: { status: 'blocked_budget', reason: 'total_cap_exceeded' },
       needsConfirmation: 'total_limit',
       spent: { totalLeftCents: 3 },
     })
+    assert.deepEqual(stopped.next, [])
+    const notices = await t.admin.query(
+      `SELECT detail->>'reason' AS reason FROM app.automation_notification
+       WHERE schedule_id=$1 AND recipient_user_id=$2 AND event='budget_low'`,
+      [plan.id, owner.subject],
+    )
+    assert.deepEqual(notices.rows, [{ reason: 'total_cap_exceeded' }])
     const orders = await t.admin.query('SELECT FROM jobs.market_order WHERE workspace_id=$1', [a])
     assert.equal(orders.rowCount, 1)
 

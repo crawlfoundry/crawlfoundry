@@ -17,6 +17,7 @@ import { Rule, ruleLevel, ruleSeverity } from '@crawlfoundry/contracts/evidence'
 import { pageSizes } from '@crawlfoundry/contracts/agent/common'
 import { results as a } from './schema.ts'
 import { captureInfo, hasDetails, retention } from './audit.ts'
+import { pageHosts } from './audit-reader.ts'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 
@@ -154,16 +155,21 @@ export async function rulePages(
       ${query.state},${query.page}::int) AS value`,
   )
   const value = result.rows[0]?.value
-  return value == null ? undefined : RulePages.parse(value)
+  if (value == null) return undefined
+  const listing = RulePages.parse(value)
+  const ids = listing.rows.map((row) => row.urlId)
+  const hosts = await pageHosts(tx, s, query.after, ids)
+  return { ...listing, rows: listing.rows.map((row) => ({ ...row, ...hosts.get(row.urlId) })) }
 }
 
 // Every page whose findings differ, over the rules both runs checked (website_opening.sql).
 const FindingChanges = z.array(
   z.object({ url_id: UrlId, path: z.string(), fresh: z.array(Rule), gone: z.array(Rule) }),
 )
-export async function changedPages(tx: Tx, s: Scope, before: AuditId, after: AuditId) {
+export async function changedPages(tx: Tx, s: Scope, before: AuditId, after: AuditId, focus?: UrlId) {
   const { rows } = await tx.execute(
-    sql`SELECT url_id,path,fresh,gone FROM data.changed_pages(${s.site},${before},${after})`,
+    sql`SELECT url_id,path,fresh,gone FROM data.changed_pages(${s.site},${before},${after})
+        ${focus ? sql`WHERE url_id=${focus}` : sql``}`,
   )
   return FindingChanges.parse(rows).map(({ url_id: urlId, path, fresh, gone }) => ({
     urlId,
@@ -195,23 +201,11 @@ const RunState = z.object({
 })
 // The two newest runs of the bound site for the organization overview.
 export async function latestRuns(tx: Tx, s: Scope) {
-  const rows = await tx
-    .select({
-      auditId: a.id,
-      checkedAt: a.checkedAt,
-      pagesChecked: a.pagesChecked,
-      findingCount: a.findingCount,
-      warningCount: a.warningCount,
-      coverage: a.coverage,
-      checked: sql<number | null>`(${stored}->>'checked')::int`,
-      errors: sql<number | null>`(${stored}->>'errors')::int`,
-      affected: sql<number | null>`(${stored}->>'affected')::int`,
-      levels: sql<unknown>`${stored}->'levels'`,
-    })
-    .from(a)
-    .where(eq(a.workspaceId, s.site))
-    .orderBy(...order)
-    .limit(2)
+  const result = await tx.execute(sql`SELECT data.dashboard_audits(${s.site}) AS value`)
+  return runStates(result.rows[0]?.value)
+}
+
+export function runStates(rows: unknown) {
   return z
     .array(RunState)
     .parse(rows)

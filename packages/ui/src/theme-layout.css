@@ -80,9 +80,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.admin-entry small {
-  display: block;
-}
 .nav-features {
   padding-block: 0 12px;
   gap: 0;
@@ -191,24 +188,10 @@ dialog .nav-features {
   gap: 8px;
 }
 .top > .btn.ghost:first-child {
+  /* A long title shortens itself, never the button before it. */
+  flex: none;
   margin-left: 0;
   color: var(--sub);
-}
-.breadcrumb {
-  font-size: 13.5px;
-  font-weight: 520;
-  overflow: hidden;
-  padding: 4px;
-  line-height: 1.4;
-}
-.breadcrumb .link {
-  color: var(--fg);
-  flex: 0 1 auto;
-  min-width: 0;
-}
-.breadcrumb svg {
-  color: var(--sub);
-  width: 14px;
 }
 .utilities {
   margin-left: auto;
@@ -241,9 +224,11 @@ dialog .nav-features {
 /* The bottom space matches the top, so a page that nearly fits does not scroll
    by a few pixels. */
 main {
+  /* The head of the page adds what is missing where it has no row (page-header.css). */
+  --main-top: 10px;
   max-width: 1512px;
   margin: 0 auto;
-  padding: 27px var(--gutter) 28px;
+  padding: var(--main-top) var(--gutter) 28px;
   min-width: 0;
 }
 
@@ -441,6 +426,10 @@ th.number {
   padding: 22px var(--pad);
   min-height: 86px;
 }
+/* A long word gives way, but the text never stands in single letters beside its button. */
+.notice > div {
+  min-width: min(8rem, 100%);
+}
 .notice .tile {
   height: 36px;
   width: 36px;
@@ -532,6 +521,54 @@ dialog::backdrop {
 }
 .dialog-heading {
   padding-block: 12px;
+  /* The title gives way, never the cross. */
+  & > .btn {
+    flex: none;
+  }
+}
+/* A window taller than the screen scrolls below its title, so the way out stays in reach. */
+dialog > .dialog-heading {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  background: var(--surface);
+}
+/* The first page keeps its place and determines the size in every viewport. */
+dialog:has(> .dialog-page) > [inert] {
+  visibility: hidden;
+}
+dialog > .dialog-page {
+  position: absolute;
+  inset: 0;
+  text-align: start;
+}
+.dialog-page > .dialog-heading > h2 {
+  margin-inline-end: auto;
+}
+dialog:has(> .dialog-discard),
+.dialog-page:has(> .dialog-discard) {
+  min-height: 116px;
+}
+:is(dialog, .dialog-page):has(> .dialog-discard) > [inert] :is(.actions.end, .guide-foot),
+:is(dialog, .dialog-page):has(> .dialog-discard) > .dialog-heading > .btn {
+  visibility: hidden;
+}
+.dialog-discard {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  background: var(--surface);
+  padding: 12px 14px;
+  border-top: 1px solid var(--line);
+}
+.dialog-discard strong {
+  margin-inline-end: auto;
+  font-size: 0.94rem;
 }
 dialog .field.search {
   flex-basis: auto;
@@ -546,8 +583,36 @@ dialog .nav-section {
   display: none !important;
 }
 @container (min-width:1008.1px) {
-  .collapsed.shell {
+  .shell:is(.collapsed, .tucked) {
     --rail: 60px;
+  }
+  /* Folded by the bar at the right edge: only the words go, every symbol keeps its height. */
+  .tucked > aside {
+    overflow: hidden;
+    & .btn.row {
+      width: 36px;
+      padding-inline: 9px;
+      overflow: hidden;
+      white-space: nowrap;
+    }
+    & .brand {
+      margin-inline: 15px;
+      overflow: hidden;
+    }
+    & .nav-label {
+      overflow: hidden;
+      white-space: nowrap;
+      color: transparent;
+      background: linear-gradient(var(--line), var(--line)) 50% 60% / 36px 1px no-repeat;
+    }
+    & .active-site {
+      & .btn.row {
+        padding: 0 0 0 1px;
+      }
+      & .btn.ghost {
+        display: none;
+      }
+    }
   }
   .collapsed > aside .brand {
     margin-inline: 0;
@@ -588,8 +653,10 @@ dialog .nav-section {
     width: 42px;
   }
 }
+/* The page asks for itself too: beside the open bar it is narrower than the shell. */
 @container (max-width:1199px) {
-  .shell {
+  .shell,
+  .frame > .body {
     --gutter: 22px;
   }
 }
@@ -597,7 +664,8 @@ dialog .nav-section {
   .large {
     display: none;
   }
-  .shell {
+  .shell,
+  .frame > .body {
     --pad: 14px;
   }
   .metrics {
@@ -629,21 +697,6 @@ dialog .nav-section {
   .utilities {
     gap: 2px;
   }
-  .site-title {
-    max-width: 38%;
-    flex-direction: column;
-    gap: 2px;
-    align-items: flex-start;
-  }
-  .site-title strong {
-    max-width: 100%;
-  }
-  .mobile-demo {
-    font-size: 10px;
-    color: var(--teal);
-    font-weight: 550;
-    white-space: nowrap;
-  }
   .bottom {
     position: fixed;
     z-index: 2;
@@ -673,7 +726,7 @@ dialog .nav-section {
     height: 20px;
   }
   main {
-    padding-top: 20px;
+    --main-top: 0px;
     padding-bottom: calc(102px + env(safe-area-inset-bottom));
   }
   .connection {
@@ -688,6 +741,7 @@ dialog .nav-section {
 }
 @container (max-width:49.3rem) {
   .shell,
+  .frame > .body,
   .entry {
     --gutter: 15px;
     --header: 56px;
@@ -700,9 +754,6 @@ dialog .nav-section {
   }
   .btn.ghost {
     padding-inline: 7px;
-  }
-  main {
-    padding-block-start: 16px;
   }
   h1 {
     font-size: 23px;
@@ -837,10 +888,6 @@ dialog .nav-section {
   td,
   th {
     padding-inline: 9px;
-  }
-  .site-title {
-    flex: 1;
-    min-width: 0;
   }
   .entry {
     padding-inline: 14px;

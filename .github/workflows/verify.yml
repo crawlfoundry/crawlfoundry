@@ -1,5 +1,9 @@
 name: Verify
-on: [workflow_dispatch, pull_request]
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
 concurrency:
   group: verify-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -11,7 +15,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [checks, db, db-restore, browser, browser-restore]
+        include:
+          - suite: checks
+          - { suite: db, part: 1/2 }
+          - { suite: db, part: 2/2 }
+          - { suite: db-restore, part: 1/3 }
+          - { suite: db-restore, part: 2/3 }
+          - { suite: db-restore, part: 3/3 }
+          - { suite: browser, part: 1/2 }
+          - { suite: browser, part: 2/2 }
+          - { suite: browser-restore, part: 1/2 }
+          - { suite: browser-restore, part: 2/2 }
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -62,13 +76,13 @@ jobs:
       - if: matrix.suite != 'checks'
         run: corepack pnpm build
       - if: matrix.suite == 'db'
-        run: corepack pnpm test:db
+        run: corepack pnpm test:db --part=${{ matrix.part }}
       - if: matrix.suite == 'db-restore'
-        run: node tools/test.mjs db --upgrade
+        run: node tools/test.mjs db --upgrade --part=${{ matrix.part }}
       - if: matrix.suite == 'browser'
-        run: corepack pnpm test:browser
+        run: corepack pnpm test:browser --part=${{ matrix.part }}
       - if: matrix.suite == 'browser-restore'
-        run: node tools/test.mjs browser --upgrade
+        run: node tools/test.mjs browser --upgrade --part=${{ matrix.part }}
 
   # Keep the existing required check. A skipped or failed suite must block it.
   verify:

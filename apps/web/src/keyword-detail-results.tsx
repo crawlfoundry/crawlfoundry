@@ -16,6 +16,7 @@ import { usePage } from './context.ts'
 import { CutAddress } from './cut-address.tsx'
 import { readingLabel } from './keyword-library-data.ts'
 import { featureNames, stateNames } from './rank-features-fields.tsx'
+import { Paged } from './paged.tsx'
 import { detailPagerText } from './keyword-detail-pager.ts'
 
 // Movement of each hit since the measurement before and, per domain, how many
@@ -89,13 +90,14 @@ export function SearchResults({
       own: host === home || host.endsWith('.' + home),
     }
   })
+  // In a window (without an id) the hits turn pages of their own.
   const size = id ? paging.size : Math.max(1, hits.length)
   const pages = Math.max(1, Math.ceil(hits.length / size))
   const page = Math.min(paging.page, pages)
   const shown = hits.slice((page - 1) * size, page * size)
   const before = new Map(moves.data?.urls.map((u) => [u.url, u.previous]) ?? [])
   const hosts = new Map(moves.data?.hosts.map((h) => [h.host, h]) ?? [])
-  const compared = !!moves.data?.previousAt
+  const compared = !!moves.data?.previousAt && moves.data.measuredAt === result?.observedAt
   const figures = { before, hosts, compared }
   return (
     <section className="panel kp-results kl-results" aria-label={t('kwSerp')}>
@@ -125,8 +127,15 @@ export function SearchResults({
           )}
         </span>
       </header>
+      {result?.value.unknown && (
+        <p className="sub">{t('srpUnknownPlaces', { places: result.value.unknown.join(', ') })}</p>
+      )}
       {!result ? (
         <p className="kp-none">–</p>
+      ) : !id ? (
+        <Paged items={hits} most={10}>
+          {(some) => <HitTable hits={some} />}
+        </Paged>
       ) : view === 'list' || !phrase ? (
         <HitTable hits={shown} figures={figures} />
       ) : (
@@ -135,6 +144,7 @@ export function SearchResults({
           hits={shown}
           all={hits}
           depth={result.value.depth}
+          uncertain={!!result.value.unknown}
           features={result.value.features}
           figures={figures}
         />
@@ -189,7 +199,8 @@ function HostFigures({ hit, figures }: { hit: Hit; figures: Figures }) {
   )
 }
 
-function HitTable({ hits, figures }: { hits: Hit[]; figures: Figures }) {
+// Without figures only the results themselves, as in a window.
+function HitTable({ hits, figures }: { hits: readonly Hit[]; figures?: Figures }) {
   const { t, site } = usePage()
   return (
     <div className="kp-table">
@@ -198,8 +209,8 @@ function HitTable({ hits, figures }: { hits: Hit[]; figures: Figures }) {
           <tr>
             <th className="num">#</th>
             <th>{t('kpResult')}</th>
-            <th className="num">{t('klMovement')}</th>
-            <th className="num">{t('klHostFigures')}</th>
+            {figures && <th className="num">{t('klMovement')}</th>}
+            {figures && <th className="num">{t('klHostFigures')}</th>}
           </tr>
         </thead>
         <tbody>
@@ -217,12 +228,16 @@ function HitTable({ hits, figures }: { hits: Hit[]; figures: Figures }) {
                   </span>
                 </span>
               </td>
-              <td className="num">
-                <Move hit={hit} figures={figures} />
-              </td>
-              <td className="num">
-                <HostFigures hit={hit} figures={figures} />
-              </td>
+              {figures && (
+                <>
+                  <td className="num">
+                    <Move hit={hit} figures={figures} />
+                  </td>
+                  <td className="num">
+                    <HostFigures hit={hit} figures={figures} />
+                  </td>
+                </>
+              )}
             </tr>
           ))}
         </tbody>
@@ -265,6 +280,7 @@ function GooglePage({
   hits,
   all,
   depth,
+  uncertain,
   features,
   figures,
 }: {
@@ -272,6 +288,7 @@ function GooglePage({
   hits: Hit[]
   all: Hit[]
   depth: number
+  uncertain: boolean
   features: SerpFeatures | undefined
   figures: Figures
 }) {
@@ -297,7 +314,9 @@ function GooglePage({
       <dl className="kp-google-sum">
         <div>
           <dt>{t('kpOwnRank')}</dt>
-          <dd>{own ? <b>#{own.organic}</b> : t('kpOwnNone', { depth })}</dd>
+          <dd>
+            {own ? <b>#{own.organic}</b> : uncertain ? t('srpUnknown') : t('kpOwnNone', { depth })}
+          </dd>
         </div>
         <div>
           <dt>{t('kpMultiHosts')}</dt>

@@ -1,0 +1,198 @@
+/* Windows with a fixed picture: head, work area and foot keep their height, whatever they show. */
+dialog.win {
+  --pad: 18px;
+  padding: 0;
+  overflow: hidden;
+  max-width: calc(100vw - 24px);
+}
+.win-head {
+  gap: 10px;
+  min-height: 57px;
+  margin: 0;
+  padding: 12px 10px 12px var(--pad);
+  border-bottom: 1px solid var(--line);
+}
+.win-head > h2 {
+  flex: 0 1 auto;
+  margin: 0;
+}
+.win-head > h2:focus {
+  outline: 0;
+}
+.win-head > .sub {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.96rem;
+}
+.win-head > .btn:first-child {
+  margin-left: -8px;
+}
+.win-head > .btn:last-child {
+  margin-left: auto;
+}
+/* One large line to type into. */
+.win-query {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 58px;
+  padding: 0 var(--pad);
+  border-bottom: 1px solid var(--line);
+}
+.win-query > :is(svg, .site-mark) {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+.win-query > svg {
+  color: var(--sub);
+}
+.win-query input,
+.win-query input:focus {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 1.28rem;
+  font-weight: 520;
+}
+.win-query input::-webkit-search-cancel-button {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+.win-query input::placeholder {
+  color: var(--sub);
+  font-weight: 420;
+}
+.win-query:focus-within {
+  box-shadow: inset 0 -2px 0 var(--teal);
+}
+/* In a window a choice with a picture shows only that, the name is the tooltip. */
+dialog.win .segment:has(.segment-label) {
+  flex-wrap: nowrap;
+}
+dialog.win .segment-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.win-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 62px;
+  padding: 0 var(--pad);
+  border-top: 1px solid var(--line);
+}
+.win-foot .btn {
+  flex: none;
+}
+/* What just happened or what a click costs. Always the same place. */
+.win-say {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--sub);
+  font-size: 0.96rem;
+  font-variant-numeric: tabular-nums;
+}
+.win-say svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.win-say[data-tone='good'] {
+  color: var(--viz-good-text);
+}
+.win-say[data-tone='warn'] {
+  color: var(--viz-warn-text);
+}
+.win-say[data-tone='bad'] {
+  color: var(--viz-bad-text);
+}
+.win-link {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--teal);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.win-hint {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 20px;
+  text-align: center;
+}
+.win-hint > svg {
+  width: 24px;
+  height: 24px;
+  color: var(--sub);
+}
+.win-hint p {
+  margin: 0;
+  max-width: 40ch;
+  color: var(--sub);
+}
+.win-hint > .btn {
+  margin-top: 8px;
+}
+.win-bone {
+  display: block;
+  width: 44px;
+  height: 10px;
+  border-radius: 4px;
+  background: var(--line);
+  animation: win-glow 1.2s ease-in-out infinite alternate;
+}
+@keyframes win-glow {
+  to {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .win-bone {
+    animation: none;
+  }
+}
+@media (max-width: 699px) {
+  dialog.win.win {
+    width: calc(100vw - 16px);
+    max-width: none;
+  }
+  .win-query input {
+    font-size: 1.2rem;
+  }
+  .win-foot {
+    flex-wrap: wrap;
+    align-content: center;
+    height: 98px;
+  }
+  .win-foot .win-say {
+    flex: 0 0 100%;
+    min-height: 20px;
+    font-size: 0.9rem;
+    line-height: 1.25;
+  }
+  .win-foot .btn {
+    flex: 1 1 auto;
+    padding-inline: 8px;
+    white-space: nowrap;
+  }
+}

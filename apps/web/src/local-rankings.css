@@ -541,7 +541,7 @@ dialog:has(.lr-window, .lr-business-window) {
     }
   }
 }
-@media (width <= 1340px) {
+@container page (width <= 1325px) {
   .lr-places:not([data-count='1']) .lr-spark {
     display: none;
   }
@@ -553,6 +553,32 @@ dialog:has(.lr-window, .lr-business-window) {
   }
   .lr-keywords .col-leader {
     width: 152px;
+  }
+}
+/* The keyword keeps its room. What gives way is in the details of its row. */
+@container page (width <= 1200px) {
+  .lr-keywords .col-leader {
+    display: none;
+  }
+  .lr-keywords .col-course,
+  .lr-keywords .col-top:nth-last-child(2) {
+    padding-right: 14px;
+  }
+}
+@container page (width <= 1080px) {
+  .lr-keywords .col-course {
+    display: none;
+  }
+  .lr-keywords .col-top {
+    padding-right: 14px;
+  }
+}
+@container page (width <= 900px) {
+  .lr-keywords .col-top {
+    display: none;
+  }
+  .lr-keywords .col-front {
+    padding-right: 14px;
   }
 }
 @media (width <= 760px) {
@@ -648,10 +674,10 @@ dialog:has(.lr-window, .lr-business-window) {
 
 /* Importing a measured grid */
 .ar-import {
-  & summary {
-    color: var(--primary);
-    cursor: pointer;
-    font-weight: 550;
+  & p .btn.link {
+    min-height: 0;
+    padding: 0;
+    line-height: inherit;
   }
   & pre,
   & textarea {
@@ -662,8 +688,6 @@ dialog:has(.lr-window, .lr-business-window) {
     white-space: pre-wrap;
   }
   & pre {
-    overflow: auto;
-    max-height: 16rem;
     border-radius: var(--control);
     background: var(--inset);
     overflow-wrap: anywhere;

@@ -1,4 +1,16 @@
 export const keywordOrderMessages = {
+  koSkipLength: [
+    '{count} ausgelassen. Höchstens 80 Zeichen pro Suchbegriff. + und % zählen dreifach.',
+    '{count} skipped. Use up to 80 characters per term. + and % count as three.',
+  ],
+  koSkipWords: [
+    '{count} ausgelassen. Höchstens 10 Wörter pro Suchbegriff.',
+    '{count} skipped. Use up to 10 words per term.',
+  ],
+  koSkipOperator: [
+    '{count} ausgelassen. Entferne Suchbefehle wie site: aus den Begriffen.',
+    '{count} skipped. Remove search commands such as site: from the terms.',
+  ],
   koRequest: ['Daten abrufen', 'Get data'],
   koHistory: ['Datenabrufe', 'Data requests'],
   koColKind: ['Art', 'Kind'],
@@ -33,12 +45,12 @@ export const keywordOrderMessages = {
     '{count, plural, one {One order} other {# orders}} of up to 100 keywords',
   ],
   kbUnits: [
-    'Je Auftrag {base} Grundgebühr und je Keyword {unit}. Jeder Auftrag wird auf volle Cent aufgerundet.',
-    'Each order has a base fee of {base} plus {unit} per keyword. Each order is rounded up to the next cent.',
+    'Je Auftrag {base} Grundgebühr und je 1.000 Keywords {unit}. Jeder Auftrag wird auf volle Cent aufgerundet.',
+    'Each order has a base fee of {base} plus {unit} per 1,000 keywords. Each order is rounded up to the next cent.',
   ],
   kbUnsuited: [
-    '{count, number} nicht abrufbar, zum Beispiel wegen eines Orts',
-    '{count, number} cannot be requested, for example because of a place',
+    '{count, number} ausgelassen. Prüfe Ort, Länge (80 Zeichen) und Wortzahl (10).',
+    '{count, number} skipped. Check the place, length (80 characters) and word count (10).',
   ],
   kbLeft: [
     '{count, number} bleiben für den nächsten Abruf',

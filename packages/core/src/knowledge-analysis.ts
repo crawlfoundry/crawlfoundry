@@ -27,6 +27,7 @@ import {
   type Tx,
 } from '@crawlfoundry/database'
 import { digest, Fault } from './access.ts'
+import { requireAi } from './ai-display.ts'
 import { maximumRequestUsd } from './agent-model-catalog.ts'
 import { modelRate } from './agent-model-catalog-service.ts'
 import { decimal, eurOfUsd, units } from './amount.ts'
@@ -61,7 +62,6 @@ const silent =
   /\/(impressum|imprint|legal(-notice)?|datenschutz[\w-]*|privacy([-_]policy)?|agb|terms[\w-]*|widerruf[\w-]*|cookies?([-_][\w-]*)?|warenkorb|cart|basket|kasse|checkout|login|log-in|anmelden|registrieren|register|mein-konto|my-account|account|konto|suche|search|merkliste|wishlist)(\.\w+)?\/?$/i
 const telling = (paths: string[]) =>
   [...new Set(paths)].filter((path) => PagePath.safeParse(path).success && !silent.test(path))
-const most = 100
 
 // What the folders of an address say in German and English, the first one that says anything.
 const folders: [PageGroup, RegExp][] = [
@@ -112,7 +112,7 @@ async function quote(
     rate,
     connect,
   }: { hub: TextHub | undefined; rate: string | null; connect?: TextQuote | null | undefined },
-  { language, groups: wanted }: Pick<records.Plan, 'language' | 'groups'>,
+  { language, groups: wanted, pages: most = 100 }: Pick<records.Plan, 'language' | 'groups' | 'pages'>,
 ): Promise<Terms> {
   const running = await records.status(tx, s)
   if (running && ['queued', 'running', 'cancelling'].includes(running.state))
@@ -135,6 +135,13 @@ async function quote(
   if (!inventory) return stop('no_audit')
   if (!pages) return stop('no_pages')
   const { audit, origin } = inventory
+  const selection = {
+    audit,
+    origin,
+    paths,
+    ...(most !== 100 && { pages: most }),
+    ...(groups && { groups }),
+  }
   if (
     !origin ||
     !PublicHttpsOrigin.safeParse(origin).success ||
@@ -160,11 +167,8 @@ async function quote(
     if (typeof terms === 'string') return stop(terms)
     const { maximumCents } = terms
     const plan = records.Plan.parse({
-      audit,
-      origin,
-      paths,
+      ...selection,
       language,
-      ...(groups && { groups }),
       price: picked.price,
       rate: prices.rate,
       maximumCents,
@@ -188,7 +192,7 @@ async function quote(
         plan,
         unitPrice: eurOfUsd(connect.usd, prices.rate),
         supplierUsd: null,
-        availableCents: preview.availableCents,
+        availableCents: connect.hiddenBudget ? null : preview.availableCents,
         expiresAt: Math.min(preview.expiresAt, Date.now() + 295000),
       },
     }
@@ -203,6 +207,8 @@ async function quote(
     maximumCents,
     supplierCents,
   } = offer
+  if (texts.channel === 'cloud' && !(await company.analysisFits(tx, s, supplierCents)))
+    return stop('ai_day')
   const binding = digest(JSON.stringify(providerSettings.priceBinding(account)))
   const payer = texts.channel === 'cloud' ? 'wallet' : 'supplier'
   const unit = maximumRequestUsd(price, estimateTokens(groupSize.chars), groupSize.tokens)
@@ -211,9 +217,7 @@ async function quote(
   const availableCents =
     payer === 'wallet' ? (await purchaseCover(tx, s, maximumCents)).availableCents : null
   const plan = records.Plan.parse({
-    audit,
-    origin,
-    paths,
+    ...selection,
     price,
     rate,
     maximumCents,
@@ -225,7 +229,6 @@ async function quote(
       (await marketAccess.siteMarket(tx, s)).language,
       language,
     ),
-    ...(groups && { groups }),
   })
   return {
     ...stop(offer.balance === 'short' ? 'balance' : 'ready'),
@@ -247,7 +250,9 @@ async function admit(
   plan: records.Plan,
 ) {
   const { hub } = desk
+  await requireAi(tx)
   const fresh = await quote(db, tx, s, desk, plan)
+  if (fresh.status === 'ai_day') throw new Fault('limit_reached', { reason: 'ai_day' })
   if (fresh.status === 'limit' || fresh.status === 'balance') throw new Fault('limit_reached')
   if (fresh.status !== 'ready' || !isDeepStrictEqual(fresh.price?.plan, plan))
     throw new Fault('conflict')
@@ -301,7 +306,11 @@ export const analysisSource = ({ knowledgeHub: hub }: PurchaseDeps) =>
           supplierUsd: price?.supplierUsd ?? null,
           availableCents: price?.availableCents ?? null,
           blocked:
-            status === 'balance' ? ('balance' as const) : status === 'limit' ? ('limit' as const) : null,
+            status === 'balance'
+              ? ('balance' as const)
+              : status === 'limit' || status === 'ai_day'
+                ? ('limit' as const)
+                : null,
           expiresAt: price?.expiresAt ?? Date.now() + 295000,
           quotes: [],
           needs: [],
@@ -316,8 +325,18 @@ export const analysisSource = ({ knowledgeHub: hub }: PurchaseDeps) =>
     },
   })
 
-const state = async (tx: Tx, s: Scope, run: AnalysisRun | null) =>
-  AnalysisStatus.parse({ run, completed: await records.status(tx, s, undefined, true) })
+async function state(tx: Tx, s: Scope, actor: Principal, run: AnalysisRun | null) {
+  const completed = await records.status(tx, s, undefined, true)
+  // Program grants are checked by the capability. Sessions use the website permission.
+  if (actor.kind === 'session' && (run || completed) && !(await settings.preferences(tx, s)).canBuy) {
+    const hidden = { maximumCents: null, chargedCents: null }
+    return AnalysisStatus.parse({
+      run: run && { ...run, ...hidden },
+      completed: completed && { ...completed, ...hidden },
+    })
+  }
+  return AnalysisStatus.parse({ run, completed })
+}
 export function analysisStatus(
   db: Database,
   actor: Principal,
@@ -328,14 +347,23 @@ export function analysisStatus(
   return moduleQuery('knowledge', db, actor, site, AnalysisStatus, async (tx, s) => {
     const run = await records.status(tx, s, id)
     if (id && !run) throw new Fault('not_found')
-    return state(tx, s, run)
+    return state(tx, s, actor, run)
   })
 }
 export function analysisService(db: Database, hub: TextHub, connect?: TextAccess) {
   // Only an interactive preview and its confirmation can use the linked balance.
-  async function pricing(actor: Principal, site: WorkspaceId) {
+  async function pricing(actor: Principal, site: WorkspaceId, selection: number | string) {
     const desk = await priced(hub)
     if (!connect || hub.profile().ai.openrouter) return desk
+    // Read the stored selection before calling the relay. Admission locks and checks it again.
+    const most =
+      typeof selection === 'number'
+        ? selection
+        : await purchaseCommand('knowledge', db, actor, site, async (tx, s) => {
+            const plan = await records.preview(tx, s, selection)
+            if (!plan) throw new Fault('conflict')
+            return plan.pages ?? 100
+          })
     const texts = modelTexts(db, { hub, connect }, size(most))
     return { ...desk, connect: await texts.prepare(actor, site) }
   }
@@ -346,7 +374,7 @@ export function analysisService(db: Database, hub: TextHub, connect?: TextAccess
     async preview(actor: Principal, site: WorkspaceId, input: z.input<typeof AnalysisInput>) {
       session(actor)
       const choice = AnalysisInput.parse(input)
-      const desk = await pricing(actor, site)
+      const desk = await pricing(actor, site, choice.pages)
       return purchaseCommand('knowledge', db, actor, site, async (tx, s) => {
         if (!(await settings.preferences(tx, s)).canBuy) throw new Fault('forbidden')
         const { status, price, pages, choices } = await quote(db, tx, s, desk, choice)
@@ -378,13 +406,13 @@ export function analysisService(db: Database, hub: TextHub, connect?: TextAccess
     async start(actor: Principal, site: WorkspaceId, input: z.input<typeof StartAnalysis>) {
       session(actor)
       const { previewId: id, maximumCents } = StartAnalysis.parse(input)
-      const desk = await pricing(actor, site)
+      const desk = await pricing(actor, site, id)
       return purchaseCommand('knowledge', db, actor, site, async (tx, s) => {
         const plan = await records.preview(tx, s, id)
         if (!plan || plan.maximumCents !== maximumCents) throw new Fault('conflict')
         const known = await records.status(tx, s, id)
         if (!known) await admit(db, tx, s, desk, id, plan)
-        return state(tx, s, known ?? (await records.status(tx, s, id)))
+        return state(tx, s, actor, known ?? (await records.status(tx, s, id)))
       })
     },
     cancel(actor: Principal, site: WorkspaceId, input: z.input<typeof CancelAnalysis>) {
@@ -392,7 +420,7 @@ export function analysisService(db: Database, hub: TextHub, connect?: TextAccess
       const { id } = CancelAnalysis.parse(input)
       return moduleCommand('knowledge', db, actor, site, async (tx, s) => {
         if (!(await records.cancel(tx, s, id))) throw new Fault('not_found')
-        return state(tx, s, await records.status(tx, s, id))
+        return state(tx, s, actor, await records.status(tx, s, id))
       })
     },
   }

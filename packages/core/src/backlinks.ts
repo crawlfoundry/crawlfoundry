@@ -46,7 +46,7 @@ import {
   type Tx,
 } from '@crawlfoundry/database'
 import { z } from 'zod'
-import { Fault } from './access.ts'
+import { digest, Fault } from './access.ts'
 import { across } from './market-access.ts'
 import { suggestRedirects } from './page-matches.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
@@ -179,6 +179,9 @@ export async function fetchedFor(
     return [{ id, type: report.type, date, partial, total, rows: report.rows }]
   })
 }
+
+const ordered = (entries?: ReadonlyMap<string, unknown>) =>
+  entries && [...entries].sort(([a], [b]) => a.localeCompare(b))
 
 const linkMarksOf = async (tx: Tx, s: Scope) =>
   new Map((await marketMarks.linkMarks(tx, s)).map((mark) => [mark.domain, mark]))
@@ -601,7 +604,10 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
           ownDomain = read.own
           const own = listed && ownDomain
           if (!own && (query.origin || query.others)) throw new Fault('invalid_request')
-          const sources = own && (await otherSources(tx, s, visits === 'no_right' ? null : visits))
+          const sources =
+            own &&
+            (!query.at || query.others || !!query.origin) &&
+            (await otherSources(tx, s, visits === 'no_right' ? null : visits))
           const others: OtherSources | false = sources && {
             search: sources.search,
             visits: sources.visits,
@@ -614,13 +620,33 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
           const fetched = target && (await fetchedFor(tx, s, { ...query, target }, read.at))
           const totals = target ? undefined : newest(read.data.reports.linkTotals, read.at)
           const all = totals?.report.rows[0]
+          const marks = query.table === 'domains' ? await linkMarksOf(tx, s) : undefined
+          const version = await backlinks.listVersion(
+            tx,
+            s,
+            query.domain,
+            read.at,
+            target && (query.table === 'anchors' || query.table === 'domains') ? 'links' : query.table,
+          )
           return {
+            listId: digest(
+              JSON.stringify([
+                s.site,
+                read.at,
+                query.table,
+                version,
+                fetched,
+                ordered(marks),
+                others && ordered(others.search),
+                others && ordered(others.visits),
+              ]),
+            ),
             ...readTable({
               ...read,
               query,
               workspaceId: s.site,
               ...(fetched && { fetched }),
-              ...(query.table === 'domains' && { marks: await linkMarksOf(tx, s) }),
+              ...(marks && { marks }),
               ...(others && { others }),
               ...(apart && { apart }),
             }),

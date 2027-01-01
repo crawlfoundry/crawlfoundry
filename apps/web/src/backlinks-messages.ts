@@ -32,6 +32,8 @@ export const backlinksMessages = {
   b3Sources: ['Quellen', 'Sources'],
   b3LastSeen: ['Zuletzt gesehen', 'Last seen'],
   b3ImportTitle: ['Search-Console-Links importieren', 'Import Search Console links'],
+  b3StepFiles: ['Dateien', 'Files'],
+  b3StepCheck: ['Prüfen', 'Check'],
   b3StepOpen: ['Search Console öffnen', 'Open Search Console'],
   b3StepReport: ['Bericht „Links“', 'Report “Links”'],
   b3StepExport: ['„Externe Links exportieren“', '“Export external links”'],
@@ -55,7 +57,15 @@ export const backlinksMessages = {
     'Target page · Incoming links · Linking sites',
   ],
   b3Rows: ['{count} übernommen', '{count} accepted'],
+  b3OverLimit: [
+    ' · davon {count} über der Grenze von {limit} pro Datei',
+    ' · {count} of these exceed the limit of {limit} per file',
+  ],
   b3Skipped: [' · {count} ausgelassen', ' · {count} skipped'],
+  b3CheckCounts: [
+    'Trage für die Anzahl ganze Zahlen ab 0 ein und lade die Datei erneut.',
+    'Use whole numbers starting at 0 for counts and upload the file again.',
+  ],
   b3Oversized: ['Größer als 4 MB – {names}', 'Larger than 4 MB – {names}'],
   b3Missing: ['fehlt', 'missing'],
   b3ChooseFile: ['Datei wählen oder hierher ziehen', 'Choose a file or drag it here'],
@@ -456,7 +466,7 @@ export const backlinksMessages = {
     'Noch kaum verweisende Domains. Seiten mit Klicks zuerst bewerben.',
     'Barely any referring domains yet. Promote pages with clicks first.',
   ],
-  b2ActBroken: ['Defekte Ziele weiterleiten', 'Redirect broken targets'],
+  b2ActBroken: ['Defekte Ziele prüfen', 'Check broken targets'],
   b2ActBrokenHint: [
     'Links zeigen auf Fehlerseiten und verpuffen.',
     'Links point to error pages and are wasted.',

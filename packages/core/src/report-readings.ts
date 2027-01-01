@@ -27,7 +27,6 @@ import { rankState } from './rankings.ts'
 
 type Raw = reportReadings.RawReadings
 type Source = NonNullable<Raw['sources']['monitoring']>
-type Tasks = ReportSnapshot['readings']['work']
 
 // Days of ranking history behind the chart of positions.
 const historyDays = 180
@@ -279,7 +278,11 @@ export async function assemble(tx: Tx, raw: Raw, window: Window, readAt: number)
         localTotals: { total: raw.areas.total, points: raw.areas.points, top: raw.areas.top },
       }),
       impact: { workspaceId, measurements: raw.impact },
-      work: raw.work.map((task) => ({ ...task, workspaceId, state: taskState(task) })) as Tasks,
+      steps: { workspaceId, items: raw.work.map((task) => task['entry']) },
+      work: raw.work.flatMap(({ entry, ...task }) => {
+        void entry
+        return task['before'] ? [{ ...task, workspaceId, state: taskState(task) }] : []
+      }),
     },
   })
 }

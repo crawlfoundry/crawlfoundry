@@ -40,9 +40,13 @@ export function paymentApi(session: string, org: Organization) {
       ),
     start: (json: StartPayment) =>
       read(payments.$post({ param: team, json }, { headers }), StartedPayment),
-    check: (id: string, signal: AbortSignal) =>
+    // Only a visible page claims the celebration, the server gives it out once.
+    check: (id: string, claimCelebration: boolean, signal: AbortSignal) =>
       read(
-        purchase.check.$post({ param: { ...team, id }, json: {} }, { headers, init: { signal } }),
+        purchase.check.$post(
+          { param: { ...team, id }, json: claimCelebration ? { claimCelebration } : {} },
+          { headers, init: { signal } },
+        ),
         PaymentStatus,
       ),
     document: (id: string) =>

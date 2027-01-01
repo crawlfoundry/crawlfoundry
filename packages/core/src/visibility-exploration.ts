@@ -5,25 +5,33 @@ import {
   LiveVisibilityProvider,
   mentions,
   VisibilityState,
-  type Exploration,
+  Exploration,
+  type SharedExploration,
   type ExplorationProviderResult,
   type VisibilityAction,
   type VisibilityOffer,
   type VisibilityProvider,
 } from '@crawlfoundry/contracts/visibility'
-import { visibilityRuns, type Database, type Principal } from '@crawlfoundry/database'
+import {
+  visibilityRuns,
+  type Database,
+  type Principal,
+  type Scope,
+  type Tx,
+} from '@crawlfoundry/database'
 import { Fault } from './fault.ts'
 import { moduleCommand, moduleQuery, purchaseCommand } from './modules.ts'
 import { googleAnswerText } from './providers/visibility-dataforseo.ts'
 import { extractBrands, type ProviderOutcome } from './providers/visibility-normalize.ts'
 import { answerCharge, sumDecimalAmounts } from './providers/visibility.ts'
-import type { Purchase } from './purchase-stop.ts'
+import { answerPrice, paidThrough, unitPrices } from './visibility-terms.ts'
+import { purchasing, serviceStop, type Purchase } from './purchase-stop.ts'
 import type { Registry, VisibilityOffers } from './visibility-offers.ts'
 import type { visibilityQuotes } from './visibility-quote.ts'
 import type { PurchaseChannel } from './wallet-purchase.ts'
 
 // Project only authorized replies. Settlement and replay keep their original receipts.
-export function displayedExploration(exploration: Exploration): Exploration {
+export function displayedExploration<T extends SharedExploration>(exploration: T): T {
   const results = exploration.results.map((result) => {
     if (result.state !== 'completed' || !result.response) return result
     const google = result.provider === 'google_ai_overview' || result.provider === 'google_ai_mode'
@@ -164,150 +172,212 @@ export function visibilityExplorer(
   prices: ReturnType<typeof visibilityQuotes>,
   { buildOffers, requireSale }: VisibilityOffers,
 ) {
-  async function runExploration(
+  type Order = Extract<VisibilityAction, { action: 'explorer-run' }>
+  async function priceExploration(
+    tx: Tx,
+    s: Scope,
+    input: Pick<Order, 'text' | 'brand' | 'market' | 'language' | 'providers'>,
+    request?: string,
+  ) {
+    const { wallet, all, offers } = await buildOffers(tx, s)
+    if (!wallet) throw new Fault('not_configured')
+    await requireSale(tx, s, all, input.providers)
+    const { text, brand, market, language, providers } = input
+    const quote = await prices.quote(
+      s,
+      { action: 'explorer-quote', text, brand, market, language, providers },
+      offers,
+      wallet,
+      (lines, quantity) => registry.available(tx, lines, quantity),
+      request,
+    )
+    const lines = quote.lines.map((offer) => ({
+      provider: offer.provider,
+      payer: offer.paid ? paidThrough(offer) : null,
+      usual: unitPrices(offer, channel).usual,
+      estimatedMicros: answerPrice(offer, channel).estimatedMicros,
+      maximumUsd: offer.maximumUsd,
+      eurPerUsd: offer.eurPerUsd,
+      validUntil: offer.validUntil,
+      count: 1,
+    }))
+    return { quote, lines }
+  }
+
+  async function reserve(tx: Tx, s: Scope, input: Order) {
+    const { wallet, all } = await buildOffers(tx, s)
+    await requireSale(tx, s, all, input.providers, input.request)
+    const selectedOffers = prices.confirm(s, input, all)
+    const paidOffers = selectedOffers.filter((o) => o.paid)
+    const eurPerUsd =
+      new Set(paidOffers.map((o) => o.eurPerUsd)).size === 1 ? paidOffers[0]!.eurPerUsd : null
+    const outcome = await visibilityRuns.startExploration(tx, s, {
+      request: input.request,
+      text: input.text,
+      brand: input.brand,
+      market: input.market,
+      language: input.language,
+      selection: selectedOffers.map((o) => ({
+        provider: o.provider,
+        label: o.label,
+        model: o.model,
+        profile: o.profile,
+        maximumCents: o.maximumCents,
+        ...(o.payer === 'operator' && { maximumUsd: o.maximumUsd }),
+        externalMaximumCents: o.externalMaximumCents,
+        eurPerUsd: o.eurPerUsd,
+      })),
+      maximumCents: input.maximumCents,
+      priceVersion: paidOffers.length ? (wallet?.priceVersion ?? 1) : null,
+      eurPerUsd,
+    })
+    if (!outcome) throw new Fault('conflict')
+    if (outcome.status === 'conflict') throw new Fault('conflict')
+    return { ...outcome, selectedOffers, scope: s }
+  }
+  type Started = { id: DocumentId; selectedOffers: VisibilityOffer[]; scope: Scope }
+
+  async function dispatch(
+    database: Database,
     actor: Principal,
-    site: WorkspaceId,
-    input: Extract<VisibilityAction, { action: 'explorer-run' }>,
+    input: Order,
+    started: Started,
     signal: AbortSignal,
     purchase: Purchase,
   ) {
-    const started = await purchaseCommand('visibility', db, actor, site, async (tx, s) => {
-      const { wallet, all } = await buildOffers(tx, s)
-      await requireSale(tx, s, all, input.providers, input.request)
-      const selectedOffers = prices.confirm(s, input, all)
-      const paidOffers = selectedOffers.filter((o) => o.paid)
-      const eurPerUsd =
-        new Set(paidOffers.map((o) => o.eurPerUsd)).size === 1 ? paidOffers[0]!.eurPerUsd : null
-      const outcome = await visibilityRuns.startExploration(tx, s, {
-        request: input.request,
+    const explorationId = started.id
+    const { site } = started.scope
+    // Unsent, the reservation ends on its own and nothing was bought.
+    const sent =
+      purchase.leave() &&
+      (await moduleCommand('visibility', database, actor, site, (tx, s) =>
+        visibilityRuns.markExplorationSent(tx, s, explorationId),
+      ))
+    if (sent) {
+      const authorize = async () =>
+        !signal.aborted &&
+        (await moduleCommand('visibility', database, actor, site, (tx, s) =>
+          visibilityRuns.activeExploration(tx, s, explorationId),
+        )) &&
+        Date.now() < (input.approval?.expiresAt ?? Infinity) &&
+        !signal.aborted
+      const promptObj = {
+        kind: 'prompt' as const,
         text: input.text,
         brand: input.brand,
         market: input.market,
         language: input.language,
-        selection: selectedOffers.map((o) => ({
-          provider: o.provider,
-          label: o.label,
-          model: o.model,
-          profile: o.profile,
-          maximumCents: o.maximumCents,
-          ...(o.payer === 'operator' && { maximumUsd: o.maximumUsd }),
-          externalMaximumCents: o.externalMaximumCents,
-          eurPerUsd: o.eurPerUsd,
+        tracked: false,
+      }
+      const outcomes = await Promise.all(
+        started.selectedOffers.map(async (offer) => {
+          const subRequestId = deterministicUuid([explorationId, offer.provider])
+          try {
+            const res = await registry.ask(
+              offer.provider,
+              promptObj,
+              subRequestId,
+              authorize,
+              started.scope,
+              offer.profile,
+              input.approval?.expiresAt,
+            )
+            return { offer, subRequestId, res }
+          } catch {
+            return {
+              offer,
+              subRequestId,
+              res: {
+                kind: 'failed' as const,
+                issue: 'unavailable' as const,
+                confirmedUnbilled: false,
+              },
+            }
+          }
+        }),
+      )
+
+      const results = outcomes.map(({ offer, res }) =>
+        explorationResult(channel, offer, res, input.brand, started.scope.domain),
+      )
+      const { finalState, totalChargedCents, actualUsd } = explorationSummary(
+        results,
+        input.maximumCents,
+      )
+      const receipt = {
+        explorationId,
+        request: input.request,
+        items: outcomes.map(({ offer, subRequestId, res }) => ({
+          ...res.receipt,
+          provider: offer.provider,
+          subRequestId,
+          status:
+            res.kind === 'completed'
+              ? 'completed'
+              : res.confirmedUnbilled || res.billedNoAnswerUsd
+                ? 'failed'
+                : 'unresolved',
         })),
-        maximumCents: input.maximumCents,
-        priceVersion: paidOffers.length ? (wallet?.priceVersion ?? 1) : null,
-        eurPerUsd,
-      })
-      if (!outcome) throw new Fault('conflict')
-      if (outcome.status === 'conflict') throw new Fault('conflict')
-      return { outcome, selectedOffers, eurPerUsd, scope: s }
-    })
+      }
+
+      await purchaseCommand('visibility', database, actor, site, (tx, s) =>
+        visibilityRuns.finishExploration(
+          tx,
+          s,
+          explorationId,
+          finalState,
+          results,
+          totalChargedCents,
+          actualUsd,
+          receipt,
+        ),
+      )
+      if (finalState === 'unresolved') return 'unresolved' as const
+    }
+    return undefined
+  }
+
+  async function acceptExploration(tx: Tx, s: Scope, actor: Principal, input: Order) {
+    const started = await reserve(tx, s, input)
+    if (started.status === 'replay') throw new Fault('conflict')
+    if (started.status !== 'ok' || !(await registry.available(tx, started.selectedOffers, 1)))
+      throw new Fault('limit_reached')
+    const send = async (database: Database) => {
+      await purchasing(database, (purchase) =>
+        dispatch(database, actor, input, started, purchase.stop, purchase),
+      )
+    }
+    return Object.assign(send, { id: started.id })
+  }
+
+  async function runExploration(
+    actor: Principal,
+    site: WorkspaceId,
+    input: Order,
+    signal: AbortSignal,
+    purchase: Purchase,
+  ) {
+    const started = await purchaseCommand('visibility', db, actor, site, (tx, s) =>
+      reserve(tx, s, input),
+    )
 
     let issue: VisibilityState['issue']
-    const startedId = started.outcome.status === 'ok' ? started.outcome.id : null
-    let latestExploration: Exploration | null = null
+    let startedId: DocumentId | undefined
 
-    if (started.outcome.status === 'balance' || started.outcome.status === 'limit') {
-      issue = started.outcome.status
-    } else if (started.outcome.status === 'replay') {
-      latestExploration = started.outcome.exploration
-    } else if (started.outcome.status === 'ok') {
-      const explorationId = started.outcome.id
-      // Unsent, the reservation ends on its own and nothing was bought.
-      const sent =
-        purchase.leave() &&
-        (await moduleCommand('visibility', db, actor, site, (tx, s) =>
-          visibilityRuns.markExplorationSent(tx, s, explorationId),
-        ))
-      if (sent) {
-        const authorize = async () =>
-          !signal.aborted &&
-          (await moduleCommand('visibility', db, actor, site, (tx, s) =>
-            visibilityRuns.activeExploration(tx, s, explorationId),
-          )) &&
-          Date.now() < (input.approval?.expiresAt ?? Infinity) &&
-          !signal.aborted
-        const promptObj = {
-          kind: 'prompt' as const,
-          text: input.text,
-          brand: input.brand,
-          market: input.market,
-          language: input.language,
-          tracked: false,
-        }
-        const outcomes = await Promise.all(
-          started.selectedOffers.map(async (offer) => {
-            const subRequestId = deterministicUuid([explorationId, offer.provider])
-            try {
-              const res = await registry.ask(
-                offer.provider,
-                promptObj,
-                subRequestId,
-                authorize,
-                started.scope,
-                offer.profile,
-                input.approval?.expiresAt,
-              )
-              return { offer, subRequestId, res }
-            } catch {
-              return {
-                offer,
-                subRequestId,
-                res: {
-                  kind: 'failed' as const,
-                  issue: 'unavailable' as const,
-                  confirmedUnbilled: false,
-                },
-              }
-            }
-          }),
-        )
-
-        const results = outcomes.map(({ offer, res }) =>
-          explorationResult(channel, offer, res, input.brand, started.scope.domain),
-        )
-        const { finalState, totalChargedCents, actualUsd } = explorationSummary(
-          results,
-          input.maximumCents,
-        )
-        const receipt = {
-          explorationId,
-          request: input.request,
-          items: outcomes.map(({ offer, subRequestId, res }) => ({
-            ...res.receipt,
-            provider: offer.provider,
-            subRequestId,
-            status:
-              res.kind === 'completed'
-                ? 'completed'
-                : res.confirmedUnbilled || res.billedNoAnswerUsd
-                  ? 'failed'
-                  : 'unresolved',
-          })),
-        }
-
-        await purchaseCommand('visibility', db, actor, site, (tx, s) =>
-          visibilityRuns.finishExploration(
-            tx,
-            s,
-            explorationId,
-            finalState,
-            results,
-            totalChargedCents,
-            actualUsd,
-            receipt,
-          ),
-        )
-        if (finalState === 'unresolved') issue = 'unresolved'
-      }
+    if (started.status === 'balance' || started.status === 'limit') {
+      issue = started.status
+    } else if (started.status === 'replay') {
+      startedId = started.exploration.id
+    } else if (started.status === 'ok') {
+      startedId = started.id
+      issue = await dispatch(db, actor, input, started, signal, purchase)
     }
 
     return moduleQuery('visibility', db, actor, site, explorerReply, async (tx, s) => {
       const { offers } = await buildOffers(tx, s)
       const state = await visibilityRuns.explorerStatus(tx, s)
       if (!state) return undefined
-      const exploration =
-        latestExploration ?? state.explorations?.find((row) => row.id === startedId) ?? null
+      const exploration = startedId ? await visibilityRuns.explorerItem(tx, s, startedId) : null
       return {
         ...state,
         offer: offers[0] ?? null,
@@ -416,5 +486,12 @@ export function visibilityExplorer(
     }
   }
 
-  return { runExploration, reconcileExplorer }
+  async function reconcileOrder(actor: Principal, site: WorkspaceId, id: DocumentId) {
+    await reconcileExplorer(actor, site, id, serviceStop(db))
+    return moduleQuery('visibility', db, actor, site, Exploration.shape.state, (tx, s) =>
+      visibilityRuns.explorationState(tx, s, id),
+    )
+  }
+
+  return { runExploration, reconcileExplorer, priceExploration, acceptExploration, reconcileOrder }
 }

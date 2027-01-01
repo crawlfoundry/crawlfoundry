@@ -1,0 +1,61 @@
+# This helper owns only the lab network namespace. No secrets or browser process.
+services:
+  lab-firewall:
+    image: ${CF_LAB_IMAGE:?}
+    pull_policy: never
+    user: '0:0'
+    init: true
+    read_only: true
+    logging: { driver: none }
+    security_opt: ['no-new-privileges:true']
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    pids_limit: 12
+    mem_limit: 32m
+    restart: unless-stopped
+    networks:
+      lab-control:
+        aliases: [lab]
+      lab-crawl-egress: {}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        # Docker forwards DNS as host root. The helper can have a remapped UID.
+        read inside outside count < /proc/self/uid_map
+        test "$$inside" = 0
+        helper=0
+        if [ "$$outside" != 0 ]; then helper="{ 0, $$outside }"; fi
+        nft -f - <<RULES
+        add table inet lab
+        flush table inet lab
+        table inet lab {
+          chain output {
+            type filter hook output priority filter; policy drop;
+            ct state established accept
+            ip daddr 127.0.0.1 meta l4proto { tcp, udp } th dport 5353 accept
+            ip daddr 127.0.0.11 meta skuid $$helper meta l4proto { tcp, udp } ct original proto-dst 53 accept
+            meta nfproto ipv4 meta skuid 0 meta l4proto { tcp, udp } th dport 53 accept
+            meta l4proto { tcp, udp } th dport 53 counter drop
+            ip daddr 127.0.0.1 tcp dport 8090 accept
+            ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 168.63.129.16, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.0.2.0/24, 192.31.196.0/24, 192.52.193.0/24, 192.88.99.0/24, 192.168.0.0/16, 192.175.48.0/24, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/3 } counter drop
+            meta nfproto ipv4 tcp dport 443 accept
+          }
+        }
+        RULES
+        # Only a successfully filtered namespace can answer the startup probe.
+        # Keep the namespace when the resolver fails. Docker never retries a browser
+        # that starts while this container restarts.
+        while :; do
+          dnsmasq --no-daemon --conf-file=/dev/null --no-hosts --no-resolv \
+            --server=127.0.0.11 --bind-interfaces --listen-address=127.0.0.1 --port=5353 \
+            --cache-size=0 --address=/ready.lab.invalid/127.0.0.1 || :
+          sleep 1
+        done
+    healthcheck:
+      test: ['CMD', 'nft', 'list', 'chain', 'inet', 'lab', 'output']
+      interval: 10s
+      start_period: 10s
+      start_interval: 1s
+      timeout: 3s
+      retries: 3

@@ -22,8 +22,8 @@ export function capturePerformance(effectId: string, origin: string) {
   const capture: Capture = { origin, at: Date.now(), pages: new Map() }
   captures.set(effectId, capture)
   return {
-    measure: (path: string, html: string) => {
-      const found = rules.pageResources(html, capture.origin)
+    measure: (path: string, html: string, nodes?: Parameters<typeof rules.pageResources>[2]) => {
+      const found = rules.pageResources(html, capture.origin, nodes)
       capture.pages.set(path, found)
       return auditPerformance.counts(found)
     },

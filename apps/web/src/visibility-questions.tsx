@@ -23,11 +23,14 @@ import { euro } from './order-money.tsx'
 import { Delta } from './overview-ai-parts.tsx'
 import { pagerText } from './overview-pager.ts'
 import { ResultPanel } from './feature-state.tsx'
+import { ExportAnswers } from './visibility-answer-export.tsx'
 import { measureOrder, useBuy } from './visibility-buy.tsx'
 import { useQuestions, useTopics, type Area } from './visibility-measured.ts'
 import { CellValue, Rated, share, shortName, speakerName, toneOf } from './visibility-parts.tsx'
 import { DeleteQuestions, useChangeQuestions } from './visibility-question-change.tsx'
 import { QuestionDetail } from './visibility-question-detail.tsx'
+import { SaveQuestions } from './visibility-question-save.tsx'
+import { QuestionModes } from './visibility-modes.tsx'
 import { Split } from './visibility-split.tsx'
 
 type Show = NonNullable<Search['kfShow']> | 'all'
@@ -51,8 +54,10 @@ const opened = (search: Search) => DocumentId.safeParse(search.entry).data
 export function Questions({
   area,
   say,
+  closeExport,
 }: {
   area: Area
+  closeExport: (() => void) | undefined
   // Names what just happened, below the page.
   say: (text: string) => void
 }) {
@@ -97,6 +102,9 @@ export function Questions({
         label={t('kvTabQuestions')}
         head={
           <>
+            {site.modules?.includes('keywords') && (
+              <QuestionModes mode="watched" count={area.page.questions.length} />
+            )}
             <Field
               type="search"
               label={t('kvFind')}
@@ -190,6 +198,7 @@ export function Questions({
           )
         }
       />
+      {closeExport && <ExportAnswers prompts={rows.map((row) => row.prompt)} close={closeExport} />}
       {picked.size > 0 && (
         <Picked
           area={area}
@@ -407,8 +416,9 @@ function Picked({
   close: () => void
   say: (text: string) => void
 }) {
-  const { t, locale } = usePage()
+  const { t, locale, site } = usePage()
   const [removing, remove] = useState(false)
+  const [saving, save] = useState(false)
   const { change, pending, problem } = useChangeQuestions(say)
   const buying = useBuy(page, [measureOrder(page, providers, rows)], close, !paused)
   const ids = rows.map((row) => row.prompt)
@@ -441,12 +451,25 @@ function Picked({
                 },
               ]
             : []),
+          // A question that nobody asks any more has no keyword of its own.
+          ...(!paused && site.canStart && site.modules?.includes('keywords')
+            ? [
+                {
+                  id: 'save',
+                  label: t('kdSaveToList'),
+                  short: t('kdSaveToList'),
+                  icon: 'bookmark' as const,
+                  priority: 2,
+                  run: () => save(true),
+                },
+              ]
+            : []),
           {
             id: 'track',
             label: t(paused ? 'kvResume' : 'kvPause'),
             short: t(paused ? 'kvResume' : 'kvPause'),
             icon: paused ? 'play' : 'pause',
-            priority: 2,
+            priority: 3,
             busy: pending,
             run: () =>
               change(
@@ -462,7 +485,7 @@ function Picked({
                   label: t('kvDelete'),
                   short: t('kvDelete'),
                   icon: 'trash' as const,
-                  priority: 3,
+                  priority: 4,
                   run: () => remove(true),
                 },
               ]
@@ -471,6 +494,7 @@ function Picked({
       />
       {!removing && problem}
       {buying.trouble}
+      {saving && <SaveQuestions rows={rows} close={() => save(false)} done={close} say={say} />}
       {removing && <DeleteQuestions ids={ids} close={() => remove(false)} done={close} say={say} />}
     </>
   )

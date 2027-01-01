@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
+import { CourseUnknown } from '@crawlfoundry/contracts/agent/serp-lookups'
 import { slotOf, type HistoryInterval } from '@crawlfoundry/contracts/keyword-insights'
 import { BulkFilter, KeywordId, normalize, type SerpType } from '@crawlfoundry/contracts/keywords'
 
@@ -92,24 +93,24 @@ export function serpChanges(
       day === undefined ? undefined : dayStart(day) + dayLength
     const read = (end: number | undefined) => store.days(tx, s, id, { until: end, limit: 60, top: 100 })
     const newest = await read(until(to))
-    const page = newest.find(({ hits }) => hits.length)
+    const page = newest.find(hasPage)
     const older = from === undefined ? newest.filter((day) => day !== page) : await read(until(from))
-    const before = older.find(({ at, hits }) => hits.length && page && at < page.at)
+    const before = older.find((day) => hasPage(day) && page && day.at < page.at)
     const result = {
       ...(await named(tx, s, id)),
       at: page?.at ?? null,
       previousAt: before?.at ?? null,
       depth: page && before ? Math.min(page.depth, before.depth) : null,
-      expired: newest.length > 0 && !(page && before) && newest.some(({ hits }) => !hits.length),
+      expired: newest.length > 0 && !(page && before) && newest.some((day) => !hasPage(day)),
       still: false,
       moved: null as SerpChanges['moved'],
       rows: [] as z.infer<typeof Entry>[],
     }
     if (!page || !before) return result
     result.rows = against(page, before, s.domain)
-    result.still = !moves(result.rows)
+    result.still = !page.unknown?.length && !before.unknown?.length && !moves(result.rows)
     if (!result.still) return result
-    const earlier = [before, ...older.filter(({ at, hits }) => hits.length && at < before.at)]
+    const earlier = [before, ...older.filter((day) => hasPage(day) && day.at < before.at)]
     const at = earlier.findIndex((day, i) => {
       const next = earlier[i + 1]
       return next && moves(against(day, next, s.domain))
@@ -119,6 +120,8 @@ export function serpChanges(
     return result
   })
 }
+const hasPage = (day: store.Day & { archive?: boolean }) =>
+  !!(day.hits.length || day.unknown?.length || (day.archive && day.depth))
 const moves = (rows: readonly z.infer<typeof Entry>[]) =>
   rows.some(({ position, previous }) => position !== previous)
 // Every result of two pages with its place on both, as deep as the smaller one goes.
@@ -135,7 +138,12 @@ function against(page: store.Day, before: store.Day, domain: string) {
   }
   place(page, 'position')
   place(before, 'previous')
-  return [...rows.values()].sort(
+  const known = [...rows.values()].filter(
+    (row) =>
+      (row.position !== null || !page.unknown?.length) &&
+      (row.previous !== null || !before.unknown?.length),
+  )
+  return known.sort(
     (a, b) => (a.position ?? 200) - (b.position ?? 200) || (a.previous ?? 200) - (b.previous ?? 200),
   )
 }
@@ -158,6 +166,7 @@ export const SerpHistory = z.object({
       depth: z.int(),
       // From a purchased course, not measured for this website.
       archive: z.boolean(),
+      unknown: CourseUnknown,
       hosts: z.array(z.string()),
       entered: z.array(z.string()),
       left: z.array(z.string()),
@@ -202,15 +211,32 @@ async function subjectOf(tx: Tx, s: Scope, subject: Subject) {
   const of = { phrase, normalized: normalize(phrase), place }
   return { id: (await serpLookups.savedAs(tx, s, of)) ?? null, ...of }
 }
+// An archive counts unreadable ranks in its depth, but stores only known hits.
+function gaps(day: CourseDay | undefined): { unknown?: number[] } {
+  if (!day) return {}
+  const unknown = day.archive
+    ? Array.from({ length: Math.min(10, day.depth) }, (_, i) => i + 1).filter(
+        (rank) => !day.hits.some((hit) => hit.position === rank),
+      )
+    : day.unknown?.filter((rank) => rank <= 10)
+  return unknown?.length ? { unknown } : {}
+}
+
 // Where each website stood on the first page of a phrase, month by month.
 export const SerpCourse = z.object({
   // Null: the phrase is no saved keyword.
   id: KeywordId.nullable(),
   phrase: z.string(),
   // Calendar months, oldest first. at null: no page of this month is stored.
-  months: z.array(z.object({ month: z.string(), at: z.int().nullable(), archive: z.boolean() })),
-  // The own website first, then by the newest place. One place for each month, null is not
-  // among the first ten. Only the own place can be a later one.
+  months: z.array(
+    z.object({
+      month: z.string(),
+      at: z.int().nullable(),
+      archive: z.boolean(),
+      unknown: CourseUnknown,
+    }),
+  ),
+  // Only the own website can have a place beyond the first ten.
   sites: z.array(
     z.object({ host: z.string(), own: z.boolean(), positions: z.array(z.int().nullable()) }),
   ),
@@ -259,6 +285,7 @@ export async function courseOf(
       month: new Date(start).toISOString().slice(0, 7),
       at: days[i]?.at ?? null,
       archive: days[i]?.archive ?? false,
+      ...gaps(days[i]),
     })),
     sites: found.length
       ? [
@@ -294,15 +321,18 @@ export function serpHistory(
     const shares: number[] = []
     const pages = chosen.map((day, i) => {
       const hosts = hostsOf(day)
-      const before = chosen.slice(i + 1).find(({ hits }) => hits.length)
+      const before = chosen.slice(i + 1).find(hasPage)
       const older = before && hosts.size ? hostsOf(before) : undefined
-      if (older) shares.push(share(hosts, older))
+      const missing = gaps(day)
+      const prior = gaps(before)
+      if (older && !missing.unknown && !prior.unknown) shares.push(share(hosts, older))
       const { at, position, depth, archive } = day
       return {
         ...{ at, position, depth, archive },
+        ...missing,
         hosts: [...hosts],
-        entered: older ? [...hosts].filter((host) => !older.has(host)) : [],
-        left: older ? [...older].filter((host) => !hosts.has(host)) : [],
+        entered: older && !prior.unknown ? [...hosts].filter((host) => !older.has(host)) : [],
+        left: older && !missing.unknown ? [...older].filter((host) => !hosts.has(host)) : [],
       }
     })
     const seen = new Map<string, { pages: number; best: number }>()
@@ -312,7 +342,7 @@ export function serpHistory(
         const known = seen.get(host)
         seen.set(host, { pages: (known?.pages ?? 0) + 1, best: Math.min(known?.best ?? best, best) })
       }
-    const newest = chosen.find(({ hits }) => hits.length)
+    const newest = chosen.find(hasPage)
     return {
       id,
       phrase,

@@ -266,6 +266,10 @@ export const areaViewMessages = {
   lrNext: ['Nächster Schritt', 'Next step'],
   lrStepLater: ['Kommt nach der Messung', 'Comes after the check'],
   lrStepRepeat: ['Noch einmal messen', 'Measure once more'],
+  lrStepPartial: [
+    'Für einige Punkte fehlt noch eine Antwort. Miss sie erneut.',
+    'Some points have no answer yet. Check them again.',
+  ],
   lrStepRepeatText: ['Google hat nicht geantwortet.', 'Google did not answer.'],
   lrStepReviews: ['Mehr Bewertungen sammeln', 'Collect more reviews'],
   lrStepReviewsText: [
@@ -279,6 +283,8 @@ export const areaViewMessages = {
   ],
   lrStepGap: ['Hier fehlst du: {names}', 'You are missing here: {names}'],
   lrStepGaps: ['An {count} Punkten fehlst du', 'You are missing at {count} points'],
+  lrOutside: ['Außerhalb der Top 10 bei {names}', 'Outside the top 10 at {names}'],
+  lrOutsideCount: ['An {count} Punkten außerhalb der Top 10', 'Outside the top 10 at {count} points'],
   lrStepGapsText: [
     'Ergänze auf deiner Seite Orte und Anfahrt aus dieser Richtung.',
     'Add towns and directions from this side to your page.',

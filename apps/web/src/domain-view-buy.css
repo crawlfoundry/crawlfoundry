@@ -1,0 +1,180 @@
+/* What a fetch costs. As a page it has the height of the window it stands in. */
+dialog.dv-order-window {
+  width: 760px;
+}
+.dialog-page.dv-order-window {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.dv-order {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 14px var(--pad);
+}
+.dialog-page.dv-order-window .dv-order {
+  display: flex;
+  flex-direction: column;
+}
+.dialog-page.dv-order-window .dv-order-sum {
+  margin-top: auto;
+}
+.dv-order > * {
+  margin: 0;
+}
+.dv-order-about {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  min-width: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.dv-order-about small {
+  font-size: 0.93rem;
+}
+/* Every group is a heading and its rows, all 32px high. */
+.dv-order-lines {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: start;
+  align-content: start;
+  gap: 0 36px;
+}
+.dv-order-lines ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dv-order-lines h3 {
+  display: flex;
+  align-items: end;
+  height: 32px;
+  margin: 0;
+  padding-bottom: 5px;
+  color: var(--sub);
+  font-size: 0.89rem;
+  font-weight: 550;
+}
+.dv-order-lines li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 68px;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  border-top: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.dv-order-lines .check-control {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+}
+.dv-order-lines .check-control > :last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dv-order-lines li small {
+  font-size: 0.89rem;
+  white-space: nowrap;
+}
+.dv-order-lines li b {
+  font-weight: 550;
+  text-align: end;
+  white-space: nowrap;
+}
+.dv-order-reused {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dv-order-reused > svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--viz-good-text);
+}
+.dv-order-reused > b {
+  white-space: nowrap;
+  margin-inline-start: auto;
+  color: var(--fg);
+  font-weight: 500;
+}
+/* Who pays and the sum, right above the button that says it again. */
+.dv-order-sum {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 24px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-strong, var(--line));
+  font-variant-numeric: tabular-nums;
+}
+.dv-order-sum > span {
+  flex: none;
+  display: grid;
+  justify-items: end;
+  line-height: 1.35;
+}
+.dv-order-sum > span strong {
+  font-size: 1.28rem;
+}
+.dv-order-terms {
+  display: flex;
+  gap: 4px 28px;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.96rem;
+  line-height: 1.4;
+}
+.dv-order-terms > div {
+  min-width: 0;
+}
+.dv-order-terms :is(dt, dd) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dv-order-terms dt {
+  color: var(--sub);
+}
+.dv-order-terms dd {
+  min-height: 20px;
+  margin: 0;
+}
+.dv-order-terms .win-bone {
+  display: block;
+  width: 90px;
+  margin-top: 6px;
+}
+/* Nothing is said there, and on a phone it would take a line of its own. */
+.dv-order[data-narrow] + .win-foot > .win-say:empty {
+  display: none;
+}
+/* Thirteen rows and the sum fit a phone. */
+[data-narrow] > .dv-order-lines :is(h3, li) {
+  height: 28px;
+}
+[data-narrow] > .dv-order-sum {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+[data-narrow] .dv-order-terms {
+  display: grid;
+}
+[data-narrow] .dv-order-terms > div,
+[data-narrow] > .dv-order-sum > span {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+[data-narrow] .dv-order-terms dt {
+  flex: none;
+}

@@ -34,7 +34,6 @@ export const auditStatisticsMessages = {
   asDepthSixPlus: ['6+ Klicks', '6+ clicks'],
   asDepthUnreachable: ['Nicht erreichbar', 'Unreachable'],
   asErrorsWarnings: ['Fehler und Warnungen je Lauf', 'Errors and warnings per run'],
-  asFixFirst: ['Zuerst beheben', 'Fix first'],
   asFresh: ['neu geprüft', 'newly checked'],
   asFreshHint: [
     'Der Vorlauf hat diese Regel noch nicht geprüft. Kein Vergleich.',
@@ -48,7 +47,6 @@ export const auditStatisticsMessages = {
     'Ohne {count, plural, one {# neu geprüfte Regel} other {# neu geprüfte Regeln}}',
     'Without {count, plural, one {# newly checked rule} other {# newly checked rules}}',
   ],
-  asAffected: ['{count} betroffen', '{count} affected'],
   asNoIssues: ['Keine offenen Probleme', 'No open issues'],
   asCategories: ['Probleme nach Kategorie', 'Issues by category'],
   asCategoryMeta: [
@@ -124,8 +122,6 @@ export const auditStatisticsMessages = {
     'Statistiken und Vergleiche erscheinen nach dem ersten Lauf',
     'Statistics and comparisons appear after the first run',
   ],
-  asCompareTitle: ['Läufe vergleichen', 'Compare runs'],
-  asCompareLabel: ['Vergleich', 'Compare'],
   asCompareNeedsTwo: [
     'Für einen Vergleich braucht es mindestens zwei Läufe',
     'A comparison needs at least two runs',
@@ -135,20 +131,8 @@ export const auditStatisticsMessages = {
     'At least one run no longer keeps page details. Stored counts are compared.',
   ],
   asRunNumber: ['Lauf {count, number}', 'Run {count, number}'],
-  asSwapped: ['Zeitlich sortiert', 'Sorted by time'],
-  asGeneral: ['Allgemein', 'General'],
   asMetric: ['Kennzahl', 'Metric'],
   asDifference: ['Unterschied', 'Difference'],
-  asCommon: ['Gemeinsame Seiten · {count}', 'Pages in both · {count}'],
-  asCompareScope: [
-    'Anderer Umfang: {before} gegenüber {after}',
-    'Different scope: {before} versus {after}',
-  ],
-  asPageLimit: ['Seitenlimit {limit}', 'Page limit {limit}'],
-  asDifferenceDetail: ['{more} neu · {fewer} behoben', '{more} new · {fewer} fixed'],
-  asStateNew: ['Neu betroffen', 'Newly affected'],
-  asStateFixed: ['Behoben', 'Fixed'],
-  asStateUnchanged: ['Unverändert', 'Unchanged'],
   asNoPages: ['Keine Seiten in dieser Auswahl', 'No pages in this selection'],
   asOrgTitle: ['Site Audit aller Websites', 'Site audit of all websites'],
   asWebsite: ['Website', 'Website'],
@@ -199,6 +183,4 @@ export const auditStatisticsMessages = {
   ],
   asErrorPagesShort: ['Fehlerseiten', 'Error pages'],
   asWithFindingsShort: ['mit Befund', 'with findings'],
-  asPriorityOne: ['Priorität 1', 'Priority 1'],
-  asCheckNow: ['Jetzt prüfen', 'Check now'],
 } satisfies Record<string, readonly [string, string]>

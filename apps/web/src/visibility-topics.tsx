@@ -206,15 +206,7 @@ function Report({ data, measured, spell, add }: Props & { data: MeasuredTopics }
           }}
         />
       )}
-      {note && (
-        <TopicNote
-          note={note}
-          raised={!!selected.length}
-          pending={pending || marks.pending}
-          undo={undo}
-          say={say}
-        />
-      )}
+      {note && <TopicNote note={note} pending={pending || marks.pending} undo={undo} say={say} />}
     </>
   )
 }

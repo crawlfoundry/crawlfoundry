@@ -31,6 +31,7 @@ const loose = [
   'local.reviews',
   'local.reviews.export',
   'reports.list',
+  'reports.team_list',
   'actions.runs',
   'actions.team_runs',
 ]
@@ -38,6 +39,12 @@ const periodic = uses.filter(({ use }) => {
   const { from, to } = use.input.mcp.shape
   return use.right === 'read' && from && to && !others.includes(use.id)
 })
+// A file takes the filters of its list. The examples here export lists without dates.
+const datedFiles: Record<string, string> = {
+  'domains.export': 'history',
+  'backlinks.export': 'changes',
+  'competitors.export': 'market',
+}
 
 await test('inputs of programs', async (suite) => {
   await using t = await setup()
@@ -50,8 +57,29 @@ await test('inputs of programs', async (suite) => {
   const plain = (example: Row) =>
     Object.fromEntries(Object.entries(example).filter(([name]) => !dates.includes(name)))
   const every = async (check: (use: (typeof periodic)[number], base: Row) => Promise<void>) => {
-    for (const entry of periodic) await check(entry, plain(entry.use.example))
+    for (const entry of periodic) {
+      const type = datedFiles[entry.use.id]
+      await check(entry, type ? { type, format: 'csv' } : plain(entry.use.example))
+    }
   }
+
+  await suite.test(
+    'files without dates reject both ends and suggest only their own filters',
+    async () => {
+      for (const id of Object.keys(datedFiles)) {
+        const entry = periodic.find(({ use }) => use.id === id) ?? assert.fail(id)
+        const reply = await ask(entry, { ...entry.use.example, from: back(5), to: back(20) })
+        assert.equal(reply.body.error, 'invalid_request', id)
+        const fields = fieldsOf(reply)
+        assert.deepEqual(fields.map(({ path }) => path).sort(), ['from', 'to'], id)
+        for (const { issue, allowed } of fields) {
+          assert.equal(issue, 'unrecognized_keys', id)
+          assert.ok(Array.isArray(allowed) && allowed.length > 0 && allowed.length <= 20, id)
+          assert.ok(!allowed.some((name: unknown) => dates.some((date) => date === name)), id)
+        }
+      }
+    },
+  )
 
   await suite.test('no view counts days without an end', async (st) => {
     assert.ok(periodic.length > 40)
@@ -145,7 +173,8 @@ await test('inputs of programs', async (suite) => {
       assert.equal(whole.status, 200, name + whole.text)
       return days
     }
-    assert.equal(await most('rankings_get', { view: 'summary' }), 488)
+    assert.equal(await most('rankings_get', { view: 'summary' }), 732)
+    assert.equal(await most('rankings_get', { view: 'timeline', interval: 'month' }), 732)
     assert.equal(await most('search_performance', {}), 541)
     assert.equal(await most('ai_visibility_get', { view: 'summary' }), 541)
     assert.equal(await most('actions_get', { view: 'impact_website' }), 490)
@@ -188,6 +217,14 @@ await test('inputs of programs', async (suite) => {
       'file',
     )
     assert.equal((await file({ from: back(9), to: back(-9) })).status, 200)
+    const course = (days: number) =>
+      read('exports_create', {
+        kind: 'rankings.history',
+        format: 'csv',
+        filter: { period: { from: back(days - 1), to: today } },
+      })
+    assert.equal((await course(732)).status, 200)
+    refused(await course(733), { path: 'filter.period.from', issue: 'too_long' }, 'course')
   })
 
   await suite.test('an ID that names nothing here is not an empty result', async () => {

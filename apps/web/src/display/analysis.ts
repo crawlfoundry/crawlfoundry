@@ -23,6 +23,10 @@ export const analysisWords = {
     'Die Seiten lassen sich gerade nicht abrufen. Die Website muss über https erreichbar sein.',
     'The pages cannot be read right now. The website has to be reachable by https.',
   ],
+  waDay: [
+    'Die Analyse kann mehr kosten, als heute noch erlaubt ist. Wähle weniger Seiten oder versuch es später.',
+    'The analysis could exceed the remaining daily limit. Select fewer pages or try again later.',
+  ],
   waLimit: [
     'Eine Ausgabengrenze ist erreicht. Wer diese Website verwaltet, kann sie ändern.',
     'A spending limit is reached. Whoever manages this website can change it.',
@@ -46,6 +50,7 @@ const reasons: Partial<Record<NonNullable<PurchasePreview['analysis']>['status']
   no_audit: 'waNoAudit',
   no_pages: 'waNoPages',
   unreachable: 'waUnreachable',
+  ai_day: 'waDay',
   limit: 'waLimit',
   account: 'waAccount',
   closed: 'waClosed',

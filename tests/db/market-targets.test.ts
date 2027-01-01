@@ -154,6 +154,16 @@ await test('an order of one folder is not the state of the domain or of another 
     reason: 'rejected',
     chargedCents: 0,
   })
+  const read = await t.read('targetLinks', folder('/shop'), t.fixture.reader)
+  assert.partialDeepStrictEqual(
+    read.modules.find((m) => m.module === 'targetLinks'),
+    {
+      state: 'failed',
+      reason: 'rejected',
+      chargedCents: null,
+      offered: false,
+    },
+  )
   assert.equal((await state('/other'))?.state, 'missing')
   const { modules } = await t.profile.status(owner, a, { domain, group: 'backlinks', market })
   assert.ok(modules.every((m) => m.state === 'missing'))

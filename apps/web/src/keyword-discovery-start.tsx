@@ -20,20 +20,28 @@ import {
   RunName,
   runLimits,
   type RunListItem,
+  type StartMarket,
   type StartQuery,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { KeywordNote } from '@crawlfoundry/contracts/keywords'
 import { startQueries } from '@crawlfoundry/contracts/research'
 import { errorLabel, RequestError } from './api.ts'
 import { managesSite } from './automation-api.ts'
-import { usePage } from './context.ts'
+import { usePage, type Route, type Search } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
-import { useRefresh, useRunPage, useStarts, type Discovery } from './keyword-discovery-data.ts'
-import { pagerText, sourceLabels } from './keyword-discovery-table.tsx'
-import { sourceIcon } from './keyword-discovery-view.ts'
+import {
+  useRefresh,
+  useResearchOpen,
+  useRunPage,
+  useStarts,
+  type Discovery,
+} from './keyword-discovery-data.ts'
+import { pagerText } from './keyword-discovery-table.tsx'
 import { euro } from './order-money.tsx'
 import { useSource } from './overview-sources.ts'
 import { useConnect } from './connect-visit.ts'
+import { RunTitle, runName } from './run-title.tsx'
+import { useSiteOptions } from './site-options.ts'
 import { useBinned } from './trash-api.ts'
 
 // A workspace keeps the newest runs only (server rule). The next new run then
@@ -45,27 +53,15 @@ const perPage = 10
 const fewest = 6
 // The seeds of one research. Each one is expanded through Google suggestions.
 const seedLimit = runLimits.seeds
-// Purchase kinds of a run as icons.
-const purchaseIcon = {
-  metrics: 'chart',
-  related: 'link',
-  competitor: 'target',
-  fanout: 'bot',
-} as const
-const purchaseLabel = {
-  metrics: 'kdPurchaseMetrics',
-  related: 'kdSrcRelated',
-  competitor: 'kdSrcCompetitor',
-  fanout: 'kdSrcFanout',
-} as const
-
 // Start page below the search: earlier runs on the left, the Search Console
 // queries of the website on the right. Both cards share one height.
 export function StartPage({
+  region,
   discovery,
   research,
 }: {
   discovery: Discovery
+  region: StartMarket
   // Starts the free research with these phrases as seeds.
   research: (phrases: string[]) => void
 }) {
@@ -75,6 +71,8 @@ export function StartPage({
       <EarlierRuns discovery={discovery} shown={setRuns} />
       <FromSearchConsole
         discovery={discovery}
+        key={region.market + region.language}
+        region={region}
         research={research}
         perPage={runs ? Math.min(perPage, Math.max(fewest, runs)) : perPage}
       />
@@ -82,13 +80,21 @@ export function StartPage({
   )
 }
 
-function EarlierRuns({
+export function EarlierRuns({
   discovery,
   shown,
+  title,
+  place = (kwRun) => ['/keywords', { kwRun }],
+  hideEmpty = false,
 }: {
   discovery: Discovery
   // Reports the number of listed runs, so the other card shows as many rows.
-  shown: (rows: number) => void
+  shown?: (rows: number) => void
+  title?: string
+  // Where a run opens. The questions of AI visibility show the same runs in their own way.
+  place?: (run: number) => readonly [Route, Search]
+  // Alone on a page the card has nothing to say without a run.
+  hideEmpty?: boolean
 }) {
   const { t, locale, go, href, site, data } = usePage()
   const canDelete = managesSite(data, site)
@@ -98,17 +104,29 @@ function EarlierRuns({
   const runs = useRunPage(discovery, page, perPage)
   const list = runs.data?.runs ?? []
   const total = runs.data?.total ?? 0
-  const when = new Intl.DateTimeFormat(locale, { dateStyle: 'medium' })
+  const when = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
   const names = new Intl.DisplayNames(locale, { type: 'region' })
   const languages = new Intl.DisplayNames(locale, { type: 'language' })
+  // Country and language of a run. In the row only what differs from the website.
+  const usual = useSiteOptions()
+  const region = (run: RunListItem, known?: { market: string; language: string }) => [
+    ...(run.market === known?.market ? [] : [names.of(run.market) ?? run.market]),
+    ...(run.language === known?.language ? [] : [languages.of(run.language) ?? run.language]),
+  ]
+  const link = (number: number) => {
+    const [route, query] = place(number)
+    const target = { ...query, site: site.workspaceId }
+    return { href: href(route, target), onClick: () => go(route, target) }
+  }
   const pages = Math.max(1, Math.ceil(total / perPage))
   // After deleting the last row of the last page, step back one page.
   useEffect(() => {
     if (runs.data && !list.length && page > 1) setPage(Math.min(page - 1, pages))
   }, [runs.data, list.length, page, pages])
-  useEffect(() => shown(list.length), [list.length])
+  useEffect(() => shown?.(list.length), [list.length])
+  if (hideEmpty && !total && !runs.isError) return null
   return (
-    <Panel title={t('kdEarlier')} className={'kd-earlier' + (canDelete ? ' manage' : '')}>
+    <Panel title={title ?? t('kdEarlier')} className={'kd-earlier' + (canDelete ? ' manage' : '')}>
       {runs.isError ? (
         <LoadProblem query={runs} />
       ) : !runs.data ? (
@@ -122,7 +140,6 @@ function EarlierRuns({
           {/* Column names once, as high as the table head of the other card. */}
           <div className="kd-run-head" aria-hidden="true">
             <span>{t('kdRunName')}</span>
-            <span className="kd-run-icons" />
             <span className="kd-run-count">{t('kdRunKeywords')}</span>
             <span className="kd-run-count kd-run-measured">{t('kdRunMeasured')}</span>
             <span className="kd-run-count">{t('kdRunSpent')}</span>
@@ -130,22 +147,23 @@ function EarlierRuns({
           <ul className="kd-run-list">
             {list.map((run) => (
               <li key={run.number}>
-                <Button
-                  variant="row"
-                  href={href('/keywords', { site: site.workspaceId, kwRun: run.number })}
-                  onClick={() => go('/keywords', { site: site.workspaceId, kwRun: run.number })}
-                >
+                <Button variant="row" {...link(run.number)}>
                   <span className="kd-run-main">
-                    <strong title={run.seeds.join(', ')}>{run.name ?? run.seeds.join(', ')}</strong>
-                    <span className="sub">
+                    <strong>
+                      <RunTitle run={run} />
+                    </strong>
+                    <span className="sr">{runName(run).hidden.join(', ')}</span>
+                    <span className="sub" title={['#' + run.number, ...region(run)].join(' · ')}>
                       {run.pinned && (
                         <>
                           <Icon name="pin" />
                           <span className="sr">{t('kdPinned')} </span>
                         </>
                       )}
-                      {'#' + run.number} · {names.of(run.market) ?? run.market} ·{' '}
-                      {languages.of(run.language) ?? run.language} · {when.format(run.createdAt)}
+                      {[
+                        when.format(run.createdAt),
+                        ...region(run, usual.data ?? (usual.isPending ? run : undefined)),
+                      ].join(' · ')}
                       {run.state === 'collecting' && (
                         <span className="kd-run-busy">
                           {' '}
@@ -154,30 +172,6 @@ function EarlierRuns({
                         </span>
                       )}
                     </span>
-                  </span>
-                  <span className="kd-run-icons">
-                    {run.sources.map((s) => (
-                      <span
-                        key={s.source}
-                        title={t(sourceLabels[s.source]) + ': ' + s.found.toLocaleString(locale)}
-                        aria-label={t(sourceLabels[s.source]) + ': ' + s.found.toLocaleString(locale)}
-                        role="img"
-                      >
-                        <Icon name={sourceIcon[s.source]} />
-                      </span>
-                    ))}
-                    {run.purchases.length > 0 && <span className="kd-run-divider" aria-hidden="true" />}
-                    {run.purchases.map((kind) => (
-                      <span
-                        key={kind}
-                        className="kd-run-bought"
-                        title={t('kdBoughtKind', { kind: t(purchaseLabel[kind]) })}
-                        aria-label={t('kdBoughtKind', { kind: t(purchaseLabel[kind]) })}
-                        role="img"
-                      >
-                        <Icon name={purchaseIcon[kind]} />
-                      </span>
-                    ))}
                   </span>
                   <span className="kd-run-count">
                     <b>{run.candidates.toLocaleString(locale)}</b>
@@ -246,23 +240,26 @@ function EarlierRuns({
 // or every row can be chosen, the selection stays while paging, and a research
 // takes the chosen rows with the most clicks up to its seed limit.
 function FromSearchConsole({
+  region,
   discovery,
   research,
   perPage,
 }: {
   discovery: Discovery
   research: (phrases: string[]) => void
+  region: StartMarket
   perPage: number
 }) {
   const { t, locale, site } = usePage()
-  const starts = useStarts(discovery, true)
+  const starts = useStarts(discovery, true, region)
   const source = useSource('googleSearch')
   const refresh = useRefresh(discovery)
   const [wanted, setPage] = useState(1)
   const [chosen, setChosen] = useState<string[]>([])
   const connect = useConnect()
   // The seed limit cuts in this order.
-  const rows = starts.data ? startQueries(starts.data) : []
+  const [untracked, showUntracked] = useState(false)
+  const rows = untracked ? (starts.data?.untracked ?? []) : starts.data ? startQueries(starts.data) : []
   const page = Math.min(wanted, Math.max(1, Math.ceil(rows.length / perPage)))
   const visible = rows.slice((page - 1) * perPage, page * perPage)
   const picked = rows.filter((row) => chosen.includes(row.phrase)).map((row) => row.phrase)
@@ -342,7 +339,24 @@ function FromSearchConsole({
     },
   ]
   return (
-    <Panel title={t('kdFromConsole')} className="kd-console">
+    <Panel
+      title={t('kdFromConsole')}
+      className="kd-console"
+      tools={
+        starts.data?.untracked &&
+        starts.data.queries > 0 && (
+          <Check
+            label={t('kdUntracked')}
+            checked={untracked}
+            change={(on) => {
+              showUntracked(on)
+              setChosen([])
+              setPage(1)
+            }}
+          />
+        )
+      }
+    >
       {starts.isError ? (
         <LoadProblem query={starts} />
       ) : !starts.data ? (
@@ -350,7 +364,7 @@ function FromSearchConsole({
       ) : !rows.length ? (
         <CardEmpty
           height={300}
-          text={t('kdConsoleEmpty')}
+          text={t(untracked ? 'kdUntrackedEmpty' : 'kdConsoleEmpty')}
           action={
             state &&
             !state.source &&
@@ -436,11 +450,13 @@ function EditRun({
 }) {
   const { t } = usePage()
   const queries = useQueryClient()
+  const active = useResearchOpen()
   const [name, setName] = useState(run.name ?? '')
   const [pinned, setPinned] = useState(run.pinned)
   const [note, setNote] = useState(run.note ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
+  const called = runName({ name: null, seeds: run.seeds })
   const typed = name.trim()
   const remark = note.trim()
   const ready =
@@ -451,7 +467,7 @@ function EditRun({
     try {
       await discovery.api.update(run.number, { name: typed || null, pinned, note: remark || null })
       await queries.invalidateQueries({ queryKey: discovery.scope })
-      close()
+      if (active.current) close()
     } catch (failure) {
       setError(failure)
     } finally {
@@ -473,7 +489,7 @@ function EditRun({
           label={t('kdRunLabel')}
           value={name}
           change={setName}
-          placeholder={run.seeds.join(', ')}
+          placeholder={called.text + (called.more ? ' ' + t('kdRunMore', { count: called.more }) : '')}
           maxLength={80}
           optional
         />
@@ -517,7 +533,8 @@ export function DeleteRun({
   stay?: boolean
 }) {
   const { t, go, site } = usePage()
-  const queries = useQueryClient()
+  const refresh = useRefresh(discovery)
+  const active = useResearchOpen()
   const binned = useBinned()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
@@ -526,7 +543,8 @@ export function DeleteRun({
     setError(undefined)
     try {
       const { trash } = await discovery.api.remove(number)
-      await queries.invalidateQueries({ queryKey: discovery.scope })
+      refresh()
+      if (!active.current) return
       close()
       binned({ kind: 'research.run', entries: [trash], name: t('tbRun', { number }) })
       if (!stay) go('/keywords', { site: site.workspaceId })

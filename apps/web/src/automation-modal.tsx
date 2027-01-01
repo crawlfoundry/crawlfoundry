@@ -1,3 +1,4 @@
+import { reversedDates } from './input-issues.ts'
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useQueryClient } from '@tanstack/react-query'
@@ -17,8 +18,8 @@ import {
 import { RankDepth, rankDepths } from '@crawlfoundry/contracts/keyword-orders'
 import { type AlertInput, NewTool } from '@crawlfoundry/contracts/schedules'
 import { Button, Check, CheckMenu, Field, Notice, Segments, Select, StepDialog } from '@crawlfoundry/ui'
-import { auditPageLimit } from '@crawlfoundry/contracts/fetch'
-import { RequestError, errorLabel } from './api.ts'
+import { useAuditSchedule } from './automation-crawl.tsx'
+import { errorLabel } from './api.ts'
 import { alertMetrics, metricHints, metricLabels, usualValues } from './automation-alert-text.ts'
 import { automationApi, managesSite, plansTool, useAutomationMembers } from './automation-api.ts'
 import { AuditQuota, FreeOfCharge, NextDates, PriceGrid, useScheduleCosts } from './automation-costs.tsx'
@@ -64,16 +65,13 @@ function todayIso(): string {
 }
 
 function defaultScope(toolKind: AutomationToolKind, domain?: string): ScheduleScope {
-  if (toolKind === 'audit') {
-    return { kind: 'audit', mode: 'standard', maxPages: auditPageLimit }
-  }
   if (toolKind === 'tracking') {
     return { kind: 'tracking', depth: 10, filter: 'all', protect: true }
   }
   // Its own dialog opens on the page for AI answers and chooses the providers there.
   if (toolKind === 'visibility') return { kind: 'visibility', prompts: 'tracked', providers: [] }
   if (toolKind === 'index' || toolKind === 'watch') return { kind: toolKind }
-  if (toolKind === 'local' || toolKind === 'metrics')
+  if (toolKind === 'local' || toolKind === 'metrics' || toolKind === 'audit')
     throw new Error('This kind describes its scope itself')
   return { kind: toolKind, ...(domain ? { domain } : {}) }
 }
@@ -96,6 +94,7 @@ const highest = (metric: MeasuredMetric) =>
   [
     'errors_min',
     'links_lost',
+    'links_gained',
     'index_dropped',
     'citations_lost',
     'top10_lost',
@@ -116,7 +115,9 @@ function defaultNotifications(existing: Props['existing'], tool: AutomationToolK
   for (const metric of alertMetrics(tool)) {
     const rule = existing?.rules.find((x) => x.threshold?.metric === metric)
     limits[metric] = {
-      on: rule ? rule.enabled : !existing && (reportsLosses || usualWatch.includes(metric)),
+      on: rule
+        ? rule.enabled
+        : !existing && ((reportsLosses && metric !== 'links_gained') || usualWatch.includes(metric)),
       value: String(rule?.threshold?.value ?? usualValues[metric] ?? 5),
     }
   }
@@ -144,9 +145,6 @@ function defaultNotifications(existing: Props['existing'], tool: AutomationToolK
 }
 
 function scopeDefaults(existing: Props['existing'], preset: Props['preset']) {
-  // A scheduled audit runs the "New crawl" website crawl. The mode stays as stored.
-  const auditMode = existing?.scope.kind === 'audit' ? existing.scope.mode : 'standard'
-  const maxPages = existing?.scope.kind === 'audit' ? existing.scope.maxPages : auditPageLimit
   const trackingDepth =
     existing?.scope.kind === 'tracking' ? existing.scope.depth : (preset?.depth ?? 10)
   const trackingFilter =
@@ -160,11 +158,9 @@ function scopeDefaults(existing: Props['existing'], preset: Props['preset']) {
 
   return {
     metricsAge,
-    maxPages,
     trackingDepth,
     trackingFilter,
     trackingTag,
-    auditMode,
     chosenKeywords,
     freshChecks,
   } as const
@@ -252,14 +248,17 @@ export function AutomationModal({
   const [endDate, setEndDate] = useState<string | null>(null)
 
   const initialScope = scopeDefaults(existing, preset)
-  const [maxPages, setMaxPages] = useState<number>(initialScope.maxPages)
+  const audit = useAuditSchedule(
+    !!target && !target.offline,
+    existing?.scope.kind === 'audit' ? existing.scope : undefined,
+  )
   const [trackingDepth, setTrackingDepth] = useState<RankDepth>(initialScope.trackingDepth)
   const [trackingFilter, setTrackingFilter] = useState<'all' | 'starred' | 'tag' | 'selected'>(
     initialScope.trackingFilter,
   )
   const [trackingTag, setTrackingTag] = useState(initialScope.trackingTag)
   const [metricsAge, setMetricsAge] = useState(initialScope.metricsAge)
-  const { auditMode, chosenKeywords, freshChecks } = initialScope
+  const { chosenKeywords, freshChecks } = initialScope
 
   // A new list on every render would ask for the price again and again.
   const initialNotifications = useMemo(
@@ -308,14 +307,9 @@ export function AutomationModal({
   )
 
   const stored = existing?.scope
+  const [lostLinks, setLostLinks] = useState(stored?.kind === 'links' && !!stored.lostLinks)
   const scope: ScheduleScope = useMemo(() => {
-    if (effectiveTool === 'audit') {
-      return {
-        kind: 'audit',
-        mode: auditMode,
-        maxPages: Math.max(1, Math.min(auditPageLimit, maxPages || auditPageLimit)),
-      }
-    }
+    if (effectiveTool === 'audit') return audit.scope
     if (effectiveTool === 'tracking') {
       return {
         kind: 'tracking',
@@ -335,13 +329,20 @@ export function AutomationModal({
     if (effectiveTool === 'reports') {
       return { kind: 'reports', ...(scheduledReport ? { reportId: scheduledReport } : {}) }
     }
+    if (effectiveTool === 'links') {
+      const current =
+        stored?.kind === 'links' ? stored : { kind: 'links' as const, domain: domain ?? site.domain }
+      return lostLinks || (stored?.kind === 'links' && stored.lostLinks)
+        ? { ...current, lostLinks }
+        : current
+    }
     return defaultScope(effectiveTool, domain ?? site.domain)
   }, [
     stored,
+    lostLinks,
     scheduledReport,
     effectiveTool,
-    auditMode,
-    maxPages,
+    audit.scope,
     trackingDepth,
     trackingFilter,
     trackingTag,
@@ -415,15 +416,17 @@ export function AutomationModal({
     () => ({ ...(name.trim() && { name: name.trim() }), scope, rhythm, alerts }),
     [name, scope, rhythm, alerts],
   )
+  const reversed = reversedDates(startDate, endDate ?? existing?.rhythm.endDate)
   const costs = useScheduleCosts(
     workspaceId,
     newTool(effectiveTool),
     settings,
     existing,
     preset?.capPerRunCents,
+    reversed || (effectiveTool === 'audit' && !audit.valid),
   )
   const { access, shown } = costs
-  const consent = () => (saving || !name.trim() ? undefined : costs.consent())
+  const consent = () => (saving || !name.trim() || reversed ? undefined : costs.consent())
 
   async function handleSubmit() {
     const input = consent()
@@ -438,7 +441,7 @@ export function AutomationModal({
       saved?.()
       close()
     } catch (err) {
-      setSaveError(err instanceof RequestError ? t(errorLabel(err)) : t('unavailable'))
+      setSaveError(t(errorLabel(err)))
     } finally {
       setSaving(false)
     }
@@ -626,25 +629,7 @@ export function AutomationModal({
   }
 
   function scopeFields() {
-    if (effectiveTool === 'audit')
-      return (
-        <>
-          {row(
-            t('autoMaxPages'),
-            <Field
-              type="text"
-              label={t('autoMaxPages')}
-              value={String(maxPages)}
-              maxLength={4}
-              inputMode="numeric"
-              change={(v) =>
-                setMaxPages(Math.max(1, Math.min(auditPageLimit, Number.parseInt(v || '1', 10) || 1)))
-              }
-            />,
-          )}
-          {row(t('autoAuditMode'), <span>{t('autoAuditModeSite')}</span>)}
-        </>
-      )
+    if (effectiveTool === 'audit') return null
     if (isReport)
       return row(
         t('autoReportEdition'),
@@ -652,10 +637,20 @@ export function AutomationModal({
       )
     if (isIndex) return row(t('autoIndexScope'), <span>{t('autoIndexScopeAll')}</span>)
     if (effectiveTool === 'links')
-      return row(
-        t('autoLinksScope'),
-        <span>{t('autoLinksScopeAll', { domain: domain ?? site.domain })}</span>,
-        ' is-wide',
+      return (
+        <>
+          {row(
+            t('autoLinksScope'),
+            <span>{t('autoLinksScopeAll', { domain: domain ?? site.domain })}</span>,
+            ' is-wide',
+          )}
+          <Check
+            label={t('autoLostList')}
+            note={t('autoLostListHint')}
+            checked={lostLinks}
+            change={setLostLinks}
+          />
+        </>
       )
     if (effectiveTool === 'metrics')
       return (
@@ -792,11 +787,13 @@ export function AutomationModal({
               type="date"
               optional
               label={t('autoEndDate')}
+              invalid={reversed}
               value={endDate ?? (shown?.rhythm ?? existing?.rhythm)?.endDate ?? ''}
               change={(day) => setEndDate(day || (isFree ? '' : null))}
             />
           </div>,
         )}
+        {reversed && <p role="alert">{t('autoEndBeforeStart')}</p>}
         {scopeFields()}
         <FreeOfCharge tool={effectiveTool} />
         {row(t('autoNextDates'), <NextDates costs={costs} zone={timezone} />, ' is-wide')}
@@ -821,7 +818,7 @@ export function AutomationModal({
   const scheduleStep = {
     id: 'schedule',
     label: t('autoSchedule'),
-    ready: !!name.trim() && !costs.stopped,
+    ready: !!name.trim() && !reversed && !costs.stopped,
     content: scheduleFields(),
   }
   const priceStep = {
@@ -845,7 +842,14 @@ export function AutomationModal({
     ),
   }
   const steps =
-    isReport || isIndex ? [together] : [scheduleStep, alertStep, ...(hasPrice ? [priceStep] : [])]
+    isReport || isIndex
+      ? [together]
+      : [
+          scheduleStep,
+          ...(effectiveTool === 'audit' ? [audit.step(costs.error)] : []),
+          alertStep,
+          ...(hasPrice ? [priceStep] : []),
+        ]
 
   // Opened from a page head too, whose compact controls would squeeze the fields.
   return createPortal(

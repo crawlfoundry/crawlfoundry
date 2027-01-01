@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { Button, Dialog, Loading, TimeChart, YearBars } from '@crawlfoundry/ui'
 import { Market } from '@crawlfoundry/contracts/keywords'
 import type { Trend } from '@crawlfoundry/contracts/evaluations'
@@ -6,12 +7,15 @@ import { useEvaluations } from './evaluations-api.ts'
 import { LoadProblem } from './evidence.tsx'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
 import { adopt, lookup } from './keyword-window-adopt.ts'
+import { useNarrow } from './window-frame.tsx'
 import { adviceOf, asOfText, heatOf, monthName, monthYear, trendAverage } from './search-trends-data.ts'
 
 // A phrase that is no keyword yet: its searches since 2019, its usual year and the way into
 // the keyword database, where its details continue.
 export function TrendWindow({ row, close }: { row: Trend; close: () => void }) {
   const { t, locale, client, site, openSite } = usePage()
+  const box = useRef<HTMLDivElement>(null)
+  const narrow = useNarrow(box, 520)
   const api = useEvaluations()
   const query = useSiteQuery(['search-trend', row.id], (signal) => api.trend(row.id, signal))
   const command = useCommand('search-trend')
@@ -34,7 +38,7 @@ export function TrendWindow({ row, close }: { row: Trend; close: () => void }) {
   return (
     <Dialog title={row.phrase} closeLabel={t('close')} close={close} dismissible>
       <div className="kd-buy tr-window">
-        <div className="kd-buy-body">
+        <div className="kd-buy-body" ref={box}>
           <dl className="tr-facts">
             <div>
               <dt>{t('trFactSearches')}</dt>
@@ -70,7 +74,7 @@ export function TrendWindow({ row, close }: { row: Trend; close: () => void }) {
                   legend={false}
                   title={t('trSearches')}
                   source="search"
-                  height={210}
+                  height={narrow ? 120 : 168}
                   series={{
                     label: t('trSearches'),
                     points: course.map(({ month, volume }) => ({ date: month + '-01', value: volume })),

@@ -6,6 +6,11 @@ export const repositoryMessages = {
   // Stage on a card of the plan
   ghReady: ['Wartet auf deine Freigabe', 'Waits for your approval'],
   ghReadyOther: ['Wartet auf Freigabe', 'Waits for approval'],
+  ghUntested: ['Dateiänderung · nicht getestet', 'File change · not tested'],
+  ghUntestedHint: [
+    'Prüfe die Änderungen vor der Freigabe. Der Agent hat sie nicht ausgeführt.',
+    'Review the changes before approval. The agent has not run them.',
+  ],
   ghInProgress: ['Freigegeben, GitHub prüft', 'Approved, GitHub is checking'],
   ghOnGithub: ['Wartet auf GitHub', 'Waits for GitHub'],
   ghMerged: ['Zusammengeführt, wird geprüft', 'Merged, being checked'],
@@ -29,8 +34,8 @@ export const repositoryMessages = {
   ],
   ghMore: ['Außerdem wurde noch etwas geändert', 'Something else was changed too'],
   ghMoreHint: [
-    'Der Agent hat das nicht erwähnt. Es geht mit live, wenn du freigibst.',
-    'The agent did not mention it. It goes live too if you approve.',
+    'Der Agent hat das nicht erwähnt. Du gibst es mit frei.',
+    'The agent did not mention it. You approve it too.',
   ],
   ghUnknownRest: [
     'Ob sich noch etwas ändert, ist nicht feststellbar',
@@ -69,6 +74,9 @@ export const repositoryMessages = {
   ghApproveMerge: ['Freigeben und zusammenführen', 'Approve and merge'],
   ghApprovePull: ['Freigeben und Pull Request öffnen', 'Approve and open pull request'],
   ghLater: ['Später', 'Later'],
+  ghOverrideLive: ['Trotzdem live stellen', 'Go live anyway'],
+  ghOverrideMerge: ['Trotzdem zusammenführen', 'Merge anyway'],
+  ghOverridePull: ['Trotzdem Pull Request öffnen', 'Open pull request anyway'],
   ghImprove: ['Nachbessern lassen', 'Have it improved'],
   ghRework: ['Neu erarbeiten lassen', 'Have it redone'],
   ghReviewAgain: ['Erneut zur Freigabe', 'Review again'],
@@ -139,6 +147,16 @@ export const repositoryMessages = {
 
   // Why it stopped. The website is unchanged in every case.
   ghStoppedChecks: ['Eine Prüfung ist fehlgeschlagen', 'A check has failed'],
+  ghRulesUnreadable: ['Projektregeln nicht lesbar', 'Cannot read project rules'],
+  ghRulesUnreadableHint: [
+    'Bitte die Projektleitung, den Lesezugriff auf GitHub zu prüfen. Starte dann die Freigabe erneut.',
+    'Ask the project owner to check read access on GitHub. Then review the change again.',
+  ],
+  ghRulesRestricted: ['GitHub lässt die Übernahme so nicht zu', 'GitHub blocks this merge'],
+  ghRulesRestrictedHint: [
+    'Prüfe auf GitHub, welche Übernahme erlaubt ist und welche Freigaben fehlen. Starte dann die Freigabe erneut.',
+    'Check the allowed merge methods and required approvals on GitHub. Then review the change again.',
+  ],
   ghStoppedChecksHint: [
     'Deine Website ist unverändert. Sieh dir die Ursache auf GitHub an oder lass den Agenten nachbessern.',
     'Your website is unchanged. See the cause on GitHub or have the agent improve it.',
@@ -179,7 +197,6 @@ export const repositoryMessages = {
   ghCard: ['Website-Änderungen', 'Website changes'],
   ghCardOff: ['Nur Anleitungen', 'Instructions only'],
   ghCardOffHint: ['Noch nicht mit GitHub verbunden', 'Not connected to GitHub yet'],
-  ghCardOnHint: ['Live nur nach deiner Freigabe', 'Live only after your approval'],
   ghCardConnect: ['Verbinden', 'Connect'],
   ghCardView: ['Ansehen', 'View'],
   ghConnectTitle: ['Änderungen direkt umsetzen', 'Apply changes directly'],
@@ -243,6 +260,17 @@ export const repositoryMessages = {
   ghAccount: ['GitHub-Konto', 'GitHub account'],
   ghChange: ['Ändern', 'Change'],
   ghProject: ['Projekt', 'Project'],
+  ghKind: ['Bauart (Vorschlag)', 'Suggested project type'],
+  ghUnknown: ['Unklar', 'Unknown'],
+  ghHook: ['Zugriff sofort sperren', 'Revoke access immediately'],
+  ghHookSet: ['Schlüssel gespeichert', 'Key saved'],
+  ghHookSecret: ['Mindestens 32 Zeichen', 'At least 32 characters'],
+  ghHookHelp: [
+    'Trage bei GitHub und hier denselben Schlüssel ein. So erfährt Crawl Foundry sofort, wenn du den Zugriff entziehst.',
+    'Use the same key here and on GitHub so Crawl Foundry knows as soon as you revoke access.',
+  ],
+  ghHookSave: ['Schlüssel speichern', 'Save key'],
+  ghHookStop: ['Schlüssel entfernen', 'Remove key'],
   ghAccess: ['Zugriff', 'Access'],
   ghAccessOk: ['Geprüft: {time}', 'Checked: {time}'],
   ghAccessUnchecked: ['Noch nicht geprüft', 'Not checked yet'],

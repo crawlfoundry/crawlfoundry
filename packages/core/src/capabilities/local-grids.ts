@@ -50,7 +50,8 @@ const rowOf = (item: AreaSchedule): GridRow => ({
   ...{ grid: item.config.grid, radiusM: item.config.radiusM, devices: item.config.devices },
   ...{ keywords: item.config.keywords.length, checks: item.unitsPerRun },
 })
-function detail({ item, run }: LocalGrid) {
+function detail(call: Call, { item, run }: LocalGrid) {
+  const payer = call.as('local', 'buy')
   // A search for a business is stored like a grid of one point.
   if (isBusinessSearch(item.config)) throw new Fault('not_found')
   const grid: AreaSchedule = { ...item, config: item.config }
@@ -59,9 +60,11 @@ function detail({ item, run }: LocalGrid) {
     ...{ market: item.config.market, language: item.config.language, center: item.config.center },
     ...{ phrases: item.config.keywords, depth: item.config.depth },
     ...{ maximumRuns: item.maximumRuns, runs: item.admitted },
-    ...{ approvedPerRunCents: item.quotedPerRunCents, approvedTotalCents: item.quotedTotalCents },
+    approvedPerRunCents: payer ? item.quotedPerRunCents : null,
+    approvedTotalCents: payer ? item.quotedTotalCents : null,
     lastRun: {
-      ...{ state: run.state, reason: run.reason, at: time(run.at), chargedCents: run.chargedCents },
+      ...{ state: run.state, reason: run.reason, at: time(run.at) },
+      chargedCents: payer ? run.chargedCents : null,
     },
   }
 }
@@ -111,7 +114,7 @@ export const grid = capability({
   untrusted: ['phrases', 'business.name', 'location'],
   example: { gridId: sample.grid },
   async run(call, { gridId }) {
-    const data = detail(await service(call).read(call.actor, call.site.id, gridId))
+    const data = detail(call, await service(call).read(call.actor, call.site.id, gridId))
     return { data, source: 'entered', link: linkOf(data.surface) }
   },
 })
@@ -175,6 +178,7 @@ export const runs = capability({
       (page) => service(call).runs(call.actor, call.site.id, gridId, page),
       pageOfService,
     )
+    const payer = call.as('local', 'buy')
     const { items, ...rest } = fitting(call, found, ({ measurements }) => measurements.length + 2)
     return {
       ...rest,
@@ -183,7 +187,8 @@ export const runs = capability({
           ...{ id: run.id, state: run.state, once: run.once, startedAt: instant(run.at) },
           ...{ finishedAt: time(run.finishedAt), checks: run.units },
           ...{ done: run.done, missing: run.missing },
-          ...{ measurementIds: run.measurements, chargedCents: run.chargedCents },
+          measurementIds: run.measurements,
+          chargedCents: payer ? run.chargedCents : null,
         })),
       },
       link: linkOf(),
@@ -203,15 +208,17 @@ async function store(
   plan: Pick<AreaSchedule, 'cadence' | 'maximumRuns' | 'firstAt' | 'capPerRunCents' | 'capTotalCents'>,
   target?: { id: AreaScheduleId; version: number },
 ) {
+  if (plan.firstAt !== null && plan.firstAt > Date.now() + 90 * 86_400_000)
+    throw wrong('firstAt', 'too_big')
   const { item } = await service(call).change(call.actor, call.site.id, {
     ...{ action: 'save', ...target, ...plan },
     config: programInput(AreaGridConfig, config),
   })
   if (!item) throw new Fault('conflict')
-  return detail(await service(call).read(call.actor, call.site.id, item.id))
+  return detail(call, await service(call).read(call.actor, call.site.id, item.id))
 }
 // A preview may also refer to a saved grid, so it checks the centre here.
-type NewGrid = Omit<z.output<typeof AddGrid>, 'cadence' | 'maximumRuns'>
+type NewGrid = Omit<z.output<typeof AddGrid>, 'cadence' | 'maximumRuns' | 'firstAt'>
 export async function placed(
   call: Call,
   {
@@ -257,9 +264,13 @@ export const addGrid = capability({
     ...{ location: 'Berlin Mitte', center: { lat: 52.52, lon: 13.405 }, radiusM: 3000 },
     ...{ keywords: ['gärtnerei'], grid: '5x5', devices: ['mobile'] },
   },
-  async run(call, { cadence, maximumRuns, ...asked }) {
+  async run(call, { cadence, maximumRuns, firstAt, ...asked }) {
     const config = await placed(call, asked)
-    const plan = { cadence: cadence ?? 'monthly', maximumRuns: maximumRuns ?? 1, firstAt: null }
+    const plan = {
+      cadence: cadence ?? 'monthly',
+      maximumRuns: maximumRuns ?? 1,
+      firstAt: firstAt ? Date.parse(firstAt) : null,
+    }
     const data = await store(call, config, { ...plan, capPerRunCents: null, capTotalCents: null })
     return { data: { ...data, stoppedSchedule: false }, link: linkOf(data.surface) }
   },
@@ -277,7 +288,7 @@ export const changeGrid = capability({
   rest: { method: 'PATCH', path: '/local/grids/{gridId}' },
   untrusted: ['phrases', 'business.name', 'location'],
   example: { gridId: sample.editedGrid, version: 0, keywords: ['gärtnerei', 'blumenladen'] },
-  async run(call, { gridId, version, cadence, maximumRuns, ...asked }) {
+  async run(call, { gridId, version, cadence, maximumRuns, firstAt: start, ...asked }) {
     spoken(asked.keywords)
     const { item } = await service(call).read(call.actor, call.site.id, gridId)
     if (isBusinessSearch(item.config)) throw new Fault('not_found')
@@ -285,14 +296,15 @@ export const changeGrid = capability({
       throw wrong('center', 'required')
     if (item.config.surface === 'maps' && asked.depth && asked.depth !== mapsDepth)
       throw wrong('depth', 'invalid_value')
-    const { firstAt, capPerRunCents, capTotalCents } = item
+    const { capPerRunCents, capTotalCents } = item
+    const next = item.nextAt ?? item.firstAt
+    const kept = next !== null && next > Date.now() ? next : null
     const data = await store(
       call,
       { ...item.config, ...asked },
       {
         ...{ cadence: cadence ?? item.cadence, maximumRuns: maximumRuns ?? item.maximumRuns },
-        // A start in the past would be refused.
-        firstAt: firstAt !== null && firstAt > Date.now() ? firstAt : null,
+        firstAt: start === undefined ? kept : start ? Date.parse(start) : null,
         ...{ capPerRunCents, capTotalCents },
       },
       { id: gridId, version },

@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { DataSupplier } from './supplier-names.ts'
 import { OrganizationId, WorkspaceId } from './access.ts'
-import { AiEngine, aiEngines, BrandFact } from './ai-tools.ts'
+import { AiEngine, aiEngines, BrandFact, QuestionFinding } from './ai-tools.ts'
 import { Market } from './keyword-filters.ts'
 import { MarketDomain } from './market-domain.ts'
 
@@ -54,12 +54,15 @@ const engines = z
   .min(1)
   .max(aiEngines.length)
   .transform((list) => aiEngines.filter((engine) => list.includes(engine)))
+export const questionRowLimit = 250
 export const AiCheck = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('mentions'),
     domain: MarketDomain,
     topic: phrase(200),
-    rows: z.int().min(1).max(100),
+    rows: z.int().min(1).max(questionRowLimit),
+    research: z.int().positive().max(2147483647).optional(),
+    engine: z.enum(['google', 'chatgpt']).optional(),
   }),
   z.strictObject({
     kind: z.literal('brand'),
@@ -116,7 +119,7 @@ export function placeOf(key: string): CheckPlace | null {
 }
 
 // What a person asks for. The server adds everything about money.
-export const CheckRequest = z
+export const ProgramCheckRequest = z
   .strictObject({
     check: z.discriminatedUnion('kind', [LinkCheck, ...AiCheck.options]),
     place: CheckPlace.optional(),
@@ -133,10 +136,18 @@ export const CheckRequest = z
   .refine(({ check, place }) => (check.kind === 'links') === (place === undefined))
   .refine(({ check, extends: number }) => number === undefined || check.kind === 'links')
   .refine(
-    ({ check, site }) =>
-      site === undefined || check.kind === 'links' || (check.kind === 'prompt' && check.domain !== null),
+    ({ check, site, fresh }) =>
+      check.kind !== 'mentions' ||
+      (check.research || check.engine ? !!site && !fresh : check.rows <= 100),
   )
   .refine(({ site, customer }) => site === undefined || customer === undefined)
+export const CheckRequest = ProgramCheckRequest.refine(
+  ({ check, site }) =>
+    site === undefined ||
+    check.kind === 'links' ||
+    check.kind === 'mentions' ||
+    (check.kind === 'prompt' && check.domain !== null),
+)
 export type CheckRequest = z.infer<typeof CheckRequest>
 export const checkPageSize = 1000
 
@@ -205,6 +216,7 @@ export const CheckList = z.strictObject({
 })
 export type CheckList = z.infer<typeof CheckList>
 export const CheckPage = z.strictObject({
+  findings: z.array(QuestionFinding).max(1000).optional(),
   module: z.string(),
   page: z.int().positive(),
   day,
@@ -256,7 +268,7 @@ export const CheckTerms = z.strictObject({
   // False for a person who may read but not spend.
   mayBuy: z.boolean(),
   // operator: the own supplier account is charged directly and nothing is booked here.
-  payer: z.enum(['operator', 'wallet']),
+  payer: z.enum(['operator', 'wallet', 'connect']),
   simulated: z.boolean(),
   availableCents: count.nullable(),
   prices: z.record(z.string(), price),
@@ -295,14 +307,23 @@ export const CheckOffer = z.discriminatedUnion('state', [
   z.strictObject({
     state: z.literal('offer'),
     quote: CheckQuote,
+    emptyCents: count.optional(),
     // What the person is asked to accept: the price, or the purchase of an own account.
     cents: count,
     payer: CheckTerms.shape.payer,
+    markupPercent: z.int().nonnegative().optional(),
     lines: z.array(line).min(1).max(64),
     // Taken over without a purchase.
     free: z.array(z.strictObject({ id: z.string().max(40), rows: count, day })),
     // Set when an existing check grows instead of starting over.
     extends: CheckNumber.nullable(),
+  }),
+  // The questions are bought already, but not for this research. running: another research still
+  // waits for them. not_shared: this person may not use them here. The number only if they may see it.
+  z.strictObject({
+    state: z.literal('held'),
+    reason: z.enum(['running', 'not_shared']),
+    number: CheckNumber.optional(),
   }),
 ])
 export type CheckOffer = z.infer<typeof CheckOffer>

@@ -9,6 +9,7 @@ import type {
 } from '@crawlfoundry/contracts/market-orders'
 import { sumUsd } from '@crawlfoundry/contracts/order-money'
 import { RequestError } from './api-response.ts'
+import { limitOf } from './budget-data.ts'
 import type { OrderLine, Shared } from './domain-view-model.ts'
 import { sameReport } from './market-report-data.ts'
 import type { QuietPurchase } from './purchase-preference.ts'
@@ -60,7 +61,10 @@ export function reviewOffers(offers: Offer[]) {
   const paid = quotes.filter((q) => q.maximumCents > 0)
   const first = paid[0]
   const maximumCents = paid.reduce((sum, q) => sum + q.maximumCents, 0)
-  const availableCents = paid.length ? Math.min(...paid.map((q) => q.availableCents)) : null
+  // A rest this person may not see. Each quote then only says whether it fits itself.
+  const hidden = paid.some((q) => q.limit?.remainingCents === null)
+  const rest = Math.min(...paid.map((q) => q.availableCents))
+  const availableCents = paid.length && !hidden ? rest : null
   return {
     offers,
     signature: JSON.stringify(offers),
@@ -69,13 +73,19 @@ export function reviewOffers(offers: Offer[]) {
     externalUsd: first?.pricing ? sumUsd(paid.map((q) => q.pricing?.externalUsd ?? '0')) : null,
     expiresAt: quotes.length ? Math.min(...quotes.map((q) => q.expiresAt)) : null,
     simulated: first?.simulated,
-    short: availableCents !== null && availableCents < maximumCents,
+    payer: first?.payer ?? (first?.pricing ? 'supplier' : undefined),
+    short: hidden
+      ? paid.some((q) => q.availableCents < q.maximumCents)
+      : paid.length > 0 && rest < maximumCents,
+    hidden,
+    limit: limitOf(paid),
     invalid:
       new Set(quotes.map((q) => q.id)).size !== quotes.length ||
       offers.some(({ request, quote }) => !matches(request, quote)) ||
       paid.some(
         (q) =>
           q.simulated !== first?.simulated ||
+          q.payer !== first?.payer ||
           q.host !== first?.host ||
           q.priceVersion !== first?.priceVersion ||
           q.pricing?.eurPerUsd !== first?.pricing?.eurPerUsd,
@@ -119,6 +129,7 @@ export async function buyReviewed(
         !matches(request, order) ||
         order.id !== confirm.id ||
         order.simulated !== quote.simulated ||
+        (quote.payer !== undefined && order.payer !== quote.payer) ||
         order.maximumCents !== confirm.maximumCents ||
         order.externalUsd !== confirm.externalUsd ||
         order.state === 'unresolved'

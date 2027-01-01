@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { Button, FileField, Notice, TextArea } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
-import { csvTemplate, importSize, RowError } from './delimited.ts'
+import { csvTemplate, importSize } from './delimited.ts'
 import { isWorkbook, readWorkbook } from './xlsx-read.ts'
 
 // Excel saves CSV in the Windows code page, some SEO tools in UTF-16.
@@ -15,15 +15,18 @@ function decode(data: ArrayBuffer) {
   }
 }
 
-export function ImportError({ error }: { error: unknown }) {
-  const { t } = usePage()
-  return error ? (
-    <Notice
-      title={error instanceof RowError ? t('kwInvalidLine', { line: error.row }) : t('kwInvalid')}
-      tone="red"
-      alert
-    />
-  ) : null
+export const tableFiles =
+  '.csv,.tsv,.xlsx,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+
+// The text of a CSV, TSV or Excel file.
+export async function readImport(file: File, maxBytes: number) {
+  if (file.size > maxBytes) throw new Error('size')
+  const data = await file.arrayBuffer()
+  const text = isWorkbook(data) ? await readWorkbook(data) : decode(data)
+  if (text.length > maxBytes) throw new Error('size')
+  // Control characters mark a spreadsheet or another binary file.
+  if (text.includes('\0')) throw new Error('binary')
+  return text
 }
 
 export function ImportFields({
@@ -59,12 +62,8 @@ export function ImportFields({
     const current = ++version.current
     change('', true)
     try {
-      if (!file || file.size > maxBytes) throw new Error('size')
-      const data = await file.arrayBuffer()
-      const text = isWorkbook(data) ? await readWorkbook(data) : decode(data)
-      if (text.length > maxBytes) throw new Error('size')
-      // Control characters mark a spreadsheet or another binary file.
-      if (text.includes('\0')) throw new Error('binary')
+      if (!file) throw new Error('size')
+      const text = await readImport(file, maxBytes)
       if (version.current === current) edit(text, true)
     } catch {
       if (version.current === current) setFailed(true)
@@ -75,7 +74,7 @@ export function ImportFields({
       <div className="feature-row">
         <FileField
           label={t('kwCsv')}
-          accept=".csv,.tsv,.xlsx,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+          accept={tableFiles}
           change={(files) => {
             select(files[0]).catch(() => setFailed(true))
           }}

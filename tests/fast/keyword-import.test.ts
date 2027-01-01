@@ -4,10 +4,13 @@ import { test } from 'node:test'
 import {
   importLimit,
   KeywordId,
+  KeywordMatches,
+  type KeywordLookup,
   MutationResult,
   normalize,
   type ImportKeywords,
 } from '@crawlfoundry/contracts/keywords'
+import { lookup } from '../../apps/web/src/keyword-window-adopt.ts'
 import {
   hasHead,
   firstCurrency,
@@ -186,6 +189,33 @@ const input: ImportKeywords = {
   maximumCents: 0,
   entries: phrases(5000).map((phrase) => ({ phrase, topic: null })),
 }
+
+await test('the free lookup checks 10,000 phrases in parts and rejects overflow before sending', async () => {
+  const calls: number[] = []
+  const workspaceId = randomUUID()
+  const id = KeywordId.parse(randomUUID())
+  const signal = new AbortController().signal
+  const { market, language, device, location, engine } = input
+  const place = { market, language, device, location, engine }
+  const api = {
+    lookupKeywords(query: KeywordLookup, current: AbortSignal) {
+      assert.equal(current, signal)
+      calls.push(query.phrases.length)
+      return Promise.resolve(
+        KeywordMatches.parse({
+          workspaceId,
+          ids: query.phrases.map((phrase) => (phrase === 'begriff 9999' ? id : null)),
+        }),
+      )
+    },
+  }
+  const found = await lookup(api, place, phrases(importRows), signal)
+  assert.equal(found.size, 10_000)
+  assert.equal(found.get('begriff 9999'), id)
+  assert.equal(found.get('begriff 0'), null)
+  await assert.rejects(lookup(api, place, phrases(importRows + 1), signal), { code: 'invalid_request' })
+  assert.deepEqual(calls, Array(50).fill(importLimit))
+})
 
 await test('5,000 keywords go out in full requests and report their progress', async () => {
   const { saved, calls, send } = store()

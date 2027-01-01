@@ -43,6 +43,8 @@ export function toneOf({ checked, rank, waiting }: Reading): PointTone {
 // Page one of the organic results or any place on the list of Google Maps. A first page with fewer
 // than ten organic results is still the whole page.
 const pageOne = 10
+export const outsideFront = (point: Reading, whole: boolean) =>
+  point.checked !== null && !point.waiting && (point.rank === null || (!whole && point.rank > pageOne))
 export type Counts = {
   planned: number
   measured: number
@@ -57,7 +59,7 @@ export function countPoints(points: readonly Reading[], surface: LocalSurface): 
   return {
     planned: points.length,
     measured: measured.length,
-    front: surface === 'maps' ? ranks.length : within(pageOne),
+    front: measured.filter((point) => !outsideFront(point, surface === 'maps')).length,
     top3: within(3),
     average: ranks.length ? ranks.reduce((sum, rank) => sum + rank, 0) / ranks.length : null,
   }
@@ -81,8 +83,9 @@ export function verdictOf({ average, front, measured }: Counts): Verdict {
 }
 
 // What to do next, from the points alone.
-export type NextStep = 'reviews' | 'page' | 'gaps' | 'widen' | 'links'
+export type NextStep = 'repeat' | 'reviews' | 'page' | 'gaps' | 'widen' | 'links'
 export function nextStepOf(counts: Counts, surface: LocalSurface): NextStep {
+  if (counts.measured < counts.planned) return 'repeat'
   const strong = counts.average !== null && counts.average <= 3.5
   if (surface === 'maps') return strong && counts.front === counts.measured ? 'widen' : 'reviews'
   if (counts.average === null) return 'page'

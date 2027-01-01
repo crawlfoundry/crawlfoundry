@@ -231,3 +231,101 @@ await test('removal contracts require explicit confirmation and compose isolates
     await rm(dir, { recursive: true, maxRetries: 3 })
   }
 })
+
+await test('SMTP SIZE counts the entire encoded report and never drops invoices', async () => {
+  const attachment = {
+    name: 'report.pdf',
+    type: 'application/pdf',
+    content: Buffer.alloc(800).toString('base64'),
+  }
+  for (const limit of [1000, 10000, 0]) {
+    await using smtp = await fakeSmtp({ capabilities: ['AUTH PLAIN', 'SIZE ' + limit] })
+    let skipped = 0
+    await sendSmtp(
+      config(smtp.port),
+      { id: 'report', ...message, attachment },
+      {
+        ...local,
+        reportTooLarge: () => {
+          skipped++
+        },
+      },
+    )
+    assert.equal(skipped, Number(limit === 1000))
+    assert.equal(smtp.messages.length, 1)
+    assert.equal(smtp.messages[0]?.includes('multipart/mixed'), limit !== 1000)
+    await sendSmtp(config(smtp.port), { id: 'invoice', ...message, attachment }, local)
+    assert.match(smtp.messages[1] ?? '', /multipart\/mixed/)
+  }
+})
+
+await test('only a definite size rejection after DATA retries once without the PDF', async () => {
+  const attachment = { name: 'report.pdf', type: 'application/pdf', content: 'JVBERi0=' }
+  const report = { id: 'report', ...message, attachment }
+  for (const rejection of ['552 too large', '554 5.3.4 message exceeds limit']) {
+    let count = 0
+    const replies = {
+      dataReply: '',
+      reply(line: string) {
+        if (line === 'DATA') replies.dataReply = ++count === 1 ? rejection : '250 queued'
+        return undefined
+      },
+    }
+    await using smtp = await fakeSmtp(replies)
+    let skipped = 0
+    await sendSmtp(config(smtp.port), report, {
+      ...local,
+      reportTooLarge: () => {
+        skipped++
+      },
+    })
+    assert.deepEqual([count, skipped, smtp.messages.length], [2, 1, 2])
+    assert.match(smtp.messages[0] ?? '', /multipart\/mixed/)
+    assert.doesNotMatch(smtp.messages[1] ?? '', /multipart\/mixed/)
+    assert.ok(smtp.messages[1]?.includes(Buffer.from(message.text).toString('base64').slice(0, 60)))
+  }
+  for (const dataReply of [null, '550 refused', '552 5.2.2 mailbox full', '552 too large']) {
+    await using smtp = await fakeSmtp({ dataReply })
+    await assert.rejects(sendSmtp(config(smtp.port), report, { ...local, reportTooLarge: () => {} }))
+    assert.equal(smtp.messages.length, dataReply === '552 too large' ? 2 : 1)
+  }
+  await using invoice = await fakeSmtp({ dataReply: '552 too large' })
+  await assert.rejects(sendSmtp(config(invoice.port), report, local))
+  assert.equal(invoice.messages.length, 1)
+})
+
+await test('SMTP streams complete MIME lines and skips a large report without SIZE', async () => {
+  await using smtp = await fakeSmtp()
+  const file = Buffer.alloc(233472 * 2 + 5, 65)
+  const offsets: number[] = []
+  const read = (position: number) => {
+    offsets.push(position)
+    return Promise.resolve(file.subarray(position - 1, position - 1 + 233472).toString('base64'))
+  }
+  const attachment = {
+    name: 'report.pdf',
+    type: 'application/pdf',
+    bytes: file.length,
+    content: await read(1),
+    read,
+  }
+  const report = { id: 'report', ...message, attachment }
+  await sendSmtp(config(smtp.port), report, { ...local, reportTooLarge: () => assert.fail() })
+  const encoded = smtp.messages[0]?.split('filename="report.pdf"')[1]?.split('\r\n\r\n')[1]
+  assert.deepEqual(offsets, [1, 233473, 466945])
+  assert.equal(encoded?.split('\r\n--')[0]?.replaceAll('\r\n', ''), file.toString('base64'))
+  let skipped = 0
+  await sendSmtp(
+    config(smtp.port),
+    { ...report, attachment: { ...attachment, bytes: 7_000_001 } },
+    {
+      ...local,
+      reportTooLarge: () => {
+        skipped++
+      },
+    },
+  )
+  assert.equal(skipped, 1)
+  assert.equal(offsets.length, 3)
+  assert.doesNotMatch(smtp.messages[1] ?? '', /multipart\/mixed/)
+})

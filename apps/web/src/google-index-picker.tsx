@@ -32,7 +32,7 @@ function Choices({ rows }: { rows: Rows }) {
   return (
     <ResultPanel query={query}>
       {() => (
-        <div className="stack">
+        <div className="stack gi-pick">
           <p>{t('giPickExplanation')}</p>
           <div className="feature-row split">
             <span role="status">{t('giPickCount', { count: selected.length })}</span>

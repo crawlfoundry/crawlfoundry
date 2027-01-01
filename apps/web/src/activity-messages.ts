@@ -88,6 +88,10 @@ export const activityMessages = {
     '{count, plural, =1 {Backlink-Daten} other {# Abrufe von Backlink-Daten}}',
     '{count, plural, =1 {Backlink data} other {# backlink data requests}}',
   ],
+  actvComparison: [
+    '{count, plural, =1 {Content-Vergleich} other {# Content-Vergleiche}}',
+    '{count, plural, =1 {Content comparison} other {# content comparisons}}',
+  ],
   actvQuery: [
     '{count, plural, =1 {KI-Abfrage} other {# KI-Abfragen}}',
     '{count, plural, =1 {AI query} other {# AI queries}}',

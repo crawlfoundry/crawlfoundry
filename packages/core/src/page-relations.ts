@@ -1,4 +1,5 @@
 import {
+  indexable,
   pageLinkLimit,
   repeatedLinkLimit,
   repeatedLinkMinimum,
@@ -15,12 +16,15 @@ import {
   type PageRelations,
 } from '@crawlfoundry/contracts/page-relations'
 import { keyPrefix } from '@crawlfoundry/contracts/site-hosts'
+import { foldWhitespace } from '@crawlfoundry/contracts/whitespace'
+import { alternateKey } from './alternates.ts'
+import type { CrawlGraph } from './crawl-graph.ts'
 import { digest } from './digest.ts'
 
 type TextValues = readonly (string | undefined)[]
 function fingerprint(values: TextValues) {
   if (values.length !== 1) return
-  const text = values[0]?.normalize('NFC').trim().replace(/\s+/gu, ' ')
+  const text = foldWhitespace((values[0] ?? '').normalize('NFC').trim())
   return text ? digest(text) : undefined
 }
 
@@ -31,14 +35,19 @@ export function pageSignals(titles: TextValues, descriptions: TextValues, headin
     description: fingerprint(descriptions),
     h1: fingerprint(headings),
     content: undefined as string | undefined,
+    errorTemplate: undefined as string | undefined,
     profile: undefined as string | undefined,
-    alternates: new Map<string, string>() as Map<string, string> | null,
+    pairs: 0,
+    alternates: new Map<string, Set<string>>() as Map<string, Set<string>> | null,
     // A language alternate on another origin or outside the crawl scope.
     outside: false,
     assets: [] as AssetProof[],
-    // Distinct in-scope link addresses of the page. Null when the list was cut.
+    // Same-host pagination is confirmed against a reciprocal declaration.
+    next: undefined as string | undefined,
+    prev: undefined as string | undefined,
+    // Captured addresses, including partial lists. Legacy cut lists are null.
     links: null as string[] | null,
-    // Addresses of a complete list that occur only in navigation or footer,
+    // Addresses that occur only in navigation or footer,
     // and the nofollow occurrences per address. Plain arrays for the journal.
     layout: [] as string[],
     nofollow: [] as [string, number][],
@@ -56,17 +65,23 @@ const fields = ['title', 'description', 'h1', 'content'] as const
 type Field = (typeof fields)[number]
 type Group = { count: number; paths: string[] }
 type Groups = Map<string, Group>
-function groupKey(field: Field, hash: string) {
-  return field + ':' + hash
+function groupKey(field: Field, hash: string, context: string) {
+  return field + ':' + (field === 'content' ? '' : context) + ':' + hash
 }
 
-function duplicates(path: string, input: PageSignals, groups: Groups, result: PageRelations) {
+function duplicates(
+  path: string,
+  input: PageSignals,
+  groups: Groups,
+  result: PageRelations,
+  context: string,
+) {
   // Prefer one example per field before adding other matches.
   const examples = new Map<string, Field[]>()
   const first = new Set<string>()
   for (const field of fields) {
     const hash = input[field]
-    const group = hash && groups.get(groupKey(field, hash))
+    const group = hash && groups.get(groupKey(field, hash, context))
     if (!group || group.count < 2) continue
     result[field] = group.count - 1
     let selected = false
@@ -87,14 +102,99 @@ function duplicates(path: string, input: PageSignals, groups: Groups, result: Pa
 
 function status(target: PageRecord, requested: string) {
   if (target.path !== requested) return 'redirect'
-  if (target.status >= 400) return 'broken'
+  // An empty answer (204) is no page to point at either.
+  if (target.status !== 200) return 'broken'
   if (target.facts?.noindex) return 'noindex'
   return 'ok'
 }
 
+// A canonical has at most one successor. Cache each suffix, including unknown ends.
+function canonicalResults(
+  lookup: (requested: string) => PageRecord | undefined,
+  resolve: (path: string) => string,
+) {
+  type Result = Pick<PageRelations, 'canonical' | 'canonicalChain'>
+  const cache = new Map<string, Result>()
+  function preceding(result: Result): Result {
+    if (!result.canonical) return result
+    return result.canonical === 'ok'
+      ? { canonicalChain: 'chain' }
+      : { ...result, canonicalChain: 'chain' }
+  }
+  return (start: string) => {
+    const seen = new Set<string>()
+    let current = start
+    let result: Result = {}
+    while (true) {
+      const known = cache.get(current)
+      if (known) {
+        result = preceding(known)
+        break
+      }
+      if (seen.has(current)) {
+        result = { canonicalChain: 'cycle' }
+        break
+      }
+      const next = lookup(current)?.facts?.technical?.canonicalPath
+      if (!next) break
+      seen.add(current)
+      const requested = resolve(keyPrefix(current) + next)
+      const target = lookup(requested)
+      if (!target) break
+      const state = status(target, requested)
+      if (state !== 'ok') {
+        result = { canonical: state }
+        break
+      }
+      const declared = target.facts?.technical?.canonical
+      if (declared !== 'internal') {
+        if (declared === 'self' || declared === 'none') result = { canonical: 'ok' }
+        break
+      }
+      current = requested
+    }
+    for (const path of [...seen].reverse()) {
+      cache.set(path, result)
+      result = preceding(result)
+    }
+    return cache.get(start) ?? {}
+  }
+}
+
+type Variants = Map<string, Map<string, Set<string>>>
+
+function languageState(
+  outcome: ReturnType<typeof status> | 'open',
+  code: string,
+  comparable: boolean,
+  absent: boolean,
+) {
+  if (outcome !== 'ok') return outcome
+  if (!comparable || code === 'x-default') return 'open'
+  return absent ? 'missing' : 'ok'
+}
+
+function returnLink(
+  own: Set<string>,
+  names: Set<string>,
+  returns: Map<string, Set<string>> | undefined,
+  path: string,
+  outcome: ReturnType<typeof status> | 'open',
+) {
+  if (!returns || names.size === Number(names.has('x-default'))) return
+  if (outcome !== 'ok' && outcome !== 'noindex') return
+  const back = returns.get(path)
+  // A page that does not name its own language still proves a return link that is missing entirely.
+  if (!own.size) return back?.size ? undefined : false
+  if (!back || back.size < own.size) return false
+  for (const code of own) if (!back.has(code)) return false
+  return true
+}
+
 function languages(
   path: string,
-  variants: ReadonlyMap<string, Map<string, string>>,
+  variants: Variants,
+  incomplete: ReadonlySet<string>,
   lookup: (requested: string) => PageRecord | undefined,
   result: PageRelations,
 ) {
@@ -106,32 +206,38 @@ function languages(
     invalid = 0,
     open = 0,
     canonicalized = 0
-  for (const [requested, lang] of links) {
+  const own = new Set(links.get(path))
+  own.delete('x-default')
+  for (const [requested, names] of links) {
+    const safe = ProofPath.safeParse(requested).success
     if (requested === path) {
-      // Rule set 7: the page itself is listed, so the list matches the count.
-      if (ProofPath.safeParse(requested).success) examples.push({ path: requested, lang, state: 'self' })
+      if (safe) for (const lang of names) examples.push({ path: requested, lang, state: 'self' })
       continue
     }
     const target = lookup(requested)
     const outcome = target ? status(target, requested) : 'open'
-    const returns = variants.get(requested)
-    const comparable = returns && (outcome === 'ok' || outcome === 'noindex')
-    const absent = comparable && !returns.has(path)
+    const returns =
+      incomplete.has(requested) || incomplete.has(path) ? undefined : variants.get(requested)
+    const matches = returnLink(own, names, returns, path, outcome)
+    const comparable = matches !== undefined
+    const absent = matches === false
     if (comparable) checked++
     if (absent) missing++
     const declared = target?.facts?.technical?.canonical
     if (outcome === 'ok' && (declared === 'internal' || declared === 'external')) canonicalized++
-    // Rule set 7 keeps correct pairs as 'ok' instead of leaving them out.
-    const state = outcome === 'ok' ? (!comparable ? 'open' : absent ? 'missing' : 'ok') : outcome
-    if (state === 'open') open++
-    else if (state !== 'missing' && state !== 'ok') invalid++
-    if (ProofPath.safeParse(requested).success)
-      examples.push({
-        path: requested,
-        lang,
-        state,
-        ...(absent && state === 'noindex' ? { missingReturn: true as const } : {}),
-      })
+    if (declared === 'unresolved' || declared === 'multiple') result.unverified = true
+    if (outcome === 'open' || (outcome === 'ok' && !comparable)) open++
+    else if (outcome !== 'ok') invalid++
+    if (safe)
+      for (const lang of names)
+        examples.push({
+          path: requested,
+          lang,
+          state: languageState(outcome, lang, comparable, absent),
+          ...(lang !== 'x-default' && absent && outcome === 'noindex'
+            ? { missingReturn: true as const }
+            : {}),
+        })
   }
   if (checked) result.hreflang = { checked, missing }
   if (invalid) result.invalidTargets = invalid
@@ -148,13 +254,6 @@ function languages(
       .slice(0, alternateProofLimit)
 }
 
-// Pages with noindex or a canonical link to another URL are expected to repeat
-// another page. They neither report nor cause a duplicate.
-function indexable(facts: NonNullable<PageRecord['facts']>) {
-  const canonical = facts.technical?.canonical
-  return !facts.noindex && (canonical === undefined || canonical === 'none' || canonical === 'self')
-}
-
 function redirection(requests: readonly Redirect[] | undefined, result: PageRelations) {
   if (!requests?.length) return
   const chains = requests.filter((item) => item.hops > 1).length
@@ -166,11 +265,31 @@ function redirection(requests: readonly Redirect[] | undefined, result: PageRela
   if (examples.length) result.redirects = examples.map(({ path, hops }) => ({ path, hops }))
 }
 
+function resolvedLanguages(
+  list: Map<string, Set<string>>,
+  hosts: ReadonlyMap<string, string>,
+  visited: ReadonlyMap<string, number>,
+  resolve: (path: string) => string,
+) {
+  const links = new Map<string, Set<string>>()
+  for (const [url, codes] of list) {
+    if (url.startsWith('!')) continue
+    const local = hosts.get(url) ?? url
+    const alias = local.startsWith('@') ? local : resolve(local)
+    const requested = visited.has(alias) ? alias : local
+    const previous = links.get(requested)
+    if (previous) for (const code of codes) previous.add(code)
+    else links.set(requested, new Set(codes))
+  }
+  return links
+}
+
 export function applyPageRelations(
   pages: PageRecord[],
   signals: ReadonlyMap<string, PageSignals>,
   visited: ReadonlyMap<string, number>,
   resolve: (path: string) => string,
+  graph: CrawlGraph,
   redirects: ReadonlyMap<string, readonly Redirect[]> = new Map(),
   // False when unchecked pages may link to the checked ones. Incoming counts stay unset.
   whole = true,
@@ -178,127 +297,146 @@ export function applyPageRelations(
   looped: ReadonlySet<string> = new Set(),
 ) {
   const groups: Groups = new Map()
-  const variants = new Map<string, Map<string, string>>()
+  const contexts = new Map<string, string>()
+  function paginated(path: string, input: PageSignals) {
+    const prefix = keyPrefix(path)
+    const local = path.slice(prefix.length)
+    return (
+      (input.next && input.next !== local && signals.get(prefix + input.next)?.prev === local) ||
+      (input.prev && input.prev !== local && signals.get(prefix + input.prev)?.next === local)
+    )
+  }
+  const variants: Variants = new Map()
+  const incomplete = new Set<string>()
   const lookup = (requested: string) => {
     const ordinal = visited.get(requested)
     return ordinal === undefined ? undefined : pages[ordinal]
   }
+  const canonical = canonicalResults(lookup, resolve)
+  const hosts = new Map<string, string>()
+  for (const key of visited.keys()) if (key.startsWith('//')) hosts.set(alternateKey(key), key)
   for (const { path, facts } of pages) {
     const input = signals.get(path)
     if (!facts || !input) continue
     const safe = ProofPath.safeParse(path).success
+    const context =
+      (facts.technical?.lang ?? '') + (paginated(path, input) ? ':' + (input.content ?? path) : '')
+    contexts.set(path, context)
     for (const key of indexable(facts) ? fields : []) {
       const hash = input[key]
       if (!hash) continue
-      const id = groupKey(key, hash)
+      const id = groupKey(key, hash, context)
       const group = groups.get(id) ?? { count: 0, paths: [] as string[] }
       group.count++
       // Include a spare example for the page whose own path is removed.
       if (safe && group.paths.length <= proofLimit) group.paths.push(path)
       groups.set(id, group)
     }
-    if (input.alternates) {
-      const links = new Map<string, string>()
-      for (const [url, lang] of input.alternates) {
-        const alias = resolve(url)
-        const requested = visited.has(alias) ? alias : url
-        if (!links.has(requested)) links.set(requested, lang)
-      }
-      variants.set(path, links)
+    if (facts.technical?.incompleteAlternates) incomplete.add(path)
+    if (input.alternates)
+      variants.set(path, resolvedLanguages(input.alternates, hosts, visited, resolve))
+  }
+  const clipped = { title: new Map<string, number>(), description: new Map<string, number>() }
+  // Keep the equality of long texts across languages without storing their hashes.
+  function groupClipped(
+    facts: NonNullable<PageRecord['facts']>,
+    input: PageSignals,
+    result: PageRelations,
+  ) {
+    for (const field of ['title', 'description'] as const) {
+      const text = facts[field]
+      const hash = input[field]
+      if (!result[field] || !text || !hash || facts.technical?.[`${field}Chars`] === [...text].length)
+        continue
+      const seen = clipped[field]
+      const id = seen.get(hash) ?? seen.size + 1
+      seen.set(hash, id)
+      result[`${field}Group`] = id
     }
   }
   for (const { path, facts } of pages) {
     const input = signals.get(path)
     if (!facts || !input) continue
     const result: PageRelations = {}
-    if (indexable(facts)) duplicates(path, input, groups, result)
-    const canonical = facts.technical?.canonicalPath
-    if (canonical) {
-      // A page of another host of the run declares a path of its own host (plan 13a).
-      const requested = resolve(keyPrefix(path) + canonical)
-      const target = lookup(requested)
-      if (target) result.canonical = status(target, requested)
-    }
-    languages(path, variants, lookup, result)
-    if (!input.alternates || input.outside) result.unverified = true
+    if (indexable(facts)) duplicates(path, input, groups, result, contexts.get(path)!)
+    groupClipped(facts, input, result)
+    if (facts.technical?.canonicalPath) Object.assign(result, canonical(path))
+    languages(path, variants, incomplete, lookup, result)
+    if (!input.alternates || input.outside || facts.technical?.incompleteAlternates)
+      result.unverified = true
     if (input.assets.length) result.assets = input.assets
     redirection(redirects.get(path), result)
     if (Object.keys(result).length) facts.relations = result
   }
-  linkGraph(pages, signals, visited, resolve, whole, looped)
+  linkGraph(pages, graph, visited, whole, looped)
 }
 
 const graphFields = [
+  'targetsChecked',
+  'other',
   'broken',
   'redirected',
   'noindex',
   'canonical',
   'incoming',
+  'incomingMinimum',
   'repeated',
   'loops',
   'navigationOnly',
 ] as const
-type Target = { content: boolean; nofollow: number }
-// Distinct requested targets of a complete link list. A target counts as content
-// if any address resolving to it occurs outside navigation and footer.
-function targets(input: PageSignals, links: readonly string[], resolve: (path: string) => string) {
-  const layout = new Set(input.layout)
-  const nofollow = new Map(input.nofollow)
-  const result = new Map<string, Target>()
-  for (const link of links) {
-    const requested = resolve(link)
-    const target = result.get(requested) ?? { content: false, nofollow: 0 }
-    if (!layout.has(link)) target.content = true
-    target.nofollow += nofollow.get(link) ?? 0
-    result.set(requested, target)
-  }
-  return result
-}
-
 // Rule set 5. Compares each distinct link address with the measured page it
 // reached. Assigns a new object, so a checkpoint copy never changes the page.
+// The other page a link leads to. A blocked slash variant can still be an incoming link.
+// Nothing is inferred about its HTTP status.
+function linkedPage(
+  pages: PageRecord[],
+  visited: ReadonlyMap<string, number>,
+  source: number,
+  path: string,
+  ordinal: number | undefined,
+) {
+  let linked = ordinal
+  if (ordinal !== undefined) linked = pages[ordinal] && ordinal
+  else if (path !== '/' && !path.includes('?'))
+    linked = visited.get(path.endsWith('/') ? path.slice(0, -1) : path + '/')
+  return linked === source ? undefined : linked
+}
+
 // Rule set 6. A repeated link (see LinkFacts) counts once, on the first page in
 // crawl order that carries it, so a footer link is one finding, not one per page.
 function linkGraph(
   pages: PageRecord[],
-  signals: ReadonlyMap<string, PageSignals>,
+  graph: CrawlGraph,
   visited: ReadonlyMap<string, number>,
-  resolve: (path: string) => string,
   whole: boolean,
   looped: ReadonlySet<string>,
 ) {
   const incoming = new Uint32Array(pages.length)
   const fromContent = new Uint32Array(pages.length)
-  let complete = whole
-  const lists: { source: number; targets: Map<string, Target> }[] = []
-  const content = new Map<string, number>()
-  for (const [source, page] of pages.entries()) {
-    const input = page.facts && signals.get(page.path)
-    if (!page.facts) continue
-    if (!input?.links) {
-      complete = false
-      continue
-    }
-    const found = targets(input, input.links, resolve)
-    for (const [requested, target] of found)
-      if (target.content) content.set(requested, (content.get(requested) ?? 0) + 1)
-    lists.push({ source, targets: found })
-  }
-  const threshold = Math.max(repeatedLinkMinimum, Math.ceil(lists.length * repeatedLinkShare))
-  const repeats = (requested: string, target: Target) =>
-    !target.content || (content.get(requested) ?? 0) >= threshold
-  // The first page and the number of pages that carry each repeated link.
-  const shared = new Map<string, { first: number; pages: number }>()
-  for (const { source, targets } of lists)
-    for (const [requested, target] of targets) {
-      if (!repeats(requested, target)) continue
-      const group = shared.get(requested)
-      if (group) group.pages++
-      else shared.set(requested, { first: source, pages: 1 })
-    }
+  const { rows } = graph
+  const complete =
+    whole &&
+    pages.every(
+      (page, index) => !page.facts || (rows.has(index) && page.facts.links?.body !== undefined),
+    )
+  const threshold = Math.max(repeatedLinkMinimum, Math.ceil(rows.size * repeatedLinkShare))
+  graph.prepare(threshold)
   const counts = new Map<number, Omit<LinkFacts, 'body' | 'incoming'>>()
-  function countTargets(source: number, targets: Map<string, Target>) {
+  function recordSources(source: number, reached: Set<number>, content: Set<number>) {
+    const distance = pages[source]?.facts?.depth
+    for (const ordinal of reached) {
+      incoming[ordinal] = (incoming[ordinal] ?? 0) + 1
+      const target = pages[ordinal]?.facts
+      if (distance !== undefined && target && target.depth === undefined) {
+        target.depth = Math.min(100, distance + 1)
+        pending.push(ordinal)
+      }
+    }
+    for (const ordinal of content) fromContent[ordinal] = (fromContent[ordinal] ?? 0) + 1
+  }
+  function countTargets(source: number, row: Int32Array) {
     const reached = new Set<number>()
+    let checked = true
     const content = new Set<number>()
     const repeated: NonNullable<LinkFacts['repeated']> = []
     let loops = 0,
@@ -307,26 +445,29 @@ function linkGraph(
       noindex = 0,
       canonical = 0,
       nofollow = 0
-    for (const [requested, link] of targets) {
+    for (const { path: requested, count, shared } of graph.links(source, row, threshold)) {
       const ordinal = visited.get(requested)
       const target = ordinal === undefined ? undefined : pages[ordinal]
       const known = ordinal !== undefined && ordinal !== source && !!target
-      if (known) reached.add(ordinal)
-      if (known && link.content) content.add(ordinal)
-      const group = repeats(requested, link) ? shared.get(requested) : undefined
-      if (group && group.first !== source) continue
+      if (!target || shared < 0) checked = false
+      const linked = linkedPage(pages, visited, source, requested, ordinal)
+      if (linked !== undefined) {
+        reached.add(linked)
+        if (count > 0) content.add(linked)
+      }
+      if (shared !== -1) nofollow += Math.abs(count) - 1
+      if (shared < 0) continue
       if (ordinal === undefined && looped.has(requested)) loops++
       const states: RepeatedLinkState[] = []
-      nofollow += link.nofollow
-      if (link.nofollow) states.push('nofollow')
+      if (Math.abs(count) > 1) states.push('nofollow')
+      if (target && target.path !== requested) {
+        redirected++
+        states.push('redirect')
+      }
       if (known && target.status >= 400) {
         broken++
         states.push('broken')
       } else if (known) {
-        if (target.path !== requested) {
-          redirected++
-          states.push('redirect')
-        }
         if (target.facts?.noindex) {
           noindex++
           states.push('noindex')
@@ -337,12 +478,13 @@ function linkGraph(
           states.push('canonical')
         }
       }
-      if (group && group.pages > 1 && states.length && ProofPath.safeParse(requested).success)
-        repeated.push({ path: requested, pages: group.pages, states })
+      if (shared > 1 && states.length && ProofPath.safeParse(requested).success)
+        repeated.push({ path: requested, pages: shared, states })
     }
-    for (const ordinal of reached) incoming[ordinal] = (incoming[ordinal] ?? 0) + 1
-    for (const ordinal of content) fromContent[ordinal] = (fromContent[ordinal] ?? 0) + 1
+    recordSources(source, reached, content)
     counts.set(source, {
+      ...(reached.size ? { other: true as const } : {}),
+      ...(checked && reached.size ? { targetsChecked: true as const } : {}),
       ...(loops ? { loops: Math.min(loops, pageLinkLimit) } : {}),
       ...(broken ? { broken } : {}),
       ...(redirected ? { redirected } : {}),
@@ -356,7 +498,14 @@ function linkGraph(
         : {}),
     })
   }
-  for (const { source, targets } of lists) countTargets(source, targets)
+  // Traverse from the real start first, then count sources on disconnected islands.
+  const home = visited.get('/')
+  const pending = home !== undefined && pages[home]?.facts?.depth === 0 ? [home] : []
+  for (const source of pending) {
+    const row = rows.get(source)
+    if (row) countTargets(source, row)
+  }
+  for (const [source, row] of rows) if (!counts.has(source)) countTargets(source, row)
   for (const [ordinal, page] of pages.entries()) {
     if (!page.facts) continue
     const base: LinkFacts = { ...page.facts.links }
@@ -367,6 +516,7 @@ function linkGraph(
       ...base,
       ...counts.get(ordinal),
       ...(complete && ordinal > 0 ? { incoming: incoming[ordinal] ?? 0 } : {}),
+      ...(!complete && ordinal > 0 ? { incomingMinimum: incoming[ordinal] ?? 0 } : {}),
       // Rule set 10. Every measured link to the page sits in navigation or footer.
       ...(complete && ordinal > 0 && incoming[ordinal] && !fromContent[ordinal]
         ? { navigationOnly: true as const }

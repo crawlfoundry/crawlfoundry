@@ -17,11 +17,13 @@ await test('domain import is previewed, saved once and scoped to the named marke
   // The direct comparison owns snapshot imports. The overview reads the saved profile.
   await page.goto(site.origin + '/#/domains?site=' + site.fixture.a + '&term=shop.example&zeit=90')
   await click('Domain-Daten importieren')
-  await dialog.getByLabel('Quelle', { exact: true }).fill('Messung West')
   const content = dialog.locator('textarea')
   await content.fill('keyword,position,url\nRosen,0,https://shop.example/rosen')
+  await accept('Weiter')
+  await dialog.getByLabel('Quelle', { exact: true }).fill('Messung West')
   await accept('Import prüfen')
   await dialog.getByText('Prüfe die Werte in Zeile 2.').waitFor()
+  await accept('Zurück')
   const data =
     'keyword,position,url,absolute,volume,paid_position,paid_url\nRosen,9,https://shop.example/rosen,11,220,1,https://other.example/\nPflanzen,-,,,120,,'
   await dialog
@@ -29,6 +31,7 @@ await test('domain import is previewed, saved once and scoped to the named marke
     .setInputFiles({ name: 'evidence.csv', mimeType: 'text/csv', buffer: Buffer.from(data) })
   await page.waitForFunction(() => document.querySelector('textarea')?.value.includes('Pflanzen'))
   await screens('market-preview')
+  await accept('Weiter')
   await accept('Import prüfen')
   await dialog.getByText(/2 Keywords/).waitFor()
   assert.equal(saved.length, 0)

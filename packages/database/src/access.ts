@@ -45,8 +45,9 @@ export async function listScopes(tx: Tx, id?: WorkspaceId) {
   return z.array(scopeShape).parse(result.rows)
 }
 // Everyone who sees a price has to know who pays, not only the operator.
-export const directoryRow = sql`app.directory()||CASE WHEN app.supply_source('data')='connect'
-  THEN '{"linked":true}'::jsonb ELSE '{}'::jsonb END`
+export const directoryRow = sql`app.directory()||CASE app.supply_source('data')
+  WHEN 'connect' THEN '{"linked":true}'::jsonb
+  WHEN 'cloud' THEN '{"linked":"cloud"}'::jsonb ELSE '{}'::jsonb END`
 // app.sites is already authorized and ordered. Keep the directory even for
 // customer and finance sessions which have no site at all.
 export async function sessionScope(tx: Tx, purpose: 'directory' | 'revisions' = 'directory') {
@@ -56,7 +57,7 @@ export async function sessionScope(tx: Tx, purpose: 'directory' | 'revisions' = 
   const archive = purpose === 'directory' ? sql`app.archive_scope()` : sql`NULL`
   const result =
     await tx.execute(sql`SELECT ${directoryRow} AS directory,app.personal_appearance() AS appearance,
-    app.header_balance_hidden() AS balance_hidden,
+    app.header_balance_hidden() AS balance_hidden,app.ai_hidden() AS ai_hidden,
     coalesce((SELECT jsonb_agg(s ORDER BY s.organization,s.domain,s.site)
       FROM app.sites(NULL) s),'[]'::jsonb) AS scopes,${slugs} AS slugs,${archive} AS archive`)
   const row = result.rows[0]
@@ -65,7 +66,8 @@ export async function sessionScope(tx: Tx, purpose: 'directory' | 'revisions' = 
   const scopes = z.array(scopeShape).parse(row.scopes)
   const appearance = StoredAppearance.nullable().parse(row.appearance)
   const balanceHidden = row.balance_hidden === true
-  if (purpose === 'revisions') return { directory, scopes, appearance, balanceHidden }
+  const aiHidden = row.ai_hidden === true
+  if (purpose === 'revisions') return { directory, scopes, appearance, balanceHidden, aiHidden }
   const names = Slugs.parse(row.slugs)
   const archived = Archive.parse(row.archive)
   return {
@@ -93,6 +95,7 @@ export async function sessionScope(tx: Tx, purpose: 'directory' | 'revisions' = 
     }),
     appearance,
     balanceHidden,
+    aiHidden,
     archived: new Set(archived.sites),
   }
 }

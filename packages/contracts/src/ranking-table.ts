@@ -1,10 +1,12 @@
 import { z } from 'zod'
 import { Revision, WorkspaceId } from './access.ts'
+import { GoogleUpdate, GoogleUpdateCoverage } from './google-updates.ts'
 import { Interval } from './agent/common.ts'
 import {
   Description,
   Device,
   FeatureState,
+  Intent,
   KeywordId,
   ListName,
   Phrase,
@@ -22,20 +24,21 @@ const time = z.int().min(946684800000).max(8640000000000000)
 const count = z.int().min(0).max(10_000_000_000)
 const rank = z.int().min(1).max(100)
 const percent = z.number().min(0).max(100)
-// A period of at most 16 months (488 days), both days included.
-export const maxPeriodDays = 488
+// Both days included, also across a leap year.
+export const maxPeriodDays = 732
 export const rankingSince = '2000-01-01'
 export const rankingPageSize = 50
 export const rankingPageLimit = 100
 export const exportLimit = 10_000
 export const competitorLimit = 10
 
-export const Period = z
+const comparisonPeriod = z
   .strictObject({ from: day, to: day })
-  .refine(({ from, to }) => from <= to && from >= rankingSince, { message: 'period' })
+  .refine(({ from, to }) => from <= to, { message: 'period' })
   .refine(({ from, to }) => (Date.parse(to) - Date.parse(from)) / 86400000 < maxPeriodDays, {
     message: 'period',
   })
+export const Period = comparisonPeriod.refine(({ from }) => from >= rankingSince, { message: 'period' })
 export type Period = z.infer<typeof Period>
 
 // The order of movements in the app, the tools and the reports, the same as in movers of the
@@ -82,6 +85,7 @@ export const RankingFilter = z.strictObject({
   list: ListName.optional(),
   tag: TagName.optional(),
   topic: Description.optional(),
+  intent: Intent.optional(),
   tracked: z.boolean().optional(),
   search: z.string().trim().min(1).max(180).optional(),
 })
@@ -184,7 +188,7 @@ export type StatusCounts = z.infer<typeof StatusCounts>
 export const RankingSummary = z.strictObject({
   workspaceId: WorkspaceId,
   period: Period,
-  previousPeriod: Period,
+  previousPeriod: comparisonPeriod,
   keywords: count,
   current: RankState,
   previous: RankState,
@@ -199,6 +203,8 @@ export const RankingSummary = z.strictObject({
   comparedAt: time.nullable(),
   // Each current point against the last one before the period, like previous.
   sinceStart: StatusCounts,
+  // New positions without any earlier measurement, for the program verdict.
+  firstRanked: count.optional(),
   basis: z.strictObject({
     visibility: z.literal('ctr'),
     clickRates: z.array(z.number()).length(10),
@@ -223,6 +229,8 @@ export const TimelinePoint = RankState.omit({
 })
 export type TimelinePoint = z.infer<typeof TimelinePoint>
 export const RankingTimeline = z.strictObject({
+  googleUpdates: z.array(GoogleUpdate).optional(),
+  googleUpdateCoverage: GoogleUpdateCoverage.optional(),
   workspaceId: WorkspaceId,
   period: Period,
   // Sums of the measurements of each day. Days without measurement are absent.
@@ -233,7 +241,16 @@ export type RankingTimeline = z.infer<typeof RankingTimeline>
 
 export const Baseline = z.enum(['previous', 'start'])
 export type Baseline = z.infer<typeof Baseline>
-export const RankBand = z.enum(['top3', 'top10', 'top20', 'top50', 'top100', 'notFound', 'beyond'])
+export const RankBand = z.enum([
+  'top3',
+  'top10',
+  'top20',
+  'top50',
+  'top100',
+  'notFound',
+  'beyond',
+  'unranked',
+])
 export type RankBand = z.infer<typeof RankBand>
 export const RankingSort = z.enum([
   'phrase',

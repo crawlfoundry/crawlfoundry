@@ -15,6 +15,8 @@ import { processAudit } from '@crawlfoundry/core/worker'
 import { openDatabase } from '@crawlfoundry/database'
 import { sampleSource } from '@crawlfoundry/worker/sample'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
+import { back as up } from './shell.ts'
 
 await test('one approved agent recheck links the supplied export, run, task and private report', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
@@ -57,7 +59,6 @@ await test('one approved agent recheck links the supplied export, run, task and 
   await card.locator('.ac-by').getByText('Site Audit').waitFor()
   await screens('agent-plans-open')
   await card.locator('.ac-open').click()
-  await click('Aufgabe öffnen')
   // The number of a new package loads once before the address changes.
   await page.waitForURL(/\/actions\/packages\/\d+$/)
   assert.ok(!page.url().includes(packageId))
@@ -79,15 +80,17 @@ await test('one approved agent recheck links the supplied export, run, task and 
   assert.equal(requests.length, 0)
   await click('Nachprüfung starten')
   await dialog.getByRole('combobox', { name: 'Quelle' }).selectOption('page')
-  const approved = dialog.getByRole('button', { name: 'Nachprüfung starten' })
-  assert.ok(await approved.isDisabled())
+  const next = dialog.getByRole('button', { name: 'Weiter' })
+  assert.ok(await next.isDisabled())
   await dialog.locator('input[type=file]').setInputFiles({
     name: 'index.html',
     mimeType: 'text/html',
     buffer: Buffer.from(html.replace('<head>', '<head><title>Handwerk im Winter</title>')),
   })
   await dialog.getByText(/1 Seite ausgewählt/).waitFor()
-  assert.ok(await approved.isEnabled())
+  await next.click()
+  const approved = dialog.getByRole('button', { name: 'Nachprüfung starten' })
+  await approved.click({ trial: true })
   assert.equal(requests.length, 0)
   const posted = page.waitForResponse((response) => response.url().endsWith('/imports'))
   await approved.click()
@@ -145,18 +148,18 @@ await test('one approved agent recheck links the supplied export, run, task and 
   await screens('agent-plans-report')
   assert.deepEqual(requestsToSources, [])
   // The changed design is an unsaved edit, so leaving asks once.
-  await click('Zum Arbeitspaket')
+  await up(page, 'Aufgabe')
   await dialog.getByRole('button', { name: 'Verwerfen', exact: true }).click()
   await visible('Handwerk im Winter')
   const back = page.waitForResponse((r) => r.url().includes(attempt.operationId) && r.ok())
   await click('Prüflauf')
   await back
-  await page.getByRole('main').getByRole('button', { name: 'Action Center', exact: true }).click()
+  await up(page, 'Action Center')
   await page.locator('.ac-runs').waitFor()
   await page.goto(root)
   await card.getByText('Behoben', { exact: true }).waitFor()
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await card.getByText('Fixed', { exact: true }).waitFor()
   await screens('agent-plans-dark')
   assert.equal(requests.length, 1)
@@ -184,7 +187,6 @@ await test('one approved agent recheck links the supplied export, run, task and 
   viewer.setDefaultTimeout(20_000)
   await viewer.goto(root)
   await viewer.locator('.task-card .ac-open').first().click()
-  await viewer.getByRole('button', { name: 'Aufgabe öffnen', exact: true }).click()
   await viewer.getByText('Handwerk im Winter', { exact: true }).waitFor()
   assert.equal(
     await viewer

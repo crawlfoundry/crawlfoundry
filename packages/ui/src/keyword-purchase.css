@@ -4,7 +4,7 @@
 .kd-toasts {
   position: fixed;
   z-index: 60;
-  inset-inline-end: 20px;
+  inset-inline-end: calc(20px + var(--dock, 0px));
   bottom: 20px;
   display: grid;
   gap: 8px;
@@ -69,37 +69,62 @@
   gap: 4px 16px;
 }
 
-/* Purchase dialog: one scrolling body, price notes and buttons stay in sight. */
-dialog:has(.kd-buy) {
+/* Purchase dialog: everything fits at once. What the price stands on needs two columns. */
+dialog:has(> .dialog-content .kd-buy),
+dialog:has(:is(.kd-scope, .kd-rivals, .kd-models)) {
   width: min(560px, calc(100vw - 28px));
 }
-dialog[open]:has(.kd-buy) {
-  display: flex;
-  flex-direction: column;
-}
-dialog:has(.kd-buy) > .dialog-heading {
-  flex: none;
-}
-dialog:has(.kd-buy) > .dialog-content {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
+dialog:has(> .dialog-content .kd-buy) > .dialog-content {
   padding: 0;
 }
 .kd-buy {
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  gap: 0;
 }
 .kd-buy-body {
   display: grid;
-  /* A low window scrolls. Without this a message shrinks to its minimum and its text and
-     button slide under the next part. */
-  grid-auto-rows: max-content;
-  gap: 16px;
-  min-height: 0;
+  gap: 14px;
   padding: var(--pad);
-  overflow-y: auto;
+}
+/* Its parts stand in the grid of whoever shows them (purchase-preview.tsx). */
+.pp-facts {
+  display: contents;
+}
+@media (min-width: 560px) {
+  /* Half a window (.ev-both) has no room for two columns. */
+  dialog .rk-add-facts:has(> :nth-child(4)):not(.ev-both *) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    & > :nth-child(2) {
+      border-top: 0;
+    }
+    & > :nth-child(even) {
+      border-left: 1px solid var(--line);
+    }
+    & > :last-child:nth-child(odd) {
+      grid-column: 1 / -1;
+    }
+  }
+}
+@media (max-width: 559px) {
+  /* A button with its price stays beside the other one. */
+  .kd-buy .actions.end:not(:has(> :nth-child(3), > :not(.btn))) {
+    flex-wrap: nowrap;
+    & > .btn:last-child {
+      min-width: 0;
+      padding-inline: 10px;
+      text-wrap: balance;
+      & > svg {
+        display: none;
+      }
+    }
+  }
+  dialog .rk-add-facts {
+    grid-auto-rows: minmax(28px, auto);
+  }
+  dialog .rk-add-facts > div {
+    padding-block: 3px;
+  }
 }
 .kd-buy > .actions {
   flex: none;
@@ -177,13 +202,13 @@ dialog:has(.kd-buy) > .dialog-content {
   .choice-rows label > .sub {
     grid-column: 2;
   }
-  .kd-buy .kd-order {
+  :is(.kd-buy, .step-form) .kd-order {
     grid-template-columns: minmax(0, 1fr) auto;
   }
-  .kd-buy .kd-order > .tile {
+  :is(.kd-buy, .step-form) .kd-order > .tile {
     display: none;
   }
-  .kd-buy .kd-order > .kd-payer {
+  :is(.kd-buy, .step-form) .kd-order > .kd-payer {
     grid-column: 1 / -1;
   }
 }
@@ -191,7 +216,12 @@ dialog:has(.kd-buy) > .dialog-content {
   border: 1px solid var(--line);
   border-radius: var(--control);
 }
-.kd-scope details + details {
+.kd-scope > p {
+  margin: 0;
+  padding: 10px 12px;
+  line-height: 1.4;
+}
+.kd-scope > * + details {
   border-top: 1px solid var(--line);
 }
 .kd-scope summary {
@@ -212,7 +242,7 @@ dialog:has(.kd-buy) > .dialog-content {
   font-weight: 520;
   color: var(--viz-warn-text);
 }
-.kd-scope details > :is(p, dl) {
+.kd-scope details > :is(.kd-scope-names, dl) {
   margin: 0;
   padding: 0 12px 12px 31px;
   color: var(--sub);
@@ -230,4 +260,46 @@ dialog:has(.kd-buy) > .dialog-content {
   gap: 2px;
   margin: 0;
   text-align: right;
+}
+
+/* In a window a notice and a missing budget take no more room than their text. */
+dialog .notice {
+  min-height: 0;
+  padding: 10px 12px;
+}
+dialog .bu-short {
+  padding: 10px 12px;
+}
+@media (max-width: 559px) {
+  dialog .bu-short strong {
+    font-size: 13.5px;
+  }
+  .kd-buy-body,
+  .step-stage > .stack {
+    gap: 10px;
+  }
+}
+/* Country, language and town stand in one line where there is room. */
+@media (min-width: 560px) {
+  .lv-town {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 10px;
+    align-items: start;
+    & > :last-child:not(.suggest-field) {
+      grid-column: 1 / -1;
+    }
+  }
+}
+/* What a purchase leaves out. A long list of names ends after two lines, its title has all. */
+.lv-left {
+  display: grid;
+  gap: 4px;
+  & > p {
+    display: -webkit-box;
+    margin: 0;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
 }

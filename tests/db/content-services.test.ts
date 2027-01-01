@@ -2,15 +2,24 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { ContentDecision, RuleHint } from '@crawlfoundry/contracts/agent/content'
 import { UrlId } from '@crawlfoundry/contracts/access'
+import {
+  ContentCheck,
+  PageComparison,
+  type ContentDecision,
+  type RuleHint,
+} from '@crawlfoundry/contracts/agent/content'
+import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
+import type { FetchPage } from '@crawlfoundry/contracts/fetch'
 import {
   briefMarkdown,
   careList,
+  careTasks,
   changeModule,
   checkAddress,
   checkText,
+  contentOpportunities,
   contentOverlaps,
   contentPage,
   contentPages,
@@ -27,11 +36,28 @@ import {
   trashService,
 } from '@crawlfoundry/core'
 import { readCompanyPage } from '@crawlfoundry/core/company-brief'
-import { work } from '@crawlfoundry/database'
+import { company, work } from '@crawlfoundry/database'
+import { agentServer } from '../agent.ts'
 import { setup } from '../setup.ts'
 import { fetchPages, gardenAudit, origin, searchSource } from './content-fixture.ts'
 
 const noRules = (): RuleHint[] => []
+
+await test('a recent full audit beats a newer run stopped at the page limit', async () => {
+  await using t = await setup()
+  const { owner, a } = t.fixture
+  const whole = await gardenAudit(t)
+  const paths = Array.from({ length: 30 }, (_, i) => '/topic-' + i)
+  const root = paths.map((path) => '<a href="' + path + '">More</a>').join(' ')
+  const limited = await gardenAudit(t, {
+    '/': root,
+    ...Object.fromEntries(paths.map((path) => [path, '<h1>' + path + '</h1>'])),
+  })
+  assert.notEqual(limited, whole)
+  assert.equal((await contentPages(t.app, owner, a, {})).audit?.auditId, whole)
+  const newer = await gardenAudit(t)
+  assert.equal((await contentPages(t.app, owner, a, {})).audit?.auditId, newer)
+})
 
 await test('the content services answer from stored data, keep decisions and stay in the website', async (suite) => {
   await using t = await setup()
@@ -68,6 +94,25 @@ await test('the content services answer from stored data, keep decisions and sta
     assert.deepEqual(list.missing, [{ part: 'search', reason: 'not_connected' }])
   })
 
+  await suite.test('a broken link without Google data needs work but adds no page', async () => {
+    const all = () => contentOpportunities(db, reader, a, { scope: 'all' })
+    const inventory = await all()
+    assert.equal(inventory.summary.pages, 4)
+    assert.equal(
+      inventory.items.some((item) => item.url === origin + '/alt'),
+      false,
+    )
+    assert.equal(inventory.counts.gone, 1)
+    const work = await contentOpportunities(db, reader, a, {})
+    const broken = work.items.find((item) => item.url === origin + '/alt')
+    assert.ok(broken?.pageId)
+    assert.deepEqual([broken.primary, broken.careAction, broken.score], ['gone', 'redirect', null])
+    const target = { target: 'page' as const, ids: [broken.pageId] }
+    await decideContent(db, owner, a, { ...target, decision: 'leave' })
+    assert.ok((await all()).items.find((item) => item.pageId === broken.pageId)?.left)
+    await decideContent(db, owner, a, { ...target, decision: 'open' })
+  })
+
   await searchSource(t)
   const list = await contentPages(db, owner, a, {})
   const row = (path: string) => {
@@ -76,6 +121,23 @@ await test('the content services answer from stored data, keep decisions and sta
     return found
   }
   const [care, sorts, balcony, old] = ['/rosen-pflege', '/rosen-sorten', '/balkon', '/alt'].map(row)
+
+  await suite.test('a missing landing page leads to one redirect task in this site', async () => {
+    const found = await contentOpportunities(db, reader, a, { reason: 'gone' })
+    assert.deepEqual(
+      found.items.map((row) => [row.pageId, row.careAction]),
+      [[old!.pageId, 'redirect']],
+    )
+    await assert.rejects(contentOpportunities(db, other, a, { reason: 'gone' }), { code: 'not_found' })
+    const plan = (actor: typeof owner) =>
+      careTasks(db, { reader: actor, writer: actor }, a, [old!.pageId])
+    await assert.rejects(plan(reader), { code: 'forbidden' })
+    await assert.rejects(plan(other), { code: 'not_found' })
+    const [made] = await plan(owner)
+    const [again] = await plan(owner)
+    assert.equal(again?.status, 'same')
+    assert.equal(again?.taskId, made?.taskId)
+  })
 
   await suite.test(
     'the inventory shows clicks with their change and filters on the server',
@@ -132,15 +194,15 @@ await test('the content services answer from stored data, keep decisions and sta
         ['/alt', 'redirect', 'high'],
         // It links to the broken page.
         ['/', 'refresh', 'high'],
-        ['/rosen-pflege', 'merge', 'medium'],
+        ['/rosen-pflege', 'refresh', 'medium'],
       ],
     )
     assert.deepEqual(
       items.slice(1, 3).map(({ care }) => care.reason),
-      ['link_broken', 'shared_queries'],
+      ['link_broken', 'fewer_clicks'],
     )
     assert.ok(items.every(({ care }) => care.action !== 'leave'))
-    assert.equal((await careList(db, owner, a, { minClicks: 10, action: 'merge' })).total, 1)
+    assert.equal((await careList(db, owner, a, { minClicks: 10, action: 'merge' })).total, 0)
   })
 
   await suite.test('overlaps name the pages and which one leads', async () => {
@@ -261,8 +323,35 @@ await test('the content services answer from stored data, keep decisions and sta
       body: {
         ...{ kind: 'profile', brand: 'Garten Beispiel', audience: 'Privatkunden', tone: null },
         offer: 'Wir pflegen Gärten seit 1998.',
+        words: [
+          { avoid: 'Öko', use: 'Bio' },
+          { avoid: 'C++', use: null },
+        ],
       },
     })
+    const checked = await checkText(
+      db,
+      reader,
+      a,
+      {
+        text: 'Ökologie böko Ökoä _Öko Öko2 C+\n\n„ÖKO“ und C++.',
+      },
+      noRules,
+    )
+    assert.deepEqual(
+      checked.conflicts.map(({ paragraph, kind, avoid, use, fact }) => [
+        paragraph,
+        kind,
+        avoid,
+        use,
+        fact.title,
+        fact.quote,
+      ]),
+      [
+        [2, 'word', 'Öko', 'Bio', 'Profil', 'Öko'],
+        [2, 'word', 'C++', null, 'Profil', 'C++'],
+      ],
+    )
     const team = await note('Team', 'Unser Team besteht aus 12 Gärtnern.', true)
     await note('Entwurf', 'Unser Team besteht aus 40 Gärtnern.', false)
     const text =
@@ -277,6 +366,14 @@ await test('the content services answer from stored data, keep decisions and sta
       ],
     )
     assert.equal(result.conflicts[0]?.fact.documentId, team.id)
+    assert.deepEqual(result.paragraphs, text.split('\n\n'))
+    assert.deepEqual(
+      result.conflicts.map(({ replacement }) => replacement),
+      [null, 'Garten Beispiel'],
+    )
+    assert.deepEqual(result.unproven[0]?.position, { start: text.indexOf('15'), length: 2 })
+    assert.equal(result.unproven[0]?.replacement, null)
+    await assert.rejects(checkText(db, other, a, { text }, noRules), { code: 'not_found' })
     assert.deepEqual(
       result.unproven.map(({ paragraph }) => paragraph),
       [1],
@@ -298,9 +395,41 @@ await test('the content services answer from stored data, keep decisions and sta
       const worker = await t.worker()
       await work.markSiteCrawl(worker, true)
       const stop = new AbortController()
+      const redirects: string[] = []
+      const fetch: FetchPage = (job, signal, authorize) => {
+        if (job.path === '/weg') {
+          // The fetch service refuses a redirect to another origin.
+          redirects.push(job.origin)
+          return Promise.resolve({ ok: false, reason: 'redirect' })
+        }
+        if (job.path === '/angebot')
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            path: job.path,
+            redirects: 0,
+            html: '<title>Angebot</title><main><h1>Titel</h1><p>Hallo.</p><p>🌱 O\u0308ko und ÖKO.</p></main>',
+          })
+        return fetchPages(job, signal, authorize)
+      }
       const loop = (async () => {
+        // Simulate the worker deadline for the first page without waiting twenty seconds.
+        while (!stop.signal.aborted) {
+          const job = await company.claimPage(worker)
+          if (job) {
+            assert.equal(job.path, '/slow')
+            await company.savePage(worker, job.id, 'timeout')
+            const saved = await t.admin.query<{ output: unknown }>(
+              'SELECT output FROM jobs.company_page WHERE id=$1',
+              [job.id],
+            )
+            assert.deepEqual(saved.rows[0]?.output, { url: '', title: '', description: '', text: '' })
+            break
+          }
+          await delay(50)
+        }
         while (!stop.signal.aborted)
-          if (!(await readCompanyPage(worker, fetchPages, stop.signal))) await delay(50)
+          if (!(await readCompanyPage(worker, fetch, stop.signal))) await delay(50)
       })()
       try {
         await assert.rejects(
@@ -312,6 +441,13 @@ await test('the content services answer from stored data, keep decisions and sta
         await assert.rejects(checkAddress(db, reader, a, { url: site + '/balkon' }, noRules), {
           code: 'forbidden',
         })
+        await assert.rejects(checkAddress(db, other, a, { url: site + '/balkon' }, noRules), {
+          code: 'not_found',
+        })
+        await assert.rejects(checkAddress(db, owner, a, { url: site + '/slow' }, noRules), {
+          code: 'unavailable',
+          details: { fields: [{ path: 'url', issue: 'page_timeout' }] },
+        })
         const failed: string[][] = []
         const result = await checkAddress(db, owner, a, { url: site + '/balkon' }, (checks) => {
           failed.push(checks)
@@ -321,6 +457,55 @@ await test('the content services answer from stored data, keep decisions and sta
         assert.equal(result.checks.filter(({ check }) => check === 'title').length, 1)
         assert.ok(result.findings.includes('canonical_missing'))
         assert.equal(failed.length, 1)
+        await using server = await agentServer(t)
+        const headers = { cookie: 'owner', origin: server.origin }
+        const dashboard = await server.request('/api/v1/dashboard', { headers })
+        const { identity, sites } = Dashboard.parse(await dashboard.json())
+        const access = sites.find(({ workspaceId }) => workspaceId === a)?.accessRevision
+        assert.ok(access)
+        const compare = (path: string, route = 'check-address') =>
+          server.request('/api/v1/workspaces/' + a + '/content/' + route, {
+            method: 'POST',
+            headers: {
+              ...headers,
+              'content-type': 'application/json',
+              'X-Crawl-Session': identity.session,
+              'X-Crawl-Access': access,
+            },
+            body: JSON.stringify({ url: site + path, keyword: 'Angebot' }),
+          })
+        const response = await compare('/angebot')
+        assert.equal(response.status, 200)
+        const { check, page } = PageComparison.parse(await response.json())
+        assert.equal(check.workspaceId, a)
+        assert.deepEqual(page, {
+          url: site + '/angebot',
+          title: 'Angebot',
+          readAt: check.address?.readAt,
+          paragraphs: ['Hallo.', '🌱 O\u0308ko und ÖKO.'],
+        })
+        assert.deepEqual(
+          check.conflicts.map(({ paragraph, position, replacement }) => [
+            paragraph,
+            position,
+            replacement,
+          ]),
+          [
+            [2, { start: 3, length: 4 }, 'Bio'],
+            [2, { start: 12, length: 3 }, 'Bio'],
+          ],
+        )
+        const summary = await compare('/angebot', 'checks')
+        assert.equal(summary.status, 200)
+        const checked = ContentCheck.parse(await summary.json())
+        assert.deepEqual(checked, {
+          ...check,
+          address: { ...check.address, readAt: checked.address?.readAt },
+        })
+        const refused = await compare('/weg')
+        assert.equal(refused.status, 503)
+        assert.partialDeepStrictEqual(await refused.json(), { error: 'unavailable' })
+        assert.deepEqual(redirects, [site, 'https://www.garten.auditfixture'])
       } finally {
         stop.abort()
         await loop
@@ -333,6 +518,10 @@ await test('the content services answer from stored data, keep decisions and sta
   await suite.test('a briefing gathers stored data, never changes and moves to the trash', async () => {
     const stored = await createBrief(db, owner, a, { keyword: 'Rosen pflegen' })
     const { body, briefId } = stored
+    assert.deepEqual(body.words, [
+      { avoid: 'Öko', use: 'Bio' },
+      { avoid: 'C++', use: null },
+    ])
     assert.deepEqual(
       body.overlaps.map(({ url }) => url),
       [origin + '/rosen-pflege', origin + '/rosen-sorten'],

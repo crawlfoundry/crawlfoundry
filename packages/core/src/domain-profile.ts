@@ -2,7 +2,7 @@ import type { z } from 'zod'
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { platformHosts, poolHost } from '@crawlfoundry/contracts/competitors'
 import { MarketFailure } from '@crawlfoundry/contracts/backlinks'
-import { rankedRows } from '@crawlfoundry/contracts/domain-view'
+import { kpis, rankedRows, readDocs } from '@crawlfoundry/contracts/domain-view'
 import { AnyLinkReportDocument, DomainReportDocument } from '@crawlfoundry/contracts/market-reports'
 import { DomainSnapshot, belongsTo } from '@crawlfoundry/contracts/market-snapshots'
 import { fetchable, MarketTarget, targetKey } from '@crawlfoundry/contracts/market-target'
@@ -28,6 +28,9 @@ import {
   type ModuleStatus,
   type SurfacesOpened,
   DomainModules,
+  domainLimit,
+  RecentDomains,
+  RecentQuery,
   DomainObservations,
   DomainProfileLatest,
   DomainTimeline,
@@ -63,9 +66,9 @@ import {
   type MetricDays,
 } from './domain-profile-states.ts'
 import { blockedState, previewMarket, storedMonths, supplierReady } from './market-orders.ts'
-import { openTargets } from './market-plan.ts'
+import { lossesUnavailable, openTargets } from './market-plan.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
-import { supplierFor, type SupplierSource } from './providers/market-supplier.ts'
+import { displayRate, supplierFor, type SupplierSource } from './providers/market-supplier.ts'
 
 const today = () => new Date().toISOString().slice(0, 10)
 const linkKinds = new Set(['anchor', 'referrer', 'linkPage', 'linkGap', 'link'])
@@ -267,20 +270,8 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
       return moduleQuery(query.group, db, actor, WorkspaceId.parse(id), ProfilePrices, async (tx, s) => {
         const { canBuy } = await settings.preferences(tx, s)
         const day = today()
-        const config = supplierFor(supplier, s)
         const preview = await modulePreview(tx, s, query, day, canBuy ? supplier : undefined)
-        const modules: OverviewModule[] =
-          query.group === 'backlinks'
-            ? [
-                'linkTotals',
-                'anchors',
-                'referrers',
-                'linkPages',
-                'linkHistory',
-                'linkDays',
-                'linkChanges',
-              ]
-            : ['ranked', 'totals', 'history', 'pages', 'rivals']
+        const modules = query.group === 'backlinks' ? backlinkModules : keywordModules
         const items = !canBuy
           ? []
           : [
@@ -311,7 +302,7 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
           workspaceId: s.site,
           canBuy: canBuy && items.length > 0,
           blocked: await blockedState(tx, s, canBuy, supplierReady(s, kind, supplier)),
-          eurPerUsd: config?.dataforseo?.eurPerUsd ?? config?.eurPerUsd ?? null,
+          eurPerUsd: displayRate(supplier, s) ?? null,
           items,
         }
       })
@@ -324,6 +315,8 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
       const kinds = query.group === 'backlinks' ? ['linkReport'] : ['domainReport', 'domainSnapshot']
       return moduleQuery(query.group, db, actor, WorkspaceId.parse(id), DomainModules, async (tx, s) => {
         const rows = await domainProfile.documents(tx, s, query.domains, kinds, today(), 1)
+        if (query.summaryOnly)
+          return { workspaceId: s.site, items: suggestions(s, query, rows), documents: [] }
         if (query.competitionGaps) await filterCompetitionGaps(tx, s, query, rows)
         const failures =
           query.watch?.length && query.domains.length === 1
@@ -395,6 +388,8 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
         for (const o of await domainProfile.orders(tx, s, query.domain))
           if (o.market_key === marketOf(o.module)) orders.set(o.module + ':' + (o.rival ?? ''), o)
         const preview = await modulePreview(tx, s, query, day, canBuy ? supplier : undefined)
+        const config = canBuy && query.group === 'keywords' ? supplierFor(supplier, s) : undefined
+        const noLosses = lossesUnavailable(config) && supplierReady(s, 'domainSnapshot', config)
         const lines: { module: OverviewModule; rival: string | null }[] = [
           ...(query.group === 'backlinks' ? backlinkModules : keywordModules).map((module) => ({
             module,
@@ -405,6 +400,13 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
         let reused = 0
         let saved = 0
         let due = 0
+        const count = (module: OverviewModule, fresh: boolean, maximumCents = 0) => {
+          if (module === 'paid' || module === 'lostKeywords') return
+          if (fresh) {
+            reused++
+            saved += maximumCents
+          } else due += maximumCents
+        }
         const modules: ModuleStatus[] = lines.map(({ module, rival }) => {
           const key = module + ':' + (rival ?? '')
           const copy = copies.get(key)
@@ -427,16 +429,12 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
           // already has a failure reason on its card.
           const pending = order && blocks(order)
           const quote = pending ? undefined : preview(module, rival ?? undefined)
+          count(module, decided.fresh, quote?.maximumCents)
           const ended = decided.state === 'failed' || decided.state === 'cancelled'
           const mine = order?.own ? order : undefined
           // A failed or cancelled refresh does not invalidate the saved copy.
           const price =
             !decided.fresh && quote ? { rows: quote.rows, maximumCents: quote.maximumCents } : null
-          if (decided.fresh) {
-            reused++
-            saved += quote?.maximumCents ?? 0
-          }
-          if (price) due += price.maximumCents
           return {
             module,
             rival,
@@ -449,11 +447,14 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
             rows: copy?.rows ?? null,
             total: copy?.total ?? null,
             since: decided.since,
-            reason: decided.reason,
+            reason:
+              module === 'lostKeywords' && noLosses && decided.state === 'missing'
+                ? 'not_configured'
+                : decided.reason,
             ...(decided.reason && order?.supplier && { supplier: order.supplier }),
             price,
             orderId: mine?.id ?? null,
-            chargedCents: ended ? (mine?.charged ?? null) : null,
+            chargedCents: canBuy && ended ? (mine?.charged ?? null) : null,
             retryCents: ended && price ? price.maximumCents : null,
             canCancel: canBuy && decided.state === 'running' && mine?.cancellable === true,
           }
@@ -579,7 +580,7 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
                 reason: decided.reason,
                 ...(decided.reason && order?.supplier && { supplier: order.supplier }),
                 orderId: mine?.id ?? null,
-                chargedCents: ended ? (mine?.charged ?? null) : null,
+                chargedCents: canBuy && ended ? (mine?.charged ?? null) : null,
                 canCancel: canBuy && decided.state === 'running' && mine?.cancellable === true,
                 offered:
                   canBuy &&
@@ -593,6 +594,26 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
                   !copy && closed.some((row) => row.module === module && row.market_key === market),
               }
             }),
+        }
+      })
+    },
+    recent(actor: Principal, id: WorkspaceId, input: RecentQuery) {
+      const { market } = RecentQuery.parse(input)
+      return moduleQuery('keywords', db, actor, WorkspaceId.parse(id), RecentDomains, async (tx, s) => {
+        const visits = await domainProfile.recent(tx, s, domainLimit)
+        const domains = visits.map((v) => v.domain)
+        const docs = await domainProfile.documents(
+          tx,
+          s,
+          domains,
+          ['domainReport', 'domainSnapshot'],
+          today(),
+          1,
+        )
+        const rows = suggestions(s, { domains, market, group: 'keywords' }, docs)
+        return {
+          workspaceId: s.site,
+          items: rows.map((row, i) => ({ ...row, opened: visits[i]!.last_at })),
         }
       })
     },
@@ -763,7 +784,15 @@ async function modulePreview(
     )
 }
 
-const keywordModules = ['ranked', 'totals', 'history', 'pages', 'rivals'] as const
+const keywordModules = [
+  'ranked',
+  'paid',
+  'lostKeywords',
+  'totals',
+  'history',
+  'pages',
+  'rivals',
+] as const
 const backlinkModules = [
   'linkTotals',
   'anchors',
@@ -773,6 +802,39 @@ const backlinkModules = [
   'linkDays',
   'linkChanges',
 ] as const
+function suggestions(s: Scope, query: ModulesQuery, rows: domainProfile.Document[]) {
+  const now = today()
+  const names = query.group === 'keywords' ? keywordModules : backlinkModules
+  return query.domains.map((domain) => {
+    const selected = rows.filter((row) => (row.body as { domain?: string })?.domain === domain)
+    const docs = readDocs(selected, domain, query.market)
+    const own = poolHost(domain) === poolHost(s.domain)
+    const parts = names.flatMap((module) => {
+      const day = docs[module]?.date
+      return day ? [{ module, day, fresh: isFresh(module, own, day, now) }] : []
+    })
+    const gap = [...docs.gaps.values()]
+      .map((doc) => doc.date)
+      .sort()
+      .at(-1)
+    const saved = gap
+      ? [...parts, { module: 'gap' as const, day: gap, fresh: isFresh('gap', own, gap, now) }]
+      : parts
+    const traffic = kpis(docs, 365, '2000-01-01').find((k) => k.key === 'traffic')
+    return {
+      domain,
+      day:
+        saved
+          .map((p) => p.day)
+          .sort()
+          .at(-1) ?? null,
+      parts: saved,
+      visits: traffic?.value ?? null,
+      trend: traffic?.series.slice(-12).map((p) => p.value) ?? [],
+    }
+  })
+}
+
 type RivalValue = {
   intersections?: unknown
   averagePosition?: unknown

@@ -5,15 +5,18 @@ import { usePage, type Search } from './context.ts'
 import type { Label } from './messages.ts'
 import type { Insight } from './audit-state.tsx'
 import {
+  checkGap,
   checkGroupRules,
+  incomingCheck,
   pageChanges,
+  pageIssueComparison,
   ruleChecked,
   severityCounts,
   type CheckGroup,
 } from '@crawlfoundry/contracts/audit-export'
 
 // label names the passed check, issue the failed one.
-type Check = { label: string; issue: string; failed: boolean; tone: Tone }
+type Check = { label: string; issue: string; failed: boolean; tone: Tone; gap?: string | undefined }
 // Long groups first in their column, short ones below them, for even columns.
 const balanced: readonly (readonly CheckGroup[])[] = [
   ['crawl', 'media', 'international'],
@@ -30,11 +33,19 @@ const titles: Record<CheckGroup | 'changes', Label> = {
   changes: 'axGroupChanges',
 }
 
-// One group with a fixed header and every check of it. Nothing folds.
+// Show the measured checks first and group the reasons for missing checks below.
 function Group({ title, checks, open }: { title: string; checks: Check[]; open: () => void }) {
   const { t } = usePage()
   const failed = checks.filter((check) => check.failed)
-  const tone: Tone = failed.some((c) => c.tone === 'red') ? 'red' : failed.length ? 'amber' : 'teal'
+  const gaps = checks.filter((check) => check.gap)
+  const total = checks.length - gaps.length
+  const tone: Tone = failed.some((c) => c.tone === 'red')
+    ? 'red'
+    : failed.length
+      ? 'amber'
+      : gaps.length
+        ? 'blue'
+        : 'teal'
   return (
     <section className={'ax-group ' + tone}>
       <h3>
@@ -42,31 +53,90 @@ function Group({ title, checks, open }: { title: string; checks: Check[]; open: 
         <span>{title}</span>
         <small>
           {failed.length
-            ? t('axChecksFailed', { count: failed.length, total: checks.length })
-            : t('axChecksPassed', { total: checks.length })}
+            ? t('axChecksFailed', { count: failed.length, total })
+            : !total
+              ? t('axNoChecks')
+              : t(gaps.length ? 'axPassCount' : 'axChecksPassed', { total })}
         </small>
       </h3>
-      <ul>
-        {[...failed, ...checks.filter((check) => !check.failed)].map((check) => (
-          <li key={check.label} className={check.failed ? check.tone : 'passed'}>
-            {check.failed ? (
-              <Button variant="link" onClick={open}>
-                <span className="ax-dot" aria-hidden="true" />
-                <span className="sr">{t('axCheckOpen')} · </span>
-                {check.issue}
-              </Button>
-            ) : (
-              <>
-                <Icon name="done" />
-                <span className="sr">{t('axCheckOk')} · </span>
-                {check.label}
-              </>
-            )}
-          </li>
-        ))}
-      </ul>
+      {total > 0 && (
+        <ul>
+          {[...failed, ...checks.filter((check) => !check.failed && !check.gap)].map((check) => (
+            <li key={check.label} className={check.failed ? check.tone : 'passed'}>
+              {check.failed ? (
+                <Button variant="link" onClick={open}>
+                  <span className="ax-dot" aria-hidden="true" />
+                  <span className="sr">{t('axCheckOpen')} · </span>
+                  {check.issue}
+                </Button>
+              ) : (
+                <>
+                  <Icon name="done" />
+                  <span className="sr">{t('axCheckOk')} · </span>
+                  {check.label}
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {gaps.length > 0 && (
+        <details className="ax-gaps sub">
+          <summary>{t('axUnchecked', { count: gaps.length })}</summary>
+          <ul>
+            {gaps.map((check) => (
+              <li key={check.label}>
+                {check.gap} · {check.label}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </section>
   )
+}
+
+function networkChecks(page: PageInsight, version: number | null, t: ReturnType<typeof usePage>['t']) {
+  const incoming = incomingCheck(page)
+  const graph = page.graph
+  const linkChecks: Check[] = []
+  if (incoming !== 'start') {
+    linkChecks.push({
+      label: t('axCheckIncoming'),
+      issue: t('axCheckIncomingFail'),
+      failed: incoming === 'absent',
+      gap: incoming === 'sample' ? t('axNoSampleSource') : undefined,
+      tone: 'amber',
+    })
+    if (graph) {
+      const sources = page.facts?.links?.incoming
+      const partial = sources === undefined || graph.sources !== sources
+      linkChecks.push({
+        label: t('axCheckReachable'),
+        issue: t('axCheckReachableFail'),
+        failed: !partial && graph.depth === null,
+        gap: partial && graph.depth === null ? t('axGap_sample') : undefined,
+        tone: 'amber',
+      })
+      if (graph.contentSources !== undefined)
+        linkChecks.push({
+          label: t('axCheckContentLinks'),
+          issue: t('axCheckContentLinksFail'),
+          failed: !partial && graph.contentSources === 0,
+          gap: partial && !graph.contentSources ? t('axGap_sample') : undefined,
+          tone: 'amber',
+        })
+    }
+  }
+  if (version !== null && version < 9)
+    linkChecks.push({
+      label: t('axCheckOutgoing'),
+      issue: t('axCheckOutgoingFail'),
+      failed: page.facts?.links?.body !== undefined && !page.outgoing,
+      gap: page.facts?.links?.body === undefined ? t('axGap_sample') : undefined,
+      tone: 'amber',
+    })
+  return linkChecks
 }
 
 // Status of every recorded check of one URL, grouped like the issue catalog.
@@ -84,55 +154,29 @@ export function PageChecks({
 }) {
   const { t, locale } = usePage()
   const { error, warning } = severityCounts(page.issues)
+  const incoming = incomingCheck(page)
   const ruleChecks = (rules: readonly Rule[]): Check[] =>
-    rules
-      .filter((rule) => ruleChecked(rule, version, !!page.facts?.render))
-      .map((rule) => ({
-        label: t(`ck_${rule}`),
-        issue: t(rule),
-        failed: page.issues.includes(rule),
-        tone: ruleSeverity(rule) === 'error' ? 'red' : 'amber',
-      }))
-  const graph = page.graph
-  const linkChecks: Check[] = [
-    {
-      label: t('axCheckIncoming'),
-      issue: t('axCheckIncomingFail'),
-      failed: page.incoming === 0,
-      tone: 'amber',
-    },
-    // Rule set 9 checks outgoing links as links_dead_end.
-    ...(version !== null && version >= 9
-      ? []
-      : [
-          {
-            label: t('axCheckOutgoing'),
-            issue: t('axCheckOutgoingFail'),
-            failed: page.outgoing === 0 && page.status === 200,
-            tone: 'amber' as const,
-          },
-        ]),
-    ...(graph
-      ? [
-          {
-            label: t('axCheckReachable'),
-            issue: t('axCheckReachableFail'),
-            failed: graph.depth === null,
-            tone: 'amber' as const,
-          },
-          ...(graph.contentSources === undefined || graph.depth === 0
-            ? []
-            : [
-                {
-                  label: t('axCheckContentLinks'),
-                  issue: t('axCheckContentLinksFail'),
-                  failed: graph.contentSources === 0,
-                  tone: 'amber' as const,
-                },
-              ]),
-        ]
-      : []),
-  ]
+    rules.flatMap((rule): Check[] => {
+      const failed = page.issues.includes(rule)
+      if (!failed && !ruleChecked(rule, version)) return []
+      if (
+        !failed &&
+        incoming === 'start' &&
+        ['links_orphan', 'links_weak', 'links_navigation_only'].includes(rule)
+      )
+        return []
+      const gap = checkGap(rule, page)
+      return [
+        {
+          label: t(`ck_${rule}`),
+          issue: t(rule),
+          failed,
+          gap: gap && t(`axGap_${gap}`),
+          tone: ruleSeverity(rule) === 'error' ? 'red' : 'amber',
+        },
+      ]
+    })
+  const linkChecks = networkChecks(page, version, t)
   const previous = data?.prior.find((item) => item.page)?.page
   const changes = previous ? pageChanges(previous, page) : []
   return (
@@ -160,6 +204,7 @@ export function PageChecks({
         </div>
       }
     >
+      {incoming === 'sample' && <p className="audit-foot sub">{t('axNoSampleSource')}</p>}
       <div className="ax-groups">
         {balanced.map((column) => (
           <div key={column.join()} className="ax-group-column">
@@ -199,7 +244,7 @@ export function PageChecks({
             ))}
           </>
         ) : (
-          <span>{t('axUnchanged')}</span>
+          <span>{t(pageIssueComparison(previous, page).gap ? 'axNoProvenChanges' : 'axUnchanged')}</span>
         )}
       </div>
     </Panel>

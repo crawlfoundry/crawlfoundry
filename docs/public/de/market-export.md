@@ -1,6 +1,6 @@
 # Daten exportieren und weitergeben
 
-Keywords, Rankings und Backlinks lassen sich als Kunden-PDF, als Zusammenfassung auf einer Seite, als Excel-Datei, als CSV-Datei oder als Tabelle für die Zwischenablage exportieren. Wähle **Exportieren** im Seitenkopf oder in der Leiste der markierten Zeilen.
+Keywords, Rankings und Backlinks lassen sich als Kunden-PDF, als Zusammenfassung auf einer Seite, als Excel-Datei, als CSV-Datei oder als Tabelle für die Zwischenablage exportieren. Wähle **Exportieren**. Für einzelne Zeilen markierst du sie zuerst.
 
 ## Einen Export erstellen
 
@@ -9,6 +9,7 @@ Wähle die Auswahl, die aktuelle Seite oder alle Treffer. Seiten ohne Tabelle ex
 - PDF. Es öffnet sich das Druckfenster des Browsers, wähle dort das Speichern als PDF. Das Dokument trägt das Branding deiner Berichte oder den Namen der Organisation. Bei mehr als 500 Zeilen listet es die ersten 100, wenn du nicht mehr auswählst. Kennzahlen und Diagramme rechnen immer mit allen gewählten Zeilen.
 - Excel und Zwischenablage verwenden die Sprache der App. Text, den eine Tabellenkalkulation als Formel lesen könnte, bleibt Text.
 - CSV-Dateien behalten feste Spaltennamen, Codes und UTC-Zeiten.
+- Zeigst du Links, verweisende Domains oder Ankertexte der zweiten Quelle an, speichert **Exportieren** alle Treffer als CSV in deiner Sortierung. Das gilt auch für gespeicherte Seiten, die du noch nicht geöffnet hast. Du kaufst dabei nichts. Wechselt die Liste beim Export, lade sie neu und versuche es noch einmal.
 - Unter **Backlinks** → **Chancen** speicherst du die gezeigte Liste als CSV: fehlende Domains mit ihrem Filter, verlorene Domains oder eigene Seiten.
 - Exporte der Keyword-Datenbank lassen Spalten ohne einen einzigen Wert weg. Dazu kommt je Monat der letzten zwölf Monate eine Spalte mit den Suchen.
 

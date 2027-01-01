@@ -226,7 +226,7 @@
   gap: 4px 12px;
   min-height: 47px;
   padding: 7px 10px 7px var(--pad);
-  scroll-margin-block: calc(var(--header) + 12px) 12px;
+  scroll-margin-block: calc(var(--header) - var(--clear, 0px) + 12px) 12px;
 }
 .kx-l > li + li {
   border-top: 1px solid var(--line);
@@ -370,7 +370,7 @@
 }
 .kx-side {
   position: sticky;
-  top: var(--header);
+  top: calc(var(--header) - var(--clear, 0px));
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -512,7 +512,174 @@
   font-size: inherit;
 }
 
-/* The window that reads the website. */
+/* Adding something: the pane stands beside the whole company, from the page head down to the end
+   of the window. The areas scroll in what is left, so both sides end on the same line and the
+   price with its button never leaves the screen. */
+@media (min-width: 761px) {
+  .kx[data-side='add'] {
+    display: grid;
+    --kx-height: clamp(500px, calc(100dvh - var(--header) - 118px), 820px);
+    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 0;
+    & > * {
+      grid-column: 1 / -1;
+    }
+    & > .kx-top {
+      grid-template-columns: minmax(0, 1fr);
+      grid-column: 1;
+      grid-row: 2;
+      border-inline-end: 0;
+      border-end-start-radius: 0;
+      border-end-end-radius: 0;
+      border-start-end-radius: 0;
+      box-shadow: none;
+    }
+    & .kx-who + div {
+      border-inline-start: 0;
+      border-top: 1px solid var(--line);
+    }
+    & > .kx-body {
+      display: contents;
+    }
+    & .kx-grid {
+      grid-column: 1;
+      grid-row: 3;
+      align-content: start;
+      contain: size;
+      margin-top: calc(-1 * var(--space));
+      overflow-y: auto;
+      scrollbar-width: thin;
+      border: 1px solid var(--line);
+      border-block-start: 0;
+      border-inline-end: 0;
+      border-end-start-radius: var(--radius);
+      background: var(--surface);
+    }
+    & .kx-side {
+      position: static;
+      grid-column: 2;
+      grid-row: 2 / 4;
+      height: var(--kx-height);
+      max-height: none;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-start-end-radius: var(--radius);
+      border-end-end-radius: var(--radius);
+      background: var(--surface);
+    }
+  }
+}
+.kx-ways {
+  padding: 14px var(--pad) 0;
+}
+.kx-ways .segment,
+.kx-size .segment {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+}
+.kx-way {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.kx-way > .kx-form {
+  gap: 10px;
+}
+.kx-way > .kx-fill {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+/* The text takes the room that is left. */
+.kx-fill > .field:has(textarea) {
+  flex: 1;
+}
+.kx-way .kx-fill textarea {
+  flex: 1;
+  min-height: 140px;
+  max-height: none;
+  field-sizing: fixed;
+  line-height: 1.55;
+}
+.kx-origin {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--sub);
+  font-size: 13.5px;
+}
+.kx-origin svg {
+  flex: none;
+}
+.kx-origin bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kx-origin small {
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+.kx-drop {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 8px;
+  min-height: 170px;
+  padding: 18px;
+  border: 1.5px dashed var(--strong);
+  border-radius: 10px;
+  text-align: center;
+}
+.kx-drop[data-over] {
+  border-color: var(--teal);
+  background: var(--teal-bg);
+}
+.kx-drop strong {
+  font-weight: 580;
+}
+/* What it costs and the one button, always at the lower edge. */
+.kx-pay {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: auto;
+  padding: 12px var(--pad);
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+.kx-pay > .sub,
+.kx-pay > .kx-sum {
+  margin-inline-end: auto;
+}
+.kx-sum {
+  display: grid;
+}
+.kx-sum strong {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.kx-pay > :is(.kx-stop, .kx-warn, .notice) {
+  flex: 1 1 100%;
+  margin: 0;
+}
+.kx-size {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  font-size: 14px;
+}
 .kx-pages {
   display: grid;
   border: 1px solid var(--line);
@@ -523,8 +690,8 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
-  min-height: 46px;
-  padding: 6px 14px;
+  min-height: 40px;
+  padding: 4px 14px;
 }
 .kx-pages .check-control + .check-control {
   border-top: 1px solid var(--line);
@@ -542,6 +709,114 @@
 .kx-stop p {
   flex: 1 1 220px;
   margin: 0;
+}
+
+/* Words to avoid, across the whole width below the tone. */
+.kx-words {
+  grid-column: 1 / -1;
+}
+.kx-word-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px 10px var(--pad);
+}
+.kx-word-form:has(> .icon-only) {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto auto;
+}
+.kx-word-form > svg,
+.kx-word > svg {
+  flex: none;
+  color: var(--sub);
+}
+.kx-word-form > p {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--viz-warn-text);
+  font-size: 13.5px;
+}
+/* The placeholder names each field, the label stays for screen readers. */
+.kx-word-form .field {
+  gap: 0;
+  font-size: 0;
+}
+.kx-word-form .field input {
+  font-size: 14.5px;
+}
+.kx-l > .kx-none > .kx-word-form {
+  padding: 0;
+}
+.kx-word {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  font-size: 14.5px;
+  overflow-wrap: anywhere;
+}
+.kx-word del {
+  color: var(--sub);
+  text-decoration-thickness: 1px;
+}
+.kx-word b {
+  font-weight: 580;
+}
+.kx-word-parts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: 1px solid var(--line);
+}
+.kx-word-parts > section + section {
+  border-inline-start: 1px solid var(--line);
+}
+.kx-word-parts h3,
+.kx-ask h3 {
+  margin: 0;
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 500;
+}
+.kx-word-parts h3 {
+  padding: 10px var(--pad) 2px;
+}
+.kx-word-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-inline-end: var(--pad);
+  border-top: 1px solid var(--line);
+}
+.kx-word-foot > .sub {
+  padding: 10px var(--pad);
+}
+.kx-word-none {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  margin: 0;
+  padding: 12px var(--pad) 16px;
+}
+.kx-word-none p {
+  margin: 0;
+}
+.kx-side .kx-word-parts,
+.kx[data-side] .kx-word-parts {
+  grid-template-columns: minmax(0, 1fr);
+}
+.kx[data-side] .kx-word-parts > section + section {
+  border-inline-start: 0;
+  border-top: 1px solid var(--line);
+}
+.kx-wished {
+  display: grid;
+  gap: 6px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
 }
 
 @media (max-width: 760px) {
@@ -566,8 +841,58 @@
     flex: 1 1 120px;
   }
   /* The pane takes the place of the list. */
-  .kx[data-side] :is(.kx-top, .kx-grid, .kx-foot) {
+  .kx[data-side='side'] :is(.kx-top, .kx-grid, .kx-foot) {
     display: none;
+  }
+  /* Something new comes in above what is known already. */
+  .kx[data-side='add'] {
+    & .kx-body {
+      display: contents;
+    }
+    & .kx-side {
+      order: -1;
+      height: auto;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--surface);
+    }
+    & > .page-head {
+      order: -2;
+    }
+    & .kx-grid {
+      contain: none;
+      overflow: clip;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--surface);
+    }
+    & .kx-pay {
+      position: static;
+    }
+  }
+  .kx-word-form,
+  .kx-word-form:has(> .icon-only) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .kx-word-form > svg {
+    display: none;
+  }
+  .kx-word-form > .field {
+    grid-column: 1 / -1;
+  }
+  .kx-word-form > .btn[type='submit'] {
+    grid-column: 1 / -1;
+  }
+  .kx-word-form:has(> .icon-only) > .btn[type='submit'] {
+    grid-column: 1;
+    grid-row: 3;
+  }
+  .kx-word-parts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kx-word-parts > section + section {
+    border-inline-start: 0;
+    border-top: 1px solid var(--line);
   }
   .kx[data-side] .kx-body {
     grid-template-columns: minmax(0, 1fr);
@@ -584,6 +909,8 @@
   }
   .kx-pages .check-control {
     grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 0;
+    padding-block: 8px;
   }
   .kx-pages .check-control .sub {
     grid-column: 2;

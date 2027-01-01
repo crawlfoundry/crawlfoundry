@@ -23,7 +23,7 @@ import {
   suitedModules,
   wayOf,
 } from '../../apps/web/src/setup-progress.ts'
-import { mailRole, sourcesName, suppliersOf, supplyOf } from '../../apps/web/src/setup-supply.ts'
+import { suppliersOf, supplyOf } from '../../apps/web/src/setup-supply.ts'
 
 const fresh: SetupProgress = {
   version: 0,
@@ -191,24 +191,43 @@ await test('without Connect three own sources stand on the page and nothing name
   assert.deepEqual([supply.offer, supply.open, supply.all], [[], true, false])
   assert.deepEqual(supply.parts, ['seo', 'ai', 'mail'])
   assert.deepEqual(supply.ways, { seo: 'own', ai: 'own', mail: 'own' })
-  // The mail server stands there already.
-  assert.equal(mailRole(supply, 'code'), undefined)
   const seo = supplyOf({ ...alone, uses: { ...missing, seo: 'own' } }, undefined)
   assert.deepEqual(seo.ready, { seo: true, ai: false, mail: false })
   // An offer without availability is none.
   assert.deepEqual(supplyOf({ ...alone, offers }, undefined).offer, [])
 })
 
+await test('a fresh installation can pair before any sale, with no fabricated offer', () => {
+  const fresh = { ...alone, available: true }
+  const choice = supplyOf(fresh, undefined)
+  assert.deepEqual([choice.open, choice.all, choice.offer], [false, true, []])
+  assert.deepEqual(choice.ready, { seo: false, ai: false, mail: false })
+  const own = supplyOf(fresh, undefined, { own: true })
+  assert.deepEqual(own.parts, ['seo', 'ai', 'mail'])
+  assert.deepEqual(own.ways, { seo: 'own', ai: 'own', mail: 'own' })
+  const paired = supplyOf(fresh, view('connect', 'connect'))
+  assert.ok(paired.linked && paired.connected)
+  assert.deepEqual(paired.ready, choice.ready)
+  const seo = supplyOf({ ...today, offers: { ...offers, answers: false } }, view('connect', 'connect'))
+  assert.deepEqual(seo.ready, { seo: true, ai: false, mail: false })
+  assert.equal(seo.ways.ai, 'own')
+})
+
 await test('Connect is chosen where it is offered, and shows exactly what is offered', () => {
   const now = supplyOf(today, undefined)
   assert.deepEqual([now.offer, now.open, now.all], [['seo', 'answers'], false, true])
-  assert.deepEqual([now.parts, sourcesName(now)], [['seo', 'ai'], 'fsSourcesFew'])
+  // Emails belong to this page even while Connect sends none, the own mail server stands there.
+  assert.deepEqual([now.parts, now.ways.mail], [['seo', 'ai', 'mail'], 'own'])
   assert.deepEqual(now.ready, { seo: false, ai: false, mail: false })
-  assert.equal(mailRole(now, 'closed'), 'own')
   const later = supplyOf(complete, undefined)
   assert.deepEqual(later.offer, ['seo', 'answers', 'texts', 'agents', 'mail'])
-  assert.deepEqual([later.parts.length, sourcesName(later)], [3, 'fsSources'])
-  assert.deepEqual([mailRole(later, 'code'), mailRole(later, 'closed')], ['codes', 'extra'])
+  assert.equal(later.ways.mail, 'connect')
+  // An own mail server sends everything, so Connect is no longer all there is.
+  const server = supplyOf({ ...today, uses: { ...missing, mail: 'own' } }, view('connect', 'connect'))
+  assert.deepEqual([server.open, server.all, server.ready.mail], [false, false, true])
+  // The same holds where Connect could send them as well.
+  const both = supplyOf({ ...complete, uses: { ...missing, mail: 'own' } }, view('connect', 'connect'))
+  assert.deepEqual([both.ways.mail, both.ready.mail, both.all], ['own', true, false])
   assert.deepEqual(supplyOf(today, view('connect', 'connect')).ready.seo, true)
 })
 
@@ -240,45 +259,38 @@ await test('own accesses open the three sources and each one can come from Conne
   const linked = supplyOf(today, view('connect', 'own_key'))
   assert.deepEqual([linked.open, linked.ways.seo, linked.ways.ai], [true, 'connect', 'own'])
   assert.deepEqual([linked.ready.seo, linked.ready.ai], [true, false])
+  const cancelled = supplyOf(today, view('connect', 'own_key'), { own: false })
+  assert.equal(cancelled.open, true)
+  assert.deepEqual(cancelled.ways, linked.ways)
+  const mail = supplyOf(
+    { ...complete, uses: { ...missing, mail: 'connect' } },
+    view('connect', 'connect'),
+    { own: true, ways: { mail: 'own' } },
+  )
+  assert.equal(mail.ways.mail, 'own')
+  assert.equal(mail.ready.mail, false)
 })
 
-await test('the connections name what Connect leaves out, and emails only once', () => {
-  const rows = (sources: Sources, supply: ReturnType<typeof supplyOf>, way: 'closed' | 'code') =>
-    ownAccesses(sources, supply, way, ['agents', 'content'], true)
-  const ids = (...of: Parameters<typeof rows>) =>
-    rows(...of).map(({ id, small }) => (small ? id + '-small' : id))
-  assert.deepEqual(ids(today, supplyOf(today, undefined), 'closed'), [
+await test('the connections name what Connect leaves out, never the mail server of the sources', () => {
+  const rows = (sources: Sources, supply: ReturnType<typeof supplyOf>) =>
+    ownAccesses(sources, supply, ['agents', 'content'], true)
+  const ids = (...of: Parameters<typeof rows>) => rows(...of).map(({ id }) => id)
+  assert.deepEqual(ids(today, supplyOf(today, undefined)), [
     'google',
     'bing',
     'crux',
     'openrouter',
     'github',
-    'mail',
   ])
-  assert.deepEqual(ids(complete, supplyOf(complete, undefined), 'code'), [
-    'google',
-    'bing',
-    'crux',
-    'github',
-    'mail',
-  ])
-  assert.deepEqual(ids(complete, supplyOf(complete, undefined), 'closed'), [
-    'google',
-    'bing',
-    'crux',
-    'github',
-    'mail-small',
-  ])
-  assert.deepEqual(ids(alone, supplyOf(alone, undefined), 'code'), ['google', 'bing', 'crux', 'github'])
+  assert.deepEqual(ids(complete, supplyOf(complete, undefined)), ['google', 'bing', 'crux', 'github'])
+  assert.deepEqual(ids(alone, supplyOf(alone, undefined)), ['google', 'bing', 'crux', 'github'])
   // GitHub only serves the agents.
-  assert.ok(
-    !ownAccesses(alone, supplyOf(alone, undefined), 'code', [], true).some(({ id }) => id === 'github'),
-  )
+  assert.ok(!ownAccesses(alone, supplyOf(alone, undefined), [], true).some(({ id }) => id === 'github'))
   const google: Sources = {
     ...alone,
     providers: [{ provider: 'google', uses: ['searchConsole', 'analytics'], configured: true }],
   }
-  const on = rows(google, supplyOf(google, undefined), 'closed').filter((row) => row.on)
+  const on = rows(google, supplyOf(google, undefined)).filter((row) => row.on)
   assert.deepEqual(
     on.map(({ id }) => id),
     ['google', 'github'],

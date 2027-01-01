@@ -5,6 +5,8 @@ import {
 } from '@crawlfoundry/contracts/provider-settings'
 import { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
+  OrgSlug,
+  WorkspaceSlug,
   RenamedOrganization,
   RenamedWorkspace,
   RenameSlug,
@@ -12,7 +14,7 @@ import {
   ResolveQuery,
   WorkspaceNumbers,
 } from '@crawlfoundry/contracts/addresses'
-import { addresses, listScopes, type Database, type Principal } from '@crawlfoundry/database'
+import { addresses, listScopes, type Database, type Principal, type Tx } from '@crawlfoundry/database'
 import { Fault, workspaceCommand, workspaceQuery } from './access.ts'
 
 // Readable addresses select. Every resolved identifier is authorized again by the
@@ -91,8 +93,13 @@ export function appUrl(origin: string, path: string) {
 }
 export const appPaths = {
   dashboard: () => '/',
-  handover: (code: string) => '/#handover=' + code,
-  invitation: (token: string) => '/invite#' + token,
+  chatgptReturn: (result: string) => '/?chatgpt=' + encodeURIComponent(result),
+  chatgptCallback: () => '/auth/callback',
+  publicReport: (id: string, token: string) => '/r/' + id + '#' + token,
+  mailStop: (token: string) => '/v1/mail/unsubscribe/' + token,
+  reportAnswer: (proof: string) => '/v1/mail/reports#' + proof,
+  handover: (code: string, receipt?: string) => '/#handover=' + code + (receipt ? '.' + receipt : ''),
+  invitation: (token: string, receipt?: string) => '/invite#' + token + (receipt ? '.' + receipt : ''),
   // The window in which the operator sets GitHub up.
   operatorGithub: () => '/admin/providers/github',
   // A customer shares a GitHub project. The secret stays behind the #.
@@ -101,6 +108,13 @@ export const appPaths = {
   workspace: (org: string, ws: string, rest = '') => '/o/' + org + '/w/' + ws + rest,
   organization: (org: string, rest = '') => '/o/' + org + rest,
   funds: (org: string) => '/o/' + org + '/funds',
+  payment: (org: string, id: string, left?: 'test' | 'live') => {
+    // The test page cannot move money. Leaving a live page proves nothing.
+    const query = new URLSearchParams({ payment: left === 'test' ? 'cancelled' : id })
+    if (left === 'test') query.set('checkout', id)
+    if (left === 'live') query.set('left', '1')
+    return appPaths.funds(org) + '?' + query.toString()
+  },
   job: (org: string, job: number) => '/o/' + org + '/jobs/' + job,
   run: (org: string, ws: string, run: number) => '/o/' + org + '/w/' + ws + '/audit/runs/' + run,
 }
@@ -121,6 +135,8 @@ export const sitePaths = {
   keyword: (phrase: string) => '/keywords/k/' + encodeURIComponent(phrase),
   knowledge: '/knowledge',
   content: '/content',
+  comparisons: '/content/comparisons',
+  comparison: (number: number) => '/content/comparisons/' + number,
   speed: '/audit/performance',
   index: '/audit/index',
   connections: '/settings/connections',
@@ -143,6 +159,8 @@ export const sitePaths = {
   domainChecks: '/domain/checks',
   domainTab: (tab: 'opportunities' | 'rankings' | 'market' | 'history') => '/domain/' + tab,
   competitors: '/competitors',
+  studies: '/competitors/studies',
+  study: (number?: number) => sitePaths.studies + (number === undefined ? '' : '/' + number),
   duel: (a: string, b: string) =>
     '/competitors/duel/' + encodeURIComponent(a) + '/' + encodeURIComponent(b),
   backlinks: '/backlinks',
@@ -157,6 +175,45 @@ export const sitePaths = {
   aiCitations: '/ai/citations',
   runs: '/jobs',
   schedules: '/jobs/schedules',
+}
+
+const teamPages = new Set(
+  'clients activity team funds invoices reports settings trash jobs schedules checks'.split(' '),
+)
+const sitePages = new Set(
+  (
+    'overview audit actions keywords rankings local backlinks knowledge content reports approvals ' +
+    'domain competitors ai chat trash settings'
+  ).split(' '),
+)
+
+// Only page paths from StartPayment or PaymentStatus. A linked installation
+// resolves its own slugs and checks membership when the page opens.
+export async function paymentReturnPath(
+  tx: Tx,
+  team: OrganizationId,
+  path: string | null,
+  linked: boolean,
+) {
+  if (!path) return null
+  if (['/', '/jobs', '/jobs/schedules', '/services'].includes(path)) return path
+  if (linked && path === '/admin/connect') return path
+  const [, root, org, area, ws, ...parts] = path.split('/')
+  if (root !== 'o' || !org || !OrgSlug.safeParse(org).success) return null
+  if (area !== 'w') {
+    if (area && !teamPages.has(area)) return null
+    if (linked) return path
+    const resolved = await addresses.resolve(tx, { org })
+    if (resolved?.organizationId !== team) return null
+    return appPaths.organization(resolved.org, path.slice(appPaths.organization(org).length))
+  }
+  if (!ws || !WorkspaceSlug.safeParse(ws).success) return null
+  const [section] = parts
+  if (section && !sitePages.has(section)) return null
+  if (linked) return path
+  const resolved = await addresses.resolve(tx, { org, ws })
+  if (resolved?.organizationId !== team || !resolved.ws) return null
+  return appPaths.workspace(resolved.org, resolved.ws, path.slice(appPaths.workspace(org, ws).length))
 }
 
 // Readable address of an authorized workspace, or the dashboard when it is not visible.

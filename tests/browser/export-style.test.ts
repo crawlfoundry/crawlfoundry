@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 await test('administrators choose the PDF style of the organization from three sample pages', async () => {
   await using app = await product()
@@ -37,8 +38,8 @@ await test('administrators choose the PDF style of the organization from three s
   await entry.waitFor()
 
   await page.goto(address)
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await page.getByRole('radio', { name: /^Report/ }).waitFor()
   for (const width of [1920, 1024, 768]) {
     await page.setViewportSize({ width, height: 900 })

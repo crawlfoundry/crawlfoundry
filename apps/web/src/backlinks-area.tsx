@@ -1,30 +1,24 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import type {
-  BacklinkModule,
-  BacklinkPackage,
-  BacklinkTableName,
-  BacklinkView,
-} from '@crawlfoundry/contracts/backlinks'
-import {
-  Button,
-  EmptyState,
-  GhostChart,
-  GhostGrid,
-  GhostTable,
-  HeadRoom,
-  Loading,
-} from '@crawlfoundry/ui'
+import type { BacklinkPackage, BacklinkView } from '@crawlfoundry/contracts/backlinks'
+import { Button, EmptyState, GhostChart, GhostGrid, GhostTable, Loading } from '@crawlfoundry/ui'
 import { usePage, type Search } from './context.ts'
 import { packageParts, useArrived, useLinkActions } from './backlinks-actions.tsx'
 import { ChancesTab } from './backlinks-chances.tsx'
 import { ExportSituation } from './backlinks-export.tsx'
 import { FetchDialog, useReferrerFetch } from './backlinks-fetch.tsx'
+import { FetchTool } from './backlinks-fetch-tool.tsx'
 import { AreaHead, AreaStand, areaTab, EarlierDays, OtherDomain } from './backlinks-head.tsx'
 import { SearchImport } from './backlinks-import.tsx'
-import { LinksTab } from './backlinks-links.tsx'
+import { LinksTab, listModules, openTable } from './backlinks-links.tsx'
 import { FetchFailure, packOf, type Packs } from './backlinks-parts.tsx'
-import { SecondLinksOrder, useSecondLinks, withView, type SecondLinks } from './backlinks-second.tsx'
+import {
+  foreignList,
+  SecondLinksOrder,
+  useSecondLinks,
+  withView,
+  type SecondLinks,
+} from './backlinks-second.tsx'
 import {
   backlinkSearch,
   ownSources,
@@ -44,13 +38,6 @@ import { TargetFetch } from './target-fetch.tsx'
 
 // The backlinks of a domain: how it stands, all links, and what to do about them. The address
 // names the domain, its part, the day, the tab and the opened row (docs/backlinks.md).
-
-const listModules = {
-  domains: 'referrers',
-  links: 'links',
-  anchors: 'anchors',
-  pages: 'linkPages',
-} as const satisfies Record<BacklinkTableName, BacklinkModule>
 
 // Every list and card of the area reads again, without leaving the page.
 function useRefresh() {
@@ -73,7 +60,7 @@ function useRefresh() {
 
 export function BacklinkArea() {
   const target = useBacklinkTarget()
-  return <Area key={target.domain} target={target} />
+  return <Area key={target.domain + '/' + (target.at ?? '')} target={target} />
 }
 
 // Which of its tabs the page shows, and whether it still has to start.
@@ -96,7 +83,6 @@ function areaState(
   return {
     ...{ empty, tab },
     start: empty && !partOnly && tab !== 'links' && !target.at,
-    lists: !!modules && (!!modules.referrers || !!modules.links || parts),
   }
 }
 
@@ -106,13 +92,27 @@ const gapOf = (packs: Packs) =>
     ({ module, date, state }) => module === 'linkGap' && (date || state === 'withheld'),
   )
 
-// Missing domains have a file once a comparison arrived, everything else with its lists.
-const hasFile = (
+function hasFile(
   tab: ReturnType<typeof areaTab>,
-  { blWin }: Search,
+  search: Search,
   packs: Packs,
-  { own }: BacklinkTarget,
-) => tab !== 'chances' || (own && (!!blWin || !!gapOf(packs)?.date))
+  { own, at }: BacklinkTarget,
+  modules: BacklinkView['modules'] | undefined,
+  parts: boolean,
+  second: SecondLinks | undefined,
+) {
+  if (!modules) return false
+  if (tab === 'chances') {
+    if (!own) return false
+    if (search.blWin === 'lost') return !!modules.referrers
+    if (search.blWin === 'pages') return !!(modules.linkPages || modules.links || modules.referrers)
+    return !at && !!gapOf(packs)?.date
+  }
+  const table = tab === 'links' ? openTable(search) : 'domains'
+  const foreign = foreignList(second, table)
+  if (foreign) return tab === 'links' && !!foreign.second.data?.[foreign.table]?.total
+  return !!(modules[listModules[table]] || modules.links || modules.referrers || parts)
+}
 
 // The answer that decides about the page is still on its way.
 const undecided = (empty: boolean, target: BacklinkTarget, waiting: boolean) =>
@@ -139,7 +139,7 @@ function Area({ target }: { target: BacklinkTarget }) {
     prices: prices.data,
     fetch: prices.data?.canBuy && !target.at ? setFetching : undefined,
   }
-  const { empty, tab, start, lists } = areaState(
+  const { empty, tab, start } = areaState(
     target,
     search,
     data,
@@ -147,6 +147,7 @@ function Area({ target }: { target: BacklinkTarget }) {
     !!second?.has,
   )
   const waiting = (prices.data?.packages ?? []).some((pack) => pack.running)
+  const file = hasFile(tab, search, packs, target, data?.modules, links.documents.length > 0, second)
   const other = second?.leading === 'seranking'
   const importing = target.own && site.canStart ? () => setDialog('import') : undefined
   const { sources: own } = merged.data ?? {}
@@ -155,15 +156,18 @@ function Area({ target }: { target: BacklinkTarget }) {
       <AreaHead
         target={target}
         shown={tab}
-        exporting={lists && hasFile(tab, search, packs, target) ? () => setDialog('export') : undefined}
+        exporting={file ? () => setDialog('export') : undefined}
         importing={importing}
         looking={() => setDialog('other')}
+        fetching={
+          <FetchTool
+            {...{ target, packs, waiting, second, empty }}
+            modules={data?.modules}
+            lists={links.used}
+          />
+        }
       >
-        <MainAction
-          {...{ target, links, second, packs, waiting }}
-          instead={start || (!target.at && asksItself(tab, search, data, packs))}
-          first={empty && other}
-        />
+        <MainAction {...{ links, second }} first={empty && other} />
       </AreaHead>
       {view.isError ? (
         <LoadProblem query={view} />
@@ -172,6 +176,7 @@ function Area({ target }: { target: BacklinkTarget }) {
       ) : tab === 'links' ? (
         <LinksTab
           {...{ target, links, second, actions, packs }}
+          refreshAll={refresh}
           fetch={referrer}
           withheld={(table) =>
             !!prices.data?.withheld.includes(listModules[checkedTable(table, target.part)])
@@ -239,7 +244,7 @@ function AreaDialog({
   close: () => void
   refresh: () => void
 }) {
-  if (dialog === 'other') return <OtherDomain close={close} />
+  if (dialog === 'other') return <OtherDomain target={target} close={close} />
   if (dialog === 'days') return view ? <EarlierDays view={view} close={close} /> : null
   // The lists have an export of their own.
   if (dialog === 'export')
@@ -251,61 +256,21 @@ function AreaDialog({
   return <SearchImport close={close} done={done} />
 }
 
-// Without the data of its tab the page asks for them itself.
-function asksItself(
-  tab: ReturnType<typeof areaTab>,
-  { blWin }: Search,
-  data: BacklinkView | undefined,
-  packs: Packs,
-) {
-  if (tab === 'overview' || !data) return false
-  if (tab === 'links' || blWin)
-    return !data.modules.referrers && !data.modules.links && !packOf(packs, 'links')?.running
-  const pack = packOf(packs, 'competition')
-  return !!pack && !pack.running && !gapOf(packs)
-}
-
-// The empty state carries the action, so the same button above it would be one too many.
+// The first fetch at the supplier that leads, or the lists of one part of a domain. Everything
+// else is the quiet icon beside it (FetchTool).
 function MainAction({
-  target,
   links,
   second,
-  packs,
-  waiting,
-  instead,
   first,
 }: {
-  target: BacklinkTarget
   links: ReturnType<typeof useTargetLinks>
   second: SecondLinks | undefined
-  packs: Packs
-  waiting: boolean
-  instead: boolean
   // Nothing is saved, and the other supplier leads.
   first: boolean
 }) {
-  const { t, site, search } = usePage()
-  const { prices, fetch } = packs
+  const { site } = usePage()
   if (links.used) return <TargetFetch lists={links} buy={links.buy} />
-  if (first && second && site.canStart) return <SecondLinksOrder second={second} kind="first" />
-  const elsewhere = second?.renews === 'seranking'
-  const on = !instead && !target.at && !(elsewhere && !second?.held)
-  // Whatever is missing or old makes it the main button of the overview. A list has its own one.
-  const due =
-    on && !search.blView && prices?.packages?.some(({ selected, running }) => selected && !running)
-  return (
-    <HeadRoom on={on}>
-      <Button
-        variant={due ? 'primary' : 'plain'}
-        icon={waiting ? 'loading' : 'refresh'}
-        disabled={!fetch || elsewhere}
-        title={!prices ? undefined : !fetch ? t('lnMayNotFetch') : waiting ? t('lnComing') : undefined}
-        onClick={() => fetch?.('all')}
-      >
-        {t('lnFetch')}
-      </Button>
-    </HeadRoom>
-  )
+  return first && second && site.canStart ? <SecondLinksOrder second={second} kind="first" /> : null
 }
 
 // Chances belong to the own website.

@@ -8,7 +8,16 @@ import { recheckProblem, type ExportSelection } from './first-audit-files.ts'
 import { crawlConsent, type Accepted, type Operation } from '@crawlfoundry/contracts/audit'
 import type { ProofValue } from '@crawlfoundry/contracts/evidence'
 import type { PackageId } from '@crawlfoundry/contracts/access'
-import { Badge, Button, Dialog, Notice, Panel, SiteMark } from '@crawlfoundry/ui'
+import {
+  Badge,
+  Button,
+  HeadNote,
+  Notice,
+  Panel,
+  SiteMark,
+  StepDialog,
+  type DialogStep,
+} from '@crawlfoundry/ui'
 import { useSiteOptions } from './site-options.ts'
 import { errorLabel, RequestError } from './api.ts'
 import { OwnLimit } from './team-spending-request.tsx'
@@ -144,12 +153,14 @@ export function Start({
   const https = source === 'httpsSource'
   if (site.origin && !site.httpReady)
     return icon ? null : (
-      <Notice
-        icon="offline"
-        tone="amber"
-        title={t(https ? 'faHttpsUnavailable' : 'faUnavailable')}
-        description={t(https ? 'faHttpsDisconnected' : 'faDisconnected')}
-      />
+      <HeadNote>
+        <Notice
+          icon="offline"
+          tone="amber"
+          title={t(https ? 'faHttpsUnavailable' : 'faUnavailable')}
+          description={t(https ? 'faHttpsDisconnected' : 'faDisconnected')}
+        />
+      </HeadNote>
     )
   const submit = () => {
     if (current || disabled || incomplete) return
@@ -171,35 +182,17 @@ export function Start({
     )
   }
   function confirmationDialog() {
-    return (
-      <>
-        {key && (
-          <Dialog title={t('confirmTitle')} close={close} closeLabel={t('close')}>
-            <div className="stack fa-confirm">
-              <div className="fa-target">
-                <SiteMark domain={site.domain} />
-                <div>
-                  <strong>
-                    <bdi>{site.origin ?? site.domain}</bdi>
-                  </strong>
-                  <span className="sub">
-                    <bdi>{site.organization}</bdi>
-                    {source && <> · {t(source)}</>}
-                  </span>
-                </div>
-              </div>
-              {recheck && (
-                <div className="stack compact">
-                  <strong>{t(recheck.baseline.rule)}</strong>
-                  <bdi className="url-path">
-                    {recheck.baseline.domain}
-                    {recheck.baseline.path}
-                  </bdi>
-                  <p className="sub">{t('apOneCheck')}</p>
-                </div>
-              )}
-              {site.offline && (
-                <>
+    if (!key) return null
+    const steps: DialogStep[] = [
+      // An export first needs its files.
+      ...(site.offline
+        ? [
+            {
+              id: 'files',
+              label: t('exportFiles'),
+              ready: !incomplete,
+              content: (
+                <div className="stack fa-confirm">
                   {packageId && <p>{t('exportAgain')}</p>}
                   <FileSelection
                     limit={pageLimit}
@@ -214,55 +207,86 @@ export function Start({
                       title={t(problem, { path: decodeURIComponent(recheck.baseline.path) })}
                     />
                   )}
-                </>
-              )}
-              <dl className="confirmation">
-                {packageId && (
-                  <>
-                    <dt>{t('packageId')}</dt>
-                    <dd>
-                      <code>{packageId}</code>
-                    </dd>
-                  </>
-                )}
-                <dt>{t('pageLimit')}</dt>
-                <dd>{pageLimit}</dd>
-                <dt>{t('rendering')}</dt>
-                <dd>{t('staticOnly')}</dd>
-                <dt>{t('duration')}</dt>
-                <dd>{t(site.origin ? 'httpDuration' : 'sampleDuration')}</dd>
-                <dt>{t('amount')}</dt>
-                <dd>{site.origin && !site.offline ? price : t('cost')}</dd>
-              </dl>
-              <p className="fa-info">
-                {t(
-                  site.offline
-                    ? 'exportInfo'
-                    : https
-                      ? 'faHttpsInfo'
-                      : site.origin
-                        ? 'httpInfo'
-                        : 'priceInfo',
-                )}
-              </p>
-              {notice}
-              <div className="actions end">
-                <Button disabled={busy} onClick={close}>
-                  {t('cancel')}
-                </Button>
-                <Button
-                  disabled={busy || Boolean(current) || disabled || incomplete}
-                  icon={busy ? 'loading' : 'play'}
-                  variant="primary"
-                  onClick={submit}
-                >
-                  {t(retry ? 'retry' : packageId ? 'recheck' : 'start')}
-                </Button>
+                </div>
+              ),
+            },
+          ]
+        : []),
+      {
+        id: 'confirm',
+        label: t('auditSite'),
+        content: (
+          <div className="stack fa-confirm">
+            <div className="fa-target">
+              <SiteMark domain={site.domain} />
+              <div>
+                <strong>
+                  <bdi>{site.origin ?? site.domain}</bdi>
+                </strong>
+                <span className="sub">
+                  <bdi>{site.organization}</bdi>
+                  {source && <> · {t(source)}</>}
+                </span>
               </div>
             </div>
-          </Dialog>
-        )}
-      </>
+            {recheck && (
+              <div className="stack compact">
+                <strong>{t(recheck.baseline.rule)}</strong>
+                <bdi className="url-path">
+                  {recheck.baseline.domain}
+                  {recheck.baseline.path}
+                </bdi>
+                <p className="sub">{t('apOneCheck')}</p>
+              </div>
+            )}
+            <dl className="confirmation">
+              {packageId && (
+                <>
+                  <dt>{t('packageId')}</dt>
+                  <dd>
+                    <code>{packageId}</code>
+                  </dd>
+                </>
+              )}
+              <dt>{t('pageLimit')}</dt>
+              <dd>{pageLimit}</dd>
+              <dt>{t('rendering')}</dt>
+              <dd>{t('staticOnly')}</dd>
+              <dt>{t('duration')}</dt>
+              <dd>{t(site.origin ? 'httpDuration' : 'sampleDuration')}</dd>
+              <dt>{t('amount')}</dt>
+              <dd>{site.origin && !site.offline ? price : t('cost')}</dd>
+            </dl>
+            <p className="fa-info">
+              {t(
+                site.offline
+                  ? 'exportInfo'
+                  : https
+                    ? 'faHttpsInfo'
+                    : site.origin
+                      ? 'httpInfo'
+                      : 'priceInfo',
+              )}
+            </p>
+            {notice}
+          </div>
+        ),
+      },
+    ]
+    return (
+      <StepDialog
+        title={t('confirmTitle')}
+        closeLabel={t('close')}
+        close={close}
+        busy={busy}
+        steps={steps}
+        finish={{
+          label: t(retry ? 'retry' : packageId ? 'recheck' : 'start'),
+          icon: 'play',
+          ready: !current && !disabled && !incomplete,
+          run: submit,
+        }}
+      />
     )
   }
 

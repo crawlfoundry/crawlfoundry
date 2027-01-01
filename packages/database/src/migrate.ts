@@ -21,6 +21,7 @@ export { schemaLevel }
 type Options = {
   baseline?: boolean
   restore?: boolean
+  online?: 'defer' | 'finish'
   requireActive?: boolean
   serviceMode?: ServiceMode
 }
@@ -64,10 +65,7 @@ async function readPlan(names: string[]) {
   return history
 }
 
-export async function validateHistory(
-  db: Client,
-  options: { baseline?: boolean; exact?: boolean } = {},
-) {
+async function verifiedHistory(db: Client, options: { baseline?: boolean; exact?: boolean } = {}) {
   const { rows } = await db.query<{ id: number; digest: string }>(
     'SELECT id,digest FROM cf_schema.change ORDER BY id',
   )
@@ -91,7 +89,15 @@ export async function validateHistory(
     )
     if (queue.rowCount !== 1) throw new Error('Unsupported delivery schema')
   }
-  return { pending: history.slice(existing), existing }
+  return { pending: history.slice(existing), existing, history }
+}
+
+export async function validateHistory(
+  db: Client,
+  options: { baseline?: boolean; exact?: boolean } = {},
+) {
+  const { pending, existing } = await verifiedHistory(db, options)
+  return { pending, existing }
 }
 
 // Commit quarantine independently. An interrupted upgrade must leave
@@ -224,7 +230,77 @@ async function chooseMode(conn: Client, mode: ServiceMode, epoch: string) {
   if (initialized.rowCount !== 1) throw new Error('Installation mode mismatch')
 }
 
-async function apply(conn: Client, { mode, epoch, policy }: Target, { pending, compact }: Plan) {
+// Only marked, non-unique indexes and validations may run after the services start.
+// Raw SQL still installs the complete schema for bootstrap and direct migrations.
+const onlineStep = /^-- @online\n([^;]+;)/gm
+const onlineIndex = /^CREATE INDEX ([a-z_]+) ON ([a-z_]+)\.([a-z_]+)\b/
+const validation = /^ALTER TABLE "?[a-z_]+"?\."?[a-z_]+"? VALIDATE CONSTRAINT "?[a-z_]+"?;$/
+
+function offlineSql(source: string) {
+  return source.replace(onlineStep, (_, statement: string) => {
+    if (!onlineIndex.test(statement) && !validation.test(statement))
+      throw new Error('Unsupported online migration')
+    return ''
+  })
+}
+
+async function completeIndex(
+  conn: Client,
+  statement: string,
+  match: RegExpExecArray,
+  quarantine: boolean,
+) {
+  const [, name, schema, table] = match
+  const index = schema + '.' + name
+  const previous = await conn.query<{ valid: boolean }>(
+    `SELECT i.indisvalid AS valid FROM pg_index i
+      WHERE i.indexrelid=to_regclass($1) AND i.indrelid=$2::regclass
+        AND NOT i.indisunique AND NOT i.indisprimary AND NOT i.indisexclusion`,
+    [index, schema + '.' + table],
+  )
+  if (previous.rows[0]?.valid) return
+  // A cancelled concurrent build leaves an invalid index with its final name.
+  if (previous.rowCount) await conn.query('DROP INDEX CONCURRENTLY ' + index)
+  // A quarantined copy has no writers and needs only one scan.
+  await conn.query(
+    quarantine ? statement : statement.replace('CREATE INDEX ', 'CREATE INDEX CONCURRENTLY '),
+  )
+}
+
+async function completeOnline(conn: Client, target: Target, quarantine = false) {
+  const { history } = await verifiedHistory(conn, { exact: true })
+  const current = await conn.query(
+    `SELECT FROM app.installation WHERE epoch=$1 AND policy=$2 AND service_mode=$3
+      AND (NOT $4::boolean OR paused)`,
+    [target.epoch, target.policy, target.mode, quarantine],
+  )
+  if (current.rowCount !== 1) throw new Error('Installation mismatch')
+  // The transaction-local settings from the upgrade have expired.
+  await conn.query(`
+    SELECT set_config('maintenance_work_mem','128MB',false)
+      WHERE pg_size_bytes(current_setting('maintenance_work_mem'))>134217728;
+    SELECT set_config('work_mem','16MB',false)
+      WHERE pg_size_bytes(current_setting('work_mem'))>16777216;
+    SELECT set_config('lock_timeout','30s',false)
+      WHERE (SELECT setting::bigint FROM pg_settings WHERE name='lock_timeout') NOT BETWEEN 1 AND 30000
+  `)
+  for (const { source } of history) {
+    for (const [, statement] of source.matchAll(onlineStep)) {
+      if (!statement) throw new Error('Missing online migration')
+      const index = onlineIndex.exec(statement)
+      if (index) await completeIndex(conn, statement, index, quarantine)
+      else if (validation.test(statement)) await conn.query(statement)
+      else throw new Error('Unsupported online migration')
+    }
+  }
+}
+
+async function apply(
+  conn: Client,
+  { mode, epoch, policy }: Target,
+  { pending, compact }: Plan,
+  defer: boolean,
+) {
   if (!pending.length) return
   if (compact) {
     await conn.query(compact.schema)
@@ -244,7 +320,7 @@ async function apply(conn: Client, { mode, epoch, policy }: Target, { pending, c
         SET CONSTRAINTS billing.complete_posting, billing.balanced_posting DEFERRED
       `)
     }
-    await conn.query(source)
+    await conn.query(defer ? offlineSql(source) : source)
     if (name === serviceModeMigration) await chooseMode(conn, mode, epoch)
     if (id === 1) await conn.query(createInstallation, [epoch, policy])
   }
@@ -261,9 +337,11 @@ export async function migrate(url: string, epoch: string, policy: string, option
   const conn = new Client({ connectionString: url })
   await conn.connect()
   try {
-    await conn.query("SELECT pg_advisory_lock(hashtext('cf.schema'))")
+    const lock = await conn.query("SELECT WHERE pg_try_advisory_lock(hashtext('cf.schema'))")
+    if (!lock.rowCount) throw new Error('Migration already running')
     const who = await conn.query<{ ok: boolean }>("SELECT current_user='cf_migrate' AS ok")
     if (!who.rows[0]?.ok) throw new Error('Use the separate migration role')
+    if (options.online === 'finish') return await completeOnline(conn, target)
     const priorOperator = options.restore ? await quarantine(conn, target) : null
     const plan = await prepare(conn, target, options)
     const boss = await connectQueue(url, 'migrate', (error) =>
@@ -271,7 +349,7 @@ export async function migrate(url: string, epoch: string, policy: string, option
     )
     await boss.stop()
     await conn.query('BEGIN')
-    await apply(conn, target, plan)
+    await apply(conn, target, plan, options.online === 'defer')
     await validateHistory(conn, { ...options, exact: true })
     if (!options.baseline) {
       const compatible = await conn.query(
@@ -301,6 +379,9 @@ export async function migrate(url: string, epoch: string, policy: string, option
       )
     }
     await conn.query('COMMIT')
+    // An archive can have been taken while a previous controller was still building indexes.
+    if (options.restore && files.includes('operator_openrouter_limit.sql'))
+      await completeOnline(conn, target, true)
   } finally {
     await conn.end()
   }

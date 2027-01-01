@@ -2,6 +2,7 @@
    expandable link rows, second click depth chart and a visible pager. */
 .ax-series {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   min-width: 0;
   margin: 0;
@@ -15,6 +16,7 @@
   font-size: 12.5px;
 }
 .ax-series figcaption span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -49,6 +51,11 @@
 @container audit (max-width: 760px) {
   .ax-trends .ax-chart-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container audit (max-width: 480px) {
+  .ax-trends .ax-chart-grid[data-columns] {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 .ax-focus-bar {
@@ -162,60 +169,6 @@
 }
 .ax-all-links .ax-figures {
   margin: 16px 16px 12px;
-}
-/* The depth chart and its second chart share the left column, the notes
-   stay on the right, the table runs below both. */
-.ax-depth-panel {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  grid-template-rows: auto 1fr;
-  column-gap: 20px;
-}
-.ax-depth-panel > .audit-depth {
-  display: contents;
-}
-.ax-depth-panel > .audit-depth > section:first-child {
-  grid-column: 1;
-  grid-row: 1;
-  padding: 12px 0 0 16px;
-}
-.ax-depth-panel > .audit-depth > section:nth-child(2) {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  padding: 12px 16px 16px 0;
-}
-.ax-depth-panel > .ax-depth-extra {
-  grid-column: 1;
-  grid-row: 2;
-  align-self: start;
-  display: grid;
-  gap: 8px;
-  padding: 14px 0 16px 16px;
-  font-size: 13px;
-}
-.ax-depth-panel > .ax-depth-extra h3 {
-  margin: 0;
-  font-size: 14px;
-}
-.ax-depth-panel > .ax-depth-extra .as-legend.small {
-  padding-top: 2px;
-}
-.ax-depth-panel > :not(.audit-depth, .ax-depth-extra) {
-  grid-column: 1 / -1;
-}
-.ax-depth-panel > table {
-  border-top: 1px solid var(--line);
-}
-@container audit (max-width:800px) {
-  .ax-depth-panel {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .ax-depth-panel > .audit-depth > section:nth-child(2),
-  .ax-depth-panel > .ax-depth-extra {
-    grid-column: 1;
-    grid-row: auto;
-    padding-inline: 16px;
-  }
 }
 /* Wide screens keep the pagination sticky. Narrow ones scroll the table inside
    its panel, so the page itself never gets wider than the screen. */

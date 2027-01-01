@@ -120,14 +120,16 @@ export async function listings(tx: Tx, s: Scope, business: string | null) {
     ORDER BY m.business_id,m.measured_at DESC`)
   return z.array(Listing).parse(rows)
 }
+const measuredReviews = (s: Scope, business?: string) => sql`EXISTS (SELECT FROM data.business_measure m
+  WHERE m.workspace_id=${s.site} AND m.kind='reviews'
+    AND m.business_id=coalesce(${business ?? null}::uuid,m.business_id))`
 export async function summary(tx: Tx, s: Scope, business: string) {
   const { rows } = await tx.execute(sql`SELECT count(*)::int AS stored,
       count(*) FILTER (WHERE r.answer IS NULL)::int AS unanswered,
       count(*) FILTER (WHERE r.answer IS NULL AND r.rating<=2)::int AS critical,
       count(*) FILTER (WHERE r.rating<=2)::int AS low,max(r.written_at) AS newest
     FROM data.business_review r WHERE r.workspace_id=${s.site} AND r.business_id=${business}
-    HAVING count(*)>0 OR EXISTS (SELECT FROM data.business_measure m
-      WHERE m.workspace_id=${s.site} AND m.business_id=${business} AND m.kind='reviews')`)
+    HAVING count(*)>0 OR ${measuredReviews(s, business)}`)
   const Found = z.object({
     ...{ stored: z.int(), unanswered: z.int(), critical: z.int(), low: z.int() },
     newest: at.nullable(),
@@ -175,9 +177,10 @@ export async function reviews(
     await tx.execute(sql`SELECT r.id,r.business_id AS business,r.written_at AS at,r.rating,r.body AS text,r.language,r.photos,
       r.answer,r.answered_at AS "answeredAt" ${where}
     ORDER BY ${by} ${desc ? sql`DESC` : sql`ASC`} NULLS LAST,r.written_at DESC,r.id LIMIT ${limit} OFFSET ${offset}`)
-  const all = await tx.execute(sql`SELECT count(*)::int AS total ${where}`)
+  const all = await tx.execute(sql`SELECT count(*)::int AS total,
+    count(*)>0 OR ${measuredReviews(s, businessId)} AS measured ${where}`)
   return {
     rows: z.array(Review).parse(rows),
-    total: z.object({ total: z.int() }).parse(all.rows[0]).total,
+    ...z.object({ total: z.int(), measured: z.boolean() }).parse(all.rows[0]),
   }
 }

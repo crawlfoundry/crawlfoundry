@@ -144,7 +144,7 @@ for (const file of files) {
     definitions.delete('run_stats')
   }
   const create =
-    /CREATE (?:OR REPLACE )?FUNCTION data\.(error_rules|notice_rules|run_stats|run_stats_base)\([\s\S]*?\$\$;/g
+    /CREATE (?:OR REPLACE )?FUNCTION data\.(error_rules|notice_rules|run_stats|run_stats_base)\([\s\S]*?\bAS\s*(\$\w*\$)[\s\S]*?\2;/g
   for (const [body, name] of text.matchAll(create)) {
     if (name) definitions.set(name, body)
   }
@@ -163,13 +163,13 @@ await test('stored error and notice lists match the contract and feed the page c
   assert.deepEqual(errors, [...errorRules].sort())
   assert.deepEqual(errors, Rule.options.filter((r) => ruleLevel(r) === 'error').sort())
   assert.deepEqual(list('notice_rules'), Rule.options.filter((r) => ruleLevel(r) === 'info').sort())
-  const stats = definitions.get('run_stats') ?? ''
-  assert.match(stats, /e text\[\] := data\.error_rules\(\)/)
-  assert.match(stats, /n text\[\] := data\.notice_rules\(\)/)
-  assert.match(stats, /'errors',count\(\*\) FILTER\(WHERE p\.issues && e\)/)
+  const stats = definitions.get('run_stats_base') ?? ''
+  assert.match(stats, /error_rules text\[\] := data\.error_rules\(\)/)
+  assert.match(stats, /notice_rules text\[\] := data\.notice_rules\(\)/)
+  assert.match(stats, /'errors',count\(\*\) FILTER\(WHERE issues && error_rules\)/)
   assert.match(
     stats,
-    /'levels',jsonb_build_object\(\s*'error',count\(\*\) FILTER\(WHERE p\.issues && e\)/,
+    /'levels',jsonb_build_object\(\s*'error',count\(\*\) FILTER\(WHERE issues && error_rules\)/,
   )
 })
 

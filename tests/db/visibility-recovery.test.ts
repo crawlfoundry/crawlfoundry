@@ -9,10 +9,11 @@ import {
   VisibilityAction,
   type LiveVisibilityProvider,
 } from '@crawlfoundry/contracts/visibility'
-import { storeDocument, visibilityService } from '@crawlfoundry/core'
-import { visibilityRuns } from '@crawlfoundry/database'
+import { digest, purchaseService, storeDocument, visibilityService } from '@crawlfoundry/core'
+import { visibilityRuns, type Principal } from '@crawlfoundry/database'
 import { moduleCommand, purchaseCommand } from '../../packages/core/src/modules.ts'
 import type { ProviderRequest } from '../../packages/core/src/providers/provider-http.ts'
+import { agentServer, origin } from '../agent.ts'
 import { setup } from '../setup.ts'
 
 const prompt = {
@@ -34,7 +35,7 @@ await test('abandoned visibility runs and explorations close once against the or
     budget,
     org,
   ])
-  const account = async (balance: number, reserved: number) => {
+  const account = async (balance: number, reserved: number, externalHeld = 0, externalSpent = 0) => {
     const rows = await t.admin.query(
       'SELECT balance::int,reserved::int FROM billing.wallet WHERE organization_id=$1',
       [org],
@@ -44,7 +45,9 @@ await test('abandoned visibility runs and explorations close once against the or
       'SELECT sum(consumed)::int AS consumed,sum(reserved)::int AS reserved FROM billing.counter WHERE budget=$1',
       [budget],
     )
-    assert.deepEqual(counters.rows, [{ consumed: 500 - balance, reserved }])
+    assert.deepEqual(counters.rows, [
+      { consumed: 500 - balance + externalSpent, reserved: reserved + externalHeld },
+    ])
   }
   const doc = await storeDocument(t.app, owner, a, {
     id: DocumentId.parse(randomUUID()),
@@ -237,6 +240,17 @@ await test('abandoned visibility runs and explorations close once against the or
           assert.equal(current.rowCount, 1)
           await ageExplorer(current.rows[0]!.id)
           recovered = await sweep()
+          // Other questions push the original off page one while its provider is answering.
+          if (purchases === 1)
+            await t.admin.query(
+              `INSERT INTO data.visibility_exploration
+               (workspace_id,organization_id,customer_id,actor,request,prompt_text,brand,market,language,
+                providers,maximum_cents,charged_cents,state,results,created_at)
+               SELECT workspace_id,organization_id,customer_id,actor,gen_random_uuid(),'Later '||n,brand,
+                market,language,'[]',0,0,'failed',results,created_at+n
+               FROM data.visibility_exploration CROSS JOIN generate_series(1,20) n WHERE id=$1`,
+              [current.rows[0]!.id],
+            )
           throw new Error('simulated dropped response')
         }
         const result = request.url.endsWith('/id_list')
@@ -281,6 +295,11 @@ await test('abandoned visibility runs and explorations close once against the or
       assert.equal(recovered, 1)
       const exp = first?.exploration
       assert.ok(exp && exp.state === 'unresolved')
+      assert.equal(first?.explorations?.length, 20)
+      assert.equal(
+        first?.explorations?.some((row) => row.id === exp.id),
+        false,
+      )
       assert.equal(exp.results[0]?.state, 'unresolved')
       await account(498, 1)
       const reconcile = () =>
@@ -289,7 +308,19 @@ await test('abandoned visibility runs and explorations close once against the or
         await reconcile()
         await account(498, 1)
       }
+      await using server = await agentServer(t)
+      const program = await server.connect('mcp')
+      const actor: Principal = {
+        ...{ kind: program.channel, digest: digest(program.token), client: '' },
+        ...{ area: 'ai_visibility', right: 'buy', resource: origin + program.address },
+      }
+      const buyer = purchaseService(t.app, { keywordRates: undefined, questions: () => api }, origin)
+      const check = () => buyer.reconcileExploration({ actor, site: a }, exp.id)
+      assert.equal(await check(), 'unresolved')
+      await account(498, 1)
       phase = 'found'
+      assert.equal(await check(), 'completed')
+      assert.equal(await check(), 'completed')
       await reconcile()
       await reconcile()
       const replay = await api.change(owner, a, request, signal)
@@ -325,6 +356,25 @@ await test('abandoned visibility runs and explorations close once against the or
       const wallet = offers?.find((o) => o.provider === 'openai')
       const external = offers?.find((o) => o.provider === provider)
       assert.ok(wallet && wallet.maximumCents > 0 && external && external.maximumCents === 0)
+      assert.ok(external.externalMaximumCents)
+      await t.admin.query('UPDATE billing.budget SET maximum=3 WHERE id=$1', [budget])
+      const stopped = await mixed.change(
+        owner,
+        a,
+        {
+          action: 'explorer-quote',
+          ...prompt,
+          providers: [provider],
+        },
+        signal,
+      )
+      assert.equal(stopped?.explorationQuote?.blocked, 'limit')
+      assert.equal(stopped?.explorationQuote?.affordable, false)
+      assert.equal(
+        stopped?.explorationQuote?.limit?.raise?.neededCents,
+        3 + external.externalMaximumCents,
+      )
+      await t.admin.query('UPDATE billing.budget SET maximum=500 WHERE id=$1', [budget])
       const mixedRequest = VisibilityAction.parse({
         ...request,
         ...(await approvalFor(mixed, ['openai', provider])),
@@ -338,7 +388,7 @@ await test('abandoned visibility runs and explorations close once against the or
       assert.equal(pending.results[1]?.state, 'unresolved')
       assert.deepEqual(holds, [tag])
       assert.deepEqual(charges, [])
-      await account(497, wallet.maximumCents)
+      await account(497, wallet.maximumCents, external.externalMaximumCents)
       await mixed.change(owner, a, { action: 'reconcile', explorationId: pending.id }, signal)
       const done = (await mixed.change(owner, a, mixedRequest, signal))?.exploration
       assert.ok(done && done.state === 'completed')
@@ -347,7 +397,7 @@ await test('abandoned visibility runs and explorations close once against the or
       assert.deepEqual(charges, [[tag, 1]])
       assert.ok(done.chargedCents && done.chargedCents === pending.results[0]?.chargedCents)
       assert.equal(purchases, 2)
-      await account(497 - done.chargedCents, 0)
+      await account(497 - done.chargedCents, 0, 0, 1)
 
       // An unknown wallet charge must not block a later operator receipt.
       const missing = offers?.filter(isLive).find((o) => o.provider === 'gemini')
@@ -374,7 +424,7 @@ await test('abandoned visibility runs and explorations close once against the or
       await mixed.change(owner, a, { action: 'reconcile', explorationId: both.id }, signal)
       assert.equal(charges.length, 2)
       assert.equal(purchases, 3)
-      await account(497 - done.chargedCents, missing.maximumCents)
+      await account(497 - done.chargedCents, missing.maximumCents, external.externalMaximumCents, 1)
     },
   )
 })

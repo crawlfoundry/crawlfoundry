@@ -12,7 +12,7 @@ import {
   type SourceFailure,
 } from '@crawlfoundry/contracts/sources'
 import { Day } from '@crawlfoundry/contracts/analytics'
-import type { DashboardSpan, ReportData } from '@crawlfoundry/contracts/monitoring'
+import { SearchAiDays, type DashboardSpan, type ReportData } from '@crawlfoundry/contracts/monitoring'
 import { GoalChoice } from '@crawlfoundry/contracts/visitor-goals'
 import { identifier, type Database, type Tx } from './connection.ts'
 import type { Scope } from './access.ts'
@@ -67,6 +67,7 @@ export async function consume(db: Database, signal: AbortSignal) {
   )
 }
 export const Ticket = z.strictObject({
+  searchAiDays: SearchAiDays.nullish(),
   identity: z.strictObject({
     site: WorkspaceId,
     org: OrganizationId,

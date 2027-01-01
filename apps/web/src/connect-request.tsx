@@ -5,12 +5,12 @@ import { useQuery } from '@tanstack/react-query'
 import { Brand, Button, Field, Icon, Loading, Panel, Select, State } from '@crawlfoundry/ui'
 import type { Dashboard } from '@crawlfoundry/contracts/audit'
 import type { PairOutcome, PairRequest } from '@crawlfoundry/contracts/connect-link'
-import { api, errorLabel } from './api.ts'
+import { errorLabel } from './api.ts'
 import { connectCloudApi } from './connect-api.ts'
 import { limitText, parseCents } from './connect-parts.tsx'
 import { displayDate, type Shell } from './context.ts'
 import type { Feed } from './live.ts'
-import { Appearance } from './appearance.tsx'
+import { EntryLanguage } from './appearance.tsx'
 import type { Label } from './messages.ts'
 import { installationUrl } from './connect-return.tsx'
 
@@ -65,7 +65,7 @@ export function ConnectRequestPage({
   return (
     <main className="entry cn-entry-page" id="main" tabIndex={-1}>
       <div className="entry-controls">
-        <Appearance {...shell} />
+        <EntryLanguage {...shell} />
       </div>
       <div className="entry-wrap">
         <Brand />
@@ -105,7 +105,7 @@ export function ConnectRequestPage({
             variant="link"
             onClick={() => {
               // The address stays, so the next sign-in returns to this request.
-              api.logout(data.identity.session).then(feed.restart).catch(feed.fail)
+              feed.signOut(data.identity.session)
             }}
           >
             {t('cnSwitchAccount')}

@@ -61,6 +61,11 @@ export function decideCompany(db: Database, actor: Principal, site: WorkspaceId,
     let saved: number | null = null
     if (choice.decision === 'accept') {
       const { documentId: id, version, title, profile: body } = choice
+      if (body.words === undefined) {
+        const { proposal } = await company.overview(tx, s)
+        if (proposal?.id === choice.proposalId && proposal.body.wordList)
+          throw new Fault('invalid_request', { fields: [{ path: 'profile.words', issue: 'required' }] })
+      }
       const draft = { id, version, title, body, maximumCents: 0 as const }
       const result = await documents.save(tx, s, draft, digest(JSON.stringify(draft)))
       if (result === 'not_found' || result === 'conflict') throw new Fault(result)

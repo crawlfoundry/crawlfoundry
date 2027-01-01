@@ -2,6 +2,7 @@ import {
   Intent,
   LibraryColumn,
   Priority,
+  SerpType,
   rangeFields,
   type BulkFilter,
   type Filter,
@@ -22,8 +23,9 @@ import { manyAddress, readMany } from './rankings-data.ts'
 // filter, a saved view and back.
 export type Mode = 'table' | 'matrix' | 'topics' | 'board'
 export const defaultColumns: LibraryColumn[] = [
-  'intent',
   'volume',
+  'aiRequests',
+  'intent',
   'change',
   'trend',
   'difficulty',
@@ -72,6 +74,7 @@ export const rangeKeys = {
   potential: 'kbPotential',
   momentum: 'kbMomentum',
   competition: 'kbCompetition',
+  aiRequests: 'kbAi',
   local: 'kbLocal',
 } as const satisfies Record<RangeField, keyof Search>
 // What the server accepts, for addresses typed by hand.
@@ -83,6 +86,7 @@ const limits: Record<RangeField, readonly [number, number]> = {
   potential: [0, 10_000_000_000],
   momentum: [-100, 1_000_000],
   competition: [0, 100],
+  aiRequests: [0, 10_000_000_000],
   local: [0, 10_000_000_000],
 }
 // "10-20", "10-" and "-20", with a sign of its own for changes: "-20--5".
@@ -143,6 +147,13 @@ export function readState(search: Search, text: string, fit: number): LibrarySta
     ...(intents.length > 0 && { intents }),
     ...(priorities.length > 0 && { priorities }),
     ...(topics.length > 0 && { topics }),
+    ...(search.kbQuestion && { question: search.kbQuestion === 'yes' }),
+    ...(search.kbSerp && {
+      serp: {
+        type: SerpType.parse(search.kbSerp.split('-')[1]),
+        present: search.kbSerp.startsWith('with-'),
+      },
+    }),
     ...(search.kbData && { focus: 'missing' as const }),
     ...(search.kbCurrency && { cpcCurrency: search.kbCurrency }),
     ...(search.kbSupplier && { supplier: search.kbSupplier }),
@@ -185,6 +196,8 @@ export const filterKeys = [
   'kbTag',
   'kbIntent',
   'kbTopic',
+  'kbQuestion',
+  'kbSerp',
   'kbData',
   'kbPriority',
   'kbVolume',
@@ -198,6 +211,7 @@ export const filterKeys = [
   'kbPotential',
   'kbMomentum',
   'kbCompetition',
+  'kbAi',
 ] as const satisfies readonly (keyof Search)[]
 export const libraryKeys = [
   ...filterKeys,
@@ -258,6 +272,8 @@ export function toView(state: LibraryState, text: string): SavedViewState {
     ...(f.priorities && { priorities: f.priorities }),
     ...(f.topics && { topics: f.topics }),
     ...(f.focus && { focus: f.focus }),
+    ...(f.question !== undefined && { question: f.question }),
+    ...(f.serp && { serp: f.serp }),
     ...(f.supplier && { supplier: f.supplier }),
     ...(f.positionBand && { positionBand: f.positionBand }),
     ...(f.cpcCurrency && { cpcCurrency: f.cpcCurrency }),
@@ -311,6 +327,8 @@ export function fromView(name: string, v: SavedViewState): Search {
     ...(v.positionBand === 'unranked' && { kbPosition: 'none' }),
     kbLocalState: v.localState,
     kbCurrency: v.cpcCurrency,
+    kbQuestion: v.question === undefined ? undefined : v.question ? 'yes' : 'no',
+    kbSerp: v.serp && `${v.serp.present ? 'with' : 'without'}-${v.serp.type}`,
     kbSupplier: v.supplier,
     kbMode: mode === 'table' ? undefined : mode,
     kbSize: v.size,

@@ -68,10 +68,12 @@ await test('a connection explains, checks and sets up one website', async (suite
     const compared = dataOf<{
       before: { id: string }
       after: { id: string }
-      metrics: { metric: string; before: number; after: number }[]
+      common: { pages: number; metrics: { metric: string; before: number; after: number }[] }
     }>(await next('audit_overview', { view: 'compare' }))
     assert.deepEqual([compared.before.id, compared.after.id], [first, second])
-    const health = compared.metrics.find(({ metric }) => metric === 'health')
+    // The second run lost a page. The score is compared over the 30 pages both runs checked.
+    assert.equal(compared.common.pages, 30)
+    const health = compared.common.metrics.find(({ metric }) => metric === 'health')
     assert.ok(health && health.after < health.before)
     const { items } = dataOf<{ items: { rule: string; new: number; fixed: number }[] }>(
       await next('audit_overview', { view: 'compare_findings' }),

@@ -281,153 +281,156 @@ export function NewProgram({
             run: begin,
           }
   return (
-    <>
-      <StepDialog
-        title={t('vaConnect')}
-        close={close}
-        closeLabel={t('close')}
-        settled={reading}
-        wide
-        finish={finish}
-        steps={[
-          {
-            id: 'reach',
-            label: t('vaReach'),
-            ready: ready(reach, tree),
-            content: <ReachPicker tree={tree} reach={reach} set={aim} shell={{ t, locale }} />,
-          },
-          {
-            id: 'program',
-            label: t('vaProgram'),
-            ready: rightsFit(choice) && !isBlocked(id, address),
-            next: {
-              run: (go) => {
-                started.write({ organization: organization.organizationId, program: id, reach, choice })
-                read(true)
-                go()
-              },
+    <StepDialog
+      title={t('vaConnect')}
+      close={close}
+      closeLabel={t('close')}
+      settled={reading}
+      wide
+      finish={finish}
+      steps={[
+        {
+          id: 'reach',
+          label: t('vaReach'),
+          ready: ready(reach, tree),
+          content: <ReachPicker tree={tree} reach={reach} set={aim} shell={{ t, locale }} />,
+        },
+        {
+          id: 'program',
+          label: t('vaProgram'),
+          ready: rightsFit(choice) && !isBlocked(id, address),
+          next: {
+            run: (go) => {
+              started.write({ organization: organization.organizationId, program: id, reach, choice })
+              read(true)
+              go()
             },
-            content: (
-              <>
-                <div className="va-apps" role="radiogroup" aria-label={t('vaPrograms')}>
-                  {apps.map((app) => (
-                    <ProgramTile
-                      key={app}
-                      id={app}
-                      address={address}
-                      checked={app === id && !isBlocked(app, address)}
-                      act={() => choose(app)}
-                    />
+          },
+          content: (
+            <>
+              <div className="va-apps" role="radiogroup" aria-label={t('vaPrograms')}>
+                {apps.map((app) => (
+                  <ProgramTile
+                    key={app}
+                    id={app}
+                    address={address}
+                    checked={app === id && !isBlocked(app, address)}
+                    act={() => choose(app)}
+                  />
+                ))}
+              </div>
+              {blocked && (
+                <BlockedDialog
+                  id={blocked}
+                  address={address}
+                  choose={choose}
+                  close={() => block(undefined)}
+                />
+              )}
+              <RightsFields {...rights} />
+            </>
+          ),
+        },
+        {
+          id: 'connect',
+          label: t('vaGo'),
+          closed: !!done,
+          content: done ? (
+            <>
+              <Wire t={t} id={id} name={done.label} state="done" />
+              <div role="status">
+                <h3>{t('vaDoneTitle', { program: done.label })}</h3>
+              </div>
+              {/* What the person allowed in the browser counts, not what stood here before. */}
+              <Summary
+                terms={{
+                  program: done.label,
+                  writes: choiceOf(done.rights).level !== 'view',
+                  asks: mayAsk(done.rights),
+                  amount: allowed && limitText(allowed, locale),
+                }}
+                reach={reachOf(done, tree)}
+                tree={tree}
+              />
+              <Block title={t('vaTry', { program: done.label })}>
+                <span className="va-give">
+                  <code>{question}</code>
+                  <CopyButton t={t} text={question} about={t('vaTry', { program: done.label })} />
+                </span>
+              </Block>
+              <p className="sub">{t('vaAlways', { program: done.label })}</p>
+            </>
+          ) : (
+            <>
+              <Wire t={t} id={id} name={name} state="waiting" />
+              <Summary
+                terms={{
+                  program: name,
+                  writes: choice.level !== 'view',
+                  asks: choice.buys,
+                  amount: choice.budget ? limitText(choice.budget.perPeriodCents, locale) : undefined,
+                }}
+                reach={reach}
+                tree={tree}
+              />
+              {team ? (
+                <p>{t('vaTeamText')}</p>
+              ) : (
+                <ol className="va-steps">
+                  {start.kind === 'command' && (
+                    <li data-n={1}>
+                      <div>
+                        {t('vaStepTerminal')}
+                        <span className="va-give">
+                          <code>{start.text}</code>
+                        </span>
+                        {way === 'claude_code' && (
+                          <Segments
+                            label={t('vaTerminal')}
+                            value={terminal}
+                            options={terminals.map((value) => ({
+                              value,
+                              label: t(`vaTerminal_${value}`),
+                            }))}
+                            change={use}
+                          />
+                        )}
+                      </div>
+                    </li>
+                  )}
+                  {steps(t, way, place).map((step, i) => (
+                    <li key={i} data-n={i + (start.kind === 'command' ? 2 : 1)}>
+                      <div>{step}</div>
+                    </li>
                   ))}
-                </div>
-                <RightsFields {...rights} />
-              </>
-            ),
-          },
-          {
-            id: 'connect',
-            label: t('vaGo'),
-            closed: !!done,
-            content: done ? (
-              <>
-                <Wire t={t} id={id} name={done.label} state="done" />
-                <div role="status">
-                  <h3>{t('vaDoneTitle', { program: done.label })}</h3>
-                </div>
-                {/* What the person allowed in the browser counts, not what stood here before. */}
-                <Summary
-                  terms={{
-                    program: done.label,
-                    writes: choiceOf(done.rights).level !== 'view',
-                    asks: mayAsk(done.rights),
-                    amount: allowed && limitText(allowed, locale),
-                  }}
-                  reach={reachOf(done, tree)}
-                  tree={tree}
-                />
-                <Block title={t('vaTry', { program: done.label })}>
-                  <span className="va-give">
-                    <code>{question}</code>
-                    <CopyButton t={t} text={question} about={t('vaTry', { program: done.label })} />
-                  </span>
-                </Block>
-                <p className="sub">{t('vaAlways', { program: done.label })}</p>
-              </>
-            ) : (
-              <>
-                <Wire t={t} id={id} name={name} state="waiting" />
-                <Summary
-                  terms={{
-                    program: name,
-                    writes: choice.level !== 'view',
-                    asks: choice.buys,
-                    amount: choice.budget ? limitText(choice.budget.perPeriodCents, locale) : undefined,
-                  }}
-                  reach={reach}
-                  tree={tree}
-                />
-                {team ? (
-                  <p>{t('vaTeamText')}</p>
-                ) : (
-                  <ol className="va-steps">
-                    {start.kind === 'command' && (
-                      <li data-n={1}>
-                        <div>
-                          {t('vaStepTerminal')}
-                          <span className="va-give">
-                            <code>{start.text}</code>
-                          </span>
-                          {way === 'claude_code' && (
-                            <Segments
-                              label={t('vaTerminal')}
-                              value={terminal}
-                              options={terminals.map((value) => ({
-                                value,
-                                label: t(`vaTerminal_${value}`),
-                              }))}
-                              change={use}
-                            />
-                          )}
-                        </div>
-                      </li>
-                    )}
-                    {steps(t, way, place).map((step, i) => (
-                      <li key={i} data-n={i + (start.kind === 'command' ? 2 : 1)}>
-                        <div>{step}</div>
-                      </li>
-                    ))}
-                  </ol>
+                </ol>
+              )}
+              <div className="va-switches">
+                {hasOwn(variants, id) && (
+                  <Button variant="link" onClick={() => change(!other)}>
+                    {t(variants[id][other ? 1 : 0])}
+                  </Button>
                 )}
-                <div className="va-switches">
-                  {hasOwn(variants, id) && (
-                    <Button variant="link" onClick={() => change(!other)}>
-                      {t(variants[id][other ? 1 : 0])}
-                    </Button>
-                  )}
-                  {loadsAll.includes(id) && (
-                    <Button
-                      variant="link"
-                      title={t('vaCompactHint', { program: name })}
-                      onClick={() => shorten(!compact)}
-                    >
-                      {t(compact ? 'vaCompactNot' : 'vaCompact', { program: name })}
-                    </Button>
-                  )}
-                </div>
-                {connection ? (
-                  <Waiting title={t('vaAlmost')} text={t('vaAlmostText', { program: name })} />
-                ) : (
-                  <Waiting title={t('vaWaiting', { program: name })} text={t('vaWaitingText')} />
+                {loadsAll.includes(id) && (
+                  <Button
+                    variant="link"
+                    title={t('vaCompactHint', { program: name })}
+                    onClick={() => shorten(!compact)}
+                  >
+                    {t(compact ? 'vaCompactNot' : 'vaCompact', { program: name })}
+                  </Button>
                 )}
-              </>
-            ),
-          },
-        ]}
-      />
-      {blocked && (
-        <BlockedDialog id={blocked} address={address} choose={choose} close={() => block(undefined)} />
-      )}
-    </>
+              </div>
+              {connection ? (
+                <Waiting title={t('vaAlmost')} text={t('vaAlmostText', { program: name })} />
+              ) : (
+                <Waiting title={t('vaWaiting', { program: name })} text={t('vaWaitingText')} />
+              )}
+            </>
+          ),
+        },
+      ]}
+    />
   )
 }
 export const isOf = (connection: Connection, id: AppId) => guideOf(programBehind(connection)?.id) === id
@@ -517,114 +520,110 @@ export function NewKey({
   }
   const curl = made && example(made.resource, made.token)
   return (
-    <>
-      <StepDialog
-        title={old ? t('vaRenewTitle', { name: old.label }) : t('vaMakeKey')}
-        close={leave}
-        closeLabel={t('close')}
-        busy={command.pending}
-        settled={!!made}
-        wide
-        finish={{ label: t('vaFinish'), ready: copied || used || warned, run: close }}
-        steps={[
-          ...(old
-            ? []
-            : [
-                {
-                  id: 'reach',
-                  label: t('vaReach'),
-                  ready: ready(reach, tree),
-                  content: <ReachPicker tree={tree} reach={reach} set={aim} shell={{ t, locale }} />,
-                },
-              ]),
-          {
-            id: 'rights',
-            label: t('vaRightsStep'),
-            ready: !!label && rightsFit(choice) && ready(reach, tree),
-            next: {
-              label: choice.budget
-                ? t('vaMakeKeyBudget', { amount: limitText(choice.budget.perPeriodCents, locale) })
-                : t('vaMakeKey'),
-              run: create,
-            },
-            content: (
-              <>
-                <div className="va-pair">
-                  {old ? (
-                    <p className="sub">{t('vaRenewText')}</p>
-                  ) : (
-                    <Field
-                      type="text"
-                      name="label"
-                      label={t('vaKeyName')}
-                      value={name}
-                      change={setName}
-                      maxLength={80}
-                      autoComplete="off"
-                    />
-                  )}
-                  <Block
-                    title={t('vaEnds')}
-                    hint={
-                      lifetime
-                        ? t('vaEndsHint', {
-                            date: new Intl.DateTimeFormat(locale, { dateStyle: 'long' }).format(
-                              today + lifetime * 86400000,
-                            ),
-                          })
-                        : t('vaEndsNever')
-                    }
-                  >
-                    <EndChoice {...rights} />
-                  </Block>
-                  <RightsFields {...rights} />
-                </div>
-                <div className="va-rows">
-                  <FineRow {...rights} />
-                </div>
-                <Agreement {...rights} payer={payer} names={[payer?.payerName ?? organization.name]} />
-                {allowing.line(missing, consent, mayAsk(rightsOf(choice)))}
-                {command.problem}
-              </>
-            ),
+    <StepDialog
+      title={old ? t('vaRenewTitle', { name: old.label }) : t('vaMakeKey')}
+      close={leave}
+      closeLabel={t('close')}
+      busy={command.pending}
+      settled={!!made}
+      wide
+      finish={{ label: t('vaFinish'), ready: copied || used || warned, run: close }}
+      steps={[
+        ...(old
+          ? []
+          : [
+              {
+                id: 'reach',
+                label: t('vaReach'),
+                ready: ready(reach, tree),
+                content: <ReachPicker tree={tree} reach={reach} set={aim} shell={{ t, locale }} />,
+              },
+            ]),
+        {
+          id: 'rights',
+          label: t('vaRightsStep'),
+          ready: !!label && rightsFit(choice) && ready(reach, tree),
+          next: {
+            label: choice.budget
+              ? t('vaMakeKeyBudget', { amount: limitText(choice.budget.perPeriodCents, locale) })
+              : t('vaMakeKey'),
+            run: create,
           },
-          {
-            id: 'key',
-            label: t('vaKeyStep'),
-            closed: true,
-            content: made && (
-              <>
-                <Block title={t('vaKeyOnce')}>
-                  <span className="va-give" onCopy={() => copy(true)}>
-                    <code>{made.token}</code>
-                    <CopyButton t={t} text={made.token} about={t('vaKeyOnce')} done={() => copy(true)} />
-                  </span>
-                </Block>
-                <Block title={t('vaKeyExample')}>
-                  <span className="va-give">
-                    <code>{curl}</code>
-                    <CopyButton t={t} text={curl ?? ''} about={t('vaKeyExample')} />
-                  </span>
-                </Block>
-                {used ? (
-                  <p className="va-wait" role="status">
-                    <Icon name="done" />
-                    <span>
-                      <strong>{t('vaKeyWorks')}</strong> {t('vaKeyWorksText')}
-                    </span>
-                  </p>
+          content: (
+            <>
+              <div className="va-pair">
+                {old ? (
+                  <p className="sub">{t('vaRenewText')}</p>
                 ) : (
-                  <Waiting title={t('vaWaitingOwn')} text={t('vaWaitingKey')} />
+                  <Field
+                    type="text"
+                    name="label"
+                    label={t('vaKeyName')}
+                    value={name}
+                    change={setName}
+                    maxLength={80}
+                    autoComplete="off"
+                  />
                 )}
-                {warned && !copied && (
-                  <Notice alert icon="warning" tone="amber" title={t('vaKeyLeave')} />
-                )}
-              </>
-            ),
-          },
-        ]}
-      />
-      {allowing.window}
-    </>
+                <Block
+                  title={t('vaEnds')}
+                  hint={
+                    lifetime
+                      ? t('vaEndsHint', {
+                          date: new Intl.DateTimeFormat(locale, { dateStyle: 'long' }).format(
+                            today + lifetime * 86400000,
+                          ),
+                        })
+                      : t('vaEndsNever')
+                  }
+                >
+                  <EndChoice {...rights} />
+                </Block>
+                <RightsFields {...rights} />
+              </div>
+              <div className="va-rows">
+                <FineRow {...rights} />
+              </div>
+              <Agreement {...rights} payer={payer} names={[payer?.payerName ?? organization.name]} />
+              {allowing.line(missing, consent, mayAsk(rightsOf(choice)))}
+              {allowing.window}
+              {command.problem}
+            </>
+          ),
+        },
+        {
+          id: 'key',
+          label: t('vaKeyStep'),
+          closed: true,
+          content: made && (
+            <>
+              <Block title={t('vaKeyOnce')}>
+                <span className="va-give" onCopy={() => copy(true)}>
+                  <code>{made.token}</code>
+                  <CopyButton t={t} text={made.token} about={t('vaKeyOnce')} done={() => copy(true)} />
+                </span>
+              </Block>
+              <Block title={t('vaKeyExample')}>
+                <span className="va-give">
+                  <code>{curl}</code>
+                  <CopyButton t={t} text={curl ?? ''} about={t('vaKeyExample')} />
+                </span>
+              </Block>
+              {used ? (
+                <p className="va-wait" role="status">
+                  <Icon name="done" />
+                  <span>
+                    <strong>{t('vaKeyWorks')}</strong> {t('vaKeyWorksText')}
+                  </span>
+                </p>
+              ) : (
+                <Waiting title={t('vaWaitingOwn')} text={t('vaWaitingKey')} />
+              )}
+              {warned && !copied && <Notice alert icon="warning" tone="amber" title={t('vaKeyLeave')} />}
+            </>
+          ),
+        },
+      ]}
+    />
   )
 }

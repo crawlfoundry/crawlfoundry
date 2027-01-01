@@ -29,9 +29,19 @@ const localeOf = (name: string | undefined): Locale =>
   (name ?? navigator.language).toLowerCase().startsWith('de') ? 'de' : 'en'
 
 // Starts one display inside the chat program. catalog: entries of the app's catalog.
-export async function start(display: Display, catalog: Words) {
+export async function start(
+  display: Display,
+  catalog: readonly Words[string][],
+  mode: 'inline' | 'compact' = 'inline',
+) {
   const main = document.querySelector('main') ?? document.body
-  const words: Words = { ...commonWords, ...catalog, ...display.words }
+  // The keys already travel with the display. The build supplies values in the same order.
+  const words: Words = { ...commonWords }
+  display.catalog?.forEach((key, index) => {
+    const pair = catalog[index]
+    if (pair) words[key] = pair
+  })
+  Object.assign(words, display.words)
   // Filled once the program has answered. It may send its theme before that.
   const link: { program?: Program } = {}
   let context: Context = {}
@@ -88,7 +98,7 @@ export async function start(display: Display, catalog: Words) {
   function render() {
     if (result === undefined) {
       const { t } = view()
-      paint = () => skeleton(t('loading'))
+      paint = () => mode === 'inline' && skeleton(t('loading'))
     } else if (result === 'cancelled') {
       const { t } = view()
       paint = () => notice(t('cancelled'))
@@ -104,26 +114,29 @@ export async function start(display: Display, catalog: Words) {
     draw()
   }
 
-  link.program = await connect({
-    context(change) {
-      const before = context
-      context = { ...context, ...change }
-      document.documentElement.dataset.theme =
-        context.theme ?? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
-      document.documentElement.lang = localeOf(context.locale)
-      // A new theme must not take back what the person already did here.
-      if (!paint || before.locale !== context.locale || before.timeZone !== context.timeZone) render()
+  link.program = await connect(
+    {
+      context(change) {
+        const before = context
+        context = { ...context, ...change }
+        document.documentElement.dataset.theme =
+          context.theme ?? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+        document.documentElement.lang = localeOf(context.locale)
+        // A new theme must not take back what the person already did here.
+        if (!paint || before.locale !== context.locale || before.timeZone !== context.timeZone) render()
+      },
+      input(value) {
+        input = value
+      },
+      result(value) {
+        result = value
+        render()
+      },
+      cancelled() {
+        result ??= 'cancelled'
+        render()
+      },
     },
-    input(value) {
-      input = value
-    },
-    result(value) {
-      result = value
-      render()
-    },
-    cancelled() {
-      result ??= 'cancelled'
-      render()
-    },
-  })
+    mode,
+  )
 }

@@ -78,6 +78,19 @@ await test('spending of a free period adds up, compares and splits', async () =>
     32,
   )
 
+  await t.admin.query("UPDATE app.customer SET name='Garden' WHERE id=$1", [customerA])
+  const clients = await read({ group: 'customer', compare: { from: ago(480), to: ago(300) }, limit: 1 })
+  assert.deepEqual(clients.total, months.total)
+  assert.deepEqual(clients.previous, months.previous)
+  assert.equal(clients.more, 1)
+  assert.partialDeepStrictEqual(clients.groups[0], {
+    key: customerA,
+    domain: null,
+    cents: 20,
+    usd: '0.02',
+    previous: { cents: 40 },
+  })
+
   const tools = await read({ site: a, limit: 1 })
   assert.deepEqual([tools.groups[0]?.key, tools.more, tools.course], ['audit', 1, null])
   assert.equal(tools.previous, null)

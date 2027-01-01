@@ -1,5 +1,7 @@
 // The service stops while the requests of a check are on their way or still being checked.
 import assert from 'node:assert/strict'
+import { role, value } from './connect-link-fixture.ts'
+import { connectShop } from './domain-checks-shop.ts'
 import { randomUUID } from 'node:crypto'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -187,3 +189,80 @@ for (const kind of ['links', 'prompt'] as const) {
     await complete()
   })
 }
+
+for (const reason of ['stop', 'disconnect', 'pause', 'revoke'] as const) {
+  await test('Connect keeps only the request in flight on ' + reason, async () => {
+    await using resources = new AsyncDisposableStack()
+    const t = await connectShop(resources)
+    const price = await t.quoteCheck()
+    const { number } = await t.buyCheck(price)
+    const before = await t.wallet()
+    let interrupted = false
+    t.wire.line = async (action, forward) => {
+      const reply = await forward()
+      if (action === 'send' && !interrupted) {
+        interrupted = true
+        if (reason === 'stop') await t.checks.stop(t.actor, t.team, number)
+        else if (reason === 'disconnect') await t.end()
+        else if (reason === 'revoke') {
+          // The test profile skips the agreement itself. A closed sale stops both profiles.
+          await t.agree(null)
+          await t.cloud.admin.query(
+            "INSERT INTO billing.purchase_channel VALUES('connect','dataforseo',$1,false,1,'test')",
+            [t.cloud.epoch],
+          )
+          await t.refresh()
+          await t.hub.refresh()
+        } else
+          await t.own.admin.query(
+            "UPDATE billing.connect_grant SET held='paused',held_at=billing.now_ms() WHERE id=$1",
+            [t.link],
+          )
+      }
+      return reply
+    }
+    await t.runCheck()
+    await t.runCheck()
+    assert.equal(t.paths.length, 1)
+    assert.equal((await t.entry(number)).state, 'partial')
+    const { rows } = await t.own.admin.query<{ reason: string }>(
+      'SELECT reason FROM data.domain_check WHERE purchase_id=$1',
+      [price.id],
+    )
+    assert.equal(rows[0]?.reason, reason === 'stop' ? 'stopped' : 'revoked')
+    await t.upkeep()
+    const { charged } = await t.sale(price.id)
+    assert.ok(charged && charged < price.maximumCents)
+    assert.deepEqual(await t.wallet(), { ...before, balance: before.balance - charged })
+  })
+}
+
+await test('renewed local terms invalidate quotes but preserve a running Connect check', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await connectShop(resources)
+  const price = await t.quoteCheck(true)
+  const stale = await t.quoteCheck()
+  const { number } = await t.buyCheck(price)
+  const refresh = await role(resources, t.own.urls.worker, t.own.epoch)
+  let renewed = false
+  t.wire.line = async (action, forward) => {
+    const reply = await forward()
+    if (action === 'send' && !renewed) {
+      renewed = true
+      const status = await value(
+        t.own.admin,
+        "jsonb_set(status,'{tariff,validUntil}',to_jsonb((status#>>'{tariff,validUntil}')::bigint+60000)) " +
+          'FROM billing.connect_local WHERE grant_id=$1',
+        [t.link],
+      )
+      await refresh(null, 'billing.connect_local_status($1,$2)', [t.link, status])
+      await t.hub.refresh()
+    }
+    return reply
+  }
+  await t.runCheck()
+  assert.equal(renewed, true)
+  assert.equal(t.paths.length, 2)
+  assert.equal((await t.entry(number)).state, 'complete')
+  await assert.rejects(t.buyCheck(stale), { code: 'conflict' })
+})

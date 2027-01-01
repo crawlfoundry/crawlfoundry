@@ -42,12 +42,12 @@ export function updateService(db: Database, settleMs = 5_000) {
   }
 
   // Everything new since the cursor, oldest first, so an agent reads on where it stopped.
-  const events = (actor: Principal, org: OrganizationId, input: UpdatesQuery = {}) =>
+  const events = (actor: Principal, org: OrganizationId, input: UpdatesQuery = {}, now = Date.now()) =>
     db.read(actor, async (tx) => {
       const { sites, kinds, cursor, limit } = UpdatesQuery.parse(input)
       const wants = (...names: UpdateEvent['kind'][]) =>
         !kinds || names.some((name) => kinds.includes(name))
-      const until = Date.now() - settleMs
+      const until = now - settleMs
       const [at, id = ''] = cursor?.split('.') ?? []
       const after = at === undefined ? until - day : Number(at)
       const w = { after, id, until, size: limit + 1 }
@@ -62,9 +62,12 @@ export function updateService(db: Database, settleMs = 5_000) {
         if (wants('approval')) found.push(...(await updates.organizationEvents(tx, org, w)))
         if (wants('run')) await runs({ org })
       }
+      const tasks = wants('task')
+      const notices = wants('notification')
+      const kind = tasks === notices ? null : tasks ? 'task' : 'notification'
       for (const scope of scopes) {
         await bind(tx, scope, 'read')
-        if (wants('task', 'notification')) found.push(...(await updates.siteEvents(tx, scope, w)))
+        if (tasks || notices) found.push(...(await updates.siteEvents(tx, scope, w, kind)))
         if (wants('run')) await runs(scope)
       }
       const items = found

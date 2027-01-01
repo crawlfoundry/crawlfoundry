@@ -6,7 +6,7 @@ import type { Missing } from '@crawlfoundry/contracts/agent/common'
 import { addReading, importKeywords } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { samples } from '@crawlfoundry/worker/sample'
-import { agentServer, type Reply } from '../agent.ts'
+import { agentServer, without, type Reply } from '../agent.ts'
 import { setup } from '../setup.ts'
 import { publicRun } from './audit-public-run.ts'
 import { day, market } from './market-lists-fixture.ts'
@@ -24,7 +24,7 @@ type Finding = { rule: string; severity: string; since: string | null; count?: n
 type Page = {
   sections: {
     summary: { status: number; warnings: number; notices: number }
-    findings: { items: Finding[] }
+    findings: { total: number; items: Finding[] }
   }
 }
 const answerOf = ({ path, resource }: Parameters<FetchPage>[0]): Awaited<ReturnType<FetchPage>> => {
@@ -77,6 +77,38 @@ await test('audit answers', async (suite) => {
     assert.equal(unknown.body.error, 'not_found')
   })
 
+  await suite.test('REST and MCP share audit priorities without the search grant', async () => {
+    const rights = without('search_console', 'read')
+    const api = await server.connect('api', { rights })
+    const mcp = await server.connect('mcp', { rights })
+    const path = `/api/v1/sites/${t.fixture.a}/audits/latest/priorities`
+    const rest = answer(await server.rest(api, 'GET', path))
+    const tool = answer(await server.call(mcp, 'audit_pages', { view: 'priorities' }))
+    assert.deepEqual(rest.data, tool.data)
+    for (const result of [rest, tool]) assert.ok(result.missing.some((gap) => gap.reason === 'no_right'))
+    // One kind of finding and the depth of one folder answer alike on both ways.
+    for (const [address, name, ask] of [
+      ['priorities?kind=duplicate', 'audit_pages', { view: 'priorities', kind: 'duplicate' }],
+      ['links/depth?folder=%2F', 'audit_links', { view: 'depth', folder: '/' }],
+    ] as const) {
+      const way = `/api/v1/sites/${t.fixture.a}/audits/latest/${address}`
+      const one = answer<{ items: unknown[] }>(await server.rest(api, 'GET', way))
+      assert.deepEqual(one.data, answer(await server.call(mcp, name, ask)).data)
+      if (name === 'audit_links') assert.ok(one.data.items.length)
+    }
+  })
+
+  await suite.test('page details count all findings and show the worst first', async () => {
+    const all = (await page('/b')).data.sections.findings.items
+    const brief = answer<Page>(await call('page_details', { url: '/b' })).data.sections.findings
+    const levels = ['error', 'warning', 'info']
+    const ordered = all.toSorted((a, b) => levels.indexOf(a.severity) - levels.indexOf(b.severity))
+    assert.equal(brief.total, all.length)
+    assert.equal(brief.items[0]?.severity, 'error')
+    assert.deepEqual(brief.items, ordered.slice(0, 5))
+    assert.deepEqual(all, ordered)
+  })
+
   await suite.test('notices do not increase warnings', async () => {
     const { summary, findings } = (await page('/b')).data.sections
     assert.ok(summary.notices > 0)
@@ -106,6 +138,12 @@ await test('audit answers', async (suite) => {
 
   await suite.test('a limited audit breaks the comparable series', async () => {
     await crawl(4)
+    // Only a complete crawl proves losses, paths and twins. Single rules still count.
+    const partial = answer<{ items: { kind: string }[] }>(
+      await call('audit_pages', { view: 'priorities' }),
+    )
+    assert.ok(partial.data.items.length)
+    assert.ok(partial.data.items.every((item) => item.kind === 'rule'))
     const { data } = answer<{ points: { complete: boolean }[] }>(
       await call('audit_overview', { view: 'trends' }),
     )

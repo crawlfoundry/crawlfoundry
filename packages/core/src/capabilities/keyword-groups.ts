@@ -136,7 +136,7 @@ const topics = capability({
       input: { filter: {}, axis: 'intent' },
     })
     const named = rows.flatMap(({ topic, total, volume }) =>
-      topic === null ? [] : [{ topic, count: total, volume: volume || null }],
+      topic === null ? [] : [{ topic, count: total, volume }],
     )
     const { items, ...rest } = slice(page, named)
     return { ...rest, ...stored, source: 'mixed', data: { items } }

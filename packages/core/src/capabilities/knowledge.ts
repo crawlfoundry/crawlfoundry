@@ -1,3 +1,4 @@
+import { companyText } from './model-orders.ts'
 import { createHash } from 'node:crypto'
 import {
   Chapter,
@@ -353,6 +354,6 @@ export const knowledge = area(
       ),
       ...documentTools,
     ],
-    rest: documentCapabilities,
+    rest: [...documentCapabilities, companyText],
   },
 )

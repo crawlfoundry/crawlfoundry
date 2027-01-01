@@ -34,9 +34,24 @@ await test('only a current tracking price unlocks its draft, including after a f
   await click('Neuer Zeitplan')
   const tool = dialog.getByRole('combobox', { name: 'Werkzeug', exact: true })
   assert.equal(await tool.inputValue(), 'audit')
-  // An audit is part of the plan: two steps, the second one with what the month still holds.
+  const start = dialog.getByLabel('Startdatum', { exact: true })
+  const end = dialog.getByLabel('Endet am')
+  const original = await start.inputValue()
+  await start.fill('2027-02-01')
+  await end.fill('2027-01-15')
+  const next = dialog.getByRole('button', { name: 'Weiter', exact: true })
+  await dialog.getByText('Das Ende liegt vor dem Start.').waitFor()
+  assert.ok(await next.isDisabled())
+  await end.fill('2027-02-01')
+  assert.ok(await next.isEnabled())
+  await end.fill('')
+  await start.fill(original)
+  // An audit is part of the plan: its last step, after the pages, shows what the month still holds.
+  await accept('Weiter')
+  await dialog.getByRole('combobox', { name: 'Prüfmodus' }).waitFor()
   await accept('Weiter')
   await dialog.getByRole('heading', { name: /Monatskontingent/ }).waitFor()
+  await accept('Zurück')
   await accept('Zurück')
   await tool.selectOption({ label: 'Rank-Tracking' })
   await accept('Weiter')
@@ -122,9 +137,9 @@ await test('only a current tracking price unlocks its draft, including after a f
   }))
   // The items of the dialog for measuring now. The second measurement explains itself.
   const item = (text: string | RegExp) => dialog.locator('.auto-cost-box > div', { hasText: text })
-  await item(/Messung · 120\s×/).waitFor()
-  assert.match(await item('Schutz vor gekürzten Listen').innerText(), /120\s×.*0,02\s€/s)
-  assert.match(await item('Zweite Messung').innerText(), /bis 9\s×.*bis\s0,01\s€/s)
+  await item(/Messung · 120\szu\s/).waitFor()
+  assert.match(await item('Schutz vor gekürzten Listen').innerText(), /120\szu\s.*0,02\s€/s)
+  assert.match(await item('Zweite Messung').innerText(), /bis 9\szu\s.*bis\s0,01\s€/s)
   assert.match((await item('Zweite Messung').getAttribute('title')) ?? '', /wird es einmal nachgemessen/)
   await ready()
 
@@ -171,7 +186,7 @@ await test('the schedule window shows every tool in short steps that fit each sc
   const owner = await featureClient(site, 'owner')
   const phrase = 'winterharte kletterrosen für halbschattige balkone richtig pflanzen und pflegen'
   await ok(await owner.call('keywords/import', { ...keywords, entries: [{ phrase, topic: 'Balkon' }] }))
-  const steps = { audit: 2, tracking: 3, metrics: 3, watch: 2 }
+  const steps = { audit: 3, tracking: 3, metrics: 3, watch: 2 }
   for (const [lang, start, tool] of [
     ['de', 'Neuer Zeitplan', 'Werkzeug'],
     ['en', 'New schedule', 'Tool'],

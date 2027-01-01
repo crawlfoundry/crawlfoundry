@@ -1,8 +1,10 @@
 import { z } from 'zod'
+import { GoogleUpdate, GoogleUpdateCoverage } from './google-updates.ts'
+export { googleUpdates, googleUpdateCoverage, updatesIn, GoogleUpdate } from './google-updates.ts'
 import { WorkspaceId } from './access.ts'
 import { KeywordQuote, QuoteLine, RankDepth } from './keyword-orders.ts'
-import { DecimalAmount } from './order-money.ts'
-import { Description, Device, KeywordId, Phrase, SerpType } from './keywords.ts'
+import { PurchaseLimit, DecimalAmount } from './order-money.ts'
+import { Description, Device, KeywordId, KeywordSelection, Phrase, SerpType } from './keywords.ts'
 export { SerpType }
 import { WebsiteDomain } from './settings.ts'
 import {
@@ -72,6 +74,8 @@ export const UrlChange = z.strictObject({
   to: z.string().max(2048).nullable(),
 })
 export const KeywordHistory = z.strictObject({
+  googleUpdates: z.array(GoogleUpdate).optional(),
+  googleUpdateCoverage: GoogleUpdateCoverage.optional(),
   workspaceId: WorkspaceId,
   keyword: RankingRow.pick({
     id: true,
@@ -149,6 +153,8 @@ export const HostSeries = z.strictObject({
   points: z.array(HostDay).max(maxPeriodDays),
 })
 export const CompetitorTimeline = z.strictObject({
+  googleUpdates: z.array(GoogleUpdate).optional(),
+  googleUpdateCoverage: GoogleUpdateCoverage.optional(),
   workspaceId: WorkspaceId,
   period: Period,
   // hostSums: precomputed day sums. points: computed from the results for
@@ -182,8 +188,11 @@ export const MeasurePriceRequest = z
   .strictObject({
     selection: MeasureSelection.optional(),
     count: z.int().min(1).max(exportLimit).optional(),
+    // Stored rows about to be tracked on a list or another device.
+    candidates: KeywordSelection.optional(),
     depth: RankDepth.default(100),
   })
+  .refine((value) => !value.candidates || value.count !== undefined)
   .refine((value) => (value.selection === undefined) !== (value.count === undefined), {
     message: 'Either a selection or a count',
   })
@@ -192,6 +201,7 @@ export const MeasurePrice = z.strictObject({
   workspaceId: WorkspaceId,
   // Tracked keywords priced: each distinct search counts once.
   keywords: count,
+  unsuited: count.optional(),
   orders: count,
   depth: RankDepth,
   channel: z.enum(['cloud', 'connect', 'selfhost']),
@@ -218,6 +228,7 @@ export const MeasurePrice = z.strictObject({
       // The smallest rest of balance and money limits. Null without one or for people who
       // do not see the billing.
       availableCents: count.nullable(),
+      limit: PurchaseLimit.nullable().optional(),
       blocked: z.enum(['limit', 'balance']).nullable(),
     })
     .optional(),
@@ -727,6 +738,7 @@ export const OrderKeywords = z.strictObject({
         position: rank.nullable(),
         depth: rank.nullable(),
         measuredAt: time.nullable(),
+        unknown: z.literal(true).optional(),
         // Measured without the website and held back, see RankingRow.doubt.
         unconfirmed: z.literal(true).optional(),
       }),

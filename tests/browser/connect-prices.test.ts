@@ -11,6 +11,7 @@ import type { z } from 'zod'
 import { ok } from '../features.ts'
 import { orderFixture } from '../keyword-orders.ts'
 import { product } from './product.ts'
+import { withComponent } from './component-page.ts'
 
 const changed =
   <T>(schema: z.ZodType<T>, change: (value: T) => void) =>
@@ -65,7 +66,11 @@ await test('a balance at Crawl Foundry reads in euros from the price to the rece
   await page.route(
     api + 'dashboard/orders',
     changed(OrderPage, ({ rows }) => {
-      for (const { detail } of rows) if (detail.channel === 'market') detail.simulated = false
+      for (const { detail } of rows)
+        if (detail.channel === 'market') {
+          detail.simulated = false
+          detail.payer = 'connect'
+        }
     }),
   )
 
@@ -104,4 +109,93 @@ await test('a balance at Crawl Foundry reads in euros from the price to the rece
   assert.doesNotMatch(receipt, /USD|\$|Direktabrechnung/)
   await p.screens('connect-receipt')
   p.clean()
+})
+
+// The current account deliberately differs from the quote and from the receipt.
+await test('market purchase windows show just the payer of each offer', async () => {
+  const component = `
+    import {createRoot} from 'react-dom/client'
+    import {QueryClient,QueryClientProvider} from '@tanstack/react-query'
+    import {PageContext} from './context.ts'
+    import {translator} from './messages.ts'
+    import {MarketPurchase, OrderSummary} from './market-purchase.tsx'
+    import {SeriesReview} from './market-series-review.tsx'
+    import {BuyTerms, reviewHint} from './domain-view-buy.tsx'
+    import {reviewOffers} from './domain-view-purchase.ts'
+
+    const now = Date.now()
+    const market = {market:'DE',language:'de',device:'desktop',engine:'google',location:null}
+    const selection = {domain:'shop.example',kind:'domainSnapshot',market}
+    const site = {organization:'Team',organizationId:'team',workspaceId:'shop'}
+    const data = {identity:{session:'test'},directory:{organizations:[{...site,role:'owner'}]}}
+    function Windows({source}) {
+      const simulated = source === 'test'
+      const payer = simulated ? undefined : source
+      const linked = source !== 'connect'
+      const t = translator('de',linked || 'cloud')
+      const pricing = source === 'supplier'
+        ? {baseUsd:'0.1',rowUsd:'0.001',externalUsd:'0.2',eurPerUsd:'1'} : undefined
+      const quote = {...selection,payer,simulated,pricing,rows:100,maximumCents:20,
+        host:'data.example',expiresAt:now+60000,availableCents:200,documentId:null,pending:false}
+      const review = (kind,report) => reviewOffers([{
+        request:{selection:{...selection,kind},report},
+        quote:{...quote,kind,report}
+      }])
+      const domain = review('domainSnapshot')
+      const links = review('marketLinks')
+      const competitors = review('domainSnapshot',{type:'rivals'})
+      const missing = review('domainSnapshot',{type:'gap',rival:'other.example'})
+      const plan = {...quote,selection,state:'quoted',cadence:'weekly',maximumRuns:2,
+        firstAt:now+30000,slots:[now+30000,now+604830000],totalCents:40,
+        totalExternalUsd:pricing?'0.4':null,validUntil:now+700000000}
+      const order = {...quote,id:'receipt',state:'queued',chargedCents:null,
+        acceptedAt:now,externalUsd:pricing?.externalUsd}
+      return <PageContext.Provider value={{t,locale:'de',site,data,linked,generation:1}}>
+        <div id={source}>
+          <section data-view="single">
+            <MarketPurchase selection={selection} purchase={{direct:!!pricing}} retryQuote={quote}/>
+          </section>
+          <section data-view="series"><SeriesReview plan={plan}/></section>
+          <section data-view="domain" title={reviewHint(t,domain)}><BuyTerms review={domain}/></section>
+          <section data-view="backlinks" title={reviewHint(t,links)}><BuyTerms review={links}/></section>
+          <section data-view="competitors"><BuyTerms review={competitors}/></section>
+          <section data-view="missing" title={reviewHint(t,missing)}><BuyTerms review={missing}/></section>
+          <section data-view="receipt"><OrderSummary order={order} exact/></section>
+        </div>
+      </PageContext.Provider>
+    }
+    createRoot(document.body).render(<QueryClientProvider client={new QueryClient()}>
+      {['wallet','connect','supplier','test'].map(source=><Windows key={source} source={source}/>)}
+    </QueryClientProvider>)`
+  await withComponent(component, async (page, mount) => {
+    await mount()
+    const direct = /direkt in Rechnung|Guthaben bleibt unverändert|Anbieter kann|separat ab|in USD/i
+    const wallet = /Guthaben deiner Organisation/
+    const connect = /Guthaben bei Crawl Foundry/
+    for (const source of ['wallet', 'connect', 'supplier', 'test']) {
+      const sections = page.locator('#' + source + ' section[data-view]')
+      await sections.last().waitFor()
+      assert.equal(await sections.count(), 7)
+      for (const section of await sections.all()) {
+        const view = await section.getAttribute('data-view')
+        const text = await section.evaluate((node: Element) => {
+          const titles = Array.from(node.querySelectorAll('[title]'), (e) => e.getAttribute('title'))
+          const tips = Array.from(node.querySelectorAll('[aria-description]'), (e) =>
+            e.getAttribute('aria-description'),
+          )
+          return [node.textContent, node.getAttribute('title'), ...titles, ...tips].join(' ')
+        })
+        const clue = source + ' ' + view + ' ' + text
+        if (source === 'test') assert.match(text, /Testabruf|Testguthaben|simuliert/, clue)
+        if (source === 'supplier') {
+          assert.match(text, /USD|Anbieterzugang/, clue)
+          assert.doesNotMatch(text, /aus dem Guthaben|vom Guthaben/, clue)
+        } else assert.doesNotMatch(text, direct, clue)
+        if (source === 'wallet') assert.match(text, /Guthaben deiner Organisation, höchstens/, clue)
+        else assert.doesNotMatch(text, wallet, clue)
+        if (source === 'connect') assert.match(text, connect, clue)
+        else assert.doesNotMatch(text, connect, clue)
+      }
+    }
+  })
 })

@@ -211,7 +211,7 @@ function Trend({ shared, points }: { shared: Shared; points: HistoryPoint[] }) {
       values: points.map(chosen.organic),
       area: true,
     },
-    ...(paid.some((v) => v)
+    ...(paid.some((v) => v !== null)
       ? [{ key: 'p', label: t('dvPaidShort'), color: 'var(--viz-warn)', values: paid }]
       : []),
   ]

@@ -142,7 +142,7 @@ export function ReportOrder({
       dismissible={!pending}
       settled={active}
     >
-      <div className="stack">
+      <div className="stack mr-order">
         <div>
           <strong>
             <bdi>{target.domain}</bdi>
@@ -161,7 +161,7 @@ export function ReportOrder({
             {formatDay(from, locale)} – {formatDay(to, locale)}
           </div>
         </div>
-        <p className="sub">{t('mrFree')}</p>
+        <p className="sub mr-free">{t('mrFree')}</p>
         {offers.isError ? (
           <LoadProblem error={offers.error} retry={check} />
         ) : !list ? (
@@ -197,15 +197,13 @@ export function ReportOrder({
               check={check}
               accepted={(quote) => remember({ scope, quote })}
               finish={finish}
+              close={close}
             />
           )
         ) : (
           list && !order && <Notice tone="amber" title={t('mrUnavailable')} />
         )}
         {problem}
-        <Button variant="ghost" disabled={pending} onClick={close}>
-          {t('close')}
-        </Button>
       </div>
     </Dialog>
   )
@@ -378,46 +376,6 @@ export function Section({
             show(true)
             catalog.refetch().catch(() => undefined)
           }}
-        />
-      )}
-    </Panel>
-  )
-}
-
-export function PaidSection({ target }: { target: Target }) {
-  const { t, site, go, path, search } = usePage()
-  const [ordering, order] = useState(false)
-  const name = t('mrPaid')
-  if (!site.canStart) return null
-  return (
-    <Panel
-      className="mr-report"
-      title={name}
-      tools={
-        <Button icon="plus" aria-label={t('mrAddLabel', { name })} onClick={() => order(true)}>
-          {t('mrAdd')}
-        </Button>
-      }
-    >
-      <p className="feature-pad sub">
-        {t('mrPaidSaved')} {t('mrFree')}
-      </p>
-      {ordering && (
-        <ReportOrder
-          request={{ type: 'paid' }}
-          target={target}
-          close={() => order(false)}
-          done={(id) =>
-            go(path, {
-              ...search,
-              marketDoc: id,
-              ansicht: 'daten',
-              status: 'paid',
-              filter: 'hits',
-              page: undefined,
-              kwPage: undefined,
-            })
-          }
         />
       )}
     </Panel>

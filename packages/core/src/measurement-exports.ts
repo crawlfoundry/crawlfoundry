@@ -31,7 +31,7 @@ const course = z.strictObject({ last, period })
 
 type Hit = Pick<
   Item<SearchTable>,
-  'query' | 'page' | 'clicks' | 'impressions' | 'ctr' | 'position' | 'change'
+  'query' | 'page' | 'clicks' | 'impressions' | 'ctr' | 'position' | 'change' | 'searchAi'
 >
 function searchColumns<R extends Hit>(by: SearchTableQuery['by']) {
   const column = columns<R>()
@@ -42,6 +42,38 @@ function searchColumns<R extends Hit>(by: SearchTableQuery['by']) {
     ...(by === 'query' ? [] : [column('page', ['Seite', 'Page'], 'text', 60, (r) => r.page)]),
     column('clicks', ['Klicks', 'Clicks'], 'number', 10, (r) => r.clicks),
     column('impressions', ['Impressionen', 'Impressions'], 'number', 14, (r) => r.impressions),
+    ...(by === 'page'
+      ? [
+          column(
+            'ai_from',
+            ['Google-KI ab', 'Google AI from'],
+            'date',
+            14,
+            (r) => r.searchAi?.current.period.from ?? null,
+          ),
+          column(
+            'ai_to',
+            ['Google-KI bis', 'Google AI to'],
+            'date',
+            14,
+            (r) => r.searchAi?.current.period.to ?? null,
+          ),
+          column(
+            'ai_clicks',
+            ['Google-KI-Klicks', 'Google AI clicks'],
+            'number',
+            18,
+            (r) => r.searchAi?.current.values.clicks ?? null,
+          ),
+          column(
+            'ai_impressions',
+            ['Google-KI-Einblendungen', 'Google AI impressions'],
+            'number',
+            24,
+            (r) => r.searchAi?.current.values.impressions ?? null,
+          ),
+        ]
+      : []),
     column('ctr', ['Klickrate in %', 'CTR in %'], 'number', 14, (r) => r.ctr),
     column('position', ['Position', 'Position'], 'number', 10, (r) => r.position),
     column(
@@ -61,11 +93,15 @@ function searchColumns<R extends Hit>(by: SearchTableQuery['by']) {
   ]
 }
 const day = <T>() => columns<{ from: string; values: T | null }>()
-const searchDay = day<{
-  clicks: number
-  impressions: number
-  ctr: number | null
-  position: number | null
+const searchDay = columns<{
+  from: string
+  searchAi?: { clicks: number; impressions: number } | undefined
+  values: {
+    clicks: number
+    impressions: number
+    ctr: number | null
+    position: number | null
+  } | null
 }>()
 const visitorDay = day<Record<'visitors' | 'visits' | 'views' | 'bounce' | 'duration', number | null>>()
 const indexRow = columns<IndexPage>()
@@ -121,6 +157,20 @@ export function measurementExports(db: Database): ExportSource[] {
             14,
             (r) => r.values?.impressions ?? null,
           ),
+          searchDay(
+            'ai_clicks',
+            ['Google-KI-Klicks', 'Google AI clicks'],
+            'number',
+            18,
+            (r) => r.searchAi?.clicks ?? null,
+          ),
+          searchDay(
+            'ai_impressions',
+            ['Google-KI-Einblendungen', 'Google AI impressions'],
+            'number',
+            24,
+            (r) => r.searchAi?.impressions ?? null,
+          ),
           searchDay('ctr', ['Klickrate in %', 'CTR in %'], 'number', 14, (r) => r.values?.ctr ?? null),
           searchDay(
             'position',
@@ -132,7 +182,10 @@ export function measurementExports(db: Database): ExportSource[] {
         ],
         pages: allWindows(async () => {
           const found = await searchPerformance(db, actor, siteOf(owner), { ...filter, interval: 'day' })
-          return 'current' in found ? { items: found.series ?? [], next: null } : found
+          if (!('current' in found)) return found
+          const days = new Map(found.searchAi?.days?.map((row) => [row.date, row]))
+          const items = (found.series ?? []).map((row) => ({ ...row, searchAi: days.get(row.from) }))
+          return { items, next: null }
         }, missing),
       }),
     }),
@@ -180,7 +233,7 @@ export function measurementExports(db: Database): ExportSource[] {
     exportSource({
       kind: 'visitors.breakdown',
       filter: VisitorBreakdownQuery.omit({ limit: true, offset: true }),
-      open: ({ actor, owner, filter }) => ({
+      open: ({ actor, owner, filter, missing }) => ({
         file: 'visitors-' + filter.by,
         columns: [
           share('name', ['Name', 'Name'], 'text', 60, (r) => r.name),
@@ -189,8 +242,9 @@ export function measurementExports(db: Database): ExportSource[] {
           share('share', ['Anteil in %', 'Share in %'], 'number', 14, (r) => r.share),
           share('change', ['Veränderung in %', 'Change in %'], 'number', 18, (r) => r.change),
         ],
-        pages: allWindows((range) =>
-          visitorBreakdown(db, actor, siteOf(owner), { ...filter, ...range }),
+        pages: allWindows(
+          (range) => visitorBreakdown(db, actor, siteOf(owner), { ...filter, ...range }),
+          missing,
         ),
       }),
     }),

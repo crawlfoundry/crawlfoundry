@@ -3,7 +3,9 @@
 // columns and every new read (docs/rankings-read.md, "Data depth").
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addReading, importKeywords } from '@crawlfoundry/core'
+import { Client, type QueryConfig } from 'pg'
+import { addReading, getSettings, updateSettings, importKeywords, library } from '@crawlfoundry/core'
+import { competitorAnalysisService } from '@crawlfoundry/core/competitors'
 import { rankingService } from '@crawlfoundry/core/rankings'
 import type { Results } from '@crawlfoundry/contracts/keywords'
 import { exampleRates } from '../keyword-orders.ts'
@@ -30,6 +32,170 @@ function serp(own: Record<number, string>, extra: Partial<Results> = {}): Result
     })
   return { depth: 100, results, ...extra }
 }
+
+await test('one best position per competitor, excluding the website under its parent', async (context) => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const domain = 'blog.garten.example'
+  const parent = 'garten.example'
+  await t.admin.query('UPDATE app.workspace SET domain=$2 WHERE id=$1', [a, domain])
+  const service = rankingService(t.app, exampleRates())
+  const analysis = competitorAnalysisService(t.app)
+  const [alone, shared] = (
+    await importKeywords(
+      t.app,
+      owner,
+      a,
+      keywords([
+        { phrase: 'Beet', topic: null },
+        { phrase: 'Rose', topic: null },
+      ]),
+    )
+  ).ids
+  assert.ok(alone && shared)
+  await service.addCompetitor(owner, a, { domain: parent })
+  await assert.rejects(service.addCompetitor(owner, a, { domain: 'shop.' + domain }), {
+    code: 'invalid_request',
+  })
+  for (const id of [alone, shared]) {
+    const value = serp(
+      {
+        1: 'https://blog.garten.example/rose',
+        2: 'https://de.blog.garten.example/beet',
+        3: 'https://keingarten.example/',
+        ...(id === shared && { 4: 'https://shop.garten.example/', 5: page('rose') }),
+      },
+      {
+        types: ['featured_snippet'],
+        features: { snippet: id === shared ? 'other' : 'own' },
+        hosts: { snippet: id === shared ? ['shop.garten.example'] : [domain] },
+      },
+    )
+    await addReading(t.app, owner, a, {
+      id,
+      reading: { kind: 'serp', source: 'manual', costCents: 0, observedAt: at(today - 1), value },
+    })
+  }
+  const period = { from: iso(today - 2), to: iso(today) }
+  const base = { period, filter: {} }
+  const grid = await service.competitorHeatmap(owner, a, base)
+  assert.deepEqual(grid.relations, { ahead: 1, behind: 0, onlyUs: 1, onlyThem: 0 })
+  assert.equal(grid.rows.find((row) => row.id === alone)?.cells[0]?.position, null)
+  assert.equal(grid.rows.find((row) => row.id === shared)?.cells[0]?.position, 4)
+  const ahead = await service.competitorHeatmap(owner, a, {
+    ...base,
+    relation: 'ahead',
+    pageSize: 10,
+  })
+  assert.equal(ahead.total, 1)
+  assert.deepEqual(ahead.relations, grid.relations)
+  assert.deepEqual(
+    ahead.rows,
+    grid.rows.filter((row) => row.id === shared),
+  )
+  const overview = await analysis.analysis(owner, a, base)
+  assert.partialDeepStrictEqual(overview.hosts[1], { host: parent, keywords: 1, top3: 0, snippet: 1 })
+  const duel = await analysis.duel(owner, a, { ...base, a: domain, b: parent })
+  assert.equal(duel.shared, 1)
+  assert.ok(duel.pages.every((p) => !p.url.includes(domain)))
+  const overlap = await service.overlap(owner, a, { ...base, pageSize: 100 })
+  assert.partialDeepStrictEqual(
+    overlap.items.find((x) => x.fixed),
+    {
+      host: parent,
+      shared: 1,
+      averagePosition: 4,
+      snippets: 1,
+    },
+  )
+  const serpData = await service.serp(owner, a, base)
+  const snippet = serpData.features.find((f) => f.type === 'featured_snippet')
+  assert.deepEqual(snippet?.owners, { own: 1, competitor: 1, other: 0, unknown: 0 })
+  assert.ok(snippet?.hosts?.some((h) => h.host === parent && h.owner === 'competitor'))
+  await t.admin.query('SELECT data.rank_maintain()')
+  const sums = await service.competitorTimeline(owner, a, { ...base, limit: 0 })
+  const points = await service.competitorTimeline(owner, a, {
+    period,
+    filter: { tracked: true },
+    limit: 0,
+  })
+  assert.deepEqual(sums.items, points.items)
+  assert.equal(sums.items[0]?.points.at(-1)?.keywords, 1)
+  for (const filter of [{}, { tracked: true }]) {
+    const card = await service.competitors(owner, a, { period, filter })
+    assert.partialDeepStrictEqual(card.items[0], { host: parent, keywords: 1, averagePosition: 4 })
+  }
+
+  await context.test(
+    'nested hosts match the former suffix join, including the duel pages',
+    async (tst) => {
+      const shop = 'shop.' + parent
+      await service.addCompetitor(owner, a, { domain: shop })
+      await t.admin.query(
+        `UPDATE data.rank_hit SET host='de.shop.garten.example',url='https://de.shop.garten.example/rose'
+       WHERE workspace_id=$1 AND keyword_id=$2 AND absolute=7 AND day=$3 AND profile=''`,
+        [a, alone, today - 1],
+      )
+      const { rows } = await t.admin.query<{ id: string; host: string; pos: number | null }>(
+        `SELECT k.id,c.host,min(h.organic) AS pos FROM data.keyword k
+       JOIN data.competitor c ON c.workspace_id=k.workspace_id AND c.state='confirmed'
+       LEFT JOIN data.rank_hit h ON h.workspace_id=k.workspace_id AND h.keyword_id=k.id
+         AND h.day=$2 AND h.profile='' AND h.organic IS NOT NULL AND NOT data.rank_is_own(h.host,$3)
+         AND (h.host=c.host OR right(h.host,length(c.host)+1)='.'||c.host)
+       WHERE k.workspace_id=$1 GROUP BY k.id,c.host`,
+        [a, today - 1, domain],
+      )
+      assert.equal(rows.length, 4)
+      const positions = await service.competitorHeatmap(owner, a, base)
+      for (const { id, host, pos } of rows) {
+        const row = positions.rows.find((r) => r.id === id)
+        assert.equal(row?.cells[positions.hosts.indexOf(host)]?.position, pos)
+      }
+
+      // The page breakdown must not read the entire hit table a third time.
+      let reads = 0
+      const trace = new Proxy(Reflect.get(Client.prototype, 'query'), {
+        apply(query, client: Client, args: [QueryConfig | string, unknown[]?]): unknown {
+          const [input] = args
+          const text = typeof input === 'string' ? input : input.text
+          reads += text.match(/\bdata\.rank_hit\b/g)?.length ?? 0
+          return Reflect.apply(query, client, args)
+        },
+      })
+      const { mock } = tst.mock.method(Client.prototype, 'query', trace)
+      const result = await analysis.duel(owner, a, { ...base, a: parent, b: shop })
+      mock.restore()
+      assert.ok(reads > 0 && reads <= 2)
+      assert.deepEqual(
+        result.points.map((r) => [r.a, r.b]),
+        [
+          [7, 7],
+          [4, 4],
+        ],
+      )
+      assert.equal(result.shared, 2)
+      assert.deepEqual(
+        result.pages.map((p) => [p.url, p.best, p.shared]),
+        [
+          ['https://de.shop.garten.example/rose', 7, 1],
+          ['https://shop.garten.example/', 4, 1],
+        ],
+      )
+    },
+  )
+})
+
+await test('a file reads the full grid beyond the interactive page limit', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const entries = Array.from({ length: 101 }, (_, i) => ({ phrase: 'Rose ' + i, topic: null }))
+  await importKeywords(t.app, owner, a, keywords(entries))
+  const service = rankingService(t.app)
+  const period = { from: iso(today - 2), to: iso(today) }
+  const grid = await service.competitorFile(owner, a, { period, filter: {} })
+  assert.equal(grid.rows.length, 101)
+  assert.equal(new Set(grid.rows.map((r) => r.id)).size, 101)
+})
 
 await test('rankings data depth', async (suite) => {
   await using t = await setup()
@@ -63,7 +229,14 @@ await test('rankings data depth', async (suite) => {
         source: 'manual',
         costCents: 0,
         observedAt: at(today - 30),
-        value: { volume, difficulty: null, competition: null, cpc, intent: null, trend: [] },
+        value: {
+          volume,
+          difficulty: null,
+          competition: null,
+          cpc,
+          intent: id === rosen ? 'commercial' : null,
+          trend: [],
+        },
       },
     })
   await metrics(rosen, 1000, { minor: 120, currency: 'EUR' })
@@ -127,6 +300,25 @@ await test('rankings data depth', async (suite) => {
   )
   const period = { from: iso(today - 13), to: iso(today) }
   const base = { period, filter: {} }
+
+  await suite.test('the library only counts known results with or without a feature', async () => {
+    const filtered = (present: boolean, actor = reader) =>
+      library(t.app, actor, a, {
+        order: 'phrase',
+        desc: false,
+        page: 1,
+        serp: { type: 'ai_overview', present },
+      })
+    assert.equal((await filtered(true)).total, 1)
+    assert.equal((await filtered(false)).total, 3)
+    await assert.rejects(filtered(false, other), { code: 'not_found' })
+    await t.admin.query('UPDATE app.workspace SET offline=true WHERE id=$1', [a])
+    const { revision, canCorrectDomain } = await getSettings(t.app, owner, a)
+    assert.equal(canCorrectDomain, false)
+    await assert.rejects(updateSettings(t.app, owner, a, { revision, domain: 'neu.example' }), {
+      code: 'conflict',
+    })
+  })
 
   await suite.test('page 1 leaves the reading and only the newest one stays', async () => {
     const stored = await t.admin.query<{ kept: number }>(
@@ -329,6 +521,15 @@ await test('rankings data depth', async (suite) => {
       [false, false, false],
     )
     assert.equal(row?.relation, 'behind')
+    const commercial = await service.competitorHeatmap(owner, a, {
+      ...base,
+      filter: { intent: 'commercial' },
+    })
+    assert.deepEqual(
+      commercial.rows.map((r) => r.id),
+      [rosen],
+    )
+    assert.equal(commercial.relations.behind, 1)
     const alone = await service.competitorHeatmap(owner, a, { ...base, relation: 'onlyThem' })
     assert.deepEqual([alone.total, alone.rows.map((r) => r.id)], [1, [baum]])
     assert.deepEqual(alone.relations, grid.relations)
@@ -545,6 +746,30 @@ await test('rankings data depth', async (suite) => {
     assert.equal(timeline.points.at(-1)?.never, 1)
     const groups = await service.groups(owner, b, { ...q, by: 'page' })
     assert.deepEqual(groups.items[0]?.rivals?.items, [{ url: radhaus('b'), path: '/b', keywords: 2 }])
+
+    await service.addCompetitor(owner, b, { domain: 'shops.example' })
+    await addReading(t.app, owner, b, {
+      id: early,
+      reading: {
+        kind: 'serp',
+        source: 'manual',
+        costCents: 0,
+        observedAt: at(today - 1),
+        value: serp({ 1: 'https://de.shops.example/rad', 2: radhaus('a') }),
+      },
+    })
+    const only = await service.competitorHeatmap(owner, b, { ...base, relation: 'onlyUs' })
+    assert.deepEqual(
+      only.rows.map((row) => row.id),
+      [ids[1]],
+    )
+    assert.equal(only.relations.onlyUs, 1)
+    const shared = await service.competitorHeatmap(owner, b, { ...base, relation: 'shared' })
+    assert.deepEqual(
+      shared.rows.map((row) => row.id),
+      [early],
+    )
+    assert.equal(shared.rows[0]?.cells[0]?.position, 1)
   })
 
   await suite.test('an older reading never replaces a newer page 1', async () => {
@@ -629,3 +854,14 @@ await test('rankings data depth', async (suite) => {
 function pageItem() {
   return { type: 'organic', absolute: 1, organic: 1, title: 'Alt', url: null, host: null, text: null }
 }
+
+await test('the latest result filter can read the entire point from its ordered index', async () => {
+  await using t = await setup()
+  const { rows } = await t.admin.query<{ definition: string }>(
+    "SELECT pg_get_indexdef('data.rank_point_latest_features'::regclass) AS definition",
+  )
+  assert.ok(
+    rows[0]?.definition.includes('(workspace_id, keyword_id, day DESC, observed_at DESC, profile DESC)'),
+  )
+  assert.ok(rows[0]?.definition.includes('INCLUDE (depth, serp, ai, snippet, local)'))
+})

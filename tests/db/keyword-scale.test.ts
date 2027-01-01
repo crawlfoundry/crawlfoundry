@@ -124,3 +124,31 @@ await test(
     for (const [name, ms] of Object.entries(times)) assert.ok(ms < budget * 3, `${name}: ${ms} ms`)
   },
 )
+
+await test('question filter on 100,000 stored keywords', { skip: !process.env.CF_LOAD }, async () => {
+  await using t = await setup()
+  const { a, reader } = t.fixture
+  await t.admin.query(
+    `INSERT INTO data.keyword(workspace_id,phrase,normalized,market,language,device,engine,location,source,tracked,lists,status,tags,created_at,updated_at,adopted_at)
+    SELECT $1,word,word,'DE','de','desktop','google','','manual',false,'{}','backlog','{}',$2,$2,$2
+    FROM (SELECT (CASE WHEN i%5=0 THEN 'lohnt sich solar ' ELSE 'solaranlage ' END)||i AS word FROM generate_series(1,100000) i) words`,
+    [a, Date.now()],
+  )
+  await t.admin.query('ANALYZE data.keyword')
+  const times: number[] = []
+  for (let i = 0; i < 3; i++) {
+    const start = performance.now()
+    const result = await library(t.app, reader, a, {
+      question: true,
+      page: 1,
+      order: 'phrase',
+      desc: false,
+      size: 25,
+    })
+    assert.equal(result.total, 20000)
+    times.push(performance.now() - start)
+  }
+  const median = times.sort((a, b) => a - b)[1]!
+  console.log(JSON.stringify({ questions100k: Math.round(median) }))
+  assert.ok(median < budget * 3)
+})

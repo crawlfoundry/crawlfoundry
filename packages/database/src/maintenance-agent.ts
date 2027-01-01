@@ -7,6 +7,7 @@ export async function pendingAgents(db: Client, org: string, workspace: string) 
   const pending = await db.query(
     `SELECT r.id AS "runId",d.model,d.account_id AS "accountId",r.maximum_cents AS "runMaximumCents",d.ref,d.round,
        d.prior_cents AS "priorCents",d.channel,d.eur_per_usd AS "eurPerUsd",
+       EXISTS(SELECT FROM billing.agent_sale s WHERE s.wake_id=r.wake_id) AS "walletSale",
        u.created_at::text AS "reservedAt",u.maximum_cents AS "operatorMaximumCents",
        u.cost_cents AS "operatorCents",u.receipt->>'hash' AS "externalIdSha256",u.receipt->>'usd' AS "reportedUsd"
      FROM jobs.agent_run r LEFT JOIN LATERAL (
@@ -42,14 +43,27 @@ export async function reconcileAgent(
   actor: string,
   pricing: AgentPricing,
 ) {
-  const { runId, ref, externalId, evidenceSha256, outcome, amountUsd } = cmd.receipt
+  const { runId, ref, externalId, evidenceSha256, outcome, amountUsd, accountId, model } = cmd.receipt
   const prior = await db.query<{ same: boolean; charged: number; operator: number }>(
-    `SELECT p.external_id=$5 AND p.evidence=$6 AND p.amount_usd=$7 AND p.outcome=$8 AS same,
+    `SELECT p.external_id=$5 AND p.evidence=$6 AND p.amount_usd=$7 AND p.outcome=$8
+       AND (NOT EXISTS(SELECT FROM billing.agent_sale s WHERE s.wake_id=r.wake_id)
+         OR (d.account_id=$9 AND d.model=$10)) AS same,
        p.charged_cents AS charged,p.operator_cents AS operator
      FROM billing.agent_receipt p JOIN billing.agent_dispatch d ON d.ref=p.ref
      JOIN jobs.agent_run r ON r.id=d.run_id
      WHERE r.id=$1 AND d.ref=$2 AND r.workspace_id=$3 AND r.organization_id=$4`,
-    [runId, ref, cmd.workspace, cmd.organization, externalId, evidenceSha256, amountUsd, outcome],
+    [
+      runId,
+      ref,
+      cmd.workspace,
+      cmd.organization,
+      externalId,
+      evidenceSha256,
+      amountUsd,
+      outcome,
+      accountId,
+      model,
+    ],
   )
   const saved = prior.rows[0]
   if (saved) {
@@ -59,18 +73,23 @@ export async function reconcileAgent(
   const pending = await db.query(
     `SELECT r.maximum_cents AS cap,r.price_version AS version,d.channel,d.eur_per_usd AS fx,
         d.prior_cents AS previous,d.maximum_cents AS maximum,u.maximum_cents AS exposure,u.cost_cents AS recorded,
+        s.wake_id IS NOT NULL AS "isSale",
+        CASE WHEN s.wake_id IS NOT NULL THEN billing.agent_sale_cost(r,true,d.ref,$6::numeric) END AS sale,
         EXISTS(SELECT FROM billing.agent_instruction i WHERE i.wake_id=r.wake_id) AS instruction
      FROM jobs.agent_run r JOIN billing.agent_dispatch d ON d.run_id=r.id
      JOIN app.provider_usage u ON u.id=d.ref
+     LEFT JOIN billing.agent_sale s ON s.wake_id=r.wake_id
      WHERE r.id=$1 AND d.ref=$2 AND r.workspace_id=$3 AND r.organization_id=$4
        AND r.runner='platform' AND r.state='running' AND r.failure='acceptance_unknown'
+       AND NOT jobs.sale_overdue(r)
+       AND (s.wake_id IS NULL OR (d.account_id=$7 AND d.model=$8))
        AND r.generation=d.generation+1 AND r.settled_at IS NULL AND u.kind='openrouter'
        AND (u.receipt->>'hash' IS NULL OR u.receipt->>'hash'=billing.agent_receipt_hash($5))
        AND (u.receipt->>'usd' IS NULL OR (u.receipt->>'usd')::numeric=$6::numeric)
        AND NOT EXISTS (SELECT FROM billing.agent_dispatch e JOIN app.provider_usage v ON v.id=e.ref
          WHERE e.run_id=r.id AND e.ref<>d.ref AND (e.round>d.round OR v.cost_cents IS NULL))
      FOR UPDATE OF r,u`,
-    [runId, ref, cmd.workspace, cmd.organization, externalId, amountUsd],
+    [runId, ref, cmd.workspace, cmd.organization, externalId, amountUsd, accountId, model],
   )
   const call = z
     .strictObject({
@@ -83,6 +102,8 @@ export async function reconcileAgent(
       exposure: z.int().positive(),
       recorded: z.int().nonnegative().nullable(),
       instruction: z.boolean(),
+      isSale: z.boolean(),
+      sale: z.int().nonnegative().nullable(),
     })
     .parse(pending.rows[0])
   const operatorCents = pricing.operatorCents(amountUsd, call.fx)
@@ -95,8 +116,9 @@ export async function reconcileAgent(
         })
       : 0
   // A supplier receipt cannot replace the undelivered Cloud instruction.
-  const chargedCents = call.instruction ? 0 : call.previous + current
+  const chargedCents = call.sale ?? (call.instruction ? 0 : call.previous + current)
   if (
+    (call.isSale && call.sale === null) ||
     operatorCents > call.exposure ||
     current > call.maximum ||
     chargedCents > call.cap ||

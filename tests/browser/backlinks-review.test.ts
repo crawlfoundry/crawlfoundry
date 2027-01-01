@@ -6,6 +6,7 @@ import type { Link, MarketLinks } from '@crawlfoundry/contracts/documents'
 import { featureClient, ok } from '../features.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 await test('backlink review keeps distinct pairs, source context and conflicting HTTP results through filtering and CSV', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
@@ -133,7 +134,7 @@ await test('backlink review keeps distinct pairs, source context and conflicting
     assert.ok(plain.includes(field), field)
   await page.goto(imported + partial)
   await visible('5 von 5 Links')
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await page.getByRole('button', { name: /Lost links in the upper third/ }).click()
   await click(lost)
   await dialog.getByText('Germany · German · Desktop').waitFor()

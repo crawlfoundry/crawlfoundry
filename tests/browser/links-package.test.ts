@@ -5,6 +5,7 @@ import type { MarketLink, MarketLinks } from '@crawlfoundry/contracts/documents'
 import { featureClient, ok } from '../features.ts'
 import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 await test('domain activity opens the matching inventory, exact anchor and referrer evidence, and comparable domains', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
@@ -89,7 +90,7 @@ await test('domain activity opens the matching inventory, exact anchor and refer
   await changes.getByRole('link', { name: link.to, exact: true }).waitFor()
   await page.setViewportSize({ width: 375, height: 900 })
   await verifyLayout(page, 'referring domain evidence')
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await visible('Compare referring domains')
   await page.goto(domain)
   await page.getByRole('button', { name: /Links to 404 or 410.*1$/ }).click()

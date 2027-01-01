@@ -9,7 +9,7 @@ import { priceReply } from '../dataforseo-rates.ts'
 
 const samplePrompt = Prompt.parse({
   ...{ kind: 'prompt', text: 'Welche Buchhaltungssoftware passt?', market: 'DE', language: 'de' },
-  ...{ brand: 'Lexware', tracked: true },
+  ...{ brand: 'Buchstern', tracked: true },
 })
 const scope = {
   site: WorkspaceId.parse(randomUUID()),

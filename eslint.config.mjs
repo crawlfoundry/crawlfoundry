@@ -2,6 +2,7 @@ import js from '@eslint/js'
 import { defineConfig, globalIgnores } from 'eslint/config'
 import { builtinRules } from 'eslint/use-at-your-own-risk'
 import ts from 'typescript-eslint'
+import { translationRule } from './tools/translation-rule.mjs'
 
 const boundaries = (patterns) => [
   'error',
@@ -130,6 +131,11 @@ export default defineConfig([
     files: ['apps/web/src/**/*.{ts,tsx}'],
     ...errorRules,
     rules: { 'errors/boundary': ['error', plainPost] },
+  },
+  {
+    files: ['apps/web/src/**/*.{ts,tsx}'],
+    plugins: { texts: { rules: { values: translationRule } } },
+    rules: { 'texts/values': 'error' },
   },
   {
     files: ['apps/web/src/**/*.tsx'],

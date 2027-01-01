@@ -1,7 +1,20 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { sample } from '@crawlfoundry/contracts/agent/keywords'
-import { modifyKeywords, trashService } from '@crawlfoundry/core'
+import { randomUUID } from 'node:crypto'
+import { DocumentId } from '@crawlfoundry/contracts/documents'
+import { KeywordId } from '@crawlfoundry/contracts/keywords'
+import { visibilityRows } from './visibility-rows.ts'
+import {
+  changeQuestions,
+  importKeywords,
+  keyword,
+  readMeasuredQuestions,
+  saveQuestions,
+  watchKeywords,
+  modifyKeywords,
+  trashService,
+} from '@crawlfoundry/core'
 import { agentServer, type Reply } from '../agent.ts'
 import { prepare } from '../capabilities/keywords.ts'
 import { setup } from '../setup.ts'
@@ -321,7 +334,8 @@ await test('own keywords and figures that cannot be stored name the entry', asyn
   ] as const) {
     const { status, body: answer } = await server.rest(program, 'POST', path, body)
     assert.deepEqual([status, answer.error], invalid, JSON.stringify(body))
-    assert.deepEqual(answer.fields, [{ path: field, issue: 'custom' }])
+    const issue = field === 'results' ? 'incomplete_positions' : 'custom'
+    assert.deepEqual(answer.fields, [{ path: field, issue }])
   }
   // Two spellings of one keyword are one keyword, the first stays.
   const twice = [{ phrase: 'Rosen gießen' }, { phrase: 'rosen  gießen' }]
@@ -342,4 +356,162 @@ await test('own keywords and figures that cannot be stored name the entry', asyn
     await server.rest(program, 'POST', base + '/lists/preview', { rules }),
   )
   assert.deepEqual([sum.count, sum.volume], [2, 2 * volume])
+})
+
+await test('questions link across both areas, within the same market, without buying', async () => {
+  await using t = await setup()
+  await using server = await agentServer(t)
+  const { a, b, owner, reader, other } = t.fixture
+  const rows = visibilityRows(t)
+  const promptId = await rows.question(a, 'Was kosten Rosen?')
+  const paused = await rows.question(a, 'Womit düngen?', false)
+  const foreign = await rows.question(b, 'Was kosten Rosen?')
+  const long = DocumentId.parse(randomUUID())
+  const twin = DocumentId.parse(randomUUID())
+  const body = { brand: 'GartenHaus', market: 'DE', language: 'de', tracked: true } as const
+  await changeQuestions(t.app, owner, a, {
+    action: 'add',
+    questions: [
+      { ...body, id: long, text: 'Wie ' + 'a'.repeat(177) },
+      { ...body, id: twin, text: 'WAS KOSTEN ROSEN？', brand: 'Rosenhandel' },
+    ],
+  })
+  const mcp = await server.connect('mcp')
+  const api = await server.connect('api')
+  const base = '/api/v1/sites/' + a
+  const list = 'Fragen'
+  const save = { action: 'from_questions', promptIds: [promptId, twin, long, paused, foreign], list }
+  const batch = data(await server.call(mcp, 'keywords_save', save))
+  assert.deepEqual(batch, {
+    saved: 1,
+    refused: [
+      { promptId: twin, reason: 'duplicate' },
+      { promptId: long, reason: 'too_long' },
+      { promptId: paused, reason: 'not_watched' },
+      { promptId: foreign, reason: 'missing' },
+    ],
+  })
+  const single = { promptIds: [promptId], list }
+  const both = await Promise.all([
+    saveQuestions(t.app, owner, a, single),
+    saveQuestions(t.app, owner, a, single),
+  ])
+  assert.ok(both.every((part) => part.saved === 1 && !part.refused.length))
+  assert.deepEqual(data(await server.rest(api, 'POST', base + '/keywords/from-questions', single)), {
+    saved: 1,
+    refused: [],
+  })
+  const found = data<{ items: { id: string; phrase: string }[] }>(
+    await server.call(mcp, 'keywords_list', { view: 'rows', filter: { question: true } }),
+  )
+  assert.deepEqual(
+    found.items.map((row) => row.phrase),
+    ['Was kosten Rosen'],
+  )
+  const id = KeywordId.parse(found.items[0]?.id)
+  const details = await keyword(t.app, reader, a, id)
+  assert.equal(details.entry.tracked, false)
+  assert.equal(details.entry.metrics, null)
+  assert.ok(details.question && [promptId, twin].includes(details.question.id))
+  const linked = { id, lists: [list] }
+  const measured = await readMeasuredQuestions(t.app, reader, a, { prompts: [promptId], track: true })
+  assert.deepEqual(measured.rows[0]?.keyword, linked)
+  const prompt = { view: 'prompt', promptId }
+  assert.deepEqual(data(await server.call(mcp, 'ai_prompts_list', prompt)).keyword, linked)
+  const get = { view: 'details', keywordId: id }
+  assert.deepEqual(
+    data(await server.rest(api, 'GET', base + '/keywords/' + id)).question,
+    details.question,
+  )
+  assert.deepEqual(data(await server.rest(api, 'GET', base + '/ai/prompts/' + promptId)).keyword, linked)
+  assert.deepEqual(data(await server.call(mcp, 'keywords_list', get)).question, details.question)
+  const saveToAi = { action: 'from_keywords', keywordIds: [id], brand: body.brand }
+  const known = data(await server.call(mcp, 'ai_visibility_save', saveToAi))
+  assert.partialDeepStrictEqual(known, { done: [], watched: 3, schedules: [] })
+  assert.equal((known.same as string[]).length, 1)
+  for (const ids of [[], Array<string>(201).fill(id)]) {
+    assert.deepEqual(
+      refused(await server.call(mcp, 'keywords_save', { ...save, promptIds: ids })),
+      invalid,
+    )
+    assert.deepEqual(
+      refused(await server.call(mcp, 'ai_visibility_save', { ...saveToAi, keywordIds: ids })),
+      invalid,
+    )
+  }
+  const keywordsOnly = await server.connect('mcp', {
+    rights: { sites: ['read'], keywords: ['read', 'write'] },
+  })
+  const aiOnly = await server.connect('mcp', {
+    rights: { sites: ['read'], ai_visibility: ['read', 'write'] },
+  })
+  assert.equal(data(await server.call(keywordsOnly, 'keywords_list', get)).question, undefined)
+  assert.equal(data(await server.call(aiOnly, 'ai_prompts_list', prompt)).keyword, undefined)
+  assert.deepEqual(refused(await server.call(keywordsOnly, 'keywords_save', save)), [403, 'forbidden'])
+  assert.deepEqual(refused(await server.call(aiOnly, 'ai_visibility_save', saveToAi)), [
+    403,
+    'forbidden',
+  ])
+  await assert.rejects(saveQuestions(t.app, reader, a, single), /forbidden/)
+  await assert.rejects(saveQuestions(t.app, other, a, single), /not_found/)
+  await assert.rejects(watchKeywords(t.app, reader, a, { keywordIds: [id] }), /forbidden/)
+  assert.deepEqual((await watchKeywords(t.app, owner, b, { keywordIds: [id] })).refused, [
+    { keywordId: id, reason: 'missing' },
+  ])
+  const add = async (market: 'DE' | 'AT', language: 'de' | 'en', phrases: string[]) =>
+    (
+      await importKeywords(t.app, owner, a, {
+        market,
+        language,
+        engine: 'google',
+        device: 'mobile',
+        location: null,
+        source: 'manual',
+        list: null,
+        tracked: false,
+        maximumCents: 0,
+        entries: phrases.map((phrase) => ({ phrase, topic: null })),
+      })
+    ).ids
+  for (const wrong of [
+    await add('AT', 'de', ['Was kosten Rosen']),
+    await add('DE', 'en', ['Was kosten Rosen']),
+  ]) {
+    assert.equal((await keyword(t.app, reader, a, wrong[0]!)).question, undefined)
+  }
+  const [fresh, plain, old] = await add('DE', 'de', ['Lohnt sich Solar', 'Solaranlage', 'WOMIT DÜNGEN'])
+  assert.ok(fresh && old && plain)
+  const watch = { keywordIds: [fresh, plain, old], brand: body.brand }
+  const result = data<{ done: string[] }>(
+    await server.rest(api, 'POST', base + '/ai/prompts/from-keywords', watch),
+  )
+  assert.partialDeepStrictEqual(result, {
+    watched: 5,
+    refused: [{ keywordId: plain, reason: 'not_question' }],
+    schedules: [],
+  })
+  assert.ok(result.done.includes(paused))
+  const again = await watchKeywords(t.app, owner, a, watch)
+  assert.deepEqual(again.done, [])
+  assert.deepEqual(new Set(again.same), new Set(result.done))
+  await changeQuestions(t.app, owner, a, { action: 'track', prompts: [promptId, twin], tracked: false })
+  assert.equal((await keyword(t.app, reader, a, id)).question, undefined)
+  await t.admin.query("UPDATE app.organization SET disabled_modules=ARRAY['keywords'] WHERE id=$1", [
+    t.fixture.org,
+  ])
+  assert.equal(
+    (await readMeasuredQuestions(t.app, reader, a, { prompts: [promptId], track: true })).rows[0]
+      ?.keyword,
+    undefined,
+  )
+  await assert.rejects(watchKeywords(t.app, owner, a, watch), /forbidden/)
+  await t.admin.query("UPDATE app.organization SET disabled_modules=ARRAY['visibility'] WHERE id=$1", [
+    t.fixture.org,
+  ])
+  assert.equal((await keyword(t.app, reader, a, fresh)).question, undefined)
+  await assert.rejects(saveQuestions(t.app, owner, a, single), /forbidden/)
+  assert.equal(
+    (await t.admin.query('SELECT id FROM jobs.visibility_batch WHERE workspace_id=$1', [a])).rowCount,
+    0,
+  )
 })

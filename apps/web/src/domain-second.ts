@@ -89,7 +89,7 @@ export function useSecondDomain(
       return {
         offer: quote.second && {
           ...quote.second,
-          ...{ blocked: quote.blocked, remainingCents: quote.remainingCents },
+          ...{ blocked: quote.blocked, remainingCents: quote.remainingCents, limit: quote.limit },
         },
         ...{ due: named(true), current },
         currentAt: Math.min(...current.map((part) => data?.[part]?.observedAt ?? Date.now())),

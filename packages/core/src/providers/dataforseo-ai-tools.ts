@@ -10,12 +10,15 @@ import {
   type BrandAnswers,
 } from '@crawlfoundry/contracts/ai-tools'
 import { firstMention, verifiedJudgement } from '@crawlfoundry/contracts/ai-tools-report'
-import { belongsTo } from '@crawlfoundry/contracts/documents'
+import { questionRowLimit } from '@crawlfoundry/contracts/domain-checks'
+import { QuestionPlatform } from '@crawlfoundry/contracts/connect-link'
+import { belongsTo, visibleAnswer } from '@crawlfoundry/contracts/documents'
 import type { Market } from '@crawlfoundry/contracts/keywords'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
+import { Fault } from '../fault.ts'
 import { locationCodes } from './dataforseo-products.ts'
 import { VISIBILITY_MODEL_DEFAULTS } from './visibility-models.ts'
-import { googleSource } from './visibility-normalize.ts'
+import { answerPrefix, googleSource } from './visibility-normalize.ts'
 
 type Place = Pick<Market, 'market' | 'language'>
 export type AiToolRequest = {
@@ -44,26 +47,43 @@ const line = (value: string | null | undefined, max: number) =>
     .replace(/[\p{Cs}]+$/u, '')
     .trim()
 
+function inlineLinks(value: string, images: boolean) {
+  const host = /^(?:www\.)?[a-z0-9.-]+\.[a-z]{2,}$/iu
+  const label = images ? /!\[([^[\]]*)\]\(/gu : /\[([^[\]]*)\]\(/gu
+  const address = /(?:[^()]|\([^)]*\))*\)/uy
+  const flat = /[^()]*\)/uy
+  let tail = address
+  let start = 0
+  let text = ''
+  for (let match = label.exec(value); match; match = label.exec(value)) {
+    tail.lastIndex = label.lastIndex
+    if (!tail.test(value)) {
+      // No outer closing parenthesis remains. Only an inner link can still close.
+      tail = flat
+      continue
+    }
+    text += value.slice(start, match.index)
+    if (!images && !host.test(match[1]!)) text += match[1]!
+    start = label.lastIndex = tail.lastIndex
+  }
+  return text + value.slice(start)
+}
+
 // Readable Markdown: headings, lists and bold stay, inline source marks go.
 // The sources are listed separately, so nothing is lost.
 export function answerText(value: string | null | undefined, max = 48000) {
-  const host = /^(?:www\.)?[a-z0-9.-]+\.[a-z]{2,}$/iu
-  return (value ?? '')
-    .replace(/[^\P{Cc}\n\t]|\p{Cs}|\uFFFD/gu, '')
-    .replace(/!\[[^\]]*\]\((?:[^()]|\([^)]*\))*\)/gu, '')
-    .replace(/\[\[\d+\]\](?:\([^)]*\))?/gu, '')
-    .replace(/\[([^\]]*)\]\((?:[^()]|\([^)]*\))*\)/gu, (_, name: string) =>
-      host.test(name) ? '' : name,
-    )
+  const clean = (value ?? '').replace(/[^\P{Cc}\n\t]|\p{Cs}|\uFFFD/gu, '')
+  const linked = inlineLinks(clean, true).replace(/\[\[\d+\]\](?:\([^)]*\))?/gu, '')
+  const text = inlineLinks(linked, false)
     .replace(/\[\d+(?:[.,]\s*\d+)*\]/gu, '')
     .replace(/\\([.:()\-+!&#*_[\]])/gu, '$1')
     .replace(/`/gu, '')
     .replace(/^---+$/gmu, '')
-    .replace(/[ \t]+(?=[,.;:!?](?:\s|$)|$)/gmu, '')
+    .replace(/(?<![ \t])[ \t]+(?=[,.;:!?](?:\s|$)|$)/gmu, '')
     .replace(/\n{3,}/gu, '\n\n')
     .trim()
-    .slice(0, max)
-    .trim()
+  const answer = answerPrefix(text.slice(0, max), text.slice(max))
+  return visibleAnswer(answer) ? answer : ''
 }
 
 const hostOf = (value: string | null | undefined) => {
@@ -105,15 +125,21 @@ const located = ({ market, language }: Place) => ({
 
 // ---- Stored answers ----
 export const storedAnswerPage = 100
+export const storedAnswerCost = (rows: number) => ((100 + rows) / 1000).toFixed(3)
 export type StoredTarget = { topic: string } | { domain: string }
 export function storedAnswersRequest(
   target: StoredTarget,
   place: Place,
   rows: number,
   tag: string,
+  options: { platform?: QuestionPlatform; onlyWithRequests?: boolean } = {},
 ): AiToolRequest {
-  if (!Number.isInteger(rows) || rows < 1 || rows > storedAnswerPage)
-    throw new Error('Invalid row limit')
+  if (
+    !Number.isInteger(rows) ||
+    rows < 1 ||
+    rows > (options.onlyWithRequests ? questionRowLimit : storedAnswerPage)
+  )
+    throw new Fault('invalid_request')
   const entity =
     'topic' in target
       ? {
@@ -136,12 +162,14 @@ export function storedAnswersRequest(
         target: [entity],
         ...located(place),
         limit: rows,
+        ...(options.platform && { platform: options.platform }),
+        ...(options.onlyWithRequests && { filters: ['ai_search_volume', '>', 0] }),
         order_by: ['ai_search_volume,desc'],
         tag,
       },
     ],
     // Base price per request plus one price per delivered answer.
-    maximumUsd: ((100 + rows) / 1000).toFixed(3),
+    maximumUsd: storedAnswerCost(rows),
   }
 }
 
@@ -177,30 +205,89 @@ const mention = z.object({
   monthly_searches: z.array(monthly).nullish().catch(null),
   last_response_at: z.string().nullish(),
 })
+const volume = z.int().min(0).max(10000000000)
+const paidMention = mention.extend({
+  platform: QuestionPlatform,
+  question: z
+    .string()
+    .min(1)
+    .max(700)
+    .regex(/^[^\p{Cc}\p{Cs}\uFFFD]+$/u),
+  answer: z
+    .string()
+    .min(1)
+    .max(48000)
+    .regex(/^(?:[^\p{Cc}\p{Cs}\uFFFD]|[\t\n\r\u007f-\u009f])+$/u),
+  ai_search_volume: volume.nullish(),
+  monthly_searches: z
+    .array(
+      z.object({
+        year: z.int().min(2000).max(9999),
+        month: z.int().min(1).max(12),
+        search_volume: volume.nullish(),
+      }),
+    )
+    .max(24)
+    .nullish(),
+  last_response_at: z
+    .string()
+    .max(48)
+    .refine((v) => {
+      const at = Date.parse(v.replace(' +00:00', 'Z').replace(' ', 'T'))
+      return at > 0 && at <= Date.now() + 86400000
+    })
+    .nullish(),
+})
 const mentions = z.object({
   total_count: count.nullish(),
   items: z.array(z.unknown()).max(1000).nullish(),
 })
+const questionMentions = mentions.extend({
+  items: z.array(z.unknown()).max(questionRowLimit).nullish(),
+})
+// At most 700 + 1500 UTF-16 units, 8 ASCII hosts and 24 months per row.
+// Including JSON escapes and spacing this stays below 11 KB per row.
+function questionSites(entries: RawSource[], own?: string | null) {
+  const sites = new Set<string>()
+  const result = entries.flatMap((entry) => {
+    const page = googleSource(entry)
+    const domain = hostOf(page ? new URL(page).hostname : entry.domain)
+    if (!domain || sites.has(domain) || domain === 'google.com') return []
+    sites.add(domain)
+    return [{ domain, place: sites.size }]
+  })
+  const cited = own && result.find((site) => belongsTo(site.domain, own))
+  return {
+    sources: cited && cited.place > 8 ? [...result.slice(0, 7), cited] : result.slice(0, 8),
+    ...(result.length > 8 && { sourcesTruncated: true }),
+  }
+}
 export function readStoredAnswers(
   value: unknown,
   domain?: string | null,
+  filtered = false,
 ): {
   report: StoredAnswers
   partial: boolean
   unreadable: number
 } {
-  const data = mentions.parse(value)
+  const data = (filtered ? questionMentions : mentions).parse(value)
   const items = data.items ?? []
   const rows: StoredAnswer[] = []
   let unreadable = 0
   const seen = new Set<string>()
+  const limit = filtered ? 1500 : 8000
   for (const raw of items) {
-    const { data: row } = mention.safeParse(raw)
+    const { data: row } = (filtered ? paidMention : mention).safeParse(raw)
     const engine =
       row &&
       ({ google: 'google', chat_gpt: 'chatgpt' } as Record<string, 'google' | 'chatgpt'>)[row.platform]
     const question = line(row?.question, 700)
-    const answer = answerText(row?.answer, 8000)
+    const cleaned = answerText(row?.answer)
+    const answer = cleaned
+      .slice(0, limit)
+      .replace(/\p{Cs}$/u, '')
+      .trimEnd()
     if (!row || !engine || !question || !answer) {
       unreadable++
       continue
@@ -210,12 +297,23 @@ export function readStoredAnswers(
     const parsed = StoredAnswer.safeParse({
       question,
       engine,
-      volume: row.ai_search_volume ?? null,
+      volume: filtered && engine === 'chatgpt' ? null : (row.ai_search_volume ?? null),
+      ...(filtered && { volumeKind: engine === 'google' ? 'google_searches' : 'ai_estimate' }),
+      ...(filtered &&
+        engine === 'chatgpt' && {
+          aiRequests:
+            row.ai_search_volume == null
+              ? null
+              : { estimate: row.ai_search_volume, engine, observedAt: at ?? Date.now() },
+          aiRequestsReason: row.ai_search_volume == null ? 'not_reported' : null,
+        }),
       ...volumes(row.monthly_searches),
       ...(at && { seen: at }),
-      // 100 answers share one stored page of at most 2 MB.
       answer,
-      sources: readSources(row.sources ?? [], 20, domain),
+      ...(cleaned.length > limit && { answerTruncated: true }),
+      ...(filtered
+        ? questionSites(row.sources ?? [], domain)
+        : { sources: readSources(row.sources ?? [], 20, domain) }),
     })
     if (parsed.success) {
       seen.add(engine + question)
@@ -248,7 +346,7 @@ const livePrice: Record<AiEngine, string> = {
   aiOverview: '0.004',
   // These two also charge the tokens and searches of the model itself.
   perplexity: '0.030',
-  claude: '0.100',
+  claude: VISIBILITY_MODEL_DEFAULTS.anthropic.maximumUsd,
 }
 export function liveAnswerRequest(
   engine: AiEngine,
@@ -290,6 +388,7 @@ export function liveAnswerRequest(
         ...(engine === 'aiOverview' && {
           depth: 10,
           load_async_ai_overview: true,
+          resolve_goto_urls: true,
           // On by default at the supplier and charged on top of the price above.
           resolve_poisoned_results: false,
         }),

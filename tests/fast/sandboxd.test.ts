@@ -141,6 +141,11 @@ await test('only an isolated self-host agent gets its own database role and opti
       repository,
     )
   check({})
+  for (const address of ['', 'oci://registry.example/team/computer-package@sha256:' + 'a'.repeat(64)])
+    for (const flag of ['0', '1'])
+      check({
+        environment: { ...environment, CF_COMPUTER_PACKAGE: address, CF_COMPUTER_SUBSCRIPTION: flag },
+      })
   assert.throws(() => check({ volumes: [mount, { ...catalog, read_only: false }] }))
   const withFiles = {
     environment: { ...environment, CF_REPOSITORY_SOCKET: '1' },
@@ -168,6 +173,8 @@ await test('only an isolated self-host agent gets its own database role and opti
   assert.throws(() => check({}, true))
   for (const change of [
     { CF_TASK: 'audits' },
+    { CF_COMPUTER_PACKAGE: 'oci://registry.example/team/computer-package:latest' },
+    { CF_COMPUTER_SUBSCRIPTION: 'maybe' },
     { CF_SERVICE_MODE: 'connect-cloud' },
     { CF_SERVICE_MODE: 'connect-local' },
     { CF_AGENT_KEY_MODE: 'shared' },

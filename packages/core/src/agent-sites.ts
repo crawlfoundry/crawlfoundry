@@ -1,5 +1,7 @@
 import type { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
-import { agentSites, type Database, type Principal } from '@crawlfoundry/database'
+import type { z } from 'zod'
+import type { SiteChangeInput } from '@crawlfoundry/contracts/agent/sites'
+import { agentSites, settings, type Database, type Principal } from '@crawlfoundry/database'
 import { Fault, workspaceCommand, workspaceQuery } from './access.ts'
 import { effects } from './modules.ts'
 import { organizationReach } from './organizations.ts'
@@ -15,7 +17,8 @@ export async function addSite(db: Database, actor: Principal, org: OrganizationI
     await organizationReach(tx, actor, org)
     return agentSites.add(tx, domain)
   })
-  if ('error' in result) throw new Fault(result.error)
+  if ('error' in result)
+    throw new Fault(result.error, 'reason' in result ? { reason: result.reason } : {})
   return result
 }
 // Without an ID the client of the connection.
@@ -32,9 +35,40 @@ export async function renameOwnCustomer(
   if (!renamed) throw new Fault('not_found')
   return { id: renamed, name }
 }
-export const changeSite = (
+export function changeSite(
   db: Database,
   actor: Principal,
   id: WorkspaceId,
-  input: agentSites.SiteChange,
-) => workspaceCommand(db, actor, id, (tx, s) => agentSites.change(tx, s, input))
+  input: z.infer<typeof SiteChangeInput>,
+) {
+  return workspaceCommand(db, actor, id, async (tx, s) => {
+    const { market, language, revision, tracking, ...labels } = input
+    if ((market || language) && revision === undefined) throw new Fault('invalid_request')
+    // Also locks the website and checks the manager behind this connection.
+    const changed = await agentSites.change(tx, s, {
+      hidden: labels.hidden,
+      ...(revision === undefined && { name: labels.name }),
+    })
+    let held = await settings.crawlDefaults(tx, s)
+    if (revision !== undefined && revision !== held.revision) throw new Fault('conflict')
+    if (market || language || (revision !== undefined && labels.name !== undefined)) {
+      const saved = await settings.store(tx, s, {
+        ...held,
+        ...(market && { market }),
+        ...(language && { language }),
+        ...(labels.name !== undefined && { name: labels.name }),
+      })
+      if (!saved) throw new Fault('conflict')
+      held = await settings.crawlDefaults(tx, s)
+    }
+    if (tracking && !(await settings.saveTracking(tx, s, tracking))) throw new Fault('conflict')
+    return {
+      ...changed,
+      name: held.name,
+      market: held.market,
+      language: held.language,
+      revision: held.revision,
+      tracking: await settings.trackingDefaults(tx, s.site),
+    }
+  })
+}

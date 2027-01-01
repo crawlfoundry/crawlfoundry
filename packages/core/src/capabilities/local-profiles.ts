@@ -201,11 +201,11 @@ const reviews = capability({
   async run(call, query) {
     const { db, actor, site, page } = call
     ordered(query.from, query.to)
-    const { rows, total, withheld } = await businessReviews(db, actor, site.id, query, span(page))
+    const result = await businessReviews(db, actor, site.id, query, span(page))
+    const { rows, total, withheld, measured } = result
     if (withheld) throw new Fault('not_shared')
     const missing = total ? [] : await noBusiness(call, 'items')
-    // Without a filter the list is empty because nobody fetched any.
-    if (!total && !missing.length && !Object.keys(query).length)
+    if (!measured && !missing.length && !Object.keys(query).length)
       missing.push({
         ...{ fields: ['items'], reason: 'not_measured' },
         next:

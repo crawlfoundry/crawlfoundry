@@ -50,6 +50,16 @@ await test('only rules of the audit judge a page', () => {
     // Structured data is a chance and no duty.
     ...{ heading: 'medium', structured: null, images: 'medium', index: 'medium' },
   })
+  // One slow answer is rated on the shown scale, but is no finding of the audit.
+  assert.ok(!facts.rules.some((rule) => rule.startsWith('response_')))
+  for (const [ms, rating] of [
+    [800, 'good'],
+    [801, 'medium'],
+    [1800, 'medium'],
+    [1801, 'poor'],
+    [null, null],
+  ] as const)
+    assert.equal(rateMeasure({ ...facts, ms }, 'response'), rating)
   // Without a measured first byte the whole answer counts, never a zero.
   assert.equal(page(good).facts.ms, 90)
   assert.equal(page(good, { elapsed: undefined }).facts.ms, null)

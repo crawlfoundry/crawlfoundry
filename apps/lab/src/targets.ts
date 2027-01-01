@@ -52,7 +52,23 @@ export function systemResolver(): Resolve {
 
 export function fixedResolver(server?: string): Resolve {
   if (!server) return systemResolver()
-  const ip = z.ipv4().refine(publicAddress).parse(server)
+  return dnsResolver(z.ipv4().refine(publicAddress).parse(server))
+}
+
+const firewallDns = '127.0.0.1:5353'
+export function firewallResolver() {
+  return dnsResolver(firewallDns)
+}
+
+// A restarted helper gets a fresh network namespace. Exit to rejoin it.
+export async function checkFirewall() {
+  const resolver = new Resolver({ timeout: 1000, tries: 1 })
+  resolver.setServers([firewallDns])
+  const answer = await resolver.resolve4('ready.lab.invalid')
+  if (answer.length !== 1 || answer[0] !== '127.0.0.1') throw new Error('Lab firewall unavailable')
+}
+
+function dnsResolver(ip: string): Resolve {
   return async (host, signal) => {
     signal.throwIfAborted()
     const resolver = new Resolver({ timeout: 1400, tries: 1 })

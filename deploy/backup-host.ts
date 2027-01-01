@@ -137,10 +137,11 @@ function launch(i: Installation) {
 
 // The controller holds the installation lock. Wait for the in-flight restore check
 // before changing the schema, credentials or identity, or taking a manual dump.
-export function stopBackups(i: Installation) {
+export function stopBackups(i: Installation, beforeStop?: () => void) {
   if (!existsSync(join(i.home, 'secrets', 'backup-profile'))) return false
   const args = ['--profile', 'backup']
   if (!compose(i, [...args, 'ps', '-q', 'backup'])) return false
+  beforeStop?.()
   compose(i, [...args, 'stop', '--timeout', '300', 'backup'])
   return true
 }

@@ -1,5 +1,16 @@
 import { z } from 'zod'
 
+export const fileRules = [
+  'asset_broken',
+  'asset_large',
+  'asset_empty',
+  'asset_type',
+  'asset_cache',
+  'asset_slow',
+] as const
+export type FileRule = (typeof fileRules)[number]
+export const fileRule = (rule: string): rule is FileRule => fileRules.some((key) => key === rule)
+
 export const Rule = z.enum([
   'title_missing',
   'title_multiple',
@@ -108,6 +119,10 @@ export const Rule = z.enum([
   'device_links_missing',
   'mobile_alternate_invalid',
   'viewport_fixed',
+  // Rule set 14. Local files.
+  ...fileRules,
+  // Rule set 15. Pages that answer 200 with a repeated error text.
+  'soft_404',
 ])
 export type Rule = z.infer<typeof Rule>
 // Earlier versions remain comparable for unchanged rules. See audit_rule_template.sql.
@@ -126,9 +141,12 @@ export type Rule = z.infer<typeof Rule>
 // counts http links to the site itself as link_http_internal instead of
 // external_link_insecure. Those three compare only between runs of rule set 12.
 // Rule set 13 fetches pages with a mobile user agent and adds the rules from
-// device_content_delta on (rule_set_thirteen.sql). They compare only between runs of
-// rule set 13. Every other rule stays comparable.
-export const ruleVersion = 13
+// device_content_delta on (rule_set_thirteen.sql). They compare from version 13.
+// Rule set 14 checks local files from the response headers.
+// Rule set 15 starts a new comparison series for page-level measurements.
+// Rule set 16 includes accessible heading names in page text and comparisons.
+export const ruleVersion = 16
+export const largeAssetBytes = 1_000_000
 // Rule set 10. Clicks from the homepage from which a page counts as deep. Common
 // guidance keeps important pages within three clicks.
 export const deepClicks = 4
@@ -255,14 +273,25 @@ const definitions: Record<Rule, Definition> = {
   http_redirect_missing: ['security', 'warning', 12],
   http_redirect_temporary: ['security', 'info', 12],
   link_http_internal: ['security', 'warning', 12],
-  device_content_delta: ['content', 'warning', null],
-  device_metadata_delta: ['index', 'warning', null],
-  device_structured_missing: ['structured', 'warning', null],
-  device_links_missing: ['links', 'warning', null],
-  mobile_alternate_invalid: ['index', 'warning', null],
-  viewport_fixed: ['meta', 'info', null],
+  device_content_delta: ['content', 'warning', 13],
+  device_metadata_delta: ['index', 'warning', 13],
+  device_structured_missing: ['structured', 'warning', 13],
+  device_links_missing: ['links', 'warning', 13],
+  mobile_alternate_invalid: ['index', 'warning', 13],
+  viewport_fixed: ['meta', 'info', 13],
+  asset_broken: ['reach', 'error', 14],
+  asset_large: ['content', 'warning', 14],
+  asset_empty: ['content', 'warning', 14],
+  asset_type: ['content', 'warning', 14],
+  asset_cache: ['content', 'warning', 14],
+  asset_slow: ['reach', 'warning', 14],
+  soft_404: ['reach', 'warning', 15],
 }
 export const ruleCategory = (rule: Rule) => definitions[rule]?.[0]
+export function ruleAvailable(rule: Rule, version: number | null) {
+  const [, , since, previous] = definitions[rule]
+  return version !== null && version >= (previous?.[0] ?? since ?? ruleVersion)
+}
 export const ruleLevel = (rule: Rule): RuleLevel => definitions[rule]?.[1] ?? 'warning'
 export const ruleSeverity = (rule: Rule): z.infer<typeof Severity> =>
   ruleLevel(rule) === 'error' ? 'error' : 'warning'
@@ -280,6 +309,7 @@ export function ruleComparable(
   if (!known) return false
   const first = Math.min(earlier, later)
   const last = Math.max(earlier, later)
+  if ((first < 15 && last >= 15) || (first < 16 && last >= 16)) return false
   const [, , since, previous] = definitions[known]
   if (previous && first >= previous[0] && last <= previous[1]) return true
   return since !== null && first >= since && last <= ruleVersion

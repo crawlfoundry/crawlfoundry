@@ -1,3 +1,9 @@
+import { priceRefresh } from './agent-model-refresh.ts'
+import { z } from 'zod'
+import { personal, type AiWay } from '@crawlfoundry/contracts/ai-payer'
+import { aiPayer, personalText, textOffer, type PlanOffer, type PlanOrder } from './ai-payer.ts'
+import type { PlanService } from './chatgpt-link.ts'
+import { moduleCommand, moduleQuery } from './modules.ts'
 import type { TextSize } from './text-request.ts'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
@@ -11,8 +17,12 @@ import { RelayUnavailable } from './connect-relay/client.ts'
 import type { ModelSelection } from '@crawlfoundry/contracts/agent-model-catalog'
 import { Cents } from '@crawlfoundry/contracts/access'
 import {
+  account,
+  chatgpt,
   agentModels,
+  answerLab,
   company,
+  competitorStudy,
   providerSettings,
   type Database,
   type Principal,
@@ -20,6 +30,7 @@ import {
   type Tx,
 } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
+import { requireAi } from './ai-display.ts'
 import { decimal, units } from './amount.ts'
 import { maximumRequestUsd, pickModel, type PickedModel } from './agent-model-catalog.ts'
 import { channelOf, saleOf } from './agent-model-catalog-service.ts'
@@ -37,13 +48,15 @@ import type { Transport } from './providers/provider-http.ts'
 import { limitCode } from './spending.ts'
 import { channelCents, purchaseCharge } from './wallet-purchase.ts'
 
-// One call of a cheap model that returns a short text: the text about a company
-// (company-brief.ts) and the answer to a review (review-answers.ts). It is reserved and
-// settled like every other purchase. A self-hosted installation pays its own provider
-// account. In the Cloud the balance pays the price of the channel, and only for a usable text.
+// Interactive texts can use a personal plan. Only paid orders enter the ledger.
 
 export type TextHub = { refresh(): Promise<unknown>; profile(): InstallationProfile }
-export type TextDeps = { hub: TextHub; send?: Transport | undefined; connect?: TextAccess }
+export type TextDeps = {
+  hub: TextHub
+  send?: Transport | undefined
+  connect?: TextAccess
+  plan?: PlanService | undefined
+}
 // Two amounts: what the payer confirms and what the operator's account pays.
 export type TextOffer = {
   connect?: TextQuote
@@ -52,10 +65,28 @@ export type TextOffer = {
   supplierCents: number
   balance: 'enough' | 'short' | null
 }
+type TextOrder = Pick<company.BriefOrder, 'ref' | 'automatic' | 'source' | 'review'> & {
+  quote?: TextQuote | null | undefined
+  destination?: { note: string; language: string }
+  selection?: ModelSelection
+  agreedCents: number
+  rate: string | null
+}
+export type PersonalOffer =
+  | PlanOffer
+  | (TextOffer & {
+      way: 'wallet' | 'own_key' | 'connect'
+      planStamp?: never
+      google?: never
+    })
 // setup: no account or no model. limit: a limit of the organization, the client, the website or
 // the person. account: the operator's account takes no order now. closed: nothing is sold here.
 export type NoText = 'setup' | 'limit' | 'account' | 'closed'
-export type TextResult = 'ready' | 'little' | 'failed'
+export type TextResult = 'ready' | 'little' | 'failed' | 'model_price'
+export function textResult(outcome: ChatOutcome, usable: boolean): TextResult {
+  if (outcome.ok) return usable ? 'ready' : 'little'
+  return outcome.confirmedUnbilled && outcome.reason === 'model_price' ? outcome.reason : 'failed'
+}
 export { requestSize, fitting, plain, type TextSize } from './text-request.ts'
 
 export function textCharge(
@@ -91,9 +122,22 @@ export function textPrice(
   }
 }
 
-export function modelTexts(db: Database, { hub, send, connect }: TextDeps, size: TextSize) {
+// Without a reliable promise of the operator some texts never leave.
+function storageRefusal(
+  source: company.TextSource,
+  { entry, price }: PickedModel,
+): 'closed' | 'setup' | undefined {
+  const route = price.route?.storage
+  if (source === 'answer_lab' && (entry.storage.kind !== 'none' || (route && route !== 'none')))
+    return 'closed'
+  if (source === 'comparison' && (entry.storage.kind === 'kept' || route === 'kept')) return 'closed'
+  if ((source === 'analysis' || source === 'study') && route === 'kept') return 'setup'
+  return undefined
+}
+
+export function modelTexts(db: Database, { hub, send, connect, plan }: TextDeps, size: TextSize) {
   const channel = channelOf(db)
-  const gateway = platformGateway(() => hub.profile(), send)
+  const gateway = platformGateway(() => hub.profile(), send, priceRefresh(db.entry, send))
   // A second click waits for the same call instead of ordering another one.
   const running = new Map<string, Promise<unknown>>()
 
@@ -104,6 +148,21 @@ export function modelTexts(db: Database, { hub, send, connect }: TextDeps, size:
     review?: string,
     accepted?: Consent,
   ) {
+    if (!size.groups && actor.kind === 'session' && channel === 'selfhost') {
+      await hub.refresh()
+      const chosen = await moduleQuery(
+        review ? 'keywords' : 'knowledge',
+        db,
+        actor,
+        site,
+        z.string(),
+        async (tx, s) => (await payer(tx, s)).way,
+      )
+      if (chosen !== 'connect') {
+        if (accepted?.connect) throw new Fault('conflict')
+        return undefined
+      }
+    }
     if (!connect || channel !== 'selfhost' || actor.kind !== 'session') {
       if (accepted?.connect) throw new Fault('conflict')
       return undefined
@@ -127,15 +186,29 @@ export function modelTexts(db: Database, { hub, send, connect }: TextDeps, size:
     rate: string | null,
     quote?: TextQuote | null,
   ): Promise<TextOffer | NoText> {
+    // The search lab measures answers. Every other text is written for the person who asks.
+    if (source !== 'answer_lab' && (await account.aiHidden(tx))) return 'closed'
+    if (source === 'answer_lab' && (channel !== 'selfhost' || quote)) return 'closed'
+    if (
+      source === 'study' &&
+      (channel !== 'selfhost' || quote || (await competitorStudy.textStep(tx, s, 'check', {})) !== true)
+    )
+      return 'closed'
     if (quote === null) return 'closed'
     if (quote) return currentText(tx, s, source, quote)
     if (channel === 'connect') return 'closed'
     const entry = hub.profile().ai.openrouter
     if (!rate || !entry || !gateway.eurPerUsd?.()) return 'setup'
     const desk =
-      source === 'analysis'
-        ? await agentModels.knowledgeDesk(tx, s.site)
-        : await agentModels.view(tx, s.org)
+      source === 'comparison'
+        ? await agentModels.comparisonDesk(tx, s.site)
+        : source === 'answer_lab'
+          ? await answerLab.models(tx, s)
+          : source === 'study'
+            ? await competitorStudy.desk(tx, s)
+            : source === 'analysis'
+              ? await agentModels.knowledgeDesk(tx, s.site)
+              : await agentModels.view(tx, s.org)
     if (!desk) return 'setup'
     const picked = pickModel({
       catalog: desk.catalog,
@@ -144,7 +217,8 @@ export function modelTexts(db: Database, { hub, send, connect }: TextDeps, size:
       role: 'watcher',
     })
     if (typeof picked === 'string') return 'setup'
-    if (source === 'analysis' && picked.price.route?.storage === 'kept') return 'setup'
+    const kept = storageRefusal(source, picked)
+    if (kept) return kept
     const { supplierCents, maximumCents } = textPrice(channel, picked.price, rate, size)
     const room = await company.briefRoom(tx, s, maximumCents, source)
     if (room === 'channel') return 'closed'
@@ -155,23 +229,105 @@ export function modelTexts(db: Database, { hub, send, connect }: TextDeps, size:
     return { picked, maximumCents, supplierCents, balance }
   }
 
-  // Checked again next to the reservation. The transaction of the caller ends before the call.
-  async function reserve(
+  function payer(tx: Tx, s: Scope, wallet = false) {
+    return aiPayer(tx, s, 'text', {
+      wallet,
+      cloud: channel === 'cloud',
+      ownKey: channel === 'selfhost' && !!hub.profile().ai.openrouter,
+      connect:
+        !!connect &&
+        (channel === 'selfhost' || ('comparison' in size && db.serviceMode === 'connect-local')),
+    })
+  }
+
+  async function personalOffer(
     tx: Tx,
     s: Scope,
-    order: Pick<company.BriefOrder, 'ref' | 'automatic' | 'source' | 'review'> & {
-      quote?: TextQuote | null | undefined
-      destination?: { note: string; language: string }
-      selection?: ModelSelection
-      // What the person saw.
-      agreedCents: number
-      rate: string | null
+    source: company.TextSource,
+    selection: ModelSelection | undefined,
+    rate: string | null,
+    quote?: TextQuote | null,
+    payWith?: 'wallet',
+  ): Promise<PersonalOffer | NoText> {
+    if (payWith && channel !== 'cloud') return 'closed'
+    // Who turned AI off still compares pages, by their words.
+    if (source === 'comparison' && (await account.aiHidden(tx))) return 'closed'
+    const chosen = await payer(tx, s, payWith === 'wallet')
+    if (!chosen.ready) return chosen.reason === 'setup' ? 'setup' : 'closed'
+    if (personal(chosen.way))
+      return quote ? 'closed' : textOffer(tx, s, chosen.way, source, plan, selection)
+    if (chosen.way !== 'wallet' && chosen.way !== 'own_key' && chosen.way !== 'connect') return 'closed'
+    if (chosen.way === 'connect' && quote === undefined) return 'setup'
+    if ((chosen.way === 'connect') !== !!quote) return 'closed'
+    const paid = await offer(tx, s, source, selection, rate, quote)
+    return typeof paid === 'string' ? paid : { ...paid, way: chosen.way }
+  }
+
+  async function orderText(
+    tx: Tx,
+    s: Scope,
+    actor: Principal,
+    accepted: {
+      payWith?: 'wallet' | undefined
+      way?: AiWay | undefined
+      planStamp?: string | undefined
     },
+    order: TextOrder,
   ) {
-    const { selection, agreedCents, rate, quote, destination, ...rest } = order
-    const terms = await offer(tx, s, order.source, selection, rate, quote)
+    if (actor.kind !== 'session' || actor.subject !== s.actor) throw new Fault('forbidden')
+    if (order.source !== 'answer_lab') await requireAi(tx)
+    const terms = await personalOffer(
+      tx,
+      s,
+      order.source,
+      order.selection,
+      order.rate,
+      order.quote,
+      accepted.payWith,
+    )
+    if (typeof terms === 'string' || (accepted.way && accepted.way !== terms.way))
+      throw new Fault('conflict')
+    if (!('planId' in terms)) {
+      if (accepted.planStamp || (accepted.payWith && (terms.way !== 'wallet' || order.automatic)))
+        throw new Fault('conflict')
+      if (accepted.payWith) await chatgpt.walletText(tx, order.ref)
+      return reservePaid(tx, s, order, terms)
+    }
+    if (
+      order.automatic ||
+      order.agreedCents !== 0 ||
+      accepted.way !== terms.way ||
+      accepted.planStamp !== terms.planStamp
+    )
+      throw new Fault('conflict')
+    const status = await company.orderBrief(tx, s, {
+      ...order,
+      maximumCents: 0,
+      supplierCents: 0,
+      binding: { channel: terms.way, planId: terms.planId, model: terms.model },
+    })
+    if (status !== 'ok' && status !== 'known' && status !== 'open') throw new Fault('conflict')
+    const personal: PlanOrder = {
+      ...terms,
+      actor,
+      site: s.site,
+      feature:
+        order.source === 'comparison' ? 'content' : order.source === 'review' ? 'keywords' : 'knowledge',
+    }
+    return { ...personal, status }
+  }
+
+  // Checked again next to the reservation. The transaction of the caller ends before the call.
+  async function reserve(tx: Tx, s: Scope, order: TextOrder) {
+    const terms = await offer(tx, s, order.source, order.selection, order.rate, order.quote)
+    if (typeof terms === 'string') throw new Fault('conflict')
+    return reservePaid(tx, s, order, terms)
+  }
+
+  async function reservePaid(tx: Tx, s: Scope, order: TextOrder, terms: TextOffer) {
+    const { agreedCents, quote, destination } = order
     const entry = hub.profile().ai.openrouter
-    if (typeof terms === 'string' || terms.maximumCents > agreedCents) throw new Fault('conflict')
+    if (terms.maximumCents > agreedCents) throw new Fault('conflict')
     const { maximumCents, supplierCents } = terms
     if (quote && (order.automatic || maximumCents !== agreedCents || terms.balance === 'short'))
       throw new Fault('conflict')
@@ -190,10 +346,12 @@ export function modelTexts(db: Database, { hub, send, connect }: TextDeps, size:
         }
       : entry && providerSettings.priceBinding(entry)
     if (!binding) throw new Fault('conflict')
-    const status = await company.orderBrief(tx, s, { ...rest, maximumCents, supplierCents, binding })
+    const status = await company.orderBrief(tx, s, { ...order, maximumCents, supplierCents, binding })
     if (status === 'limit') throw new Fault(await limitCode(tx, maximumCents))
     if (status === 'balance') throw new Fault('limit_reached')
-    if (status === 'busy') throw new Fault('rate_limited', { retryAfter: 3600 })
+    if (status === 'busy') throw new Fault('rate_limited', { retryAfter: 3600, reason: 'ai_day' })
+    if (status === 'ai_day' || status === 'ai_month')
+      throw new Fault('limit_reached', { reason: status })
     if (status === 'channel' || status === 'account') throw new Fault('unavailable')
     return { ...terms, status }
   }
@@ -202,10 +360,11 @@ export function modelTexts(db: Database, { hub, send, connect }: TextDeps, size:
   // without a reliable amount.
   async function ask(
     ref: string,
-    { picked }: TextOffer,
+    terms: TextOffer | PlanOrder,
     request: (model: string) => ChatRequest,
   ): Promise<{ outcome: ChatOutcome; usd: string | null }> {
-    const { price } = picked
+    if ('planId' in terms) return personalText(db, plan, ref, terms, request(terms.model))
+    const { price } = terms.picked
     const opened = gateway.open({ provider: platformProvider, model: price.model, price })
     const outcome: ChatOutcome = opened
       ? await opened.client
@@ -221,9 +380,13 @@ export function modelTexts(db: Database, { hub, send, connect }: TextDeps, size:
     ref: string,
     status: TextResult,
     usd: string | null,
-    terms: TextOffer,
+    terms: TextOffer | PlanOrder,
     answer?: string | null,
   ) {
+    if ('planId' in terms)
+      return moduleCommand(terms.feature, db, terms.actor, terms.site, (tx, s) =>
+        chatgpt.finish(tx, s.site, ref, status, answer),
+      )
     const close = (paid: Parameters<typeof company.settleBrief>[3]) =>
       company.settleBrief(db, ref, status, paid, answer)
     const rate = gateway.eurPerUsd?.()
@@ -231,7 +394,7 @@ export function modelTexts(db: Database, { hub, send, connect }: TextDeps, size:
   }
 
   return {
-    ...{ channel, prepare, offer, reserve, ask, settle },
+    ...{ channel, payer, prepare, offer, reserve, personalOffer, orderText, ask, settle },
     // The caller has to check the rights first.
     once<T>(ref: string, work: () => Promise<T>): Promise<T> {
       const open = running.get(ref) as Promise<T> | undefined

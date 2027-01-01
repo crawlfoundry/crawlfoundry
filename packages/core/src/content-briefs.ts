@@ -10,7 +10,7 @@ import {
   ContentBriefs,
   ContentGap,
 } from '@crawlfoundry/contracts/agent/content'
-import { linkable, readablePath, words } from '@crawlfoundry/contracts/content-signals'
+import { words } from '@crawlfoundry/contracts/content-signals'
 import { normalize } from '@crawlfoundry/contracts/keywords'
 import {
   agentContext,
@@ -27,7 +27,7 @@ import {
 } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
 import { inventory, optional, pagePath, siteUrl, type Inventory } from './content.ts'
-import { finder } from './content-links.ts'
+import { relatedPages } from './closest-pages.ts'
 import { readingMetrics } from './keyword-discovery-sources.ts'
 import { fold } from './keyword-discovery-text.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
@@ -63,7 +63,8 @@ async function storedFigures(tx: Tx, s: Scope, { market, keyword }: Pick<Body, '
   const figure = <K extends 'volume' | 'intent'>(name: K) => {
     for (const { value: stored, at, source } of found) {
       const value = readingMetrics(stored)?.[name]
-      if (value != null) return { value, at, source, purchased: source !== 'file' }
+      if (value != null)
+        return { value, at, source, purchased: source !== 'file' && source !== 'manual' }
     }
     return null
   }
@@ -147,12 +148,13 @@ async function companyFacts(tx: Tx, s: Scope, body: Body) {
   const notes: { row: Body['facts'][number]; rank: number }[] = []
   for (const { id, title, updatedAt, body: value } of facts) {
     const base = { documentId: id, title, at: updatedAt }
-    if (value.kind === 'profile')
+    if (value.kind === 'profile') {
+      if (value.words) body.words = value.words
       for (const category of ['brand', 'offer', 'audience', 'tone'] as const) {
         const text = value[category]
         if (text) profile.push({ ...base, category, text: text.slice(0, chars), origin: null })
       }
-    else {
+    } else {
       const { category = 'other', content, origin } = value
       if (category === 'rule' || category === 'tone') {
         rules.push({ ...base, category, text: content, origin })
@@ -181,44 +183,6 @@ async function companyFacts(tx: Tx, s: Scope, body: Body) {
   if (!profile.length) body.open.push('confirm_company')
   if (unreviewed) body.open.push('review_facts')
 }
-
-// Own pages about the words of the keyword, the closest first. Endings and compounds count,
-// as in "Hochbeet" and "Hochbeete". Words on nearly every page lead nowhere.
-const folded = (value: string) => fold(value).split(' ').filter(Boolean)
-const sameTopic = (a: string, b: string) => {
-  const [short, long] = a.length < b.length ? [a, b] : [b, a]
-  return short === long || (short.length >= 5 && long.startsWith(short))
-}
-function relatedPages(site: Inventory, keyword: string, own: string | undefined): Body['linkTargets'] {
-  const find = finder(site)
-  const wanted = words(keyword)
-    .filter((word) => word.length > 2 && !find.generic([word]))
-    .map(fold)
-  return site.pages
-    .flatMap((page) => {
-      if (page.path === own || !linkable(page)) return []
-      const said = [...find.wordsOf(page)].flatMap(folded)
-      const queries = find.queries(page)
-      const asked = queries.flatMap((row) => row.words.flatMap(folded))
-      const [inPage = 0, inSearch = 0] = [said, asked].map(
-        (known) => wanted.filter((word) => known.some((other) => sameTopic(word, other))).length,
-      )
-      if (!inPage && !inSearch) return []
-      const title = page.facts?.title ?? null
-      const query = queries.find((row) => row.words.length && !find.generic(row.words))
-      const anchor = query?.query.query ?? title ?? pageName(page.path)
-      return [{ page, rank: inPage * 2 + inSearch, target: { url: page.url, title, anchor } }]
-    })
-    .sort(
-      (a, b) =>
-        b.rank - a.rank || b.page.incoming - a.page.incoming || a.page.path.localeCompare(b.page.path),
-    )
-    .slice(0, 5)
-    .map(({ target }) => target)
-}
-// The last part of an address in words, where a page has no title.
-const pageName = (path: string) =>
-  words(readablePath(path).split('/').filter(Boolean).at(-1) ?? '').join(' ') || path
 
 function ownPages(site: Inventory, body: Body, own: string | undefined) {
   const { audit, search, missing } = site.basis

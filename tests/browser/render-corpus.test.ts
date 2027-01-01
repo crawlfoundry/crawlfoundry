@@ -193,9 +193,11 @@ await test('the hard page corpus renders in a real browser: decisions, findings 
     assert.equal(blog.decision, 'html')
     assert.ok(auto.summary.rendered < all.summary.rendered)
   }
-  // Rendered values that equal the raw HTML are not stored.
+  // Rendered values that equal the raw HTML are not stored. The element counts always are.
   assert.deepEqual(Object.keys(page(all.details, '/impressum')?.facts?.render ?? {}).toSorted(), [
+    'elements',
     'ms',
+    'rawElements',
     'why',
   ])
 })

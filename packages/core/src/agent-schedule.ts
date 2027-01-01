@@ -77,6 +77,7 @@ export type ScheduledAgent = {
   timeZone?: string | undefined
 }
 export type OpenWake = Wake & {
+  instructionVersion?: number | undefined
   expiresAt?: number | null | undefined
   legacyModel?: string | undefined
   approved?: ModelPriceProof | undefined
@@ -107,7 +108,7 @@ export function runIdentity(parts: unknown[]) {
   return { request, runId: key(['run', request]) as AgentRunId }
 }
 
-// Wakes first in the order they were requested, then the agents whose latest
+// Wakes in the order supplied by open_wakes, then the agents whose latest
 // slot has no scheduled run yet. An agent woken in this tick or busy with a
 // recent run takes its slot in a later tick.
 export function planTick(input: {
@@ -118,7 +119,7 @@ export function planTick(input: {
   const policies = new Map(input.schedule.map((a) => [a.agentId, a.model]))
   const runs: PlannedRun[] = []
   const woken = new Set<string>()
-  for (const wake of [...input.wakes].sort((a, b) => a.requestedAt - b.requestedAt)) {
+  for (const wake of input.wakes) {
     woken.add(wake.targetAgent + ':' + wake.workspaceId)
     runs.push({
       ...runIdentity(['wake', wake.wakeId]),

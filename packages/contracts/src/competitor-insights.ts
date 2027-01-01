@@ -2,10 +2,12 @@ import { z } from 'zod'
 import { WorkspaceId } from './access.ts'
 import { Day, Window } from './analytics.ts'
 import { plus, type KeywordGapRow } from './competitor-figures.ts'
-import { PoolEntry, PoolSource, PoolState, poolLimit } from './competitors.ts'
+import { DuelQuery, PoolEntry, PoolSource, PoolState, poolLimit } from './competitors.ts'
 import { inside, saveLimit, SaveTarget } from './domain-insights.ts'
 import { MarketKey } from './domain-profile.ts'
 import type { Ranked } from './domain-view.ts'
+import { ExportCreate, ExportFormat } from './exports.ts'
+import { CompetitorHeatmapQuery } from './rankings.ts'
 import { Intent, Market, Phrase } from './keywords.ts'
 import { LinkFlag } from './backlinks.ts'
 import { amount, count, NumberRange, pageOf, Paging, PeriodScope } from './market-insights.ts'
@@ -96,12 +98,12 @@ export const CompetitorHistory = z.strictObject({
 })
 
 // ---------------------------------------------------------------- keyword gaps
-export const GapKind = z.enum(['missing', 'shared', 'weaker', 'stronger'])
+export const GapKind = z.enum(['missing', 'shared', 'weaker', 'stronger', 'exclusive'])
 export type GapKind = z.infer<typeof GapKind>
 const Rivals = z.array(MarketDomain).min(1).max(poolLimit)
 export const KeywordGapFilter = z.strictObject({
   // missing: only competitors rank. shared: both do. weaker and stronger: shared keywords on
-  // which the best competitor stands above or below the own website.
+  // which the best competitor stands above or below the own website. exclusive: only us.
   kind: GapKind.default('missing'),
   // Confirmed competitors when left out.
   rivals: Rivals.optional(),
@@ -123,6 +125,23 @@ export const KeywordGapQuery = z.strictObject({
   direction: z.enum(['asc', 'desc']).optional(),
 })
 export type KeywordGapQuery = z.input<typeof KeywordGapQuery>
+const file = ExportCreate.pick({ locale: true }).extend({
+  format: ExportFormat.extract(['csv', 'xlsx', 'json']).default('csv'),
+})
+export const CompetitorExport = z.discriminatedUnion('kind', [
+  file.extend({
+    kind: z.literal('competitors.keyword_gaps'),
+    filter: KeywordGapQuery.omit({ limit: true, cursor: true }),
+  }),
+  file.extend({
+    kind: z.literal('competitors.keywords'),
+    filter: CompetitorHeatmapQuery.omit({ page: true, pageSize: true }),
+  }),
+  file.extend({ kind: z.literal('competitors.study'), filter: z.strictObject({ id: z.uuid() }) }),
+  file.extend({ kind: z.literal('competitors.duel'), filter: DuelQuery }),
+])
+export type CompetitorExport = z.input<typeof CompetitorExport>
+
 const GapRow = z.strictObject({
   phrase: z.string().min(1).max(200),
   volume: count.nullable(),
@@ -135,11 +154,15 @@ const GapRow = z.strictObject({
   own: position.nullable(),
   rivals: z
     .array(z.strictObject({ domain: WebsiteDomain, position, url: z.string().max(2100).nullable() }))
-    .min(1)
     .max(poolLimit),
 })
 export type GapRow = z.infer<typeof GapRow>
+export const GapUnavailable = z.enum(['no_rivals', 'missing_list', 'partial_list'])
+export const IntentCounts = z.record(z.enum([...Intent.options, 'unknown']), count)
 export const KeywordGaps = z.strictObject({
+  unavailable: GapUnavailable.nullable(),
+  // All matches before paging. No counts when the comparison is unavailable.
+  intentCounts: IntentCounts.nullable(),
   workspaceId: WorkspaceId,
   domain: WebsiteDomain,
   market: MarketKey,
@@ -148,6 +171,7 @@ export const KeywordGaps = z.strictObject({
   missing: z.array(WebsiteDomain).max(11),
   ...pageOf(GapRow),
 })
+export type KeywordGaps = z.infer<typeof KeywordGaps>
 
 export const missingGap = (row: KeywordGapRow): GapRow => ({
   phrase: row.phrase,
@@ -159,8 +183,7 @@ export const missingGap = (row: KeywordGapRow): GapRow => ({
   own: null,
   rivals: row.rivals.map(({ host, position, url }) => ({ domain: host, position, url: url ?? null })),
 })
-// Keywords the own list and at least one competitor share. A keyword counts as weaker when a
-// competitor stands above the own website, and as stronger when nobody does.
+// The caller checks that all competitor lists are complete before asking for exclusive rows.
 export function sharedGaps(
   own: readonly Ranked[],
   rivals: ReadonlyMap<string, readonly Ranked[]>,
@@ -189,8 +212,9 @@ export function sharedGaps(
     }
   return [...rows.values()]
     .filter((row) => {
-      const best = Math.min(...row.rivals.map(({ position }) => position))
+      if (kind === 'exclusive') return rivals.size > 0 && !row.rivals.length
       if (!row.rivals.length) return false
+      const best = Math.min(...row.rivals.map(({ position }) => position))
       return kind === 'shared' || (kind === 'weaker' ? best < row.own : best > row.own)
     })
     .sort(
@@ -205,7 +229,7 @@ export function gapMatches(filter: KeywordGapFilter, hidden: ReadonlySet<string>
   const text = filter.search?.toLowerCase()
   return (row: GapRow) =>
     hidden.has(row.phrase.toLowerCase()) === filter.hidden &&
-    row.rivals.length >= filter.minRivals &&
+    (filter.kind === 'exclusive' || row.rivals.length >= filter.minRivals) &&
     (!text || row.phrase.toLowerCase().includes(text)) &&
     inside(row.volume, filter.volume) &&
     inside(row.difficulty, filter.difficulty) &&

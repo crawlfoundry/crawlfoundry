@@ -1,4 +1,6 @@
-import { parse, type DefaultTreeAdapterTypes as Tree } from 'parse5'
+import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { foldWhitespace } from '@crawlfoundry/contracts/whitespace'
+import { parse, children, pageLabels, withinPageBudget, type PageSource } from './page-parser.ts'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { domainKey, pageKey } from '@crawlfoundry/contracts/backlinks'
 import type { Fetched, FetchJob, FetchPage } from '@crawlfoundry/contracts/fetch'
@@ -136,18 +138,15 @@ export function linkCheckService(db: Database, { file = false } = {}) {
 type Found = { to: string; anchor: string; follow: boolean }
 const attribute = (node: Tree.Element, name: string) =>
   node.attrs.find((attr) => attr.name === name)?.value
-const plain = (text: string) => text.replace(/\s+/g, ' ').trim()
-// The visible text of a link, for a linked picture its description.
-function words(node: Tree.Node): string {
-  if ('value' in node) return node.value
-  if ('tagName' in node && node.tagName === 'img') return ' ' + (attribute(node, 'alt') ?? '') + ' '
-  return 'childNodes' in node ? node.childNodes.map(words).join('') : ''
-}
-// Every link of a page with its full address, text and whether search engines may follow it.
-export function pageLinks(html: string, page: string, followed = true): Found[] {
-  const links: { href: string; anchor: string; rel: string }[] = []
+const plain = (text: string) => foldWhitespace(text).trim()
+export function eachPageLink(
+  html: PageSource,
+  page: string,
+  visit: (to: string, node: Tree.Element, follow: boolean) => void,
+) {
+  const links: Tree.Element[] = []
   let base = page
-  let follow = followed
+  let follow = true
   const stack: Tree.Node[] = [parse(html)]
   while (stack.length) {
     const node = stack.pop()!
@@ -160,23 +159,37 @@ export function pageLinks(html: string, page: string, followed = true): Found[] 
         /\b(nofollow|none)\b/i.test(attribute(node, 'content') ?? '')
       )
         follow = false
-      if ((node.tagName === 'a' || node.tagName === 'area') && href)
-        links.push({ href, anchor: plain(words(node)), rel: attribute(node, 'rel') ?? '' })
+      if ((node.tagName === 'a' || node.tagName === 'area') && href) links.push(node)
     }
-    if ('childNodes' in node) stack.push(...node.childNodes.toReversed())
+    children(node, stack)
   }
-  return links.flatMap(({ href, anchor, rel }) => {
-    const to = URL.parse(href, base)
-    return to && /^https?:$/.test(to.protocol)
-      ? [
-          {
-            to: to.href.slice(0, 2100).toWellFormed(),
-            anchor: anchor.slice(0, 300).toWellFormed(),
-            follow: follow && !/\bnofollow\b/i.test(rel),
-          },
-        ]
-      : []
+  // Inside out, so the monitor can reuse the labels of nested links.
+  let previous: string | undefined
+  let address: string | undefined
+  for (let i = links.length - 1; i >= 0; i--) {
+    const node = links[i]!
+    const href = attribute(node, 'href')!
+    if (href !== previous) {
+      previous = href
+      const to = URL.parse(href, base)
+      address = to && /^https?:$/.test(to.protocol) ? to.href.slice(0, 2100).toWellFormed() : undefined
+    }
+    if (address) visit(address, node, follow)
+  }
+}
+
+// Every link of a page with its full address, text and whether search engines may follow it.
+export function pageLinks(html: PageSource, page: string, followed = true): Found[] {
+  const links: Found[] = []
+  const { collect } = pageLabels('monitor', html)
+  eachPageLink(html, page, (to, node, follow) => {
+    links.push({
+      to,
+      anchor: collect(node).toWellFormed(),
+      follow: followed && follow && !/\bnofollow\b/i.test(attribute(node, 'rel') ?? ''),
+    })
   })
+  return links.reverse()
 }
 
 const unread = (reason: LinkCheckReason, status: number | null = null): linkChecks.Finding => ({
@@ -279,11 +292,13 @@ export async function readLinkCheck(db: Database, fetch: FetchPage, signal: Abor
       ? { ...unread('status', reply.status), state: 'gone' as const, reason: null }
       : reply.status !== 200
         ? unread('status', reply.status)
-        : judgeLink(
-            ticket,
-            pageLinks(reply.html, origin + reply.path, !reply.robots?.nofollow),
-            reply.status,
-          )
+        : (withinPageBudget(() =>
+            judgeLink(
+              ticket,
+              pageLinks(reply.html, origin + reply.path, !reply.robots?.nofollow),
+              reply.status,
+            ),
+          ) ?? unread('oversize', reply.status))
   const proven = found.state !== 'gone' || !needsQuery.test(address.path)
   await linkChecks.finish(
     db,

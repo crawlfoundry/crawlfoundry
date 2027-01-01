@@ -10,6 +10,7 @@ import { addWords } from './area-data.ts'
 import type { PlanDraft } from './area-draft.ts'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
+import { cut } from './export-values.ts'
 import { useSiteQuery } from './feature-state.tsx'
 
 type Source = NonNullable<LocalSuggestionQuery['source']>
@@ -74,8 +75,8 @@ export function WordsStep({
         </Button>
       </div>
       {refused && (
-        <p className="lr-say" role="alert">
-          <Icon name="warning" /> {t(refusals[refused.reason], { phrase: refused.phrase })}
+        <p className="lr-say" role="alert" title={refused.phrase}>
+          <Icon name="warning" /> {t(refusals[refused.reason], { phrase: cut(refused.phrase) })}
         </p>
       )}
       <div className="lr-words">
@@ -240,7 +241,9 @@ function Suggestions({
         </ul>
       ) : (
         <p className="sub">
-          {query.isPending ? t('loading') : t(search ? 'lrNoMatch' : nothing[source], { search })}
+          {query.isPending
+            ? t('loading')
+            : t(search ? 'lrNoMatch' : nothing[source], { search: cut(search) })}
         </p>
       )}
     </div>

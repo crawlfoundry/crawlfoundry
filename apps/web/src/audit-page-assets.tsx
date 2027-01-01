@@ -1,8 +1,14 @@
 import { useState } from 'react'
 import { Badge, Icon, Panel, Segments, type Tone } from '@crawlfoundry/ui'
-import type { Observations } from '@crawlfoundry/contracts/evidence'
-import type { AssetProof } from '@crawlfoundry/contracts/page-relations'
+import { fileRules, type Observations } from '@crawlfoundry/contracts/evidence'
+import {
+  assetIssue,
+  brokenAsset,
+  restrictedAsset,
+  type AssetProof,
+} from '@crawlfoundry/contracts/page-relations'
 import type { AuditId, UrlId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import { assetRequestLimit } from '@crawlfoundry/contracts/fetch'
 import { auditImagePath } from '@crawlfoundry/contracts/audit-image'
 import { usePage } from './context.ts'
 
@@ -12,12 +18,34 @@ function HttpBadge({ code }: { code: number | null | undefined }) {
   const { t } = usePage()
   // Absent: not chosen for this run. null: chosen without a usable response.
   if (code === undefined) return null
-  if (code === null) return <Badge>{t('faAssetUnmeasured')}</Badge>
+  if (restrictedAsset(code)) return <Badge>{t('faAssetRestricted')}</Badge>
+  if (code === null || code === 429 || code === 503) return <Badge>{t('faAssetUnmeasured')}</Badge>
   return (
     <Badge tone={code >= 400 ? 'red' : code >= 300 ? 'amber' : 'teal'}>
       HTTP {code}
       {[301, 302, 303, 307, 308].includes(code) && ' · ' + t('faAssetRedirect')}
     </Badge>
+  )
+}
+
+function FileResponse({ file }: { file: AssetProof }) {
+  const { t, locale } = usePage()
+  const { bytes, delivery } = file
+  const values: string[] = []
+  if (bytes !== undefined) values.push(bytes.toLocaleString(locale) + ' B')
+  if (delivery) {
+    if (bytes === undefined) values.push('– B')
+    values.push(delivery.type ? t(`auFileType_${delivery.type}`) : t('auFileTypeUnknown'))
+    values.push(delivery.ttfb === undefined ? '– ms' : t('auMilliseconds', { count: delivery.ttfb }))
+    if (delivery.cache) values.push(t('auFileCache'))
+  }
+  const warnings = fileRules.filter((rule) => rule !== 'asset_broken' && assetIssue(rule, file))
+  return (
+    <>
+      <HttpBadge code={file.httpStatus} />
+      {values.length > 0 && <span className="sub">{values.join(' · ')}</span>}
+      {warnings.length > 0 && <strong>{warnings.map((rule) => t(rule)).join(' · ')}</strong>}
+    </>
   )
 }
 
@@ -65,6 +93,11 @@ const altTone: Record<'missing' | 'empty' | 'present', Tone> = {
   present: 'teal',
 }
 
+const hreflangIssues = ({ technical, relations }: Observations) =>
+  (technical?.invalidAlternates ?? 0) +
+  (relations?.hreflang?.missing ?? 0) +
+  (relations?.invalidTargets ?? 0)
+
 // Images, resource references and language alternates of one URL. The run keeps
 // page counters and a few examples per list, never the files themselves.
 export function PageAssets({
@@ -77,40 +110,44 @@ export function PageAssets({
   preview?: PreviewTarget | undefined
 }) {
   const { t, locale } = usePage()
-  const tech = facts.technical
-  const assets = facts.relations?.assets ?? []
+  const { technical: tech, relations } = facts
+  const assets = relations?.assets ?? []
   const images = assets.filter(
     (item): item is Extract<AssetProof, { kind: 'image' }> => item.kind === 'image',
   )
   const others = assets.filter((item) => item.kind !== 'image')
-  const alternates = facts.relations?.alternates ?? []
+  const alternates = relations?.alternates ?? []
   const checked = assets.some((item) => item.httpStatus !== undefined)
-  const errors = assets.filter(
-    (item) => typeof item.httpStatus === 'number' && item.httpStatus >= 400,
-  ).length
-  const hreflangIssues =
-    (tech?.invalidAlternates ?? 0) +
-    (facts.relations?.hreflang?.missing ?? 0) +
-    (facts.relations?.invalidTargets ?? 0)
+  const errors = assets.filter(brokenAsset).length
   const [view, setView] = useState<View>('images')
   const address = (path: string) => (origin ? origin + path : null)
   // Only a public crawl names an origin, so only then can the server load a preview.
   const previewOf = (item: AssetProof) =>
-    preview && origin ? auditImagePath({ ...preview, index: assets.indexOf(item) }) : null
+    preview && origin && !item.variant
+      ? auditImagePath({ ...preview, index: assets.indexOf(item) })
+      : null
   const number = (value: number | undefined) =>
     value === undefined ? '–' : value.toLocaleString(locale)
+  const cut = (key: string) => tech?.clipped?.some((item) => item === key)
+  const counter = (
+    key: 'images' | 'emptyAlt' | 'unsizedImages' | 'scripts' | 'stylesheets' | 'alternates',
+  ) => (cut(key) ? '≥' : '') + number(tech?.[key])
+  const resourcesClipped = cut('scripts') || cut('stylesheets')
   function assetFigures(): [string, string, Tone][] {
     return [
-      [t('auImages'), number(tech?.images), 'neutral'],
+      [t('auImages'), counter('images'), 'neutral'],
+      ...(tech?.fallbackImages
+        ? [[t('auFallbackImages'), number(tech.fallbackImages), 'neutral'] as [string, string, Tone]]
+        : []),
       [t('auAltMissing'), number(facts.missingAlt), facts.missingAlt ? 'red' : 'teal'],
-      [t('auEmptyAlt'), number(tech?.emptyAlt), tech?.emptyAlt ? 'amber' : 'teal'],
-      [t('auUnsized'), number(tech?.unsizedImages), tech?.unsizedImages ? 'amber' : 'teal'],
-      [t('auScripts'), number(tech?.scripts), 'neutral'],
-      [t('auStylesheets'), number(tech?.stylesheets), 'neutral'],
+      [t('auEmptyAlt'), counter('emptyAlt'), tech?.emptyAlt ? 'amber' : 'teal'],
+      [t('auUnsized'), counter('unsizedImages'), tech?.unsizedImages ? 'amber' : 'teal'],
+      [t('auScripts'), counter('scripts'), 'neutral'],
+      [t('auStylesheets'), counter('stylesheets'), 'neutral'],
       ...(checked
         ? [[t('faAssetError'), number(errors), errors ? 'red' : 'teal'] as [string, string, Tone]]
         : []),
-      ['hreflang', number(tech?.alternates), hreflangIssues ? 'amber' : 'neutral'],
+      ['hreflang', counter('alternates'), hreflangIssues(facts) ? 'amber' : 'neutral'],
     ]
   }
   const total = {
@@ -118,12 +155,24 @@ export function PageAssets({
     resources: tech ? tech.scripts + tech.stylesheets : undefined,
     hreflang: tech?.alternates,
   }
+  const clipped = {
+    images: cut('images'),
+    resources: resourcesClipped,
+    hreflang: cut('alternates'),
+  }
   const shown = { images: images.length, resources: others.length, hreflang: alternates.length }
   function statusSummary() {
     if (!checked || view === 'hreflang') return null
-    const measured = assets.filter((item) => typeof item.httpStatus === 'number').length
+    const measured = assets.filter(
+      (item) =>
+        typeof item.httpStatus === 'number' &&
+        !restrictedAsset(item.httpStatus) &&
+        item.httpStatus !== 429 &&
+        item.httpStatus !== 503,
+    ).length
     return (
       <div className="audit-foot sub">
+        <p>{t('auFileLimit', { limit: assetRequestLimit })}</p>
         <p>{t('auProofStatusCount', { measured, total: assets.length, errors })}</p>
         <p>{t(measured ? 'auProofSourceMeasured' : 'auProofStatusNone')}</p>
       </div>
@@ -146,12 +195,13 @@ export function PageAssets({
             label={t('auResources')}
             value={view}
             options={[
-              { value: 'images', label: t('axImageAssets') + ' · ' + number(tech?.images) },
+              { value: 'images', label: t('axImageAssets') + ' · ' + counter('images') },
               {
                 value: 'resources',
-                label: t('axOtherAssets') + ' · ' + number(total.resources),
+                label:
+                  t('axOtherAssets') + ' · ' + (resourcesClipped ? '≥' : '') + number(total.resources),
               },
-              { value: 'hreflang', label: 'Hreflang · ' + number(tech?.alternates) },
+              { value: 'hreflang', label: 'Hreflang · ' + counter('alternates') },
             ]}
             change={setView}
           />
@@ -159,7 +209,10 @@ export function PageAssets({
         tools={
           shown[view] > 0 && shown[view] < (total[view] ?? 0) ? (
             <span className="sub">
-              {t('axAssetExamples', { shown: shown[view], total: total[view] ?? 0 })}
+              {t(clipped[view] ? 'axExamplesAtLeast' : 'axAssetExamples', {
+                shown: shown[view],
+                total: total[view] ?? 0,
+              })}
             </span>
           ) : null
         }
@@ -173,15 +226,17 @@ export function PageAssets({
                   <div className="ax-asset-main">
                     <bdi className="ax-asset-path">{item.path}</bdi>
                     <div className="audit-flags">
+                      {item.candidate && <span className="audit-tag">{t('auImageCandidate')}</span>}
+                      {item.variant && <span className="audit-tag">{t('auFileVariant')}</span>}
                       <Badge tone={altTone[item.alt]}>{t(`auProofAlt_${item.alt}`)}</Badge>
                       <span className="audit-tag">
                         {(item.width ?? '–') + ' × ' + (item.height ?? '–')}
                       </span>
                       {item.lazy && <span className="audit-tag">{t('auLazy')}</span>}
                     </div>
-                    <HttpBadge code={item.httpStatus} />
+                    <FileResponse file={item} />
                   </div>
-                  <OpenAsset address={address(item.path)} />
+                  {!item.variant && <OpenAsset address={address(item.path)} />}
                 </li>
               ))}
             </ul>
@@ -198,15 +253,19 @@ export function PageAssets({
                   </span>
                   <div className="ax-asset-main">
                     <bdi className="ax-asset-path">{item.path}</bdi>
-                    <HttpBadge code={item.httpStatus} />
+                    {item.variant && <span className="audit-tag">{t('auFileVariant')}</span>}
+                    <FileResponse file={item} />
                   </div>
-                  <OpenAsset address={address(item.path)} />
+                  {!item.variant && <OpenAsset address={address(item.path)} />}
                 </li>
               ))}
             </ul>
           ) : (
             <p className="audit-foot sub">{t(total[view] ? 'axAssetNotKept' : 'noHits')}</p>
           ))}
+        {tech?.assetsIncomplete && view !== 'hreflang' && (
+          <p className="sub">{t('auFilesIncomplete')}</p>
+        )}
         {statusSummary()}
         {view === 'hreflang' && (
           <>

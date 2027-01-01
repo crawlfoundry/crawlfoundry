@@ -4,6 +4,9 @@ import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { build } from 'esbuild'
 import { AxeBuilder } from '@axe-core/playwright'
+import type { Locator } from 'playwright'
+import { DocumentId } from '@crawlfoundry/contracts/documents'
+import type { ContentGate } from '@crawlfoundry/contracts/agent/content'
 import { TaskDetail } from '@crawlfoundry/contracts/agents'
 import { GithubSetup } from '@crawlfoundry/contracts/provider-settings'
 import {
@@ -13,7 +16,7 @@ import {
   RepositoryResult,
   RepositoryView,
 } from '@crawlfoundry/contracts/repository'
-import { verifyLayout } from './checks.ts'
+import { verifyLayout, windowEverywhere } from './checks.ts'
 import { withComponent } from './component-page.ts'
 
 const [workspaceId, organizationId, packageId, proposalId] = Array.from({ length: 4 }, () =>
@@ -28,16 +31,16 @@ const component = `
   import {workspaceApi} from './api.ts'
   import {ChangeDialog} from './repository-change.tsx'
   import {RepositoryCard,RepositoryConnect,RepositoryReturn} from './repository-connect.tsx'
-  const site={workspaceId:'${workspaceId}',organizationId:'${organizationId}',domain:'alpenrad.example',accessRevision:'one',revision:1,modules:['agents']}
+  const site={workspaceId:'${workspaceId}',organizationId:'${organizationId}',domain:'alpenrad.example',accessRevision:'one',revision:1,modules:['agents','knowledge']}
   const snapshot={generation:1}
   function Page({locale,part,github}) {
     const cache=useQueryClient()
     const feed={getSnapshot:()=>snapshot,refresh:()=>void cache.invalidateQueries({queryKey:['feature']}),restart:()=>{window.restarted=true}}
     return <PageContext.Provider value={{data:{identity:{session:'test'},directory:{organizations:[{organizationId:'${organizationId}',accessRevision:'team'}]}},site,generation:1,locale,path:'/action',search:{github},
-      openSite:(_,path,query)=>{window.opened=query},t:translator(locale),feed,client:workspaceApi('test',site)}}>
+      openSite:(_,path,query)=>{window.opened=query},href:(path,query)=>'#'+path+'?'+new URLSearchParams(query),t:translator(locale),feed,client:workspaceApi('test',site)}}>
       <main id="main" className="stack"><h1>Action Center</h1>
         {part==='change'
-          ?<ChangeDialog packageId='${packageId}' title='Seitentitel zu allgemein' close={()=>{window.closed=true}} improve={()=>{window.improved=true}}/>
+          ?<ChangeDialog packageId='${packageId}' title='Seitentitel zu allgemein' close={()=>{window.closed=true}} improve={(draft)=>{window.improved=draft??true}}/>
           :<><div className="ac-center"><div className="ac-cards"><RepositoryCard/></div></div><section aria-label="Live"><RepositoryConnect/></section><RepositoryReturn/></>}
       </main>
     </PageContext.Provider>
@@ -100,6 +103,13 @@ const now = Date.now()
 const token = 'a'.repeat(43)
 const review = {
   token,
+  content: {
+    state: 'clear',
+    reason: null,
+    conflicts: [],
+    unproven: [],
+    checksum: 'a'.repeat(64),
+  },
   expiresAt: now + 3_600_000,
   checks: true,
   preview: true,
@@ -279,7 +289,7 @@ await test('a person connects a project, approves once and sees when the change 
       )
       await page.setViewportSize({ width: 1440, height: 900 })
     }
-    const reviewed = (patch: Partial<typeof review> = {}) => ({
+    const reviewed = (patch: Partial<NonNullable<RepositoryResult['review']>> = {}) => ({
       ...ready,
       state: 'review',
       review: { ...review, ...patch },
@@ -301,6 +311,140 @@ await test('a person connects a project, approves once and sees when the change 
     assert.equal(sent[2]?.token, token)
     assert.equal(await button('Freigeben und live stellen').count(), 0)
     await screens('waiting')
+
+    const warning = reviewed({
+      content: {
+        ...review.content,
+        state: 'review',
+        reason: 'conflict',
+        conflicts: [
+          {
+            page: 'https://alpenrad.example/team',
+            paragraph: 1,
+            quote: 'Wir sind 20 Personen.',
+            kind: 'number',
+            fact: {
+              documentId: DocumentId.parse(randomUUID()),
+              title: 'Teamgröße',
+              quote: 'Wir sind 15 Personen.',
+              updatedAt: now,
+            },
+          },
+        ],
+      },
+    })
+    await change(ready, { review: warning, approve: waiting })
+    await dialog.getByText('/team', { exact: true }).waitFor()
+    await says('Eine Stelle widerspricht deinem Wissen')
+    const [conflict, below] = [0, 1].map((at) =>
+      dialog.locator('.gh-stage > section:not([inert])').nth(at).locator('.gh-both > li'),
+    ) as [Locator, Locator]
+    assert.match(
+      await conflict.innerText(),
+      /Im Text\s+Wir sind 20 Personen\.\s+Im Wissen\s+Wir sind 15 Personen\.\s+Teamgröße/,
+    )
+    assert.match(
+      (await conflict.getByRole('link', { name: 'Teamgröße' }).getAttribute('href')) ?? '',
+      /wissen.*entry=/,
+    )
+    assert.equal(await button('Freigeben und live stellen').count(), 0)
+    // The change stands below it in the same view, without a switch.
+    await below.filter({ hasText: 'Gravelbikes kaufen und testen' }).waitFor()
+    assert.equal(await dialog.getByRole('button', { name: 'Ergebnis' }).count(), 0)
+    await screens('conflict')
+    await windowEverywhere(page, 'github-widerspruch')
+    await button('Zurück an den Agenten').click()
+    assert.match(
+      String(await mark('improved')),
+      /Unter \/team steht „Wir sind 20 Personen“\. Im Wissen „Teamgröße“ steht dagegen „Wir sind 15 Personen“\./,
+    )
+    await button('Trotzdem live stellen').click()
+    await says('Freigegeben, GitHub prüft noch')
+    assert.deepEqual(sent[2], { action: 'approve', token, confirmed: true, override: true })
+    // The button names what really happens.
+    for (const [publishes, label] of [
+      [false, 'Trotzdem zusammenführen'],
+      [null, 'Trotzdem Pull Request öffnen'],
+    ] as const) {
+      await change(ready, { review: { ...warning, review: { ...warning.review, publishes } } })
+      await button(label).waitFor()
+      assert.equal(
+        await dialog.getByRole('button', { name: /live stellen|veröffentlichen/i }).count(),
+        0,
+      )
+    }
+
+    // Many findings never make the window scroll, and nothing hides behind them.
+    const [one] = warning.review.content.conflicts
+    const crowded: ContentGate = {
+      ...review.content,
+      ...{ state: 'review', reason: 'conflict' },
+      conflicts: Array.from({ length: 12 }, (_, i) => ({
+        ...one!,
+        page: 'https://alpenrad.example/team/' + (i + 1),
+        quote:
+          `Wir sind ${20 + i} Personen. ` + 'Gemeinsam beraten wir dich in der Werkstatt. '.repeat(5),
+      })),
+      unproven: Array.from({ length: 9 }, (_, i) => ({
+        ...{ page: 'https://alpenrad.example/raeder/' + (i + 1), paragraph: 1 },
+        quote: `Seit ${1990 + i} bauen wir Räder für lange Strecken und kurze Wege in der Stadt.`,
+      })),
+    }
+    const rest = Array.from({ length: 5 }, (_, i) => ({
+      ...{ path: `src/seite-${i}.html`, before: '12 Monate', after: '24 Monate' },
+    }))
+    await change(ready, { review: reviewed({ content: crowded, rest }) })
+    await says('12 Stellen widersprechen deinem Wissen')
+    assert.ok((await conflict.count()) <= 3)
+    await dialog.getByText('Außerdem wurde noch etwas geändert').first().waitFor()
+    await windowEverywhere(page, 'github-viele')
+    await button('Ansehen').click()
+    await windowEverywhere(page, 'github-viele-aenderung')
+    await dialog.getByRole('button', { name: 'Hinweise 9' }).click()
+    await says('Nur ein Hinweis: 9 Stellen nennen Zahlen ohne Quelle.')
+    await dialog.getByText(/Seit 1990 bauen wir Räder/).waitFor()
+    await windowEverywhere(page, 'github-viele-hinweise')
+
+    // Not checked is something else than nothing found, each with its own sentence.
+    const clear = 'Kein Widerspruch zum bestätigten Wissen.'
+    for (const [reason, text] of [
+      ['no_facts', 'Nicht verglichen. Für diese Website ist noch kein Wissen bestätigt.'],
+      ['disabled', 'Nicht verglichen. Wissen ist für diese Website ausgeschaltet.'],
+      ['no_right', 'Nicht verglichen. Du hast keinen Zugriff auf das Wissen dieser Website.'],
+      ['no_text', 'Nichts zu vergleichen. Das Ergebnis enthält keinen neuen Text.'],
+      ['partial', 'Nur teilweise verglichen. Es gibt mehr Wissen, als auf einmal geprüft wird.'],
+    ] as const) {
+      await change(ready, {
+        review: reviewed({ content: { ...review.content, state: 'unchecked', reason } }),
+      })
+      await says(text)
+      assert.equal(await count(clear), 0)
+      assert.equal(await button('Freigeben und live stellen').isEnabled(), true)
+    }
+    await change(ready, { review: reviewed() })
+    await says(clear)
+
+    // The text or the knowledge moved on, or the check ran out. Neither starts an agent.
+    await change(ready, { review: reviewed(), approve: 409 })
+    await button('Freigeben und live stellen').click()
+    await says('Text oder Wissen hat sich seit der Prüfung geändert')
+    assert.equal(await dialog.getByRole('button', { name: /freigeben/i }).count(), 0)
+    await windowEverywhere(page, 'github-geaendert')
+    await button('Erneut prüfen').click()
+    await button('Freigeben und live stellen').waitFor()
+    await change(
+      { ...base, ...pull, state: 'stale', stage: 'stopped', reason: 'content' },
+      { review: reviewed() },
+    )
+    await says('Text oder Wissen hat sich seit der Prüfung geändert')
+    await button('Erneut prüfen').click()
+    await button('Freigeben und live stellen').waitFor()
+    await change(ready, { review: reviewed({ expiresAt: Date.now() + 2500 }) })
+    await says('Die Prüfung ist abgelaufen')
+    answers.review = reviewed()
+    await button('Erneut prüfen').click()
+    await button('Freigeben und live stellen').waitFor()
+    assert.ok(sent.every(({ action }) => action === 'status' || action === 'review'))
 
     // Everything the agent did not mention stands in front of the approval.
     await change(ready, {
@@ -359,6 +503,30 @@ await test('a person connects a project, approves once and sees when the change 
 
     // Ended approvals name the cause and the one step that helps.
     const stopped = (reason: string) => ({ ...base, ...pull, state: 'stale', stage: 'stopped', reason })
+    for (const [reason, title, hint] of [
+      [
+        'merge_unreadable',
+        'Projektregeln nicht lesbar',
+        'Bitte die Projektleitung, den Lesezugriff auf GitHub zu prüfen. Starte dann die Freigabe erneut.',
+      ],
+      [
+        'merge_restricted',
+        'GitHub lässt die Übernahme so nicht zu',
+        'Prüfe auf GitHub, welche Übernahme erlaubt ist und welche Freigaben fehlen. Starte dann die Freigabe erneut.',
+      ],
+    ] as const) {
+      for (const theme of ['dark', 'light']) {
+        await change(ready, { review: stopped(reason) }, { theme })
+        await says(title)
+        await says(hint)
+        assert.equal(await button('Freigeben und live stellen').count(), 0)
+        await button('Erneut zur Freigabe').waitFor()
+        await screens(theme === 'light' ? reason : reason + '-dark')
+      }
+      answers.review = reviewed()
+      await button('Erneut zur Freigabe').click()
+      await button('Freigeben und live stellen').waitFor()
+    }
     await change(stopped('closed'))
     await says('Der Pull Request wurde auf GitHub geschlossen')
     assert.equal(await button('Erneut zur Freigabe').count(), 0)

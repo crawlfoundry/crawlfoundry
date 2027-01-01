@@ -10,13 +10,16 @@ import {
 import type { KeywordRow } from './keywords.ts'
 import type { GoogleReport } from './monitoring.ts'
 import {
-  comparableClicks,
+  lossWindow,
+  positionChange,
+  seasonalQuery,
   observedPages,
   queryPageGroups,
   searchCoverage,
   searchLoss,
   type QueryPage,
 } from './search-comparison.ts'
+
 import { firstIssue, searchPages, sitePath } from './content-pages.ts'
 import { minimumWords, readingChecks, words } from './content-text.ts'
 
@@ -28,7 +31,7 @@ type Readable = Pick<
 >
 export type ReadPage = Pick<PageInsight, 'urlId' | 'path' | 'status' | 'incoming' | 'issues'> & {
   facts:
-    | (Pick<Observations, 'titles' | 'title' | 'noindex' | 'canonicals'> & {
+    | (Pick<Observations, 'titles' | 'title' | 'heading' | 'noindex' | 'canonicals'> & {
         content?: Readable | undefined
         structured?: { types: readonly StructuredType[] } | undefined
         technical?: Pick<TechnicalFacts, 'canonical'> | undefined
@@ -64,6 +67,16 @@ function pageQueries(report: GoogleReport, pathFor: (name: string) => string | u
   return pages
 }
 
+export function sharedQuery({ query, others, pairs }: QueryMatch) {
+  return (
+    query.impressions >= 10 &&
+    others.some((path) => {
+      const other = pairs.get(path)
+      return other && other.impressions >= 10 && other.impressions * 5 >= query.impressions
+    })
+  )
+}
+
 export function searchIndex(
   report: GoogleReport | null,
   domain: string,
@@ -77,25 +90,54 @@ export function searchIndex(
       const path = sitePath(name, domain, origin)
       return path && pages?.get(path) !== null ? path : undefined
     })
-  const comparable = !stale && !!report && comparableClicks(report)
+  const period = report && !stale ? lossWindow(report) : 'coverage'
+  const comparable = !!report && (period === 'matched' || period === 'year')
   const comparePages = comparable && searchCoverage(report, 'page')
   const comparePairs = comparable && searchCoverage(report, 'queryPage')
   const values = (path: string) => {
     const row = pages?.get(path)
     const previous = comparePages ? row?.previous : undefined
-    const { declining, losingPosition } = searchLoss(row, previous)
     const matches = queries?.get(path) ?? []
+    const measured = !!row && !!previous && Math.min(row.impressions, previous.impressions) >= 30
+    const shift = comparePairs && measured ? positionChange(matches) : null
+    const declining = measured && row.clicks < previous.clicks
+    const losingPosition = measured && row.clicks <= previous.clicks && shift !== null && shift >= 1
+    const seasonal =
+      period === 'season' ||
+      (period !== 'year' && matches.some(({ query }) => seasonalQuery(query.name)))
     const overlap =
       comparePairs &&
-      matches.find(({ query, others }) => others.length > 0 && searchLoss(query, query.previous).lost)
+      measured &&
+      !seasonal &&
+      row.clicks <= previous.clicks &&
+      matches.find(
+        (match) =>
+          sharedQuery(match) &&
+          match.query.previous &&
+          match.query.clicks <= match.query.previous.clicks &&
+          searchLoss(match.query, match.query.previous).lost &&
+          match.others.some((other) => {
+            const rival = match.pairs.get(other)
+            const page = pages?.get(other)
+            return (
+              rival &&
+              page &&
+              page.clicks >= row.clicks &&
+              page.impressions > row.impressions &&
+              rival.clicks >= match.query.clicks &&
+              rival.impressions > match.query.impressions
+            )
+          }),
+      )
     return {
       row,
       previous,
       matches: overlap ? [overlap, ...matches.filter((match) => match !== overlap)] : matches,
       overlap,
       stale,
-      declining,
-      losingPosition,
+      seasonal,
+      declining: !seasonal && declining,
+      losingPosition: !seasonal && losingPosition,
     }
   }
   // A URL may only appear in the query/page breakdown. Keep its page total
@@ -163,7 +205,7 @@ export function searchDrop({ row, previous, declining, losingPosition }: PageSea
   const clicks = declining && row && previous ? previous.clicks - row.clicks : 0
   return {
     clicks: clicks >= 5 && clicks >= (previous?.clicks ?? 0) / 5,
-    position: losingPosition && (row?.position ?? 0) - (previous?.position ?? 0) >= 1,
+    position: losingPosition,
   }
 }
 // The server and the certificate are no matter of the content. The audit lists them.
@@ -175,7 +217,8 @@ export function recommendation(page: ReadPage, search: PageSearch) {
   if (page.status === 404 && !search.stale && (search.row?.clicks ?? 0) > 0)
     return { action: 'ctRedirect', reason: 'ctMissingTarget' } as const
   // There is no text to refresh on a page that does not open.
-  if (page.issues.includes('http_error')) return { action: 'ctRedirect', reason: 'http_error' } as const
+  if ((page.status === 404 || page.status === 410) && page.issues.includes('http_error'))
+    return { action: 'ctRedirect', reason: 'http_error' } as const
   if (legalPath.test(page.path)) return { action: 'ctLeave', reason: 'ctNoChanges' } as const
   // Notices are hints in the audit. Only errors and warnings make a refresh the next step.
   const issue = firstIssue(page.issues.filter(forContent))
@@ -185,6 +228,8 @@ export function recommendation(page: ReadPage, search: PageSearch) {
     return { action: 'ctMerge', reason: 'ctOverlapReview' } as const
   if (drop.clicks) return { action: 'ctRefresh', reason: 'ctCompareHint' } as const
   if (drop.position) return { action: 'ctRefresh', reason: 'ctPositionDown' } as const
+  if (search.seasonal && search.row && searchLoss(search.row, search.row.previous).lost)
+    return { action: 'ctLeave', reason: 'ctSeason' } as const
   const next = structureChecks(page.facts?.content).find((check) => !check.pass)
   if (next) return { action: 'ctRefresh', reason: next.fix } as const
   if (page.graph && page.graph.depth === null && page.graph.sources === 0)
@@ -202,7 +247,9 @@ export function previousRank(
     position.url &&
     new URL(previous.url).href === new URL(position.url).href &&
     previous.source === position.source &&
-    previous.depth === position.depth &&
+    previous.organic !== null &&
+    position.organic !== null &&
+    Math.min(previous.depth, position.depth) >= Math.max(previous.organic, position.organic) &&
     previous.observedAt >= since &&
     previous.observedAt < position.observedAt
     ? previous.organic

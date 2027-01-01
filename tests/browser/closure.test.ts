@@ -43,7 +43,7 @@ await test('a website goes to the archive and the trash and comes back, its clie
   await both('closure-archived')
   // The same website is offered back instead of being added twice.
   await page.goto(site.origin + '/')
-  await main.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
   assert.equal(
     await main.locator('.db-registry').getByText('garten.example', { exact: true }).count(),
     0,
@@ -64,6 +64,8 @@ await test('a website goes to the archive and the trash and comes back, its clie
   await button('Löschen').click()
   await dialog.getByText('garten.example löschen?').waitFor()
   await both('closure-delete')
+  // What it means comes first, the name to type stands beside the last button.
+  await accept('Weiter')
   const remove = dialog.getByRole('button', { name: 'In den Papierkorb', exact: true })
   assert.ok(await remove.isDisabled())
   await dialog.getByLabel('Bestätigung').fill('Garten.example ')
@@ -74,20 +76,22 @@ await test('a website goes to the archive and the trash and comes back, its clie
   await main.locator('.db-registry').getByText('garten.example', { exact: true }).waitFor()
 
   // A client with its website.
-  await addClient(page, site.origin, org, 'Müller', [a])
+  await addClient(page, site.origin, org, 'Mülvox', [a])
   await page.reload()
-  await main.locator('.db-registry').getByText('Müller', { exact: true }).first().click()
-  await main.getByRole('heading', { name: 'Müller', level: 1 }).waitFor()
+  await main.locator('.db-registry').getByText('Mülvox', { exact: true }).first().click()
+  await page.getByRole('heading', { name: 'Mülvox', level: 1 }).waitFor()
   await button('Löschen').click()
   await dialog.getByText('Mit der Website').waitFor()
   await both('closure-client')
-  await dialog.getByLabel('Bestätigung').fill('Müller')
+  await accept('Weiter')
+  await accept('Weiter')
+  await dialog.getByLabel('Bestätigung').fill('Mülvox')
   await accept('In den Papierkorb')
   await toast.getByRole('link', { name: 'Papierkorb öffnen' }).click()
-  await main.getByRole('row').filter({ hasText: 'Müller' }).waitFor()
+  await main.getByRole('row').filter({ hasText: 'Mülvox' }).waitFor()
   // Nothing is deleted for good yet, so no day and no such action appears.
   assert.equal(await main.getByText('Endgültig weg am').count(), 0)
-  assert.equal(await main.getByRole('button', { name: 'Aktionen für Müller' }).count(), 0)
+  assert.equal(await main.getByRole('button', { name: 'Aktionen für Mülvox' }).count(), 0)
   await both('closure-trash')
   p.clean()
 })
@@ -142,11 +146,12 @@ await test('an account in its period offers only to stay', async () => {
   }
   await dialog.getByRole('combobox').selectOption({ label: 'Mit löschen' })
   await look('closure-account')
+  await dialog.getByRole('button', { name: 'Weiter' }).click()
   await dialog.getByLabel('Bestätigung').fill(operator.email)
   await dialog.getByLabel('Dein Passwort').fill(operator.password)
   await dialog.getByRole('button', { name: 'Konto löschen' }).click()
   const signIn = async () => {
-    await page.getByLabel('E-Mail').fill(operator.email)
+    await page.getByRole('textbox', { name: 'E-Mail' }).fill(operator.email)
     await page.getByLabel('Passwort', { exact: true }).fill(operator.password)
     await page.getByRole('button', { name: 'Anmelden', exact: true }).click()
   }

@@ -10,6 +10,7 @@ import { hundredths } from './keyword-data-protocol.ts'
 export type LocalVolumeRequest = {
   // The order number, also the supplier tag.
   id: string
+  sentAt?: number
   locationCode: number
   language: string
   phrases: readonly { key: string; phrase: string }[]
@@ -107,19 +108,20 @@ function refusal(code: number) {
     : null
 }
 
-function trend(months: z.infer<typeof row>['monthly_searches']) {
+function trend(months: z.infer<typeof row>['monthly_searches'], sentAt: number) {
   const known = (months ?? [])
     .flatMap(({ year, month, search_volume }) =>
       search_volume === null
         ? []
         : [{ month: `${year}-${String(month).padStart(2, '0')}-01`, volume: search_volume }],
     )
+    .filter(({ month }) => Date.parse(month) <= sentAt)
     .sort((a, b) => a.month.localeCompare(b.month))
   // A month named twice leaves no course to show. The volume itself stays.
   return known.some((item, index) => item.month === known[index - 1]?.month) ? [] : known.slice(-24)
 }
 
-function readRow(item: unknown, request: LocalVolumeRequest) {
+function readRow(item: unknown, request: LocalVolumeRequest & { sentAt: number }) {
   const read = row.safeParse(item).data
   if (
     !read ||
@@ -133,17 +135,17 @@ function readRow(item: unknown, request: LocalVolumeRequest) {
     volume,
     competition: volume === null ? null : (read.competition_index ?? null),
     cpc: volume === null ? null : (read.cpc ?? null),
-    trend: volume === null ? [] : trend(read.monthly_searches),
+    trend: volume === null ? [] : trend(read.monthly_searches, request.sentAt),
     spelled: spelled && normalize(spelled) !== normalize(read.keyword) ? spelled : null,
   }
 }
 
 // One unusable row never costs the others, which are paid. Null: not a single row is usable.
-function readRows(result: unknown, request: LocalVolumeRequest) {
+function readRows(result: unknown, request: LocalVolumeRequest & { sentAt: number }) {
   const items = z
     .array(z.unknown())
     .max(2000)
-    .safeParse(result ?? []).data
+    .safeParse(result === null ? [] : result).data
   if (!items) return null
   // A key does not always equal its own normalized form, so that one leads to it as well.
   const keys = new Map(
@@ -220,6 +222,9 @@ export function readLocalVolume(raw: string, request: LocalVolumeRequest): Local
   )
     return unclear
   const receipt = { taskId: read.id, externalUsd: read.cost }
-  const rows = readRows((only as { result?: unknown }).result, request)
+  const rows = readRows((only as { result?: unknown }).result, {
+    ...request,
+    sentAt: request.sentAt ?? Date.now(),
+  })
   return rows ? { state: 'answered', receipt, rows } : { state: 'unreadable', receipt }
 }

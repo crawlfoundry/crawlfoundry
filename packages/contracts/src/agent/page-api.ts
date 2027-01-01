@@ -1,11 +1,12 @@
 import { z } from 'zod'
+import { SearchAiPage } from '../search-ai.ts'
 import { hints } from '../behavior.ts'
 import { LabMeasurement } from '../audit-performance.ts'
 import { RuleLevel } from '../audit-rules.ts'
 import { Placement } from '../evidence.ts'
 import { IndexMove, IndexStatus } from '../index-monitor.ts'
 import { RankFlag } from '../rankings.ts'
-import { PageRecordSections } from './audit.ts'
+import { PageHost, PageRecordSections } from './audit.ts'
 import { Key, PageLinksInput, Run, RunInput } from './audit-api.ts'
 import { Day, Id, Instant, Period } from './common.ts'
 import { PageChrome, PageSection } from './page.ts'
@@ -73,6 +74,7 @@ export const pageSections = {
       // Percent.
       ctr: decimal,
       position: decimal,
+      searchAi: SearchAiPage.optional(),
       queriesTotal: total,
       queries: z.array(
         z.strictObject({ query: text, clicks: total, impressions: total, position: decimal }),
@@ -213,7 +215,7 @@ export const PageInput = z.strictObject({
 export const PageByIdInput = z.strictObject({ pageId: Id, ...of })
 export const PageDetail = z.strictObject({
   run: Run.nullable(),
-  page: z.strictObject({ id: Id, path: text }).nullable(),
+  page: z.strictObject({ id: Id, path: text, host: PageHost }).nullable(),
   sections: z.strictObject(pageSections).partial(),
 })
 export const PagePartInput = PageLinksInput.pick({ auditId: true, pageId: true })

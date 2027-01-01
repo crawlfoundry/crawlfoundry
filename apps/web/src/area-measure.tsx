@@ -15,7 +15,7 @@ import type { Device } from './area-view.ts'
 import { usePage } from './context.ts'
 import { ProblemReference, useCommand, useExpired } from './evidence.tsx'
 import { useSiteQuery } from './feature-state.tsx'
-import { euro } from './order-money.tsx'
+import { euro, Price } from './order-money.tsx'
 import { SpendingRequest, useOwnLimit } from './team-spending-request.tsx'
 import { TopUpButton } from './top-up.tsx'
 
@@ -72,7 +72,7 @@ export function useEndedRun(
 // Price, payer and offer for exactly this choice, and the one click that accepts it. Every choice
 // has its own offer. Going back to one uses it again, because a person holds only so many.
 export function useMeasureOffer(grid: AreaSchedule, choice: Choice, enabled: boolean) {
-  const { client, generation, site, linked, locale } = usePage()
+  const { client, generation, site, locale } = usePage()
   const cache = useQueryClient()
   const command = useCommand(grid.id)
   const key = JSON.stringify([grid.id, grid.version, choice])
@@ -104,7 +104,8 @@ export function useMeasureOffer(grid: AreaSchedule, choice: Choice, enabled: boo
   })
   const quote = query.data
   const expired = useExpired(quote?.validUntil ?? Infinity)
-  const amounts = quote && areaAmounts(quote, linked, locale)
+  const amounts =
+    quote && areaAmounts(quote, quote.channel === 'connect', locale, undefined, site.eurPerUsd)
   const refresh = () =>
     cache.invalidateQueries({
       predicate: ({ queryKey }) => queryKey[5] === 'area-now' || queryKey[5] === 'documents',
@@ -234,6 +235,7 @@ export function MeasureNow({
       )}
       <span className="lr-split">
         <Button
+          review={offer.price ?? undefined}
           variant="primary"
           icon={offer.busy ? 'loading' : 'refresh'}
           disabled={!ready || offer.busy}
@@ -273,18 +275,21 @@ export function Refusal({ error, priced = false }: { error: unknown; priced?: bo
 
 // Money is missing: what is there, what is needed and the way to it.
 function useShortfall(quote: AreaQuote) {
-  const { t, locale, linked } = usePage()
-  const amounts = areaAmounts(quote, linked, locale)
+  const { t, locale, site } = usePage()
+  const amounts = areaAmounts(quote, quote.channel === 'connect', locale, undefined, site.eurPerUsd)
   const needed = quote.availability?.budget?.maximumCents ?? quote.maximumCents ?? undefined
   const limit = useOwnLimit({ needed, available: quote.availability?.availableCents })
   if (limit) return { limit, title: t(limit.limited ? 'spShort' : 'spNone'), note: limit.change }
   return {
     limit,
     title: t('lrShort'),
-    note: t('lrShortNote', {
-      rest: euro(quote.availability?.availableCents ?? 0, locale),
-      price: amounts.run ?? '–',
-    }),
+    note:
+      quote.availability?.availableCents == null
+        ? t('buHidden')
+        : t('lrShortNote', {
+            rest: euro(quote.availability.availableCents, locale),
+            price: amounts.run ?? '–',
+          }),
   }
 }
 export function MoreMoney({
@@ -297,13 +302,16 @@ export function MoreMoney({
   const page = usePage()
   const { site, data, t } = page
   const { limit } = useShortfall(quote)
+  const cache = useQueryClient()
   const [asking, ask] = useState(false)
   if (limit)
     return (
       limit.name &&
-      !limit.own.request && (
+      (!limit.own.request || asking) && (
         <>
-          <Button onClick={() => ask(true)}>{t('rqAsk', { name: limit.name })}</Button>
+          <Button className="tm-ask" onClick={() => ask(true)}>
+            {t('rqAsk', { name: limit.name })}
+          </Button>
           {asking && (
             <SpendingRequest
               organization={limit.organization}
@@ -315,7 +323,16 @@ export function MoreMoney({
       )
     )
   const payer = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
-  return payer && <TopUpButton {...page} view={{ organization: payer }} variant={variant} />
+  return (
+    payer && (
+      <TopUpButton
+        {...page}
+        view={{ organization: payer }}
+        variant={variant}
+        renew={() => cache.invalidateQueries({ predicate: (q) => q.state.data === quote })}
+      />
+    )
+  )
 }
 // The same inside a window, below the choice it belongs to, unless its footer has it.
 export function ShortLine({ quote, bare = false }: { quote: AreaQuote; bare?: boolean }) {
@@ -349,7 +366,7 @@ function Short({ quote }: { quote: AreaQuote }) {
 }
 
 export function RunProgress({ run }: { run: AreaRunNow }) {
-  const { t, locale, linked } = usePage()
+  const { t, locale, linked, site } = usePage()
   const [opened] = useState(() => Date.now())
   const later = run.startsAt !== null && run.startsAt > opened + 2 * minutes
   const title =
@@ -365,6 +382,8 @@ export function RunProgress({ run }: { run: AreaRunNow }) {
     },
     linked,
     locale,
+    1,
+    site.eurPerUsd,
   )
   return (
     <div
@@ -386,14 +405,22 @@ export function brokenRun(run: EndedRun | undefined, since: number | null) {
   return (run.finishedAt ?? run.at ?? 0) > (since ?? 0) ? run : undefined
 }
 export function RunFailure({ run }: { run: AreaRunReport }) {
-  const { t, locale } = usePage()
-  const { reason, stopped, cost, reference } = runFacts(run, t, locale)
+  const { t, locale, site } = usePage()
+  const { reason, stopped, cost, reference } = runFacts(run, t, locale, site.eurPerUsd)
   return (
     <div className="lr-failure" role="alert">
       <Icon name="warning" />
       <span>
         <b>{runTitle(run, t)}</b>
-        <small>{[reason, stopped, cost].filter(Boolean).join(' · ')}</small>
+        <small>
+          <Price
+            invoice={
+              run.chargedUsd ? { usd: run.chargedUsd, charged: true, rate: site.eurPerUsd } : undefined
+            }
+          >
+            {[reason, stopped, cost].filter(Boolean).join(' · ')}
+          </Price>
+        </small>
       </span>
       {reference && (
         <Button

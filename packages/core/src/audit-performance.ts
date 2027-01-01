@@ -21,24 +21,20 @@ import { AuditDevices } from '@crawlfoundry/contracts/audit-devices'
 import { auditPerformance as stored, type Database, type Principal } from '@crawlfoundry/database'
 import { workspaceCommand, workspaceQuery, Fault, requireAccess } from './access.ts'
 import { personOrGrant } from './person-or-grant.ts'
+import { documentBase, elements, inHead } from './audit-document.ts'
+import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { parse } from './page-parser.ts'
 
-// Resource counts of one HTML document without parsing it into a tree. Comments
-// and script or style bodies are skipped. A crawl keeps only these numbers.
-const tags =
-  /<!--[\s\S]*?(?:-->|$)|<(script|style)\b((?:"[^"]*"|'[^']*'|[^'">])*)>([\s\S]*?)(?:<\/\1\s*>|$)|<(link|img|iframe|body|\/head)\b((?:"[^"]*"|'[^']*'|[^'">])*)>/gi
-const attributes = /([^\s=/>"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+)))?/g
-function read(text: string) {
-  const values = new Map<string, string>()
-  for (const [, name, double, single, bare] of text.matchAll(attributes))
-    if (name && !values.has(name.toLowerCase()))
-      values.set(name.toLowerCase(), double ?? single ?? bare ?? '')
-  return values
-}
 const javascript =
   /^(?:|module|text\/javascript|application\/javascript|text\/ecmascript|application\/ecmascript)$/
 const fontFile = /\.(?:woff2?|ttf|otf|eot)(?:$|[?#])/i
 
-export function pageResources(html: string, origin: string): PageResources {
+export function pageResources(
+  html: string,
+  origin: string,
+  nodes: Tree.Element[] = elements(parse(html)),
+): PageResources {
+  const base = documentBase(nodes, origin + '/')
   const host = new URL(origin).host
   const counts: PageResources = {
     scripts: 0,
@@ -55,31 +51,30 @@ export function pageResources(html: string, origin: string): PageResources {
   }
   const foreign = (value: string | undefined) => {
     if (!value) return false
-    const url = URL.parse(value.trim(), origin + '/')
+    const url = URL.parse(value.trim(), base)
     return !!url && (url.protocol === 'https:' || url.protocol === 'http:') && url.host !== host
   }
-  let head = true
-  function countLink(values: ReturnType<typeof read>) {
-    const rel = (values.get('rel') ?? '').toLowerCase().split(/\s+/)
+  function countLink(values: Map<string, string>, head: boolean) {
+    const rel = (values.get('rel') ?? '').toLowerCase()
     const href = values.get('href')
-    if (rel.includes('stylesheet') && !rel.includes('alternate') && href) {
+    if (href && /(?:^|\s)stylesheet(?:\s|$)/.test(rel) && !/(?:^|\s)alternate(?:\s|$)/.test(rel)) {
       counts.stylesheets++
       if (foreign(href)) counts.thirdParty++
       const media = (values.get('media') ?? 'all').trim().toLowerCase()
       if (head && !values.has('disabled') && (media === '' || media === 'all' || media === 'screen'))
         counts.blockingStyles++
     }
-    if (rel.includes('preload') || rel.includes('modulepreload')) {
+    if (/(?:^|\s)(?:module)?preload(?:\s|$)/.test(rel)) {
       counts.preloads++
       if (values.get('as')?.toLowerCase() === 'font' || (href && fontFile.test(href))) counts.fonts++
     }
   }
-  for (const match of html.matchAll(tags)) {
-    const element = (match[1] ?? match[4])?.toLowerCase()
-    if (!element) continue
-    const values = read(match[2] ?? match[5] ?? '')
-    if (element === 'body' || element === '/head') head = false
-    else if (element === 'script') {
+  for (const node of nodes) {
+    const element = node.tagName
+    if (!['script', 'style', 'img', 'iframe', 'link'].includes(element)) continue
+    const values = new Map(node.attrs.map((a) => [a.name, a.value]))
+    const head = inHead(node)
+    if (element === 'script') {
       const type = (values.get('type') ?? '').trim().toLowerCase()
       if (!javascript.test(type)) continue
       const src = values.get('src')
@@ -93,13 +88,15 @@ export function pageResources(html: string, origin: string): PageResources {
         counts.blockingScripts++
     } else if (element === 'style') {
       counts.inlineStyles++
-      counts.fonts += (match[3] ?? '').match(/@font-face\b/gi)?.length ?? 0
+      for (const child of node.childNodes)
+        if ('value' in child) counts.fonts += child.value.match(/@font-face\b/gi)?.length ?? 0
     } else if (element === 'link') {
-      countLink(values)
+      countLink(values, head)
     } else {
-      head = false
-      if (element === 'img') counts.images++
-      else counts.iframes++
+      if (element === 'img') {
+        if (!values.has('src') && !values.has('srcset')) continue
+        counts.images++
+      } else counts.iframes++
       if (foreign(values.get('src'))) counts.thirdParty++
     }
   }

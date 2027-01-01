@@ -3,7 +3,9 @@ import { createPortal } from 'react-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { AccessReceipt } from '@crawlfoundry/contracts/access-requests'
 import type { Organization } from '@crawlfoundry/contracts/organization'
-import { Button, Dialog, Loading, Notice, TextArea } from '@crawlfoundry/ui'
+import { Button, Dialog, Loading, Notice, TextArea, ToolButton } from '@crawlfoundry/ui'
+import type { ShownLimit } from './budget-data.ts'
+import { BudgetRaised, BudgetShort } from './budget-raise.tsx'
 import { spendingApi } from './team-spending-api.ts'
 import { errorLabel, RequestError } from './api.ts'
 import { PageContext, displayDate, useSessionPage } from './context.ts'
@@ -54,7 +56,7 @@ function RequestForm({ organization, needed, close }: Request) {
         settled
       >
         <div className="stack">
-          <p>{t('rqSentHint', { name: receipt.approver })}</p>
+          <p role="status">{t('rqSentHint', { name: receipt.approver })}</p>
           <div className="actions end">
             <Button variant="primary" onClick={close}>
               {t('gotIt')}
@@ -117,43 +119,41 @@ function RequestForm({ organization, needed, close }: Request) {
         <p role="alert">{t(mine.isError ? errorLabel(mine.error) : 'spNobody')}</p>
       ) : (
         <form
-          className="tm-dialog stack"
+          className="tm-request stack"
           onSubmit={(event) => {
             event.preventDefault()
             event.stopPropagation()
             send().catch(() => undefined)
           }}
         >
-          <div className="tm-scroll">
-            <fieldset className="stack" disabled={busy}>
-              <SpendingField
-                value={value}
-                update={setDraft}
-                without
-                hint={
-                  current
-                    ? t('spCurrent', {
-                        limit: euro(current, locale),
-                        spent: euro(own.usedCents, locale),
-                      })
-                    : t('spCurrentNone')
-                }
-                t={t}
-                locale={locale}
-              />
-              {wanted && !more && <p role="alert">{t('spMore', { limit: euro(current, locale) })}</p>}
-              <TextArea
-                label={t('rqReason')}
-                value={reason}
-                change={setReason}
-                rows={2}
-                maxLength={280}
-                placeholder={t('spReasonHint')}
-              />
-              {own.request && <p className="sub">{t('spPending')}</p>}
-              <p className="sub">{t('rqWho', { name })}</p>
-            </fieldset>
-          </div>
+          <fieldset className="stack" disabled={busy}>
+            <SpendingField
+              value={value}
+              update={setDraft}
+              without
+              hint={
+                current
+                  ? t('spCurrent', {
+                      limit: euro(current, locale),
+                      spent: euro(own.usedCents, locale),
+                    })
+                  : t('spCurrentNone')
+              }
+              t={t}
+              locale={locale}
+            />
+            {wanted && !more && <p role="alert">{t('spMore', { limit: euro(current, locale) })}</p>}
+            <TextArea
+              label={t('rqReason')}
+              value={reason}
+              change={setReason}
+              rows={2}
+              maxLength={280}
+              placeholder={t('spReasonHint')}
+            />
+            {own.request && <p className="sub">{t('spPending')}</p>}
+            <p className="sub">{t('rqWho', { name })}</p>
+          </fieldset>
           {problem && (
             <p className="tm-failure" role="alert">
               {t(problem)}
@@ -184,14 +184,25 @@ export const SpendingRequest = (props: Request) =>
   createPortal(<RequestForm {...props} />, document.body)
 
 // The way to more from the own row of the team list.
-export function MoreSpending({ organization }: { organization: Organization }) {
+export function MoreSpending({
+  organization,
+  head = false,
+}: {
+  organization: Organization
+  // Among the icons of a page head.
+  head?: boolean
+}) {
   const { t } = useSessionPage()
   const [open, setOpen] = useState(false)
   return (
     <>
-      <Button variant="link" onClick={() => setOpen(true)}>
-        {t('spAskMore')}
-      </Button>
+      {head ? (
+        <ToolButton icon="wallet" label={t('spAskMore')} onClick={() => setOpen(true)} />
+      ) : (
+        <Button variant="link" onClick={() => setOpen(true)}>
+          {t('spAskMore')}
+        </Button>
+      )}
       {open && <SpendingRequest organization={organization} close={() => setOpen(false)} />}
     </>
   )
@@ -207,17 +218,18 @@ type Obstacle = {
   // The purchase already stopped at spending_limit and no longer has the error.
   refused?: boolean | undefined
 }
-// The person's own allowance, when it is what a purchase does not fit into, and who can change it.
-export function useOwnLimit({ organizationId, needed, available, refused = false }: Obstacle) {
-  const { t, locale, data } = useSessionPage()
+function usePayer(organizationId: string | undefined) {
+  const { data } = useSessionPage()
   const page = useContext(PageContext)
   const organizations = data.directory?.organizations ?? []
   const payer = organizationId ?? page?.site.organizationId
-  const organization = payer
-    ? organizations.find((o) => o.organizationId === payer)
-    : organizations.length === 1
-      ? organizations[0]
-      : undefined
+  if (payer) return organizations.find((o) => o.organizationId === payer)
+  return organizations.length === 1 ? organizations[0] : undefined
+}
+// The person's own allowance, when it is what a purchase does not fit into, and who can change it.
+export function useOwnLimit({ organizationId, needed, available, refused = false }: Obstacle) {
+  const { t, locale } = useSessionPage()
+  const organization = usePayer(organizationId)
   const asked = refused || needed !== undefined
   const mine = useMySpending(organization, asked && organization?.role !== 'owner')
   const own = mine.data
@@ -238,11 +250,12 @@ export function useOwnLimit({ organizationId, needed, available, refused = false
   return { organization, own, rest, name, limited, change }
 }
 
-// Next to a buy button: when the person's own allowance is the obstacle, says so,
-// names who can change it and offers the request. Any other obstacle keeps the
-// notice given as children. Pass the price that did not fit, the error, or both.
-// available is the smallest rest of every limit and the balance: when it is below
-// the own rest, a higher allowance would not help.
+// The one place next to every buy button for a purchase that does not fit. The person's own
+// allowance: says so, names who can change it and offers the request. A budget or a limit of the
+// organization (limit): what is missing, and whoever may raise it does so right here. Any other
+// obstacle keeps the notice given as children. Pass the price that did not fit, the error, or
+// both. available is the smallest rest of every limit and the balance: when it is below the own
+// rest, a higher allowance would not help. fits: no limit is in the way (any more).
 export function OwnLimit({
   organizationId,
   needed,
@@ -250,17 +263,40 @@ export function OwnLimit({
   error,
   refused = isRefused(error),
   close,
+  limit,
+  raised,
+  workspaceId,
+  fits = false,
   children,
 }: Obstacle & {
   error?: unknown
   close?: () => void
+  // The tightest limit of the preview and how to read that preview again.
+  limit?: ShownLimit | null | undefined
+  raised?: (() => unknown) | undefined
+  // The website that buys, when it is not the one on screen.
+  workspaceId?: string | undefined
+  fits?: boolean
   children?: ReactNode
 }) {
   const { t, locale } = useSessionPage()
   const [open, setOpen] = useState(false)
-  const limit = useOwnLimit({ organizationId, needed, available, refused })
-  if (!limit) return children
-  const { own, rest, name, limited, change } = limit
+  const organization = usePayer(organizationId)
+  const allowed = useOwnLimit({
+    organizationId,
+    needed: fits ? undefined : needed,
+    available,
+    refused: refused && !fits,
+  })
+  if (fits) return needed === undefined ? null : <BudgetRaised {...{ needed, workspaceId }} />
+  if (!allowed)
+    return limit && raised && needed !== undefined ? (
+      <BudgetShort {...{ organization, limit, needed, raised, workspaceId }} />
+    ) : (
+      children
+    )
+  const { own, rest, name, limited, change } = allowed
+  const approver = !own.request || open ? name : undefined
   return (
     <>
       <Notice
@@ -279,10 +315,12 @@ export function OwnLimit({
             : change
         }
         action={
-          (close || (name && !own.request)) && (
+          (close || approver) && (
             <div className="actions">
-              {name && !own.request && (
-                <Button onClick={() => setOpen(true)}>{t('rqAsk', { name })}</Button>
+              {approver && (
+                <Button className="tm-ask" onClick={() => setOpen(true)}>
+                  {t('rqAsk', { name: approver })}
+                </Button>
               )}
               {close && <Button onClick={close}>{t('close')}</Button>}
             </div>
@@ -291,7 +329,7 @@ export function OwnLimit({
       />
       {open && (
         <SpendingRequest
-          organization={limit.organization}
+          organization={allowed.organization}
           needed={needed}
           close={() => setOpen(false)}
         />

@@ -1,9 +1,9 @@
 import { z } from 'zod'
 import { LinkFlag, LinkNote } from '../backlinks.ts'
-import { CompetitorHistoryQuery, GapKind } from '../competitor-insights.ts'
-import { PoolChange, poolLimit, PoolSource, PoolState } from '../competitors.ts'
+import { CompetitorHistoryQuery, GapKind, GapUnavailable, IntentCounts } from '../competitor-insights.ts'
+import { PoolChange, PoolEntry, poolLimit, PoolSource, PoolState } from '../competitors.ts'
 import { saveLimit, SaveTarget } from '../domain-insights.ts'
-import { Description, Intent, ListName, Phrase } from '../keyword-filters.ts'
+import { Description, Device, Intent, ListName, Phrase } from '../keyword-filters.ts'
 import { MarketDomain } from '../market-domain.ts'
 import { Relation } from '../rankings.ts'
 import { WebsiteDomain } from '../settings.ts'
@@ -14,6 +14,9 @@ import { amount, Compared, count, Format, place, placeInput, search, share, text
 // Rows the examples below name. tests/capabilities/competitors.ts creates them.
 export const sample = {
   rival: 'radhaus.example',
+  studyHost: 'radhaus.beispiel',
+  study: 'b6f0b185-c455-46a9-98ad-3d5ab865c420',
+  activeStudy: 'b5fb444b-368c-442d-ad3f-1437337d1822',
   suggested: 'velo-laden.example',
   removable: 'alter-laden.example',
   gap: 'rasen mähen',
@@ -68,12 +71,20 @@ export const Pool = z.strictObject({
 const domain = WebsiteDomain.describe('Domain of the competitor.')
 export const CompetitorOnly = z.strictObject({ domain })
 export const OneCompetitor = z.strictObject({ competitor: Competitor })
+const expectedUpdatedAt = Instant.refine(
+  (value) => PoolEntry.shape.updatedAt.safeParse(Date.parse(value)).success,
+).describe('Use updatedAt from the last read to reject stale changes.')
+export const RemoveCompetitor = CompetitorOnly.extend({
+  expectedUpdatedAt: expectedUpdatedAt.optional(),
+})
 export const AddCompetitor = z.strictObject({
+  expectedUpdatedAt: expectedUpdatedAt.nullable().optional(),
   domain,
   label: label.describe('Name shown in the app.'),
   state: PoolState.optional().describe('confirmed if left out.'),
 })
 export const ChangeCompetitor = z.strictObject({
+  expectedUpdatedAt: expectedUpdatedAt.optional(),
   domain,
   label: label.describe('Name shown in the app, null removes it.'),
   state: PoolState.optional(),
@@ -87,15 +98,22 @@ export const RemovedCompetitor = z.strictObject({
   domain: text,
   // It stays as a suggestion while it still ranks for watched keywords.
   state: PoolState.nullable(),
+  updatedAt: Instant.nullable(),
 })
 
 // ---------------------------------------------------------------- comparison
+const comparisonPlace = {
+  ...placeInput,
+  device: Device.optional(),
+  location: Description.optional(),
+}
 const chosen = {
+  intent: Intent.optional().describe('Search intent from saved keyword data.'),
   search: SearchPhrase.optional().describe('Part of the keyword.'),
   list: ListName.optional().describe('Name of a keyword list.'),
   topic: Description.optional(),
 }
-export const CompareInput = z.strictObject({ ...placeInput, ...periodInput, ...chosen })
+export const CompareInput = z.strictObject({ ...comparisonPlace, ...periodInput, ...chosen })
 export const Comparison = z.strictObject({
   ...place,
   // Watched keywords of the choice, and how many of them have a result list.
@@ -137,10 +155,12 @@ export const Comparison = z.strictObject({
 })
 const group = z.enum(['topic', 'list', 'term'])
 export const TopicsInput = z.strictObject({
+  ...comparisonPlace,
   groupBy: group
     .optional()
     .describe('term: words the keywords share. The first one with groups if left out.'),
   ...periodInput,
+  intent: chosen.intent,
 })
 export const Topics = z.strictObject({
   groupBy: group,
@@ -156,6 +176,7 @@ export const Topics = z.strictObject({
   ),
 })
 export const RankedKeywordsInput = z.strictObject({
+  ...comparisonPlace,
   ...periodInput,
   ...chosen,
   relation: z
@@ -185,7 +206,7 @@ export const RankedKeywords = z.strictObject({
   ),
 })
 export const HistoryInput = z.strictObject({
-  ...placeInput,
+  ...comparisonPlace,
   ...periodInput,
   metric: CompetitorHistoryQuery.shape.metric
     .unwrap()
@@ -199,6 +220,7 @@ export const History = z.strictObject({
   lines: z.array(z.strictObject({ domain: text, own: z.boolean(), values: z.array(amount.nullable()) })),
 })
 export const DuelInput = z.strictObject({
+  ...comparisonPlace,
   domain,
   against: WebsiteDomain.optional().describe('The website itself if left out.'),
   ...periodInput,
@@ -264,18 +286,19 @@ const minRivals = z
   .describe('Only rows at least this many competitors have.')
 export const keywordGapFields = {
   kind: GapKind.optional().describe(
-    'missing if left out: only competitors rank. shared: both rank, weaker: they are ahead, stronger: the website is ahead.',
+    'missing (default): only competitors rank. shared: both rank. weaker: they lead. stronger: the website leads. exclusive: only the website ranks. Requires complete competitor lists and ignores minRivals.',
   ),
   rivals,
   search: search.describe('Part of the keyword or domain.'),
   volumeMin: range('Searches per month.'),
   volumeMax: range('Searches per month.'),
+  difficultyMin: range('0 to 100.'),
   difficultyMax: range('0 to 100.'),
   intents: z.array(Intent).min(1).max(4).optional(),
   minRivals,
   hidden: z.boolean().optional().describe('Rows somebody has hidden instead of the others.'),
 }
-export const KeywordGapsInput = z.strictObject({ ...placeInput, ...keywordGapFields, sort })
+export const KeywordGapsInput = z.strictObject({ ...comparisonPlace, ...keywordGapFields, sort })
 const compared = {
   domain: text,
   compared: z.array(Compared),
@@ -285,6 +308,8 @@ const compared = {
 export const KeywordGaps = z.strictObject({
   ...compared,
   ...place,
+  unavailable: GapUnavailable.nullable(),
+  intentCounts: IntentCounts.nullable().describe('All matches by intent before paging.'),
   note: text,
   items: z.array(
     z.strictObject({
@@ -333,7 +358,7 @@ export const SaveKeywordGaps = z.strictObject({
     .describe(
       'save: into the keywords. task: one task for the action center. hide and show: this list.',
     ),
-  ...placeInput,
+  ...comparisonPlace,
   phrases: z.array(Phrase).min(1).max(saveLimit).optional(),
   filter: z.strictObject(keywordGapFields).optional().describe('Every match instead of phrases.'),
   except: z.array(Phrase).max(saveLimit).optional().describe('Only with filter.'),
@@ -361,11 +386,12 @@ export const FlaggedLinks = z.strictObject({ changed: count })
 const savedFiles = ['market', 'history', 'keyword_gaps', 'link_gaps'] as const
 // From the own rank tracking.
 export const trackedFiles = ['topics', 'keywords', 'duel'] as const
-export const competitorFiles = [...savedFiles, ...trackedFiles] as const
+export const competitorFiles = [...savedFiles, ...trackedFiles, 'study'] as const
 export const CompetitorExportInput = z.strictObject({
   type: z.enum(competitorFiles),
+  id: Id.optional().describe('Run ID, required for study only.'),
   format: Format,
-  ...placeInput,
+  ...comparisonPlace,
   ...periodInput,
   metric: HistoryInput.shape.metric,
   ...keywordGapFields,
@@ -373,6 +399,8 @@ export const CompetitorExportInput = z.strictObject({
   spamMax: LinkGapsInput.shape.spamMax,
   flag: LinkGapsInput.shape.flag,
   groupBy: TopicsInput.shape.groupBy,
+  sort,
+  intent: chosen.intent,
   list: chosen.list,
   topic: chosen.topic,
   relation: RankedKeywordsInput.shape.relation,

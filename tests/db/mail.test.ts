@@ -17,6 +17,7 @@ import {
   sendTestMail,
 } from '@crawlfoundry/core/mail'
 import { mailWorker } from '@crawlfoundry/worker/mail'
+import { signupService } from '@crawlfoundry/core'
 import { setup } from '../setup.ts'
 import { fakeSmtp } from '../smtp.ts'
 
@@ -28,6 +29,127 @@ const message = {
   text: 'Two new errors.',
 }
 const local = { resolve: () => Promise.resolve('127.0.0.1'), plaintext: true, timeout: 5000 }
+
+await test('codes are sealed, expedited and discarded at expiry or delivery failure', async () => {
+  await using t = await setup({ passwordHash: 'p'.repeat(100) })
+  const { owner } = t.fixture
+  const key = randomBytes(32)
+  const service = signupService(t.app, key, 'https://seo.example')
+  await t.admin.query('UPDATE app.installation SET operator_id=$1,allow_organizations=true', [
+    owner.subject,
+  ])
+  await t.admin.query(`INSERT INTO app.mail_setting(host,port,security,sender,version,updated_at)
+    VALUES('smtp.example',465,'tls','post@seo.example',1,1)`)
+  await service.setRegistration(owner, { chosen: 'code' })
+  const visitor = '127.0.0.1'
+  const started = await service.start(
+    { email: 'new@example.org', password: 'p'.repeat(16), proof: 'checked' },
+    visitor,
+    () => Promise.resolve('p'.repeat(100)),
+  )
+  const reset = await service.forgot('owner@demo.example', visitor)
+  const { rows } = await t.admin.query<{
+    id: string
+    kind: string
+    priority: number
+    subject: string
+    text_body: string
+  }>(
+    `SELECT m.id,m.person_template AS kind,j.priority,m.subject,m.text_body
+     FROM app.mail_outbox m JOIN pgboss.job j ON j.id=m.id ORDER BY m.person_template`,
+  )
+  assert.deepEqual(
+    rows.map((r) => r.kind),
+    ['code', 'reset'],
+  )
+  for (const r of rows) {
+    assert.ok(r.priority > 0)
+    assert.doesNotMatch(r.subject, /\d{6}/)
+    assert.match(r.text_body, /^cf-handover-v1:/)
+  }
+  const worker = await t.worker()
+  try {
+    await t.admin.query('UPDATE app.mail_outbox SET code_until=1 WHERE id=$1', [rows[0]!.id])
+    let called = 0
+    const down = () => {
+      called++
+      return Promise.reject(new MailError('connection'))
+    }
+    assert.equal(await deliverMail(worker, rows[0]!.id, mailKey(key), {}, down), 'same')
+    assert.equal(called, 0)
+    const ambiguous = await service.start(
+      { email: 'uncertain@example.org', password: 'p'.repeat(16), proof: 'checked' },
+      visitor,
+      () => Promise.resolve('p'.repeat(100)),
+    )
+    const unclear = (
+      await t.admin.query<{ id: string }>('SELECT id FROM app.mail_outbox WHERE recipient=$1', [
+        ambiguous.email,
+      ])
+    ).rows[0]!.id
+    const lost = () => Promise.reject(new MailError('timeout', true))
+    assert.equal(await deliverMail(worker, unclear, mailKey(key), {}, lost), 'failed')
+    assert.equal(await deliverMail(worker, unclear, mailKey(key), {}, lost), 'same')
+    const unknownFirst = await service.forgot('other@example.org', visitor)
+    assert.deepEqual(await service.resetState(unknownFirst.ticket), {})
+    assert.equal(await deliverMail(worker, rows[1]!.id, mailKey(key), {}, down), 'retry')
+    assert.equal(await deliverMail(worker, rows[1]!.id, mailKey(key), {}, down), 'failed')
+    assert.equal(await deliverMail(worker, rows[1]!.id, mailKey(key), {}, down), 'same')
+    assert.equal(called, 2)
+    assert.deepEqual(await service.resetState(reset.ticket), {})
+    assert.deepEqual(await service.resetState(unknownFirst.ticket), {})
+    assert.equal((await service.state(started.ticket)).reason, undefined)
+    const unknownAfter = await service.forgot('absent@example.org', visitor)
+    assert.deepEqual(Object.keys(unknownAfter), Object.keys(reset))
+    assert.notEqual(unknownAfter.ticket, reset.ticket)
+    assert.deepEqual(await service.resetState(unknownAfter.ticket), {})
+    const failed = await t.admin.query(
+      "SELECT FROM app.mail_outbox WHERE delivery_reason='code_undelivered'",
+    )
+    assert.equal(failed.rowCount, 3)
+    await t.admin.query('DELETE FROM app.mail_setting')
+    assert.equal((await service.state(started.ticket)).reason, 'code_undelivered')
+    assert.equal((await service.resetState(reset.ticket)).reason, 'code_undelivered')
+    const unknown = await service.forgot('unknown@example.org', visitor)
+    assert.deepEqual(await service.resetState(unknown.ticket), await service.resetState(reset.ticket))
+    assert.equal(
+      (await t.admin.query("SELECT FROM app.mail_outbox WHERE text_body<>'' OR state<>'failed'"))
+        .rowCount,
+      0,
+    )
+  } finally {
+    await worker.close()
+  }
+})
+
+await test('kind totals count only accepted messages in the current UTC day', async () => {
+  await using t = await setup()
+  const { owner } = t.fixture
+  await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+  await t.admin.query(`INSERT INTO app.mail_outbox(
+    idempotency,purpose,recipient,subject,text_body,state,created_at,finished_at,person_template,failure)
+    SELECT key,'message','team@example.org','subject','',state,at_ms-1,
+      CASE WHEN state<>'pending' THEN at_ms END,template,CASE WHEN state='failed' THEN 'rejected' END
+    FROM (VALUES
+      ('known:1','sent','known',0),('known:2','sent','known',0),
+      ('invitation:1','sent',NULL,0),('handover:1','sent',NULL,0),
+      ('operator:1','sent',NULL,0),('report:1','sent',NULL,0),
+      ('report:2','pending',NULL,0),('report:3','failed',NULL,0),
+      ('report:4','sent',NULL,1),('unrelated','sent',NULL,0)
+    ) fixture(key,state,template,days)
+    CROSS JOIN LATERAL (SELECT billing.now_ms()-days*86400000 AS at_ms) stamp`)
+  const settings = await mailSettings(t.app, owner)
+  assert.deepEqual(
+    settings.kinds.map((row) => [row.kind, row.today]),
+    [
+      ['codes', 2],
+      ['notices', 1],
+      ['invitations', 2],
+      ['alerts', 0],
+      ['reports', 1],
+    ],
+  )
+})
 
 await test('mail stays off until the operator configures it and delivers each key once', async () => {
   await using t = await setup()
@@ -295,6 +417,13 @@ await test('only the operator can remove SMTP configuration and removal clears p
   const removed = await removeMailSettings(t.app, owner, { version: 1, confirmed: true })
   assert.ok(removed.ok)
   assert.deepEqual(removed.settings, {
+    kinds: [
+      { kind: 'codes', way: 'off', reason: 'mail_unavailable', today: 0, limit: null },
+      { kind: 'notices', way: 'off', reason: 'mail_unavailable', today: 0, limit: null },
+      { kind: 'invitations', way: 'link', today: 0, limit: null },
+      { kind: 'alerts', way: 'off', reason: 'mail_unavailable', today: 0, limit: null },
+      { kind: 'reports', way: 'link', today: 0, limit: null },
+    ],
     configured: false,
     version: 0,
     host: null,

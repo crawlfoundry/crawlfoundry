@@ -3,9 +3,11 @@ import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { AxeBuilder } from '@axe-core/playwright'
 import { build } from 'esbuild'
+import type { Locator } from 'playwright'
 import type { AccountState } from '@crawlfoundry/contracts/account'
 import type { OwnClosures } from '@crawlfoundry/contracts/closure'
 import type { HeaderBalance } from '@crawlfoundry/contracts/funds'
+import { problemBody } from '@crawlfoundry/contracts/errors'
 import { verifyLayout } from './checks.ts'
 import { withComponent } from './component-page.ts'
 
@@ -23,6 +25,7 @@ const component = `
   import {translator} from './messages.ts'
   import {AccountLayout} from './navigation.tsx'
   import {Account} from './account.tsx'
+  import {SharedWordsProvider} from '@crawlfoundry/ui'
   const root=createRoot(document.getElementById('root'))
   let key=0
   function App({billing,theme,locale,hidden:initial,name='Studio Nord',full,several}) {
@@ -39,7 +42,10 @@ const component = `
         ...(hidden&&{balanceHidden:true}),
         directory:{organizations:several?[organization,{...organization,organizationId:'${other}',name:'Zweite'}]:[organization],
           operator:!!full,canCreate:false,...(full&&{tools:['visibility','backlinks']})}}}
-    return <SessionContext.Provider value={page}><AccountLayout><Account/></AccountLayout></SessionContext.Provider>
+    const words={more:'Mehr',tools:'Weitere',path:'Pfad',above:'Darüber',
+      back:place=>'Zurück zu '+place}
+    return <SessionContext.Provider value={page}><SharedWordsProvider value={words}>
+      <AccountLayout><Account/></AccountLayout></SharedWordsProvider></SessionContext.Provider>
   }
   window.addEventListener('show',({detail})=>root.render(
     <QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})} key={++key}><App {...detail}/></QueryClientProvider>))
@@ -100,7 +106,8 @@ await test('the header shows the balance, hides it on request and never invents 
       }
       if (path.endsWith('/header-balance')) {
         reads++
-        if (balance === 'refused') return route.fulfill({ status: 503, json: {} })
+        if (balance === 'refused')
+          return route.fulfill({ status: 503, json: problemBody('unavailable', crypto.randomUUID()) })
         if (balance === 'slow') {
           await slow.promise
           return route.abort()
@@ -149,10 +156,30 @@ await test('the header shows the balance, hides it on request and never invents 
       await title('Guthaben · Verfügbar 1.249,50\u00a0€')
       assert.equal(await amount.innerText(), '1.249,50\u00a0€')
       await page.getByRole('link', { name: /Guthaben · Verfügbar 1\.249,50/ }).waitFor()
-      balance = { source: 'supplier', amountUsd: '48.139', checkedAt }
+      balance = { source: 'supplier', amountUsd: '48.139', eurPerUsd: '0.92', checkedAt }
+      await show()
+      // The dollars of the supplier and the rate stand in the tip only.
+      await title(
+        'Guthaben · Beim Datenanbieter 44,28\u00a0€ · 48,13\u00a0USD · 1\u00a0USD = 0,92\u00a0EUR · Stand 11:42',
+      )
+      assert.equal(await amount.innerText(), '44,28\u00a0€')
+      if (process.env.CF_SHOTS)
+        for (const theme of ['dark', 'light'])
+          for (const width of [1440, 390]) {
+            await page.setViewportSize({ width, height: 844 })
+            await show({ theme })
+            await header.waitFor()
+            await page.screenshot({
+              path: `.agent-work/staging/browser/kopf-euro-${width}-${theme}.png`,
+              clip: { x: 0, y: 0, width, height: 200 },
+            })
+          }
+      await wide()
+      balance = { source: 'supplier', amountUsd: '48.139', eurPerUsd: null, checkedAt }
       await show()
       await title('Guthaben · Beim Datenanbieter 48,13\u00a0USD · Stand 11:42')
-      assert.equal(await amount.innerText(), '48,13\u00a0USD')
+      assert.equal(await amount.count(), 0)
+      assert.ok(await header.locator('svg').isVisible())
     })
 
     await t.test('unknown is an icon, never zero', async () => {
@@ -201,9 +228,9 @@ await test('the header shows the balance, hides it on request and never invents 
     })
 
     await t.test('hiding leaves the icon and stops asking', async () => {
-      balance = { source: 'supplier', amountUsd: '48.139', checkedAt }
+      balance = { source: 'supplier', amountUsd: '48.139', eurPerUsd: '0.92', checkedAt }
       await show()
-      await amount.getByText('48,13').waitFor()
+      await amount.getByText('44,28').waitFor()
       const toggle = page.getByRole('checkbox', { name: 'Guthaben im Kopf anzeigen' })
       assert.ok(await toggle.isChecked())
       await toggle.click()
@@ -215,9 +242,9 @@ await test('the header shows the balance, hides it on request and never invents 
       await show()
       await title('Guthaben')
       assert.equal(reads, before)
-      assert.doesNotMatch(await page.locator('header.top').innerHTML(), /48,13|USD/)
+      assert.doesNotMatch(await page.locator('header.top').innerHTML(), /44,28|48,13|USD/)
       await page.getByRole('checkbox', { name: 'Guthaben im Kopf anzeigen' }).click()
-      await amount.getByText('48,13').waitFor()
+      await amount.getByText('44,28').waitFor()
       assert.deepEqual(saved, [
         { action: 'headerBalance', visible: false },
         { action: 'headerBalance', visible: true },
@@ -225,14 +252,14 @@ await test('the header shows the balance, hides it on request and never invents 
     })
 
     await t.test('narrow, dark and English', async () => {
-      balance = { source: 'supplier', amountUsd: '1048.139', checkedAt }
+      balance = { source: 'supplier', amountUsd: '1048.139', eurPerUsd: '0.92', checkedAt }
       for (const [theme, locale] of [
         ['light', 'de'],
         ['dark', 'en'],
       ] as const) {
         await wide()
         await show({ theme, locale })
-        await amount.getByText(locale === 'de' ? '1.048,13' : '1,048.13').waitFor()
+        await amount.getByText(locale === 'de' ? '964,28' : '964.28').waitFor()
         for (const width of [1440, 768, 375]) {
           await page.setViewportSize({ width, height: 900 })
           await verifyLayout(page, 'header balance ' + width)
@@ -273,13 +300,16 @@ await test('the header shows the balance, hides it on request and never invents 
         )
         assert.ok(Math.max(...lines) - Math.min(...lines) <= 3, lines.join(' '))
         assert.ok(((await top.boundingBox())?.height ?? 99) <= 60)
-        for (const entry of ['Dashboard', 'Betreiber', 'Werkzeuge', 'Konto']) {
+        // With several organizations the page lies below one of them.
+        for (const entry of ['Zurück zu ' + (several ? name : 'Dashboard'), 'Betreiber', 'Werkzeuge']) {
           const link = top.getByRole('link', { name: entry, exact: true })
           assert.ok(((await link.boundingBox())?.width ?? 0) >= 24, entry)
         }
-        // The name still says something, and nothing lies on top of its neighbour.
+        const account = top.getByRole('button', { name: /^Konto · / })
+        assert.ok(((await account.boundingBox())?.width ?? 0) >= 24, 'Konto')
+        // The title still says something, and nothing lies on top of its neighbour.
         const spans = await top
-          .locator('a:visible, button:visible, select:visible')
+          .locator('a:visible, button:visible, select:visible, h1')
           .evaluateAll((items) =>
             items.map((item) => {
               const { left, right } = item.getBoundingClientRect()
@@ -288,10 +318,11 @@ await test('the header shows the balance, hides it on request and never invents 
           )
         for (const [index, [left]] of spans.entries())
           assert.ok(!index || left >= (spans[index - 1]?.[1] ?? 0), JSON.stringify(spans))
-        const label = several
-          ? top.getByRole('combobox')
-          : top.locator('.utilities > :first-child .truncate')
-        assert.ok(((await label.boundingBox())?.width ?? 0) >= 70, JSON.stringify(spans))
+        const legible = async (part: Locator) => ((await part.boundingBox())?.width ?? 0) >= 70
+        assert.ok(await legible(top.getByRole('heading', { level: 1 })), JSON.stringify(spans))
+        // The organization is an icon with its name, several are a choice.
+        if (several) assert.ok(await legible(top.getByRole('combobox')), JSON.stringify(spans))
+        else await top.getByRole('link', { name, exact: true }).waitFor()
         await verifyLayout(page, 'full header at 375')
         await page.screenshot({
           path: '.agent-work/staging/browser/header-phone-' + (several ? 'several' : 'one') + '.png',

@@ -24,7 +24,7 @@ export const empty = { up: 0, down: 0, unchanged: 0, new: 0, lost: 0, first: 0, 
 type Range = { min?: number; max?: number }
 export type Body = {
   period?: { from: string; to: string }
-  filter?: { device?: string; search?: string; list?: string }
+  filter?: { device?: string; search?: string; list?: string; ids?: string[] }
   status?: string | undefined
   by?: string
   columns?: number

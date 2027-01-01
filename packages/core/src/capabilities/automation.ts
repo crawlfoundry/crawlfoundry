@@ -1,3 +1,6 @@
+import { OrderAttention } from '@crawlfoundry/contracts/order-attention'
+import { workspaceQuery } from '../access.ts'
+import { attention } from '../order-attention.ts'
 import { z } from 'zod'
 import {
   OrganizationScheduleCalendar,
@@ -82,7 +85,11 @@ const list = capability({
     const items = await everySchedule((cursor) =>
       schedulesOf(db).list(actor, site.id, { ...query, ...(cursor && { cursor }) }),
     )
-    const { items: rows, ...rest } = slice(page, items.map(scheduleRow))
+    const payer = !!call.as('automation', 'buy')
+    const { items: rows, ...rest } = slice(
+      page,
+      items.map((item) => scheduleRow(item, payer)),
+    )
     const kinds = rows.map((row) => row.kind)
     return { ...rest, data: { items: rows }, source: 'entered', link, ...hidden(call, kinds) }
   },
@@ -103,7 +110,7 @@ const one = capability({
   async run(call, { scheduleId }) {
     const found = await schedulesOf(call.db).get(call.actor, call.site.id, scheduleId)
     return {
-      data: scheduleDetail(found),
+      data: scheduleDetail(found, !!call.as('automation', 'buy')),
       source: 'entered',
       link,
       ...hidden(call, [kindOf(found.tool)]),
@@ -126,7 +133,8 @@ const runs = capability({
   output: ScheduleRuns,
   rest: { method: 'GET', path: '/schedules/{scheduleId}/runs' },
   example: { scheduleId: sample.crawl },
-  async run({ db, actor, site, page }, { scheduleId, runStates }) {
+  async run({ db, actor, site, page, as }, { scheduleId, runStates }) {
+    const payer = as('automation', 'buy')
     const { items, nextCursor } = await schedulesOf(db).runs(actor, site.id, {
       scheduleId,
       limit: Math.min(page.limit, 200),
@@ -140,7 +148,7 @@ const runs = capability({
           slotAt: instant(run.slotAt),
           state: run.status,
           reason: run.reason,
-          costCents: run.costCents,
+          costCents: payer ? run.costCents : null,
           finishedAt: run.finishedAt === null ? null : instant(run.finishedAt),
           runId: orderOf(run),
           byHand: run.requestedBy != null,
@@ -153,11 +161,11 @@ const runs = capability({
   },
 })
 
-function shownCalendar({ fromDate, toDate, summary, days }: CalendarResponse) {
+function shownCalendar({ fromDate, toDate, summary, days }: CalendarResponse, payer: boolean) {
   return {
     from: fromDate,
     to: toDate,
-    expectedCents: summary.totalMonthCostCents,
+    expectedCents: payer ? summary.totalMonthCostCents : null,
     dates: days
       .flatMap((day) => day.items)
       .sort((a, b) => a.slotAt - b.slotAt)
@@ -169,7 +177,7 @@ function shownCalendar({ fromDate, toDate, summary, days }: CalendarResponse) {
           kind: kindOfStored(item.toolKind),
           name: item.name,
           state: item.status,
-          expectedCents: item.estimatedCostCents,
+          expectedCents: payer ? item.estimatedCostCents : null,
         },
       })),
   }
@@ -188,12 +196,12 @@ const calendar = capability({
   rest: { method: 'GET', path: '/schedules/calendar' },
   untrusted: ['items.name'],
   example: {},
-  async run({ db, actor, site, page }, { from }) {
+  async run({ db, actor, site, page, as }, { from }) {
     const found = await schedulesOf(db).getCalendar(actor, {
       workspaceId: site.id,
       ...(from && { startDate: from }),
     })
-    const { dates, ...head } = shownCalendar(found)
+    const { dates, ...head } = shownCalendar(found, !!as('automation', 'buy'))
     const { items, ...rest } = slice(
       page,
       dates.map(({ date }) => date),
@@ -277,14 +285,19 @@ export const thisMonth = (now = Date.now()) => {
   const { year, month } = automationSchedule.monthWindowMs(now)
   return automationSchedule.toIsoDate(year, month, 1).slice(0, 7)
 }
-const shownBudget = ({ month, items, total, crawls }: Budget) => ({
+const amounts = (item: Budget['total'], payer: boolean) => ({
+  ...item,
+  ...(!payer && { spentCents: null, plannedCents: null, limitCents: null, freeCents: null }),
+})
+const shownBudget = ({ month, items, total, crawls }: Budget, payer: boolean) => ({
   month,
-  items: items.map(({ workspaceId: siteId, tool: name, ...item }) => ({
+  items: items.map(({ workspaceId: siteId, domain, tool: name, ...item }) => ({
     siteId,
+    domain,
     kind: kindOf(name),
-    ...item,
+    ...amounts(item, payer),
   })),
-  total,
+  total: amounts(total, payer),
   crawls,
 })
 const organizationOf = ({ connection }: Pick<Call<Reach>, 'connection'>) => connection.organizationId
@@ -302,7 +315,7 @@ const budget = capability({
   example: {},
   async run(call, { month = thisMonth() }) {
     const found = await schedulesOf(call.db).budget(call.actor, call.site.id, month)
-    return { data: shownBudget(found), source: 'calculated', link }
+    return { data: shownBudget(found, !!call.as('automation', 'buy')), source: 'calculated', link }
   },
 })
 
@@ -330,10 +343,11 @@ const organizationList = capability({
       }),
     )
     const { items: found, ...rest } = slice(call.page, items)
+    const payer = !!call.as('automation', 'buy')
     const rows = found.map((item) => ({
       siteId: item.workspaceId,
       domain: item.domain,
-      ...scheduleRow(item),
+      ...scheduleRow(item, payer),
     }))
     return {
       ...rest,
@@ -365,7 +379,7 @@ const organizationCalendar = capability({
       organizationId: organizationOf(call),
       ...(from && { startDate: from }),
     })
-    const { dates, ...head } = shownCalendar(found)
+    const { dates, ...head } = shownCalendar(found, !!call.as('automation', 'buy'))
     const { items, ...rest } = slice(
       call.page,
       dates.map(({ site, date }) => ({ ...site, ...date })),
@@ -389,10 +403,32 @@ const organizationBudget = capability({
   async run(call, { month = thisMonth() }) {
     const desk = schedulesOf(call.db)
     const found = await desk.organization.budget(call.actor, organizationOf(call), month)
-    return { data: shownBudget(found), source: 'calculated' }
+    return { data: shownBudget(found, !!call.as('automation', 'buy')), source: 'calculated' }
   },
 })
 
+const missingOrders = capability({
+  id: 'automation.order_attention',
+  right: 'read',
+  title: { de: 'Offene Bestellungen', en: 'Orders needing attention' },
+  text: {
+    de: 'Was fehlt dieser Website noch und welche Kosten sind bekannt?',
+    en: 'Missing orders and known charges on this website, grouped by cause.',
+  },
+  input: OrderAttention.pick({}),
+  output: OrderAttention,
+  untrusted: ['groups'],
+  rest: { method: 'GET', path: '/orders/attention' },
+  example: {},
+  async run({ db, site, as, reader }) {
+    const data = await workspaceQuery(db, reader, site.id, OrderAttention, async (tx, s) => {
+      const { collect, finish } = attention(Date.now())
+      await collect(tx, s, (area, right) => !!as(area, right))
+      return finish(null)
+    })
+    return { data }
+  },
+})
 export const automation = area(
   'automation',
   { de: 'Zeitpläne', en: 'Schedules' },
@@ -411,6 +447,6 @@ export const automation = area(
       ),
       ...workTools,
     ],
-    rest: [organizationList, organizationCalendar, organizationBudget, ...restWork],
+    rest: [organizationList, organizationCalendar, organizationBudget, ...restWork, missingOrders],
   },
 )

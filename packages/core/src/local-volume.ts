@@ -19,6 +19,7 @@ import {
   marketPlaces,
   modules,
   settings,
+  spendLimits,
   type Database,
   type Principal,
   type Scope,
@@ -38,11 +39,13 @@ import {
   type MarketSupplier,
   type SupplierSource,
 } from './providers/market-supplier.ts'
+import { isLinkLogin } from './connect-relay/account.ts'
 import { limitCode } from './spending.ts'
 import { channelCents, markupPercent } from './wallet-purchase.ts'
 
 export {
   buyLocalVolume as sendLocalVolume,
+  collectLocalVolume,
   findLocalVolume,
   playedAccount,
   simulateLocalVolume,
@@ -54,18 +57,20 @@ export type { LocalVolumeRequest } from './providers/local-volume-protocol.ts'
 // Shown for a simulated supplier without a rate of its own.
 const standardRate = '0.95'
 // Who pays, the same rule as billing.market_wallet: a simulated order never shows a supplier invoice.
-const fromWallet = (plan: records.Plan) => plan.simulated || plan.wallet !== undefined
+const fromWallet = (plan: records.Plan) => plan.simulated || plan.wallet !== undefined || plan.linked
 export const volumeRate = (c: MarketSupplier) => c.dataforseo?.eurPerUsd ?? c.eurPerUsd ?? standardRate
 
 // One price per order, whatever the number of keywords. Undefined: this account may not buy it.
 export function localVolumePlan(c: MarketSupplier): records.Plan | undefined {
-  if (c.validUntil <= Date.now() || !(c.simulated || c.dataforseo?.keywords)) return undefined
+  const linked = !!c.account && !!c.dataforseo && isLinkLogin(c.dataforseo.login)
+  if (c.validUntil <= Date.now() || !(c.simulated || c.dataforseo?.keywords || linked)) return undefined
   const channel = c.wallet?.channel
   const externalUsd = products.localKeywordMetrics.baseUsd
   const eurPerUsd = volumeRate(c)
   return records.Plan.parse({
     channel: channel ?? 'selfhost',
     simulated: c.simulated,
+    ...(linked && { linked: true }),
     grantId: c.grantId,
     scope: supplierScope(c),
     priceVersion: c.priceVersion,
@@ -174,6 +179,8 @@ export function quoteLocalVolume(
     const { id, maximumCents, availableCents, short, busy, expiresAt, rest, ...counts } = found
     // Everything known needs no purchase, so it needs no running service either.
     if (id) await requireMarketService(db, tx)
+    const room = id ? await spendLimits.purchase(tx, s, maximumCents ?? 0, 'keywords') : null
+    const available = availableCents ?? 0
     return LocalVolumeQuote.parse({
       ...selection,
       ...counts,
@@ -181,11 +188,22 @@ export function quoteLocalVolume(
       closed: null,
       offer: id && {
         id,
-        payer: fromWallet(plan) ? 'wallet' : 'operator',
+        payer:
+          plan.linked || plan.wallet?.channel === 'connect'
+            ? 'connect'
+            : fromWallet(plan)
+              ? 'wallet'
+              : 'operator',
         simulated: plan.simulated,
         priceVersion: plan.priceVersion,
         maximumCents,
-        availableCents: availableCents ?? 0,
+        limit: room?.limit ?? null,
+        availableCents:
+          room?.limit?.remainingCents === null
+            ? available >= (maximumCents ?? 0)
+              ? (maximumCents ?? 0)
+              : 0
+            : available,
         short,
         busy,
         expiresAt,

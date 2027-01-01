@@ -59,8 +59,9 @@ export function sessionRoutes(
   return (
     new Hono()
       .basePath('/api/v1')
-      .get('/capabilities', async (c) =>
-        respond(
+      .get('/capabilities', async (c) => {
+        const setup = !isDemo && (await needsSetup(services.db))
+        return respond(
           c,
           Capabilities,
           // sample repeats demo for older clients.
@@ -68,19 +69,20 @@ export function sessionRoutes(
             demo: isDemo,
             sample: isDemo,
             release,
-            setup: !isDemo && (await needsSetup(services.db)),
+            setup,
             ...(sellsConnect && { connect: true }),
             ...(services.db.serviceMode === 'connect-local' && { formerConnect: true }),
             signup: isDemo ? 'closed' : await signup.registration(),
             welcome: isDemo ? 'none' : await welcomeOffer(services.db),
             invitation: isDemo ? 'direct' : await signup.invitationWay(),
-            mail: !isDemo && (await signup.mailReady()),
+            ...(setup && !signup.named && { sharedNetwork: true as const }),
+            mail: !isDemo && (await signup.resetReady()),
             ...(isDemo ? {} : { links: await signup.links() }),
             hosted: (services.db.serviceMode ?? 'selfhost') !== 'selfhost',
           },
           200,
-        ),
-      )
+        )
+      })
       .get('/operator/backup', async (c) =>
         respond(c, AutomaticBackup, await automaticBackup(services.db, await session(c.req.raw)), 200),
       )

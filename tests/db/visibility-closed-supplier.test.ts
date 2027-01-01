@@ -10,6 +10,7 @@ import { DocumentId } from '@crawlfoundry/contracts/documents'
 import { SpendingJobsRequest } from '@crawlfoundry/contracts/spending-report'
 import { VisibilityAction, visibilityRunCents } from '@crawlfoundry/contracts/visibility'
 import { automationService, storeDocument, visibilityService } from '@crawlfoundry/core'
+import { installationMeter } from '@crawlfoundry/core/provider-settings'
 import type { ProviderRequest } from '@crawlfoundry/core/providers'
 import { reconcileAutomationCompletions, runAutomationPlannerTick } from '@crawlfoundry/core/worker'
 import { listScopes, readSpendingJobs } from '@crawlfoundry/database'
@@ -28,13 +29,20 @@ const Task = z.tuple([z.object({ tag: z.string() })])
 const Model = z.object({ model: z.string() })
 
 // A Cloud that sells Google answers and Claude, each from its own supplier. Both only exist in memory.
-async function shop(resources: AsyncDisposableStack) {
-  const cloud = await agreedCloud(resources)
+async function shop(resources: AsyncDisposableStack, funded = true) {
+  const cloud = await agreedCloud(resources, funded)
+  if (!funded) await cloud.gift(500)
   const { app, cash, owner, a, agree, sell } = cloud
   const calls = { dataforseo: 0, openrouter: 0 }
+  let missing = false
+  const grantId = randomUUID()
+  await cash.query(
+    `INSERT INTO app.provider_setting(kind,settings,sealed,grant_id,version,updated_at)
+     VALUES('openrouter','{"monthlyLimitCents":5000}','simulated',$1,1,1)`,
+    [grantId],
+  )
   const ai = visibilityService(app, {
     dataforseo: { login: 'test@example.com', password: 'fake-password', eurPerUsd: '1' },
-    openrouter: { apiKey: 'simulated-key-for-test', eurPerUsd: '1' },
     transports: {
       google_ai_overview: (request: ProviderRequest) => {
         if (request.url.endsWith('/appendix/user_data')) return Promise.resolve(priceReply())
@@ -52,6 +60,7 @@ async function shop(resources: AsyncDisposableStack) {
       },
       openrouter: (request: ProviderRequest) => {
         calls.openrouter++
+        if (missing) return Promise.resolve('{}')
         const { model } = Model.parse(JSON.parse(request.body ?? ''))
         return Promise.resolve(
           JSON.stringify({
@@ -64,6 +73,16 @@ async function shop(resources: AsyncDisposableStack) {
       },
     },
   })
+  ai.configure(
+    {
+      openrouter: {
+        apiKey: 'simulated-key-for-test',
+        eurPerUsd: '1',
+        binding: { grantId, version: 1, priceVersion: 1, validUntil: null, tariffAt: 0 },
+      },
+    },
+    installationMeter(app),
+  )
   const claude = (open: boolean) =>
     setPurchaseChannel(cash, { channel: 'cloud', supplier: 'openrouter', open, by: 'operator' })
   await agree({ products: ['visibility'] })
@@ -113,6 +132,9 @@ async function shop(resources: AsyncDisposableStack) {
   }
   return {
     ...cloud,
+    loseReply: () => {
+      missing = true
+    },
     ai,
     calls,
     claude,
@@ -247,12 +269,72 @@ await test('a closed supplier sells nothing by hand', { timeout: 240_000 }, asyn
       assert.equal(after.reserved, 0)
       const cost = before.balance - after.balance
       assert.ok(cost > 0 && cost <= cents)
+      const meter = await s.cash.query(
+        "SELECT count(*)::int AS n,sum(cost_cents)::int AS cost FROM app.provider_usage WHERE kind='openrouter'",
+      )
+      assert.deepEqual(meter.rows, [{ n: asked + 1, cost: 2 * (asked + 1) }])
 
       // A purchase that is done is answered as before, also after a closing.
       await s.claude(false)
       await s.untouched(() => s.call(consent))
       await s.claude(true)
     })
+})
+
+await test('gift answers and explorations cannot spend the paid share of the account', async () => {
+  await using resources = new AsyncDisposableStack()
+  const s = await shop(resources, false)
+  await s.cash.query(
+    `UPDATE app.provider_setting SET settings='{"monthlyLimitCents":100}' WHERE kind='openrouter'`,
+  )
+  await s.cash.query(
+    `WITH spent AS (INSERT INTO app.provider_usage(id,kind,maximum_cents,cost_cents,created_at,settled_at)
+       VALUES(gen_random_uuid(),'openrouter',10,10,$1,$1) RETURNING id)
+     INSERT INTO app.system_event(at,event,target) SELECT $1,'openrouter_trial',id FROM spent`,
+    [Date.now()],
+  )
+  const before = await s.wallet()
+  for (const form of ['run', 'explorer-run'] as const) {
+    const next = await purchase(s, form, 'Gift order ' + form)
+    await s.call(next.consent)
+    assert.deepEqual(await s.wallet(), before)
+    assert.equal(s.calls.openrouter, 0)
+  }
+})
+
+await test('wallet answers keep the missing receipt and stop before a second send', async () => {
+  await using resources = new AsyncDisposableStack()
+  const s = await shop(resources)
+  const first = await purchase(s, 'run', 'One missing receipt')
+  s.loseReply()
+  await s.call(first.consent)
+  const usage = await s.cash.query<{ maximum_cents: number; cost_cents: number | null }>(
+    "SELECT maximum_cents,cost_cents FROM app.provider_usage WHERE kind='openrouter'",
+  )
+  assert.equal(usage.rowCount, 1)
+  const hold = usage.rows[0]!
+  assert.ok(hold.maximum_cents > 0 && hold.maximum_cents <= first.cents)
+  assert.equal(hold.cost_cents, null)
+  await s.cash.query(
+    "UPDATE app.provider_setting SET settings=jsonb_build_object('monthlyLimitCents',$1::int) WHERE kind='openrouter'",
+    [hold.maximum_cents],
+  )
+  const before = await s.wallet()
+  const next = await purchase(s, 'explorer-run', 'Another question')
+  await s.call(next.consent)
+  assert.deepEqual(await s.wallet(), before)
+  assert.equal(s.calls.openrouter, 1)
+  const refused = await s.cash.query(
+    `SELECT results#>>'{0,refusal}' AS reason,charged_cents,
+      app.provider_spent('openrouter',0)::int AS spent FROM data.visibility_exploration`,
+  )
+  assert.deepEqual(refused.rows, [
+    { reason: 'provider_limit', charged_cents: 0, spent: hold.maximum_cents },
+  ])
+  assert.equal(
+    (await s.cash.query("SELECT FROM app.system_event WHERE event='openrouter_limit'")).rowCount,
+    1,
+  )
 })
 
 await test(

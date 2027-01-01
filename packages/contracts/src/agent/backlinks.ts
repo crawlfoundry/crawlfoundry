@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { SuppliedFile } from '../link-report.ts'
+import { MarketLink } from '../market-link.ts'
 import {
   AnchorKind,
   backlinkFilters,
@@ -139,6 +141,7 @@ const secondList = <T extends z.ZodType>(row: T) =>
   z
     .strictObject({
       measuredAt: Instant,
+      listId: z.hash('sha256'),
       total: count,
       // Rows the supplier sent that were left out, unreadable or repeated.
       skipped: count,
@@ -189,7 +192,7 @@ export const LinkPackages = z.strictObject({
       day: Day.nullable(),
       state: PackageState,
       running: z.boolean(),
-      // Null: it cannot be bought, for the reason in unavailable.
+      // Null without buying rights or when unavailable.
       maximumCents: count.nullable(),
       unavailable: packageShape.unavailable,
       parts: z.array(
@@ -304,6 +307,8 @@ const flag = z
 
 export const TableInput = z.strictObject({
   ...domainInput,
+  at: ProfileInput.shape.at,
+  span: ProfileInput.shape.period.describe('Window for new links and domains. Defaults to 3m.'),
   target: z
     .string()
     .trim()
@@ -311,7 +316,7 @@ export const TableInput = z.strictObject({
     .max(600)
     .optional()
     .describe('Only links to this page, or to a folder that ends with a slash.'),
-  filter: filter.describe(help(listFilters) + ' new and lost: within 90 days.'),
+  filter,
   search: words,
   authorityMin,
   spamMax: z.int().min(0).max(100).optional().describe('Only domains up to this value.'),
@@ -343,6 +348,7 @@ const groups = {
   places: z.record(text, count),
 }
 const table = {
+  listId: z.hash('sha256'),
   domain: text,
   day: Day.nullable(),
   // All rows the supplier knows, when the saved list is an excerpt.
@@ -689,12 +695,15 @@ export const CheckRowsInput = z.strictObject({
   check,
   part: CheckPart.optional().describe('linking_domains if left out.'),
 })
+// The link has already been validated and its two addresses normalized.
+export const CheckLink = z.strictObject({ ...MarketLink.shape, from: z.string(), to: z.string() })
 export const CheckRows = z.strictObject({
   check: CheckNumber,
   part: CheckPart,
   day: Day.nullable(),
   items: z.array(
     z.strictObject({
+      detail: CheckLink.nullable(),
       domain: text.nullable(),
       url: text.nullable(),
       to: text.nullable(),
@@ -728,15 +737,29 @@ export const CheckExportInput = z.strictObject({
   format: Format,
 })
 
-export const linkFiles = [...tableNames, 'changes', 'sources', 'unlinked_pages', 'verification'] as const
+export const SecondFileInput = z.strictObject({
+  ...domainInput,
+  search: words,
+  ...SuppliedFile.pick({ part: true, listId: true, sort: true, descending: true }).shape,
+})
+export const linkFiles = [
+  ...tableNames,
+  'changes',
+  'sources',
+  'unlinked_pages',
+  'verification',
+  'second_source',
+] as const
 export const LinkExportInput = z.strictObject({
   type: z.enum(linkFiles),
+  part: SecondFileInput.shape.part.optional().describe('Required for second_source.'),
+  ...SecondFileInput.pick({ listId: true, sort: true, descending: true }).shape,
   format: Format,
   ...DomainsInput.omit({ sort: true }).shape,
   of: LinkChangesInput.shape.of,
   ...betweenLists,
   state: LinkChangesInput.shape.state,
-  span: UnlinkedInput.shape.span,
+  span: UnlinkedInput.shape.span.describe('Window for new entries (3m) or unlinked page clicks (1m).'),
   clicksMin: UnlinkedInput.shape.clicksMin,
   id: Id.optional().describe('Only with verification.'),
   result: LinkResult.optional().describe('Only with verification.'),

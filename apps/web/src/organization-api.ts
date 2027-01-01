@@ -1,6 +1,7 @@
 import { hc } from 'hono/client'
 import type { OrganizationApi } from '@crawlfoundry/server/organizations'
 import {
+  ClientBudgets,
   OrganizationResult,
   OrgView,
   SpendLimit,
@@ -20,14 +21,17 @@ import {
 } from '@crawlfoundry/contracts/activity'
 import {
   SpendingJobs,
+  SpendingOverview,
   SpendingReport,
   type SpendingJobsRequest,
+  SpendingQuery,
   type SpendingRequest,
 } from '@crawlfoundry/contracts/spending-report'
 import { ConnectionOverview, type ConnectionSearch } from '@crawlfoundry/contracts/connections'
 import { Funds, HeaderBalance } from '@crawlfoundry/contracts/funds'
 import { HandoverResult, type HandoverCommand } from '@crawlfoundry/contracts/site-transfer'
 import { BillingReport, type BillingRequest } from '@crawlfoundry/contracts/billing-report'
+import { ChatOptions, type ChatSettings } from '@crawlfoundry/contracts/chat'
 import { read } from './api.ts'
 
 const endpoint = hc<OrganizationApi>('/').api.v1
@@ -50,16 +54,27 @@ export function orgApi(session: string, org: Organization) {
     connections: (json: ConnectionSearch, signal: AbortSignal) =>
       read(api['connection-overview'].$post({ param, json }, options(signal)), ConnectionOverview),
     team: (signal: AbortSignal) => read(api.team.$get({ param }, options(signal)), TeamView),
+    chat: (signal: AbortSignal) =>
+      read(api['chat-settings'].$get({ param }, options(signal)), ChatOptions),
+    saveChat: (json: ChatSettings) =>
+      read(api['chat-settings'].$post({ param, json }, { headers }), ChatOptions),
     balance: (signal: AbortSignal) =>
       read(api['header-balance'].$get({ param }, options(signal)), HeaderBalance),
     funds: (signal: AbortSignal) => read(api.funds.$get({ param }, options(signal)), Funds),
     // Monthly money limit. Change it with change({ action: 'monthlyLimit', ... }).
     spendLimit: (signal: AbortSignal) =>
       read(api['spend-limit'].$get({ param }, options(signal)), SpendLimit),
+    // Monthly budgets of clients and websites, changed with change({ action: 'siteBudget', ... }).
+    budgets: (signal: AbortSignal) => read(api.budgets.$get({ param }, options(signal)), ClientBudgets),
     billingReport: (json: BillingRequest, signal: AbortSignal) =>
       read(api['billing-report'].$post({ param, json }, options(signal)), BillingReport),
     spending: (json: SpendingRequest, signal: AbortSignal) =>
       read(api.spending.$post({ param, json }, options(signal)), SpendingReport),
+    spendingOverview: (json: SpendingQuery, signal: AbortSignal) =>
+      read(
+        api.spending.overview.$post({ param, json: SpendingQuery.parse(json) }, options(signal)),
+        SpendingOverview,
+      ),
     spendingJobs: (json: SpendingJobsRequest, signal: AbortSignal) =>
       read(api.spending.jobs.$post({ param, json }, options(signal)), SpendingJobs),
     timeline: (json: TimelineRequest, signal: AbortSignal) =>
@@ -94,9 +109,12 @@ export const directoryApi = {
       ),
       InvitationPreview,
     ),
-  accept: (token: string, session: string) =>
+  accept: (token: string, session: string, receipt?: string) =>
     read(
-      endpoint.invitations.accept.$post({ json: { token } }, { headers: authenticated(session) }),
+      endpoint.invitations.accept.$post(
+        { json: { token, receipt } },
+        { headers: authenticated(session) },
+      ),
       OrganizationResult,
     ),
   register: (token: string, name: string, password: string) =>

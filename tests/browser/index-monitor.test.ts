@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { chromium } from 'playwright'
+import { launch } from './browser.ts'
 import { IndexPageQuery } from '@crawlfoundry/contracts/index-monitor'
 import { accessibility, stepsFit, verifyLayout } from './checks.ts'
 import { indexSimulator, type Phase } from './index-simulator.ts'
+import { switchLanguage } from './language.ts'
 
 async function open(phase: Phase, start = '') {
   const handles = new AsyncDisposableStack()
   const site = handles.use(await indexSimulator(phase))
-  const browser = await chromium.launch({
+  const browser = await launch({
     args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
   })
   handles.defer(() => browser.close())
@@ -92,9 +93,12 @@ await test('statuses and changes filter by click, combine and stay in the addres
   const query = IndexPageQuery.parse(last?.body)
   assert.deepEqual([query.sort, query.page, query.filter.text], ['path', 2, '/teich/'])
   // The alert in the bell leads to exactly these pages.
+  const unread = page.locator('.nt-bell .nt-count')
+  await unread.waitFor()
   await page.locator('.nt-bell').click()
   await page.locator('.nt-item').first().click()
   await pages(total({ move: 'dropped' }))
+  await unread.waitFor({ state: 'detached' })
   await verifyLayout(page, 'index')
   await accessibility(page)
   app.done()
@@ -123,19 +127,18 @@ await test('starting sets up the alert, checks run at once and the export is com
   assert.equal(app.schedule()?.toolKind, 'index')
   assert.equal(app.schedule()?.rules[0]?.threshold?.metric, 'index_dropped')
   // Its window asks for little, so everything stands together without scrolling.
-  const language = (to: string) => page.getByRole('button', { name: new RegExp(` · ${to}$`) }).click()
   for (const [name, alert, cancel] of [
     ['zeitplan-index', 'Hinweis ab 1 Seite', 'Abbrechen'],
     ['zeitplan-index-en', 'Alert from 1 page', 'Cancel'],
   ] as const) {
-    if (name.endsWith('en')) await language('EN')
+    if (name.endsWith('en')) await switchLanguage(page, 'EN')
     await page.getByRole('button', { name: alert }).click()
     await dialog.locator('.auto-numbers', { hasText: /\d/ }).waitFor()
     assert.equal(await dialog.locator('.source-steps').count(), 0)
     await stepsFit(page, name)
     await dialog.getByRole('button', { name: cancel }).click()
   }
-  await language('DE')
+  await switchLanguage(page, 'DE')
   // An immediate check accepts paths and addresses and answers for each one.
   await page.getByRole('button', { name: 'Sofort prüfen' }).click()
   await dialog.getByRole('textbox').fill('/a\nhttps://gartenwelt.example/b\n/a')

@@ -145,6 +145,7 @@ function planOf(shown: SchedulePreview, beside: Beside = null): PreviewedSchedul
     next: shown.next.map(instant),
     runs: shown.runs,
     items: expected.items,
+    ...(expected.linkLists && { linkLists: expected.linkLists }),
     expectedRunCents: each,
     expectedThisMonthCents: Cents.parse(each * Math.min(expected.runsThisMonth, covered)),
     runsPerMonth: { planned, covered },
@@ -168,7 +169,7 @@ const preview = capability({
   input: PreviewSchedule,
   output: PreviewedSchedule,
   rest: { method: 'POST', path: '/schedules/preview' },
-  untrusted: ['plan.name', 'plan.scope', 'plan.note'],
+  untrusted: ['plan.name', 'plan.scope', 'plan.note', 'purchase.omitted.phrases'],
   example: {
     kind: 'rankings',
     limits: { perMonthCents: 500 },
@@ -265,7 +266,7 @@ const create = capability({
       ...(stored && { scope: stored }),
       ...(rules && { alerts: rules }),
     })
-    return { data: scheduleDetail(saved), source: 'entered', link }
+    return { data: scheduleDetail(saved, !!call.as('automation', 'buy')), source: 'entered', link }
   },
 })
 const change = capability({
@@ -312,7 +313,7 @@ const change = capability({
       ),
       causes.length ? causes : undefined,
     )
-    return { data: scheduleDetail(saved), source: 'entered', link }
+    return { data: scheduleDetail(saved, !!call.as('automation', 'buy')), source: 'entered', link }
   },
 })
 const addAlert = capability({
@@ -407,8 +408,8 @@ const state = capability({
   idempotent: true,
   title: { de: 'Zeitpläne pausieren und fortsetzen', en: 'Pause and resume schedules' },
   text: {
-    de: 'Pausiert bis zu 100 Zeitpläne oder setzt sie fort und nennt das Ergebnis je Zeitplan. Verpasste Termine werden nicht nachgeholt. Ein Lauf, der schon begonnen hat, endet wie üblich. Einen bezahlten Zeitplan, den diese Verbindung nicht selbst eingerichtet hat, setzt schedules_preview mit resume fort.',
-    en: 'Pauses up to 100 schedules or resumes them, with one result per schedule. Missed dates are not made up for and a run that already started ends as usual. Pausing always works. use_schedules_preview as error means that it costs money and this connection did not set it up: call schedules_preview with scheduleId and resume true.',
+    de: 'Pausiert bis zu 100 Zeitpläne oder setzt sie fort und nennt das Ergebnis je Zeitplan. Verpasste Termine werden nicht nachgeholt. Ein Lauf, der schon begonnen hat, endet wie üblich. Lokale Messreihen setzt du über local_preview mit schedule und resume fort. Für andere bezahlte Zeitpläne einer fremden Verbindung nutzt du schedules_preview mit resume.',
+    en: 'Pauses up to 100 schedules or resumes them, with one result per schedule. Missed dates are not made up for and a run that already started ends as usual. To resume local grids use local_preview with action schedule, gridId, version and resume true. use_schedules_preview as error means that it costs money and this connection did not set it up: call schedules_preview with scheduleId and resume true.',
   },
   input: SetScheduleState,
   output: ScheduleOutcomes,
@@ -491,7 +492,7 @@ const single = (wanted: 'active' | 'paused') =>
     example: { scheduleId: wanted === 'active' ? sample.resting : sample.crawl },
     async run(call, { scheduleId }) {
       const saved = await setState(call, ScheduleId.parse(scheduleId), wanted)
-      return { data: scheduleDetail(saved), link }
+      return { data: scheduleDetail(saved, !!call.as('automation', 'buy')), link }
     },
   })
 
@@ -582,8 +583,8 @@ export const workTools = [
       name: 'schedules_save',
       title: { de: 'Zeitpläne und Benachrichtigungen speichern', en: 'Save schedules and alerts' },
       text: {
-        de: 'Legt kostenlose Zeitpläne an, ändert Zeitpläne, ohne dass sie teurer werden, und verwaltet ihre Benachrichtigungen. set_state pausiert bis zu 100 Zeitpläne oder setzt sie fort.',
-        en: 'Adds free schedules (create), changes any schedule and its alerts (change) and pauses or resumes up to 100 of them (set_state). Spends nothing. What costs money or gets dearer starts with schedules_preview.',
+        de: 'Legt kostenlose Zeitpläne an, ändert Zeitpläne, ohne dass sie teurer werden, und verwaltet ihre Benachrichtigungen. set_state pausiert bis zu 100 Zeitpläne oder setzt sie fort. Für lokale Messreihen nutzt du zum Fortsetzen local_preview mit schedule.',
+        en: 'Adds free schedules (create), changes any schedule and its alerts (change) and pauses or resumes up to 100 of them (set_state). Spends nothing. For local grids resume through local_preview with action schedule. Other paid changes start with schedules_preview.',
       },
     },
     { action: { create, change, set_state: state } },

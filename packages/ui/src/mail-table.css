@@ -1,0 +1,144 @@
+.ma-list {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+.ma-list :is(th, td) {
+  padding: 9px 0;
+  border: 0;
+  text-align: start;
+  font-weight: inherit;
+  vertical-align: middle;
+}
+.ma-list :is(th, td):first-child {
+  width: auto;
+  padding-inline-start: var(--pad);
+}
+.ma-list :is(th, td):last-child {
+  width: calc(150px + var(--pad));
+  padding-inline: 16px var(--pad);
+}
+.ma-list :is(th, td):nth-child(2) {
+  width: 146px;
+  padding-inline-start: 16px;
+}
+.ma-list thead th {
+  height: 36px;
+  padding-block: 0;
+  color: var(--sub);
+  font-size: 12.5px;
+}
+.ma-list tbody tr {
+  height: 60px;
+  border-top: 1px solid var(--line);
+}
+.ma-what {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+}
+.ma-what > svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  color: var(--sub);
+}
+.ma-what > span {
+  display: grid;
+  min-width: 0;
+}
+.ma-what strong {
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 570;
+}
+.ma-what .sub {
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.ma-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 520;
+}
+.ma-who .brand-mark {
+  zoom: 0.55;
+}
+.ma-who svg {
+  width: 15px;
+  height: 15px;
+  color: var(--sub);
+}
+.ma-count {
+  display: grid;
+  gap: 5px;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+.ma-count b {
+  color: var(--fg);
+  font-weight: 600;
+}
+.ma-count .tone-meter {
+  height: 5px;
+}
+.ma-count .tone-meter i {
+  background: var(--sub);
+}
+.ma-count .tone-meter i span {
+  display: block;
+  height: 100%;
+  background: var(--viz-info);
+}
+.ma-count.warn .tone-meter i span {
+  background: var(--viz-warn);
+}
+.ma-count.bad .tone-meter i span {
+  background: var(--viz-bad);
+}
+.ma-count.bad b {
+  color: var(--viz-bad-text);
+}
+@container (max-width: 40rem) {
+  .ma-list thead {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+  .ma-list tbody,
+  .ma-list tbody tr {
+    display: grid;
+  }
+  .ma-list tbody tr {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 12px;
+    height: auto;
+    padding: 11px var(--pad);
+  }
+  .ma-list tbody :is(th, td):is(:first-child, :nth-child(2), :last-child) {
+    width: auto;
+    height: auto;
+    padding: 0;
+  }
+  .ma-list tbody td:last-child {
+    grid-column: 1 / -1;
+    padding-inline-start: 30px;
+  }
+  .ma-list .ma-rest td:last-child {
+    display: none;
+  }
+  .ma-count small {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .ma-count {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 10px;
+  }
+}

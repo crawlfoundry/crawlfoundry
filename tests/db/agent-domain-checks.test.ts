@@ -12,7 +12,7 @@ import type { Program, Reply } from '../agent.ts'
 import { runService } from '../../packages/core/src/runs.ts'
 import { checkRunner } from '../../packages/core/src/domain-check-runner.ts'
 import { simulateChecks } from '../../packages/core/src/providers/check-simulator.ts'
-import { buying, hosted } from '../purchases.ts'
+import { buying, hosted, samePendingOrder } from '../purchases.ts'
 
 // Checks of any domain that programs order, from a played supplier. Nothing leaves the computer.
 const refused = ({ status, body }: Reply) => [status, body.error]
@@ -102,9 +102,13 @@ await test('a program orders a check of any domain inside its budget', async (su
         ['linking_domains', 1000, null],
       ],
     )
+    assert.equal(
+      offer.items.reduce((sum, line) => sum + line.cents, 0),
+      offer.maximumCents,
+    )
     const bought = await t.confirm(program, offer.previewId)
     assert.deepEqual([bought.state, bought.runs.length], ['accepted', 1])
-    assert.deepEqual(await t.confirm(program, offer.previewId), bought)
+    samePendingOrder(bought, await t.confirm(program, offer.previewId))
     assert.deepEqual(await t.wallet(), { balance: 1000, reserved: offer.maximumCents })
     first = bought.runs[0] ?? ''
     // It runs for the website, so its programs find it there.
@@ -123,6 +127,11 @@ await test('a program orders a check of any domain inside its budget', async (su
     const { cost } = await t.run(first)
     const paid = Number(cost.chargedCents)
     assert.ok(paid > 0)
+    const spent = await t.server.call(program, 'team_spending', { view: 'purchases' })
+    const { items } = spent.body.data as { items: { id: string; charged: unknown }[] }
+    const checks = items.filter(({ id }) => id === first)
+    assert.equal(checks.length, 1)
+    assert.partialDeepStrictEqual(checks[0], { charged: { cents: paid } })
     assert.deepEqual(await t.wallet(), { balance: 1000 - paid, reserved: 0 })
     const rows = await t.read(second, CheckRows, '1/rows?fields=all')
     assert.ok(rows.items.length > 0)
@@ -164,6 +173,11 @@ await test('a program orders a check of any domain inside its budget', async (su
     const send = (body: object, by = second) => t.server.rest(by, 'POST', path, body)
     const other = { ...wish, domain: 'andere.example' }
     assert.equal(t.data(PurchasePreview, await send(other)).state, 'needs_approval')
+    const grouped = await t.server.connect('mcp', { whole: true })
+    const check = (site?: string) =>
+      t.server.call(grouped, 'backlinks_organization_buy', { ...other, websiteId: t.fixture.a, site })
+    assert.equal(t.data(PurchasePreview, await check()).state, 'needs_approval')
+    assert.deepEqual(refused(await check(b)), [404, 'not_found'])
     assert.deepEqual(refused(await send({ ...other, websiteId: b })), [404, 'not_found'])
     const { body } = await send({ ...other, domain: undefined })
     assert.deepEqual(body.fields, [{ path: 'domain', issue: 'required' }])

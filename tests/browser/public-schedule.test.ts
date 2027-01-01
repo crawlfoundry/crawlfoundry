@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { PublicStatus } from '@crawlfoundry/contracts/audit'
-import { publicInterval } from '@crawlfoundry/contracts/fetch'
+import { assetRequestLimit, publicInterval } from '@crawlfoundry/contracts/fetch'
 import { publicSite } from '../public-https.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 await test('The owner reviews a finite UTC schedule, sees missed slots and can stop it in either language', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
@@ -21,11 +22,14 @@ await test('The owner reviews a finite UTC schedule, sees missed slots and can s
   await click(create)
   await dialog.getByText('Wöchentlich', { exact: true }).waitFor()
   const submit = dialog.getByRole('button', { name: create })
+  assert.equal(assetRequestLimit, 500)
   const confirmation = dialog.getByRole('checkbox', {
-    name: 'Ich bin Inhaber dieser Website und erlaube die öffentlichen Abrufe für alle hier geplanten Termine.',
+    name: `Ich bin Inhaber dieser Website und erlaube die öffentlichen Abrufe für alle hier geplanten Termine, einschließlich bis zu ${assetRequestLimit} Dateiabrufen je Termin.`,
+    exact: true,
   })
   const start = dialog.getByLabel('Erster Termin in UTC')
   assert.ok(await submit.isDisabled())
+  assert.equal(await confirmation.isChecked(), false)
   await confirmation.check()
   assert.ok(await submit.isEnabled())
   const initial = await start.inputValue()
@@ -70,7 +74,7 @@ await test('The owner reviews a finite UTC schedule, sees missed slots and can s
     [grant.profile.approvalId, Date.now() - 400000, firstAt],
   )
   await pulse(grant.profile)
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await click('HTTPS schedule')
   await dialog.getByText('Missed', { exact: true }).waitFor()
   await screens('public-plan-history')

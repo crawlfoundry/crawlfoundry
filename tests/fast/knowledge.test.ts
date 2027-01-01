@@ -1,4 +1,11 @@
 import { test } from 'node:test'
+import { readFile } from 'node:fs/promises'
+import {
+  GoogleUpdate,
+  googleUpdateCoverage,
+  googleUpdates,
+  updatesIn,
+} from '@crawlfoundry/contracts/rankings'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import {
@@ -9,7 +16,13 @@ import {
   KnowledgeSelection,
   documentPage,
 } from '@crawlfoundry/contracts/documents'
-import { noteTags, profileTitle, readKnowledgeFile } from '../../apps/web/src/knowledge-data.ts'
+import { googleEvents } from '../../apps/web/src/google-events.ts'
+import {
+  knowledgeFileKind,
+  noteTags,
+  profileTitle,
+  readKnowledgeFile,
+} from '../../apps/web/src/knowledge-data.ts'
 
 import {
   available,
@@ -24,6 +37,18 @@ import {
   sourceKey,
   status,
 } from '../../apps/web/src/knowledge-index.ts'
+
+await test('only PDF and Word go to the server and only up to five MB', () => {
+  for (const name of ['file.PDF', 'file.Docx'])
+    assert.equal(knowledgeFileKind(new File(['x'], name)), 'document')
+  for (const name of ['file.MD', 'file.txt'])
+    assert.equal(knowledgeFileKind(new File(['x'], name)), 'text')
+  assert.equal(knowledgeFileKind(new File(['x'], 'file.pdf.html')), 'knSourceUnsupported')
+  assert.equal(knowledgeFileKind(new File([], 'empty.pdf')), 'knSourceNoText')
+  const limit = new Uint8Array(5_000_000)
+  assert.equal(knowledgeFileKind(new File([limit], 'ok.pdf')), 'document')
+  assert.equal(knowledgeFileKind(new File([limit, 'x'], 'big.docx')), 'kxFileBig')
+})
 
 await test('knowledge files accept bounded UTF-8 text, preserve formatting and strip directory names', async () => {
   const text = 'Größe\n\n# Angebote\n\nÖffnungszeiten'
@@ -40,7 +65,52 @@ await test('knowledge files accept bounded UTF-8 text, preserve formatting and s
   ]) {
     assert.equal(await readKnowledgeFile(file), undefined)
   }
+  // A text from a PDF tool has a form feed between its pages, one from Word a vertical tab.
+  const pages = new File(['Seite 1\fSeite 2\vEnde'], 'Angebot.txt')
+  assert.equal((await readKnowledgeFile(pages))?.content, 'Seite 1\nSeite 2\nEnde')
+  // Windows calls UTF-16 "Unicode" when it saves a text file.
+  const little = Buffer.from('\ufeff' + text, 'utf16le')
+  for (const bytes of [little, Buffer.from(little).swap16()])
+    assert.equal((await readKnowledgeFile(new File([bytes], 'Angebot.txt')))?.content, text)
   await assert.rejects(readKnowledgeFile(new File([Uint8Array.of(0xff)], 'invalid.txt')), TypeError)
+})
+
+await test('web search update windows and official sources match the knowledge log', async () => {
+  const path = '../../packages/knowledge/content/knowledge/algorithm-updates-log.md'
+  const log = await readFile(new URL(path, import.meta.url), 'utf8')
+  const sources = new Map(
+    Array.from(
+      log.matchAll(/^\| (S\d+) \| official .*?\[link\]\((https:\/\/[^)]+)\)/gm),
+      ([, id, url]) => [id, url] as const,
+    ),
+  )
+  const updates = log.split('\n').flatMap((line) => {
+    const source = line.match(/\[A; (S\d+)/)?.[1]
+    if (!source) return []
+    const dated =
+      /([A-Z][a-z]+ \d{4} (?:core|spam) update)(?:: | \()(\d{4}-\d\d-\d\d)(?: \d\d:\d\d)?(?: to (about )?(\d{4}-\d\d-\d\d)| \(ongoing\))/g
+    return Array.from(line.matchAll(dated), ([, name, from, about, to]) => ({
+      name,
+      from,
+      to: to ?? null,
+      approximateEnd: !!about,
+      source: sources.get(source),
+    }))
+  })
+  assert.deepEqual(googleUpdates, updates)
+  assert.deepEqual(googleUpdateCoverage, { from: '2024-03-05', asOf: '2026-12-09' })
+  assert.ok(log.includes('| S48 | official | A | ' + googleUpdateCoverage.asOf))
+  const ongoing = GoogleUpdate.parse({ ...googleUpdates[0], to: null })
+  assert.deepEqual(updatesIn({ from: '2026-12-11', to: '2026-12-12' }, [ongoing]), [ongoing])
+  assert.deepEqual(updatesIn({ from: '2026-12-01', to: '2026-12-07' }, [ongoing]), [])
+  const markers = googleEvents((key) => key, ['2024-03-19', '2024-03-21', '2024-04-20'])
+  assert.deepEqual([...markers.byDay.keys()], ['2024-03-19'])
+  assert.match(markers.byDay.get('2024-03-19')!, /core update.*spam update/)
+  assert.equal(googleEvents((key) => key, ['2026-12-11'], [ongoing]).byDay.size, 1)
+  const day = (date: string) => updatesIn({ from: date, to: date })
+  assert.equal(day('2024-03-20').length, 2)
+  assert.equal(day('2024-03-21').length, 1)
+  assert.deepEqual(day('2026-02-15'), [])
 })
 
 await test('one tag per line preserves commas and rejects duplicates and overflow', () => {

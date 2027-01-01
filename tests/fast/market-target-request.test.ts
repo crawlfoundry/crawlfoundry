@@ -414,6 +414,19 @@ await test('an empty answer is saved, with or without a stated total', async () 
       }
 })
 
+await test('scoped rows survive a null total', async () => {
+  for (const [type, row] of [
+    ['targetLinks', link('one.example', '/blog')],
+    ['targetReferrers', link('one.example', '/blog')],
+    ['targetKeywords', ranking('rosen', '/blog/rosen')],
+    ['targetPages', pageRow('/blog/rosen')],
+  ] as const) {
+    const data = report(await delivered(order(type, folder), [row], { total_count: null }))
+    assert.equal(data.report.rows.length, 1)
+    assert.ok(!('total' in data))
+  }
+})
+
 await test('an approved order keeps its own filter after the code has changed', async () => {
   const plan = order('targetLinks', folder)
   const old = MarketPlan.parse({

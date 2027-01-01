@@ -1,9 +1,9 @@
 {
   "node": {
-    "image": "node:24.15.0-bookworm-slim",
-    "manifest": "sha256:152aceace5c03e2597988763165ee33e3fd3633636db0fc983cd2e126b02cfde",
-    "id": "sha256:3880cf501a3b54bacc5e53dc327478ba723084863fa252cceb43f75aadcab12b",
-    "arm64": "sha256:682f301a9e8e5731d4bb1889182a2186fe65a312cc81ae86cea6038ef8b1603f"
+    "image": "node:24.24.0-bookworm-slim",
+    "manifest": "sha256:1e2a191da7ef812346099744c3eabe9206ad21fdde53e9c2f5d2eaa76aeb60e0",
+    "id": "sha256:98f9bb5782a822b7a796239bc6f7d3d649566e92eaa07bdd0ba0abbd7539b634",
+    "arm64": "sha256:d7c0d0e26a08caae4633b9be54935402065f0fa12746fbeabc4ce59a2e19c365"
   },
   "postgres": {
     "image": "postgres:18.7-alpine",

@@ -7,12 +7,97 @@ import type { PlainTexts, Prepared } from './prepared.ts'
 
 const shipped = 'the SEO reference, which is part of the release'
 export const plainTexts: PlainTexts = {
+  'content.comparison_start': { 'approval.url': 'server link', reason: 'purchase reason' },
+  'content.comparison_retry': { 'approval.url': 'server link', reason: 'purchase reason' },
+  'content.comparison_page': { 'approval.url': 'server link', reason: 'purchase reason' },
   'content.check': { 'rules.topic': shipped, 'rules.statement': shipped },
+}
+
+export const comparisonId = 'a0000000-0000-4000-8000-00000000c396'
+
+export async function comparisonRows(
+  { admin, owner, site }: Pick<Prepared, 'admin' | 'owner' | 'site'>,
+  count = 1,
+) {
+  assert.equal(owner.kind, 'session')
+  const now = Date.now()
+  const own = { url: 'https://garten.example/haus', title: 'Gartenhaus', place: null, how: 'chosen' }
+  const result = {
+    version: 1,
+    asOf: now,
+    own,
+    intent: { kind: 'mixed', counts: { offer: 2, guide: 0, home: 0, other: 0 } },
+    answers: [],
+    sources: [
+      {
+        id: 's1',
+        role: 'result',
+        host: 'shop.example',
+        url: 'https://shop.example/haus',
+        title: 'Angebot',
+        place: 1,
+        provider: null,
+        kind: 'offer',
+        state: 'ready',
+        reason: null,
+        whole: true,
+        at: now,
+      },
+      // A question that does not name the search needs a second site that answers it.
+      {
+        id: 's2',
+        role: 'result',
+        host: 'holz.example',
+        url: 'https://holz.example/preise',
+        title: 'Preise',
+        place: 2,
+        provider: null,
+        kind: 'offer',
+        state: 'ready',
+        reason: null,
+        whole: true,
+        at: now,
+      },
+    ],
+    topics: [
+      {
+        id: 'price',
+        question: 'Was kostet das Haus?',
+        type: 'price',
+        cells: [
+          {
+            source: 's1',
+            level: 'answered',
+            quote: { source: 's1', start: 0, end: 7, text: '25 Euro' },
+          },
+          {
+            source: 's2',
+            level: 'answered',
+            quote: { source: 's2', start: 0, end: 7, text: '28 Euro' },
+          },
+        ],
+      },
+    ],
+    drafts: [{ topic: 'price', parts: [{ gap: 'amount', label: 'dein Preis' }] }],
+  }
+  await admin.query(
+    `INSERT INTO data.content_comparison(workspace_id,organization_id,customer_id,id,number,request,
+       created_by,actor,stamp,buyer_hash,epoch,generation,started_at,phrase,phrase_key,market,language,
+       device,assistants,own,state,method,result,entries,created_at,finished_at,expires_at)
+     SELECT w.id,w.organization_id,w.customer_id,CASE WHEN n=1 THEN $2::uuid ELSE gen_random_uuid() END,
+       app.next_number(w.id,'comparison'),gen_random_uuid(),$3,$3,'stamp','private-buyer',i.epoch,
+       gen_random_uuid(),$4,'=SUM(A1)','gartenhaus','DE','de','desktop','[]',$5,'partial','words',
+       $6,'{"amount":"30 Euro"}',$4,$4,$4::bigint+3600000
+     FROM app.workspace w CROSS JOIN app.installation i CROSS JOIN generate_series(1,$7) n
+     WHERE w.id=$1`,
+    [site, comparisonId, owner.subject, now, own, result, count],
+  )
 }
 
 // A finished crawl. Two pages have something to improve and names the examples use, the
 // others fill a usual answer.
 export async function prepare({ admin, app, owner, site }: Prepared) {
+  await comparisonRows({ admin, owner, site })
   const [operation, audit] = [randomUUID(), randomUUID()]
   assert.equal(owner.kind, 'session')
   const tables = ['jobs.operation', 'data.audit', 'data.url_ref', 'data.audit_page']

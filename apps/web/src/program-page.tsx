@@ -7,11 +7,12 @@ import { useQuery } from '@tanstack/react-query'
 import type { Connection, ConnectionActivity } from '@crawlfoundry/contracts/agent/connections'
 import type { ConnectionPurchase } from '@crawlfoundry/contracts/agent/budgets'
 import type { Organization } from '@crawlfoundry/contracts/organization'
-import { Button, Icon, Notice, PageHeader, Panel, State } from '@crawlfoundry/ui'
+import { Button, Icon, Notice, PageHeader, Panel, State, ToolButton, type Crumb } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
 import { announce } from './closure-api.ts'
 import { useSessionPage } from './context.ts'
 import { ResultPanel } from './feature-state.tsx'
+import { useCrumb } from './page-path.ts'
 import { BudgetPanel, kindText, liveBudget, PauseButton, PurchaseList } from './program-budget.tsx'
 import { RightsDialog } from './program-change.tsx'
 import { mayAsk } from './program-choice.ts'
@@ -27,27 +28,17 @@ import { euro } from './order-money-data.ts'
 
 // One connected program: what it may do, what it did, and how to stop it.
 export function ProgramPage({ organization, number }: { organization: Organization; number: number }) {
-  const { t, go, href } = useSessionPage()
+  const { t, go } = useSessionPage()
+  const crumb = useCrumb()
   const list = useConnections(organization)
   const targets = useTargets(organization)
   const search = { org: organization.organizationId, s: 'agents' as const }
-  const back = (
-    <>
-      <Button
-        variant="link"
-        href={href('/org/einstellungen', search)}
-        onClick={() => go('/org/einstellungen', search)}
-      >
-        {t('vaTitle')}
-      </Button>
-      <Icon name="next" />
-    </>
-  )
+  const trail = [crumb(t('vaTitle'), '/org/einstellungen', search)]
   return (
     <div className="stack va-program">
-      <ResultPanel query={targets} head={<PageHeader title={t('vaConnection')} lead={back} />}>
+      <ResultPanel query={targets} head={<PageHeader title={t('vaConnection')} trail={trail} />}>
         {(places) => (
-          <ResultPanel query={list} head={<PageHeader title={t('vaConnection')} lead={back} />}>
+          <ResultPanel query={list} head={<PageHeader title={t('vaConnection')} trail={trail} />}>
             {({ connections, customers, canChange }) => {
               const connection = connections.find((c) => c.number === number)
               return connection ? (
@@ -60,12 +51,12 @@ export function ProgramPage({ organization, number }: { organization: Organizati
                     places.organizations.find((o) => o.organizationId === organization.organizationId),
                   )}
                   canChange={canChange}
-                  back={back}
+                  trail={trail}
                   leave={() => go('/org/einstellungen', search)}
                 />
               ) : (
                 <>
-                  <PageHeader title={t('vaConnection')} lead={back} />
+                  <PageHeader title={t('vaConnection')} trail={trail} />
                   <Panel>
                     <State
                       icon="offline"
@@ -93,14 +84,14 @@ function Loaded({
   connection,
   tree,
   canChange,
-  back,
+  trail,
   leave,
 }: {
   organization: Organization
   connection: Connection
   tree: readonly Client[]
   canChange: boolean
-  back: React.ReactNode
+  trail: Crumb[]
   leave: () => void
 }) {
   const { t, locale, go, data } = useSessionPage()
@@ -113,6 +104,7 @@ function Loaded({
   )
   const reach = reaching.reach(connection)
   const close = () => setOpen(undefined)
+  const { used } = useConnectionTexts()
   const { id, label: program } = connection
   const budget = useBudget(organization, id)
   const purchases = usePurchases(organization, id)
@@ -133,23 +125,33 @@ function Loaded({
     <>
       <PageHeader
         title={program}
-        lead={back}
+        trail={trail}
+        filters={
+          <span className="sub">
+            {t('vaLastUsed')}: {used(connection)}
+          </span>
+        }
         actions={
           <>
             {canChange && live && live.state !== 'resting' && (
               <PauseButton organization={organization} connection={id} budget={live} />
             )}
             {canChange && (
-              <>
-                <Button icon="sliders" onClick={change}>
-                  {t('vaRightsBudget')}
-                </Button>
-                <Button icon="offline" className="closure-danger" onClick={() => show('cut')}>
-                  {t(connection.client ? 'vaCut' : 'vaRevoke')}
-                </Button>
-              </>
+              <ToolButton
+                icon="offline"
+                className="closure-danger"
+                label={t(connection.client ? 'vaCut' : 'vaRevoke')}
+                onClick={() => show('cut')}
+              />
             )}
           </>
+        }
+        main={
+          canChange && (
+            <Button icon="sliders" onClick={change}>
+              {t('vaRightsBudget')}
+            </Button>
+          )
         }
       />
       {isUnfinished(connection) && (
@@ -221,21 +223,22 @@ function Loaded({
           openReach={() => setOpen('reach')}
           cut={() => setOpen('cut')}
           close={close}
-        />
-      )}
-      {open === 'reach' && (
-        <ReachDialog
-          title={t('vaWhere', { program })}
-          tree={tree}
-          reach={reach}
-          only={isBound(connection) ? tree.find((c) => c.id === connection.customerId) : undefined}
-          shell={{ t, locale }}
-          pending={reaching.pending}
-          problem={reaching.problem}
-          take={(next) => reaching.change(connection, next, () => setOpen('change'))}
-          cut={() => setOpen('last')}
-          close={() => setOpen('change')}
-        />
+        >
+          {open === 'reach' && (
+            <ReachDialog
+              title={t('vaWhere', { program })}
+              tree={tree}
+              reach={reach}
+              only={isBound(connection) ? tree.find((c) => c.id === connection.customerId) : undefined}
+              shell={{ t, locale }}
+              pending={reaching.pending}
+              problem={reaching.problem}
+              take={(next) => reaching.change(connection, next, () => setOpen('change'))}
+              cut={() => setOpen('last')}
+              close={() => setOpen('change')}
+            />
+          )}
+        </RightsDialog>
       )}
       {(open === 'cut' || open === 'last') && (
         <CutDialog
@@ -267,7 +270,6 @@ function Facts({
   const rows: [string, React.ReactNode][] = [
     [t('vaReach'), reachText(reach, tree, { t, locale }).map((line) => <span key={line}>{line}</span>)],
     [t('vaMayColumn'), text.may(connection)],
-    [t('vaLastUsed'), text.used(connection)],
     [
       t('vaSince'),
       connection.createdBy ? t('vaSinceBy', { date: since, name: connection.createdBy }) : since,

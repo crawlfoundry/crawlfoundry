@@ -22,6 +22,7 @@ import { moduleCommand, moduleQuery } from './modules.ts'
 import { bare, comparison, points as whole } from './visibility-figures.ts'
 import type { VisibilityService } from './visibility-runs.ts'
 import { knownSites, rivalsOf } from './visibility-summary.ts'
+import { missingAssistant } from './visibility-terms.ts'
 
 export async function assistantDefaults(
   db: Database,
@@ -34,7 +35,7 @@ export async function assistantDefaults(
   if (selected) {
     const providers = AssistantChoice.shape.providers.parse(selected)
     if (new Set(providers).size !== providers.length) throw new Fault('invalid_request')
-    if (providers.some((id) => !available.includes(id))) throw new Fault('conflict')
+    if (providers.some((id) => !available.includes(id))) throw missingAssistant(available)
     await moduleCommand('visibility', db, actor, site, async (tx, s) => {
       if (!(await stored.saveDefaults(tx, s, providers))) throw new Fault('forbidden')
     })

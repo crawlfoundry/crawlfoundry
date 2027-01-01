@@ -76,7 +76,7 @@
 /* The opened row of a long list stays in view while the list scrolls by. */
 .ln-duo.long > .ln-side {
   position: sticky;
-  top: calc(var(--header) + 1px);
+  top: calc(var(--header) - var(--clear, 0px) + 1px);
   align-self: start;
   min-height: min(650px, calc(100dvh - var(--header) - 2px));
 }
@@ -390,14 +390,14 @@
   display: none;
 }
 /* A list without a column to choose from starts and ends with the title above it. */
-:is(.ca-keyword-gap, .tk-links) .ln-table :is(td, th):first-child {
+.tk-links .ln-table :is(td, th):first-child {
   padding-inline-start: var(--pad);
 }
-:is(.ca-keyword-gap, .tk-links) .ln-table :is(td, th):last-child {
+.tk-links .ln-table :is(td, th):last-child {
   padding-inline-end: var(--pad);
 }
 @container links (min-width: 49.31rem) {
-  :is(.ca-keyword-gap, .tk-links) .ln-duo.open {
+  .tk-links .ln-duo.open {
     grid-template-columns: minmax(0, 4fr) minmax(0, 3fr);
   }
 }

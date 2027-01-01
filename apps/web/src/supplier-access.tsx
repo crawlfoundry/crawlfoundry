@@ -68,8 +68,12 @@ export function AccessTransfer({
     return (
       <div className="stack compact">
         <p>{t('adAccessBack')}</p>
-        <CopyButton text={answer} t={t} label="adAccessCopy" />
-        <code className="ad-transfer">{answer}</code>
+        <div className="ad-command">
+          <code className="ad-transfer" title={answer}>
+            {answer}
+          </code>
+          <CopyButton text={answer} t={t} label="adAccessCopy" />
+        </div>
       </div>
     )
   return (
@@ -90,8 +94,12 @@ export function AccessTransfer({
       )}
       {shared && <p>{t('adAccessSharedInfo')}</p>}
       <p>{t('adAccessLocal')}</p>
-      <code className="ad-transfer">{command}</code>
-      <CopyButton text={command} t={t} />
+      <div className="ad-command">
+        <code className="ad-transfer" title={command}>
+          {command}
+        </code>
+        <CopyButton text={command} t={t} />
+      </div>
       <Field
         type="text"
         label={t('adAccessCode')}
@@ -100,23 +108,25 @@ export function AccessTransfer({
         value={code}
         change={setCode}
       />
-      <Field
-        type="text"
-        label={t(ranking ? 'adAccessAccount' : 'prvLogin')}
-        autoComplete="off"
-        maxLength={ranking ? 200 : 320}
-        value={login}
-        change={setLogin}
-      />
-      <Field
-        type="password"
-        label={t(ranking ? 'adAccessKey' : 'prvPassword')}
-        name="provider-secret"
-        autoComplete="new-password"
-        maxLength={ranking ? 512 : 1024}
-        value={secret}
-        change={setSecret}
-      />
+      <div className="ad-login">
+        <Field
+          type="text"
+          label={t(ranking ? 'adAccessAccount' : 'prvLogin')}
+          autoComplete="off"
+          maxLength={ranking ? 200 : 320}
+          value={login}
+          change={setLogin}
+        />
+        <Field
+          type="password"
+          label={t(ranking ? 'adAccessKey' : 'prvPassword')}
+          name="provider-secret"
+          autoComplete="new-password"
+          maxLength={ranking ? 512 : 1024}
+          value={secret}
+          change={setSecret}
+        />
+      </div>
       {ranking ? (
         <ProviderLink t={t} to={providerLinks.seranking} page="key" />
       ) : (

@@ -3,6 +3,7 @@ import { errorLabel } from './api.ts'
 import { usePage } from './context.ts'
 import { useBasics } from './action-api.ts'
 import { topicTitle } from './knowledge-topics.ts'
+import { Paged } from './paged.tsx'
 
 // The SEO basics every agent reads before it works: topics with their rules.
 export function KnowledgeBasics({ close }: { close: () => void }) {
@@ -24,15 +25,19 @@ export function KnowledgeBasics({ close }: { close: () => void }) {
             <p className="sub">
               {t('agKnowledgeCount', { topics: basics.topics.length, rules })} · {t('agKnowledgeUsed')}
             </p>
-            <ul className="feature-plain ac-topics">
-              {basics.topics.map((topic) => (
-                <li key={topic.topic}>
-                  <strong>{topicTitle(topic, locale)}</strong>
-                  <span className="sub">{t('agRuleCount', { count: topic.ruleCount })}</span>
-                  {topic.summary && <p className="sub">{topic.summary}</p>}
-                </li>
-              ))}
-            </ul>
+            <Paged items={basics.topics} most={8}>
+              {(shown) => (
+                <ul className="feature-plain ac-topics">
+                  {shown.map((topic) => (
+                    <li key={topic.topic}>
+                      <strong>{topicTitle(topic, locale)}</strong>
+                      <span className="sub">{t('agRuleCount', { count: topic.ruleCount })}</span>
+                      {topic.summary && <p className="sub">{topic.summary}</p>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Paged>
             <p className="sub">{t('agKnowledgeSource')}</p>
           </>
         )}

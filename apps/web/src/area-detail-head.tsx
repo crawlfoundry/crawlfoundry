@@ -100,6 +100,7 @@ function MeasureChoice({
   return (
     <div className="lr-row" ref={row}>
       <Button
+        review={offer.price ?? undefined}
         variant="ghost"
         disabled={!ready || offer.busy}
         onClick={() =>

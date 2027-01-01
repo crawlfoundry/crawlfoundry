@@ -1,0 +1,257 @@
+// Questions about a website, in the bar beside the page and on a page of their own.
+export const chatMessages = {
+  chatPersonal: ['Eigene KI je Person', 'Personal AI for each member'],
+  chatTitle: ['Fragen', 'Ask'],
+  chatNew: ['Neue Unterhaltung', 'New conversation'],
+  chatStart: ['Was möchtest du wissen?', 'What would you like to know?'],
+  chatIntro: [
+    'Frag nach deinen gespeicherten Daten. Antworten ändern und kaufen nichts.',
+    'Ask about your saved data. Answers change and buy nothing.',
+  ],
+  chatField: ['Deine Frage', 'Your question'],
+  chatWith: ['Ansicht „{name}“ mitgeben', 'Include the “{name}” view'],
+  chatDepth: ['Gründlichkeit', 'Depth'],
+  chatFast: ['Schnell', 'Fast'],
+  chatDeep: ['Gründlich', 'Thorough'],
+  chatSend: ['Fragen', 'Ask'],
+  chatSending: ['Frage wird gesendet …', 'Sending the question …'],
+  chatStop: ['Stoppen', 'Stop'],
+  chatStopped: ['Gestoppt', 'Stopped'],
+  chatRunning: ['Liest deine Daten …', 'Reading your data …'],
+  chatWriting: ['Schreibt …', 'Writing …'],
+  chatAgain: ['Neu fragen', 'Ask again'],
+  chatAnew: ['In neuer Unterhaltung fragen', 'Ask in a new conversation'],
+  chatOpen: ['{name} öffnen', 'Open {name}'],
+  chatTable: ['Tabelle der Antwort', 'Table of the answer'],
+  chatHeld: [
+    'Einige Daten durften nicht an das Modell gehen. Du siehst sie in der App.',
+    'Some data could not be sent to the model. You can see them in the app.',
+  ],
+
+  // Where the figures of an answer come from.
+  chatSources: ['Quellen', 'Sources'],
+  chatSource: ['Quelle: {name}', 'Source: {name}'],
+
+  // What somebody thinks of an answer.
+  chatCopy: ['Antwort kopieren', 'Copy answer'],
+  chatCopied: ['Kopiert', 'Copied'],
+  chatCopyFailed: ['Kopieren ging nicht', 'Could not copy'],
+  chatGood: ['Hilfreich', 'Helpful'],
+  chatBad: ['Nicht hilfreich', 'Not helpful'],
+  chatThanks: ['Danke, gespeichert', 'Thanks, saved'],
+  chatVoteFailed: ['Nicht gespeichert', 'Not saved'],
+  chatWhy: ['Grund wählen', 'Choose a reason'],
+  chatWhyFigure: ['Zahl stimmt nicht', 'A figure is wrong'],
+  chatWhyMissed: ['Frage nicht beantwortet', 'Question not answered'],
+  chatWhyVague: ['Zu ungenau', 'Too vague'],
+  chatWhyHard: ['Schwer verständlich', 'Hard to understand'],
+
+  // The own conversations.
+  chatPast: ['Unterhaltungen', 'Conversations'],
+  chatPage: ['Als Seite öffnen', 'Open as a page'],
+  chatToDock: ['In die Leiste', 'Move to side bar'],
+  chatOwn: ['Nur du siehst deine Unterhaltungen.', 'Only you can see your conversations.'],
+  chatNone: ['Noch keine Unterhaltung zu dieser Website.', 'No conversation about this website yet.'],
+  chatToday: ['Heute', 'Today'],
+  chatWeek: ['Letzte 7 Tage', 'Last 7 days'],
+  chatOlder: ['Älter', 'Older'],
+  chatRemove: ['„{title}“ löschen', 'Delete “{title}”'],
+  chatRemoveShort: ['Löschen', 'Delete'],
+  chatRemoveSure: ['„{title}“ endgültig löschen', 'Delete “{title}” for good'],
+  chatRemoveAgain: ['Noch einmal klicken zum Löschen', 'Click again to delete'],
+  chatRemoveFailed: ['Löschen ging nicht', 'Could not delete'],
+
+  // What an answer suggests.
+  chatTask: ['Vorschlag für eine Aufgabe', 'Suggested task'],
+  chatTaskNote: ['Für {domain}, noch nicht angelegt', 'For {domain}, not created yet'],
+  chatTaskMade: ['Im Action Center von {domain}', 'In the Action Center of {domain}'],
+  chatTaskAdd: ['Aufgabe anlegen', 'Create task'],
+  chatTaskOpen: ['Aufgabe ansehen', 'View task'],
+  chatTaskGone: ['Bereits verworfen', 'Already dismissed'],
+  chatOffer: ['Vorschlag für einen Abruf', 'Suggested lookup'],
+  chatBuyRanks: ['Rankings messen', 'Check rankings'],
+  chatBuyResults: ['Suchergebnisse abrufen', 'Get search results'],
+  chatBuyFigures: ['Keyword-Daten abrufen', 'Get keyword data'],
+  chatBuyCount: [
+    '{count, plural, one {1 Keyword} other {{count, number} Keywords}}',
+    '{count, plural, one {1 keyword} other {{count, number} keywords}}',
+  ],
+  chatBuyFilter: ['Auswahl nach Filter', 'Selected by filter'],
+  chatBuyNote: [
+    'Noch nichts gekauft. Der nächste Schritt zeigt den Preis.',
+    'Nothing bought yet. The next step shows the price.',
+  ],
+  chatBuyClosed: [
+    'Dafür fehlt dir hier das Recht oder das Modul.',
+    'You lack the right or the module for this here.',
+  ],
+  chatBuyPrice: ['Preis ansehen', 'See price'],
+
+  // What a conversation may cost.
+  chatPriceOnce: ['Preis dieser Frage', 'Price of this question'],
+  chatPrice: ['Preis dieser Unterhaltung', 'Price of this conversation'],
+  chatAtMost: ['höchstens', 'at most'],
+  chatInput: ['Eingabe je 1 Mio. Tokens', 'Input per 1M tokens'],
+  chatOutput: ['Antwort je 1 Mio. Tokens', 'Output per 1M tokens'],
+  chatCache: ['Zwischenspeicher lesen {read}, schreiben {write}', 'cache read {read}, write {write}'],
+  chatFrom: ['ab {tokens} Tokens {price}', 'from {tokens} tokens {price}'],
+  chatMarkup: ['Aufschlag auf den Modellpreis', 'Markup on the model price'],
+  chatPercent: ['{value} %', '{value}%'],
+  chatFee: ['Gebühr', 'Fee'],
+  chatReuse: ['Kostenlos wiederverwendet', 'Reused for free'],
+  chatMost: ['Höchstens, je Frage bis {count} Schritte', 'At most, up to {count} steps per question'],
+  chatConsent: [
+    'Gilt für die ganze Unterhaltung, bis 30 Minuten nach der letzten Frage. Abgebucht wird nur der Verbrauch.',
+    'Covers the whole conversation until 30 minutes after the last question. Only what you use is charged.',
+  ],
+  chatConsentOwn: [
+    'Gilt für diese eine Frage. Dein Anbieter berechnet nur den Verbrauch.',
+    'Covers this one question. Your provider only charges what you use.',
+  ],
+  chatStored: [
+    'Fragen und Antworten bleiben {days} Tage gespeichert, nur für dich.',
+    'Questions and answers are kept for {days} days, only for you.',
+  ],
+  chatRouteNone: ['Der Betreiber des Modells speichert nichts.', 'The model operator stores nothing.'],
+  chatRouteKept: [
+    'Der Betreiber des Modells kann Eingaben für kurze Zeit speichern.',
+    'The model operator may store input for a short time.',
+  ],
+  chatStopCost: [
+    'Nach dem Stoppen kann der begonnene Schritt noch kosten, nie mehr als den Höchstbetrag.',
+    'After stopping, the step in progress may still cost something, never more than the maximum.',
+  ],
+  chatPay: ['Für höchstens {price} fragen', 'Ask for at most {price}'],
+  chatEmpty: ['Das Guthaben reicht nicht', 'The balance is too low'],
+  chatEmptyNext: [
+    'Frei sind {rest}. Lade auf, dann geht es mit deiner Frage weiter.',
+    '{rest} is available. Top up and your question continues.',
+  ],
+
+  // Why there is no answer, and what helps.
+  chatInterrupted: ['Die Antwort wurde unterbrochen', 'The answer was interrupted'],
+  chatInterruptedNext: ['Stell die Frage noch einmal.', 'Ask the question again.'],
+  chatUnavailable: ['Gerade antwortet kein Modell', 'No model answers right now'],
+  chatUnavailableNext: ['Versuch es in ein paar Minuten noch einmal.', 'Try again in a few minutes.'],
+  chatForbidden: ['Du kannst hier nicht fragen', 'You cannot ask here'],
+  chatForbiddenNext: [
+    'Dir fehlt das Recht dazu. Inhaber und Admins deiner Organisation können es ändern.',
+    'You lack the right to do so. Owners and admins of your organization can change that.',
+  ],
+  chatLimit: ['Die Grenze für Fragen ist erreicht', 'The limit for questions is reached'],
+  chatLimitNext: [
+    'Eine neue Unterhaltung hilft, solange im Monat noch Budget frei ist.',
+    'A new conversation helps while this month has budget left.',
+  ],
+  chatNotShared: ['Diese Daten gehen nicht an das Modell', 'These data are not sent to the model'],
+  chatNotSharedNext: ['Du siehst sie in der App.', 'You can see them in the app.'],
+  chatInvalid: ['Die Antwort war unbrauchbar', 'The answer was unusable'],
+  chatInvalidNext: [
+    'Frag noch einmal, am besten etwas genauer.',
+    'Ask again, ideally a bit more precisely.',
+  ],
+
+  // Settings of the organization, the website and the installation.
+  chatSettings: ['Fragen zu deinen Websites', 'Questions about your websites'],
+  chatSettingsText: [
+    'Dein Team fragt nach gespeicherten Daten und bekommt Antworten mit Quellen.',
+    'Your team asks about saved data and gets answers with sources.',
+  ],
+  chatAllow: ['Fragen erlauben', 'Allow questions'],
+  chatOnText: [
+    'Alle, die eine Website bearbeiten dürfen, können fragen.',
+    'Everyone who may edit a website can ask.',
+  ],
+  chatOffText: [
+    'Niemand kann fragen. Gespeicherte Unterhaltungen bleiben bis zu ihrer Frist.',
+    'Nobody can ask. Saved conversations stay until they expire.',
+  ],
+  // Where nobody can ask yet, in the bar the search opens.
+  chatIsOff: ['Fragen sind noch ausgeschaltet', 'Questions are still turned off'],
+  chatTurnOnText: [
+    'Schalte sie für {org} ein. Alle, die eine Website bearbeiten dürfen, können dann ihre gespeicherten Daten fragen.',
+    'Turn them on for {org}. Everyone who may edit a website can then ask its saved data.',
+  ],
+  chatTurnOnFree: [
+    'Einschalten kostet nichts. Den Preis siehst du vor der ersten Frage.',
+    'Turning them on is free. You see the price before the first question.',
+  ],
+  chatTurnOnMost: [
+    'Höchstens {each} je Unterhaltung und {month} im Monat.',
+    'At most {each} per conversation and {month} per month.',
+  ],
+  chatTurnOn: ['Einschalten', 'Turn on'],
+  chatTurnOnAsk: ['Einschalten und fragen', 'Turn on and ask'],
+  chatResting: ['Das gewählte Modell antwortet nicht', 'The chosen model does not answer'],
+  chatRestingText: ['Für {org} steht ein anderes Modell bereit.', 'Another model is ready for {org}.'],
+  chatOther: ['Anderes nehmen', 'Use the other'],
+  chatOtherAsk: ['Wechseln und fragen', 'Switch and ask'],
+  chatNoModel: ['Noch kein Modell verbunden', 'No model connected yet'],
+  chatNoModelText: [
+    'Verbinde ein Modell, das deine Fragen beantwortet. Danach schaltest du die Fragen ein.',
+    'Connect a model that answers your questions. Then turn the questions on.',
+  ],
+  chatNoModelOperator: [
+    'Für dich antwortet hier noch kein Modell. Verbinden kann es, wer diese Installation betreibt.',
+    'No model answers you here yet. Whoever runs this installation can connect one.',
+  ],
+  chatModelLocal: [
+    'Läuft auf deinem Rechner oder Server. Kostet nichts je Frage, für das ganze Team.',
+    'Runs on your computer or server. No cost per question, for the whole team.',
+  ],
+  chatModelAccount: [
+    'Dein eigenes Konto zahlt je Frage. Damit fragst nur du.',
+    'Your own account pays per question. Only you can ask with it.',
+  ],
+  chatOffAdmins: [
+    'Einschalten können sie Inhaber und Admins von {org}.',
+    'Owners and admins of {org} can turn them on.',
+  ],
+  chatOffRight: [
+    'Fragen kann, wer {site} bearbeiten darf. Das Recht geben Inhaber und Admins von {org}.',
+    'Everyone who may edit {site} can ask. Owners and admins of {org} grant that right.',
+  ],
+  chatClosed: ['Fragen gibt es hier noch nicht', 'Questions are not available here yet'],
+  chatClosedText: [
+    'Die Suche findet weiter alle Bereiche, Keywords, Seiten, Aufgaben und Berichte.',
+    'Search still finds every area, keyword, page, task and report.',
+  ],
+  chatFastText: ['Für kurze Fragen zu wenigen Zahlen.', 'For short questions about a few figures.'],
+  chatDeepText: ['Für Fragen über mehrere Bereiche.', 'For questions across several areas.'],
+  chatPause: [
+    'Dieses Modell ist gerade nicht bereit. Wähle ein anderes oder lass den Zugang prüfen.',
+    'This model is not ready right now. Choose another one or have the access checked.',
+  ],
+  chatCap: ['Höchstens je Unterhaltung', 'At most per conversation'],
+  chatCapText: ['Wer fragt, bestätigt vorher den Preis.', 'Whoever asks confirms the price first.'],
+  chatMonth: ['Höchstens im Monat', 'At most per month'],
+  chatMonthText: ['Für alle Fragen der Organisation.', 'For all questions of the organization.'],
+  chatKeep: ['Löschen nach', 'Delete after'],
+  chatKeepText: [
+    'Gezählt ab der letzten Frage, auch für vorhandene Unterhaltungen.',
+    'Counted from the last question, also for existing conversations.',
+  ],
+  chatDays: ['{days} Tagen', '{days} days'],
+  chatLocal: ['Lokales Modell', 'Local model'],
+  chatSite: ['Fragen', 'Questions'],
+  chatSiteText: [
+    'Das gilt für alle Websites der Organisation. Antworten nutzen nur Daten dieser Website.',
+    'This applies to all websites of the organization. Answers only use data of this website.',
+  ],
+  chatSiteChange: ['In der Organisation ändern', 'Change in the organization'],
+  chatLocalUse: ['Fragen zu Websites, ohne Gebühr', 'Questions about websites, free of charge'],
+  chatLocalOn: ['Lokales Modell für Fragen verwenden', 'Use a local model for questions'],
+  chatLocalText: [
+    'Der Server mit Ollama steht auf diesem Rechner oder in deinem Netz. Beim Speichern prüfen wir, ob das Modell Werkzeuge aufruft und genug Kontext hat.',
+    'The server with Ollama runs on this machine or in your network. Saving checks that the model calls tools and has enough context.',
+  ],
+  chatLocalHost: ['IP-Adresse', 'IP address'],
+  chatLocalPort: ['Port', 'Port'],
+  chatLocalModel: ['Modell', 'Model'],
+  chatLocalSave: ['Prüfen und speichern', 'Check and save'],
+  chatLocalFailed: [
+    'Das Modell hat die Prüfung nicht bestanden. Prüfe Adresse, Modellname und Kontextgröße.',
+    'The model did not pass the check. Check the address, model name and context size.',
+  ],
+  chatLocalKnown: ['Geprüft mit {tokens} Tokens Kontext.', 'Checked with a context of {tokens} tokens.'],
+} as const

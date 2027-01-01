@@ -24,6 +24,7 @@ import {
   type Principal,
 } from '@crawlfoundry/database'
 import { euro, setup, standard, type TestSystem } from '../setup.ts'
+import { delivered } from './signup-fixture.ts'
 import { beforeMigration } from './before-migration.ts'
 
 type Person = Extract<Principal, { kind: 'session' }>
@@ -33,7 +34,8 @@ const mailServer = `INSERT INTO app.mail_setting(host,port,security,sender,versi
 const refused = (code: Fault['code']) => (e: unknown) => e instanceof Fault && e.code === code
 
 async function operator(t: TestSystem) {
-  const service = operatorUserService(t.app, origin)
+  const key = randomBytes(32)
+  const service = operatorUserService(t.app, origin, key)
   const { owner } = t.fixture
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
   const change = async (
@@ -56,12 +58,12 @@ async function operator(t: TestSystem) {
   }
   const mails = async () =>
     (
-      await t.admin.query<{ recipient: string; text_body: string }>(
-        'SELECT recipient,text_body FROM app.mail_outbox ORDER BY created_at,id',
+      await t.admin.query<{ id: string; recipient: string; text_body: string }>(
+        'SELECT id,recipient,text_body FROM app.mail_outbox ORDER BY created_at,id',
       )
     ).rows
   const sites = async (who: Principal) => (await t.app.read(who, (tx) => listScopes(tx))).length
-  return { service, change, signIn, mails, sites }
+  return { service, change, signIn, mails, sites, key }
 }
 
 await test('only the operator sees and changes people', async () => {
@@ -358,10 +360,20 @@ await test('a mailed link sets a new password once', async () => {
   const answer = await change(editor.subject, { action: 'resetPassword' })
   const [mail] = await mails()
   assert.equal(mail?.recipient, 'editor@demo.example')
-  assert.match(mail.text_body, /Öffne den Link/)
-  assert.doesNotMatch(mail.text_body, /Open the link/)
-  const token = /https:\/\/seo\.example\/reset#([A-Za-z0-9_-]{43})/.exec(mail.text_body)?.[1]
-  assert.ok(token)
+  assert.match(mail.text_body, /Passwort vergessen/)
+  assert.doesNotMatch(mail.text_body, /Forgot password|#|\d{6}/)
+  assert.equal((await t.admin.query('SELECT FROM app.password_reset')).rowCount, 0)
+  // Outstanding links from the previous release can still be redeemed.
+  const legacy = async () => {
+    const token = randomBytes(32).toString('base64url')
+    await t.admin.query(
+      `INSERT INTO app.password_reset(user_id,token_hash,epoch,created_at,expires_at)
+       VALUES($1,encode(sha256($2::bytea),'hex'),$3,1,9999999999999)`,
+      [editor.subject, token, t.epoch],
+    )
+    return token
+  }
+  const token = await legacy()
   // The operator's answer and the stored row do not lead to the link.
   assert.ok(!JSON.stringify(answer).includes(token))
   const stored = await t.admin.query('SELECT row_to_json(r)::text AS row FROM app.password_reset r')
@@ -396,8 +408,7 @@ await test('a mailed link sets a new password once', async () => {
     () => change(editor.subject, { action: 'block', reason: 'x' }),
   ]) {
     await t.admin.query('DELETE FROM app.password_reset')
-    await change(editor.subject, { action: 'resetPassword' })
-    const fresh = /#([A-Za-z0-9_-]{43})/.exec((await mails()).at(-1)!.text_body)?.[1]
+    const fresh = await legacy()
     assert.ok(fresh)
     await spoil()
     await assert.rejects(
@@ -452,7 +463,7 @@ await test('deleting removes the person and keeps orders, receipts and history',
 await test('the operator invites by mail and never lets themselves in', async () => {
   await using t = await setup()
   const { owner, other, foreignOrg, c } = t.fixture
-  const { service, mails } = await operator(t)
+  const { service, mails, key } = await operator(t)
   const organization = organizationService(t.app, randomBytes(32))
   const permission: Permission = {
     role: 'member',
@@ -477,9 +488,11 @@ await test('the operator invites by mail and never lets themselves in', async ()
   await service.invite(owner, { ...input, spending: { mode: 'limited', maximumCents: 700 } }, 'de')
   await assert.rejects(service.invite(owner, input), refused('duplicate'))
   const [mail] = await mails()
-  assert.match(mail!.text_body, /Du wurdest eingeladen/)
-  assert.doesNotMatch(mail!.text_body, /You have been invited/)
-  const token = /https:\/\/seo\.example\/invite#([A-Za-z0-9_-]{43})/.exec(mail!.text_body)?.[1]
+  assert.doesNotMatch(mail!.text_body, /invite#/)
+  const text = await delivered(t, key, mail!.id)
+  assert.match(text, /Du wurdest eingeladen/)
+  assert.doesNotMatch(text, /You have been invited/)
+  const token = /https:\/\/seo\.example\/invite#([A-Za-z0-9_-]{43})/.exec(text)?.[1]
   assert.ok(token)
   // The organization sees the invitation and who sent it.
   const info = await t.app.read(other, (tx) => organizations.info(tx, foreignOrg))
@@ -514,7 +527,7 @@ await test('the operator invites by mail and never lets themselves in', async ()
   })
   // A link stops working when the operator changes.
   await service.invite(owner, { ...input, email: 'spaet@demo.example' })
-  const late = /#([A-Za-z0-9_-]{43})/.exec((await mails()).at(-1)!.text_body)![1]!
+  const late = /#([A-Za-z0-9_-]{43})/.exec(await delivered(t, key, (await mails()).at(-1)!.id))![1]!
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [other.subject])
   await assert.rejects(organization.preview(undefined, late), refused('not_found'))
 })
@@ -628,10 +641,10 @@ await test('existing installations keep automatic registration and start with a 
 
 await test('signup codes use the selected language and known addresses use their own choice', async () => {
   await using t = await setup()
-  const { mails } = await operator(t)
+  const { mails, key } = await operator(t)
   await t.admin.query(mailServer)
   const { owner, editor } = t.fixture
-  const service = signupService(t.app, randomBytes(32), origin)
+  const service = signupService(t.app, key, origin)
   await t.admin.query('UPDATE app.installation SET allow_organizations=true')
   await service.setRegistration(owner, { chosen: 'code' })
   await t.admin.query("INSERT INTO app.appearance(user_id,locale,theme) VALUES($1,'en','dark')", [
@@ -647,8 +660,10 @@ await test('signup codes use the selected language and known addresses use their
   assert.equal((await send('neu@demo.example')).step, 'code')
   assert.equal((await send('editor@demo.example')).step, 'code')
   const [first, known] = await mails()
-  assert.match(first!.text_body, /Dein Code [0-9]{6}/)
-  assert.doesNotMatch(first!.text_body, /Your code/)
+  assert.match(first!.text_body, /^cf-handover-v1:/)
+  const text = await delivered(t, key, first!.id)
+  assert.match(text, /Dein Code [0-9]{6}/)
+  assert.doesNotMatch(text, /Your code/)
   assert.match(known!.text_body, /Someone tried to sign up/)
   assert.doesNotMatch(known!.text_body, /Jemand wollte/)
 })

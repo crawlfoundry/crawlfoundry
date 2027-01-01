@@ -1,5 +1,8 @@
+import type { Compact } from '../display/compact.ts'
 import { lines, stack } from '../display/charts.ts'
-import { h, type Child } from '../display/dom.ts'
+import { metricUsd, supplierAmount, unitPrice } from '../supplier-money.ts'
+import { h, moneyTip, type Child } from '../display/dom.ts'
+import { displayName } from '../display/format.ts'
 import {
   button,
   card,
@@ -106,7 +109,7 @@ type Word = keyof typeof words
 type V = View<Word>
 
 // The parts of the answers this display reads (contracts agent/domains).
-type Head = { domain: string; market: string; language: string }
+type Head = { domain: string; market: string; language: string; eurPerUsd?: string }
 type History = Head & {
   search: {
     month: string
@@ -170,8 +173,14 @@ const place = ({ input: { domain, market, language } }: V, head?: Head): Input =
 })
 const about = ({ f }: V, { data, period }: Answer<Head>) => [data.domain, period && f.span(period)]
 const shortly = (metric: Metric) => (metric === 'traffic' ? 'visits' : metric)
-const amount = (view: V, metric: Metric) =>
-  metric === 'valueUsd' ? (value: number) => view.f.about(value, 'USD') : view.f.compact
+const amount = (view: V, metric: Metric, rate?: string) =>
+  metric === 'valueUsd'
+    ? (value: number) => supplierAmount(metricUsd(value), view.locale, rate)
+    : view.f.compact
+const figure = (view: V, metric: Metric, rate?: string) => (value: number) => {
+  const text = amount(view, metric, rate)(value)
+  return metric === 'valueUsd' && rate ? moneyTip(text, unitPrice(metricUsd(value), view.locale)) : text
+}
 const lastDay = (month: string) => {
   const [year = 0, number = 1] = month.split('-').map(Number)
   return new Date(Date.UTC(year, number, 0)).toISOString().slice(0, 10)
@@ -368,11 +377,7 @@ function course(view: V, answer: Answer<History>, go: Go): Paint {
                 ),
             ),
             fallen(),
-            latest.length > 1 &&
-              section(
-                t('byMonth'),
-                table(columns, latest, { label: t('byMonth'), id: ({ month }) => month }),
-              ),
+            latest.length > 1 && section(t('byMonth'), table(columns, latest, { label: t('byMonth') })),
           ]
         : notice(t('nothing')),
     )
@@ -401,7 +406,7 @@ function trends(view: V, answer: Answer<Trends>, go: Go): Paint {
                 const { first, last } = ends(points, ({ value }) => value)
                 return {
                   label: t(shortly(metric)),
-                  value: known(view, last, amount(view, metric)),
+                  value: known(view, last, figure(view, metric, data.eurPerUsd)),
                   more:
                     metric !== 'valueUsd' &&
                     last !== undefined &&
@@ -421,7 +426,7 @@ function trends(view: V, answer: Answer<Trends>, go: Go): Paint {
                     values: trend.points.map(({ value }) => value),
                   },
                 ],
-                format: amount(view, trend.metric),
+                format: amount(view, trend.metric, data.eurPerUsd),
                 from: 0,
               }),
               list.length > 1 &&
@@ -532,7 +537,7 @@ function changes(view: V, answer: Answer<Changes>, go: Go): Paint {
                   ),
               ),
             list.rows.length
-              ? table(columns, list.rows, { label: t('changes'), id: ({ phrase }) => phrase })
+              ? table(columns, list.rows, { label: t('changes') })
               : notice(t('noneFound')),
             list.failure,
             buttons.length > 0 && h('div', { class: 'actions' }, buttons),
@@ -564,7 +569,9 @@ function summary(view: V, answer: Answer<Summary>, go: Go): Paint {
       {
         title: data.domain,
         about: [
-          data.domain === answer.site?.domain ? t('yourSite') : f.country(data.market.toUpperCase()),
+          data.domain === answer.site?.domain
+            ? t('yourSite')
+            : displayName(view.locale, 'region', data.market.toUpperCase()),
           answer.period && f.span(answer.period),
         ],
         answer,
@@ -580,7 +587,7 @@ function summary(view: V, answer: Answer<Summary>, go: Go): Paint {
       figures(
         data.figures.map(({ name, value, change: by }) => ({
           label: t(name === 'traffic' ? 'visits' : name),
-          value: known(view, value, amount(view, name)),
+          value: known(view, value, figure(view, name, data.eurPerUsd)),
           more:
             value !== null &&
             by !== null &&
@@ -617,7 +624,7 @@ function summary(view: V, answer: Answer<Summary>, go: Go): Paint {
               { key: 'gain', title: t('gain'), number: true, cell: ({ gain }) => '+' + f.compact(gain) },
             ],
             chances.top,
-            { label: t('chances'), id: (row) => row.phrase },
+            { label: t('chances') },
           ),
         ),
       keywords.length > 0 &&
@@ -637,7 +644,7 @@ function summary(view: V, answer: Answer<Summary>, go: Go): Paint {
               },
             ],
             keywords,
-            { label: t('strongest'), id: (row) => row.phrase, even: true },
+            { label: t('strongest'), even: true },
           ),
         ),
       pages.length > 0 &&
@@ -656,7 +663,7 @@ function summary(view: V, answer: Answer<Summary>, go: Go): Paint {
               },
             ],
             pages,
-            { label: t('topPages'), id: ({ url }) => url, even: true },
+            { label: t('topPages'), even: true },
           ),
         ),
     )
@@ -664,7 +671,7 @@ function summary(view: V, answer: Answer<Summary>, go: Go): Paint {
 
 // One domain: where it stands, how it got there and which keywords moved. Saved data only,
 // nothing here fetches anything new.
-export default display({
+export default /* @__PURE__ */ display({
   shows: [history, compare],
   calls: [history, compare, taskTool],
   words,
@@ -678,3 +685,42 @@ export default display({
       return () => plainCard(view, answer)
     }),
 })
+
+export const compact: Compact = (answer, { t, f }) => {
+  const data = typed<History | Summary | Changes | Trends>(answer).data
+  const title = data.domain ?? t('domain')
+  if ('search' in data || 'trends' in data) {
+    const trend =
+      'search' in data
+        ? data.search.map((p) => [f.month(p.month), p.traffic] as const)
+        : (data.trends
+            .find((entry) => entry.metric === 'traffic')
+            ?.points.map((p) => [f.dayMonth(p.day), p.value] as const) ?? [])
+    return {
+      title,
+      label: 'search' in data ? t('month') : t('day'),
+      metric: t('visits'),
+      trend,
+      rows: trend.slice(-5).reverse(),
+    }
+  }
+  if ('movements' in data && data.movements) {
+    const counts = data.movements
+    return {
+      title,
+      label: t('changes'),
+      metric: t('keywords'),
+      rows: (['up', 'down', 'new', 'lost'] as const).map((key) => [t(key), counts[key]]),
+    }
+  }
+  return {
+    title,
+    label: t('keyword'),
+    metric: t('position'),
+    rank: true,
+    rows:
+      'items' in data
+        ? data.items.map((row) => [row.phrase, row.after, row.before])
+        : (data.keywords ?? []).map((row) => [row.phrase, row.position]),
+  }
+}

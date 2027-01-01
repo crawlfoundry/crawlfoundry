@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { Cents } from '@crawlfoundry/contracts/access'
 import type { CheckSource } from '@crawlfoundry/contracts/agent/bulk-checks'
 import {
   ReviewQuery as LocalReviews,
@@ -8,6 +9,22 @@ import {
   type BuyEvaluation,
   type EvaluationQuote,
 } from '@crawlfoundry/contracts/evaluations'
+import { discoveryRunner } from '@crawlfoundry/core'
+import { installationMeter } from '@crawlfoundry/core/provider-settings'
+import { saveBusinessReference } from '@crawlfoundry/core/local-businesses'
+import { resultOrders } from '../../packages/core/src/result-pages.ts'
+import { priceReply } from '../dataforseo-rates.ts'
+import {
+  bulkFigures,
+  businessListing,
+  pathOf,
+  reviewDesk,
+  searchCourses,
+  yearly,
+} from '../evaluation-supplier.ts'
+import { monthsAgo, pastPages, resultPage, usualHits } from '../serp-supplier.ts'
+import { garbled, linkedInstallation, straight } from './connect-linked-fixture.ts'
+import { value } from './connect-link-fixture.ts'
 import { competitorInsightService } from '@crawlfoundry/core/competitor-insights'
 import { evaluationService } from '@crawlfoundry/core/evaluations'
 import { evaluationShop, place } from '../evaluations.ts'
@@ -147,6 +164,13 @@ await test('a person checks known domains, sees them once and marks partners', a
     assert.partialDeepStrictEqual(rows[0], { target: 'alpha.auditfixture', traffic: 10, authority: 10 })
     // Asked, and nothing is known about it.
     assert.deepEqual([rows[2]?.traffic, rows[2]?.at === null], [null, false])
+  })
+  await suite.test('a free check rejects a broken address beside a known target', async () => {
+    const targets = ['alpha.auditfixture', 'shop.de\nother.de']
+    await assert.rejects(service.save(owner, site, { ...saving, targets }), {
+      code: 'invalid_request',
+      details: { fields: [{ path: 'targets.1', issue: 'public_address' }] },
+    })
   })
   await suite.test('a second check of the same name joins the list and is free', async () => {
     const again = await service.quote(owner, site, ask)
@@ -313,4 +337,157 @@ await test('a person compares listings and reads the reviews', async (suite) => 
     assert.deepEqual(await list({ page: 2, pageSize: 25 }), [3, []])
     await assert.rejects(list({}, fixture.b), { code: 'not_found' })
   })
+})
+
+await test('Connect prices and collects each standalone purchase by its own product', async (suite) => {
+  await using stack = new AsyncDisposableStack()
+  const desk = reviewDesk([], { waits: 0 })
+  const products = [
+    'keywordMetrics',
+    'organic',
+    'keywordDiscovery',
+    'domainSnapshot',
+    'marketLinks',
+    'businessProfiles',
+  ]
+  let posts = 0
+  const link = await linkedInstallation(
+    stack,
+    products,
+    (request) =>
+      new Promise<string>((resolve) => {
+        const path = pathOf(request)
+        if (path.endsWith('/appendix/user_data')) return resolve(priceReply())
+        if (request.method === 'POST') posts++
+        if (path.includes('/reviews/')) return resolve(desk.reply(request))
+        if (path.includes('my_business_info')) return resolve(businessListing(request))
+        if (path.includes('historical_search_volume'))
+          return resolve(searchCourses(request, () => yearly(() => 42)))
+        if (path.includes('bulk_')) return resolve(bulkFigures(request, () => 10))
+        const hits = usualHits('garten.example')
+        if (path.includes('historical_serps'))
+          return resolve(
+            pastPages(
+              request,
+              Array.from({ length: 12 }, (_, i) => ({ at: monthsAgo(i + 1, new Date()), hits })),
+            ),
+          )
+        resolve(resultPage(request, hits))
+      }),
+  )
+  const { own, worker, hub, wire } = link
+  const {
+    app,
+    admin,
+    fixture: { owner, a, c },
+  } = own
+  const deps = {
+    profile: () => hub.profile(),
+    autocomplete: () => undefined,
+    meter: installationMeter(app),
+  }
+  const runner = discoveryRunner(worker, {
+    ...deps,
+    supplier: hub.supplier,
+    laterDelays: [0],
+    receiptDelays: [],
+  })
+  const service = evaluationService(app, deps)
+  const pages = resultOrders(app, deps)
+  const { id } = await saveBusinessReference(app, owner, a, { reference: '1001', name: 'Gärtnerei' })
+  const phrases = ['gartenhaus bauen']
+  const requests: AskEvaluation[] = [
+    { kind: 'research.trends', phrases, ...place },
+    {
+      kind: 'domains.check',
+      targets: ['garten.auditfixture'],
+      figures: ['search', 'authority'],
+      ...place,
+    },
+    { kind: 'local.profiles', businessIds: [id], ...place },
+    { kind: 'local.reviews', businessIds: [id], reviews: 10, ...place },
+  ]
+  const cases = requests.map((ask) => ({
+    kind: ask.kind,
+    preview: async () => {
+      const quote = await service.quote(owner, a, ask)
+      return { ...quote, buy: () => service.buy(owner, a, randomUUID(), consent(quote)) }
+    },
+  }))
+  const searches = (['serps', 'serp_history'] as const).map((kind) => ({
+    kind,
+    preview: async () => {
+      const common = { phrases, ...place, fresh: false }
+      const quote = await pages.quote(
+        owner,
+        a,
+        kind === 'serps'
+          ? { kind, ...common, device: 'desktop', location: null, depth: 10 }
+          : { kind, ...common },
+      )
+      return {
+        ...quote,
+        buy: () => {
+          assert.ok(quote.offer)
+          const { id, maximumCents, priceVersion } = quote.offer
+          return pages.confirm(owner, a, randomUUID(), {
+            kind,
+            id,
+            maximumCents: Cents.parse(maximumCents),
+            priceVersion,
+            confirmed: true,
+          })
+        },
+      }
+    },
+  }))
+  await assert.rejects(service.quote(owner, c, requests[0]!), { code: 'not_found' })
+  for (const { kind, preview } of [...cases, ...searches])
+    await suite.test(kind, async () => {
+      const before = await link.wallet()
+      const previous = posts
+      await admin.query(`UPDATE billing.connect_local SET status=jsonb_set(status,'{products}',
+      (SELECT jsonb_agg(x) FROM jsonb_array_elements(status->'products') x WHERE x->>'product' NOT IN ('businessProfiles','areaMaps','localKeywordMetrics','visibility_app')))`)
+      await assert.rejects(preview(), { code: 'not_configured' })
+      await link.refresh()
+      await admin.query(
+        "UPDATE billing.connect_local SET status=jsonb_set(status,'{sellableCents}','0')",
+      )
+      const empty = await preview()
+      assert.equal(empty.offer?.blocked, 'balance')
+      await assert.rejects(empty.buy())
+      assert.deepEqual(await link.wallet(), before)
+      await link.refresh()
+      const offer = await preview()
+      assert.equal(offer.payer, 'connect')
+      assert.ok(offer.offer && !offer.offer.blocked)
+      const order = await offer.buy()
+      wire.line = async (action, forward) => {
+        const reply = await forward()
+        return action === 'send' ? garbled() : reply
+      }
+      await runner.step(order.id)
+      wire.line = straight
+      await link.upkeep()
+      const n = kind === 'domains.check' ? 2 : 1
+      assert.equal(posts - previous, n)
+      assert.equal(
+        await value(admin, 'state FROM data.discovery_task WHERE id=$1', [order.id]),
+        'completed',
+      )
+      const cost = await value<number>(
+        admin,
+        `sum(o.charged)::int FROM data.discovery_task t
+      JOIN billing.connect_order o ON o.organization_id=t.organization_id AND o.source='discovery'
+        AND t.plan->'relayParts' @> jsonb_build_array(jsonb_build_object('operation',o.id))
+      WHERE t.id=$1 AND o.state='complete' HAVING count(*)=$2`,
+        [order.id, n],
+      )
+      assert.ok(cost > 0 && cost <= offer.offer.maximumCents)
+      assert.equal(
+        await value(admin, 'charged_cents FROM data.discovery_task WHERE id=$1', [order.id]),
+        cost,
+      )
+      assert.deepEqual(await link.wallet(), { balance: before.balance - cost, reserved: 0 })
+    })
 })

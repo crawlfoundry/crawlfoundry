@@ -12,7 +12,7 @@ import {
 } from '@crawlfoundry/ui/setup'
 import { api, errorLabel, RequestError } from './api.ts'
 import { WordsContext, type Shell } from './context.ts'
-import { Languages } from './first-setup-stage.tsx'
+import { Languages } from './appearance.tsx'
 import { Give } from './guide-say.tsx'
 import type { Label } from './messages.ts'
 import { suitedModules, wayOf, wayParts } from './setup-progress.ts'
@@ -26,6 +26,7 @@ const shape = Setup.shape
 // was typed stays in memory only, so a reload starts with the code again.
 export function SetupVisitor({
   shell,
+  sharedNetwork,
   account,
   go,
   success,
@@ -34,6 +35,7 @@ export function SetupVisitor({
   t: Shell['t']
   shell: Shell
   // Whether the address already asks for the account.
+  sharedNetwork: boolean
   account: boolean
   go: (place: '/setup' | '/setup/account', replace?: boolean) => void
   success: () => void
@@ -71,6 +73,7 @@ export function SetupVisitor({
   return (
     <Code
       shell={shell}
+      sharedNetwork={sharedNetwork}
       code={draft.code}
       wrong={wrong}
       write={(code) => {
@@ -89,6 +92,7 @@ export function SetupVisitor({
 
 function Code({
   shell,
+  sharedNetwork,
   code,
   wrong,
   write,
@@ -97,6 +101,7 @@ function Code({
   refresh,
 }: {
   shell: Shell
+  sharedNetwork: boolean
   code: string
   wrong: boolean
   write: (code: string) => void
@@ -146,13 +151,14 @@ function Code({
   return (
     <SetupFrame
       page="code"
-      language={<Languages t={t} locale={shell.locale} pick={shell.toggleLocale} />}
+      language={<Languages t={t} locale={shell.locale} pick={shell.setLocale} />}
       way={{ label: t('fsPage', { at: way.at, of: way.of }), parts: wayParts(t, way) }}
       title={t('fsCodeTitle')}
       why={t('fsCodeWhy')}
       picture={<TerminalPicture code={value} wrong={wrong} />}
       main={{ label: t('fsNext'), run, primary: true, busy }}
     >
+      {sharedNetwork && <Notice title={t('fsSharedNetwork')} />}
       <SetupForm>
         <SetupField
           label={t('fsCode')}
@@ -219,7 +225,7 @@ function Account({
     setBusy(true)
     setFailed(undefined)
     api
-      .setup({ ...input, language: locale, theme: shell.dark ? 'dark' : 'light' })
+      .setup({ ...input, language: locale, theme: shell.theme })
       .then(success)
       .catch((error: unknown) => {
         // The code ran out meanwhile. Everything else that was typed stays.
@@ -241,7 +247,7 @@ function Account({
   return (
     <SetupFrame
       page="account"
-      language={<Languages t={t} locale={locale} pick={shell.toggleLocale} />}
+      language={<Languages t={t} locale={locale} pick={shell.setLocale} />}
       way={{ label: t('fsPage', { at: way.at, of: way.of }), parts: wayParts(t, way) }}
       title={t('fsAccountTitle')}
       why={t('fsAccountWhy')}

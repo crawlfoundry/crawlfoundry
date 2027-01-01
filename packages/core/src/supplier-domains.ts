@@ -24,7 +24,7 @@ import {
 } from '@crawlfoundry/database'
 import { Fault, requireBuyer, workspaceCommand } from './access.ts'
 import { decimal, scale, units } from './amount.ts'
-import { blockingOf, budgetOf } from './keyword-discovery-quote.ts'
+import { purchaseRoom } from './keyword-discovery-quote.ts'
 import { requireMarketService } from './market-service.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { ceilingCents } from './pricing.ts'
@@ -151,12 +151,13 @@ export function supplierDomainService(db: Database) {
         },
         now,
       )
-      const budget = await budgetOf(tx, s)
+      const { budget, limit: cap, blocked: full } = await purchaseRoom(tx, s, maximumCents)
       return DomainDataQuote.parse({
         ...target,
         parts,
         maximumCents,
-        blocked: blockingOf(budget, maximumCents) ? 'limit' : null,
+        limit: cap,
+        blocked: full ? 'limit' : null,
         remainingCents: budget.remainingCents,
         second: {
           id,

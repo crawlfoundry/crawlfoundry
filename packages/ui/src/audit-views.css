@@ -1,0 +1,901 @@
+/* Findings by weight, their pages with the next step, the structure and the comparison. */
+.panel.af-board {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: clip;
+}
+.af-board > .panel-title {
+  flex-wrap: nowrap;
+  min-height: 56px;
+  padding-block: 9px;
+}
+.af-board > .panel-title .btn {
+  flex: none;
+}
+.as-root .panel.af-board > .panel-title {
+  border-bottom: 1px solid var(--line);
+  min-height: 56px;
+  padding: 9px 10px 9px 18px;
+}
+.as-root .panel.af-board > :not(.panel-title) {
+  margin: 0;
+}
+.af-board .af-none {
+  display: grid;
+  place-items: center;
+  min-height: 240px;
+  padding: 24px 18px;
+}
+.af-board .af-none.tall {
+  min-height: 480px;
+}
+.af-space {
+  position: relative;
+  min-width: 0;
+  width: 100%;
+}
+.af-space > svg {
+  display: block;
+}
+.af-text {
+  fill: var(--sub);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.af-text.strong,
+.af-text .strong {
+  fill: var(--fg);
+  font-weight: 600;
+}
+.af-text.big {
+  font-size: 17px;
+}
+.af-axis {
+  stroke: var(--line);
+}
+.af-track {
+  fill: var(--viz-neutral-soft);
+}
+.af-own {
+  fill: var(--viz-source-audit);
+}
+
+/* Evidence */
+.af-way line {
+  stroke: var(--viz-neutral);
+  stroke-width: 2;
+}
+.af-way line.gap,
+.af-gap {
+  stroke: var(--viz-neutral);
+  stroke-width: 1.5;
+  stroke-dasharray: 2 5;
+}
+.af-way circle {
+  fill: var(--surface);
+  stroke: var(--viz-neutral);
+  stroke-width: 2;
+}
+.af-way.teal .goal {
+  fill: var(--viz-good);
+  stroke: var(--viz-good);
+}
+.af-way.red .goal {
+  fill: var(--viz-bad);
+  stroke: var(--viz-bad);
+}
+.af-good {
+  fill: var(--viz-good-soft);
+  opacity: 0.7;
+}
+.af-limit {
+  stroke: var(--viz-good);
+  stroke-dasharray: 3 3;
+}
+.af-dot {
+  fill: var(--viz-warn);
+  stroke: var(--surface);
+  stroke-width: 1;
+}
+.af-dot.good {
+  fill: var(--viz-good);
+}
+.af-dot.poor {
+  fill: var(--viz-bad);
+}
+.af-land {
+  fill: var(--viz-good-soft);
+  stroke: var(--viz-good);
+}
+.af-island {
+  fill: var(--viz-warn-soft);
+  stroke: var(--viz-warn);
+  stroke-width: 1.5;
+}
+
+/* What matters first: the order on the left, proof and next step on the right. */
+.af-duo {
+  display: grid;
+  grid-template-columns: minmax(0, 0.86fr) minmax(0, 1fr);
+  flex: 1;
+  min-height: 493px;
+}
+.af-ranks {
+  display: grid;
+  /* Room for two lines each, so nothing moves when the texts arrive. */
+  grid-auto-rows: minmax(82px, 1fr);
+  margin: 0;
+  padding: 0;
+  border-right: 1px solid var(--line);
+  list-style: none;
+}
+.af-ranks.only {
+  border-right: 0;
+}
+.af-ranks li + li {
+  border-top: 1px solid var(--line);
+}
+.af-ranks li > * {
+  position: relative;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  padding: 10px 18px;
+  text-align: left;
+}
+.af-ranks button:hover,
+.af-parts button:hover {
+  background: var(--hover);
+}
+.af-ranks button:focus-visible,
+.af-parts button:focus-visible,
+.af-area button:focus-visible {
+  outline-offset: -3px;
+}
+.af-ranks [aria-pressed='true'],
+.af-parts [aria-pressed='true'] {
+  background: var(--inset);
+}
+.af-ranks [aria-pressed='true']::before,
+.af-parts [aria-pressed='true']::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--primary);
+}
+.af-place {
+  color: var(--sub);
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.af-ranks [aria-pressed='true'] .af-place {
+  color: var(--primary);
+}
+.af-row-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.af-row-text strong {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.af-row-text small {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--sub);
+  font-size: 12.5px;
+  line-height: 1.4;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.af-value {
+  display: grid;
+  flex: none;
+  justify-items: end;
+}
+.af-value b {
+  color: var(--fg);
+  font-size: 19px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+.af-value b:is(.teal, .amber, .red),
+.af-parts b:is(.teal, .red),
+.af-scale b,
+.af-move b,
+.af-lines b,
+.af-table b:is(.teal, .amber, .red),
+.af-figures b {
+  color: var(--tone);
+}
+.af-value small {
+  color: var(--sub);
+  font-size: 11.5px;
+}
+.af-proof {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 12px 18px 16px;
+}
+.af-proof-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.af-proof-head h3 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.af-proof-head .btn {
+  flex: none;
+}
+.af-examples {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  min-height: 148px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+.af-examples li {
+  border-top: 1px solid var(--line);
+}
+.af-examples button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 36px;
+  font-size: 13px;
+  text-align: left;
+}
+.af-examples bdi {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.af-examples button:hover bdi,
+.af-lines button:hover bdi {
+  color: var(--primary);
+}
+.af-move {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.af-move b {
+  font-weight: 580;
+}
+.af-move svg {
+  width: 13px;
+  color: var(--sub);
+}
+.af-clicks {
+  min-width: 40px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.af-next {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 62px;
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.af-next small {
+  display: block;
+  color: var(--sub);
+  font-size: 12px;
+}
+.af-next strong {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.btn.af-task {
+  flex: none;
+  white-space: nowrap;
+}
+.af-wait i {
+  height: 10px;
+  border-radius: 4px;
+  background: var(--inset);
+}
+
+/* A finding: its pages on the left, the next step on the right. */
+.af-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1.62fr) minmax(330px, 1fr);
+  gap: 16px;
+}
+/* A list with many figures needs the whole width, so its advice comes first. */
+.af-page.wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+.af-table {
+  flex: 1;
+}
+.af-table :is(th, td):first-child,
+.af-rules :is(th, td):first-child,
+.af-figures :is(th, td):first-child {
+  padding-left: 18px;
+}
+.af-table :is(th, td):last-child,
+.af-rules :is(th, td):last-child,
+.af-figures :is(th, td):last-child {
+  padding-right: 18px;
+}
+.af-table table,
+.af-rules table,
+.af-figures table {
+  width: 100%;
+  table-layout: fixed;
+}
+.af-table td,
+.af-rules td,
+.af-figures td {
+  height: 46px;
+}
+.af-table .col-path {
+  width: auto;
+}
+.af-table :is(.col-was, .col-now) {
+  width: 116px;
+}
+.af-table .col-was {
+  width: 148px;
+}
+.af-table :is(.col-clicks, .col-impressions) {
+  width: 104px;
+}
+.audit-depth-panel tr > :last-child {
+  padding-right: 16px;
+}
+.af-total {
+  padding-right: 8px;
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.btn.link.af-path {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  color: var(--fg);
+  font-weight: 480;
+}
+.af-path bdi {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.af-advice {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 15px;
+  padding: 16px 18px;
+}
+.af-advice > strong {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.af-column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.af-column > :first-child {
+  flex: 1;
+}
+.af-board .audit-rule-trend {
+  margin: 0;
+  padding: 6px 18px 10px;
+}
+.audit-explain-core ol,
+.af-advice ol {
+  display: grid;
+  gap: 11px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.audit-explain-core ol li,
+.af-advice ol li {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 10px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.audit-explain-core ol b,
+.af-advice ol b {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--teal-bg);
+  color: var(--teal);
+  font-size: 12px;
+}
+.af-advice-proof {
+  margin-top: auto;
+  padding-top: 13px;
+  border-top: 1px solid var(--line);
+}
+.af-few {
+  padding: 13px 18px 16px;
+  border-top: 1px solid var(--line);
+}
+.af-few h3,
+.af-advice-proof h3 {
+  margin: 0 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.af-advice > p {
+  display: grid;
+  grid-template-columns: 17px minmax(0, 1fr);
+  gap: 9px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.af-advice > p.plain {
+  display: block;
+}
+.af-advice > p svg {
+  margin-top: 1px;
+  color: var(--sub);
+}
+.af-bars {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  list-style: none;
+}
+.af-bars li {
+  display: grid;
+  grid-template-columns: 116px minmax(0, 1fr) 48px;
+  align-items: center;
+  gap: 12px;
+}
+.af-bars .track {
+  overflow: hidden;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--inset);
+}
+.af-bars .af-swatch {
+  display: block;
+  height: 100%;
+}
+.af-bars b {
+  font-weight: 580;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Structure: areas by depth with the chosen area beside them. */
+.af-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 336px;
+}
+.af-matrix {
+  display: grid;
+  flex: 1;
+  grid-template-rows: auto;
+  grid-auto-rows: minmax(68px, 132px);
+}
+.af-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.af-area {
+  position: relative;
+  display: grid;
+  grid-template-columns: 148px repeat(5, minmax(0, 1fr)) minmax(0, 1.05fr);
+  border-bottom: 1px solid var(--line);
+}
+.af-area.head {
+  align-items: center;
+  min-height: 50px;
+  background: var(--inset);
+  color: var(--sub);
+  font-size: 12.5px;
+}
+.af-area.head > :first-child {
+  padding-left: 18px;
+  line-height: 1.35;
+}
+.af-area.head > :not(:first-child) {
+  display: grid;
+  justify-items: center;
+  line-height: 1.3;
+}
+.af-area.head b {
+  color: var(--tone);
+  font-size: 14px;
+}
+.af-area.head b.neutral {
+  color: var(--fg);
+  font-size: 13px;
+}
+.af-area.head small {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.af-area.on {
+  background: var(--inset);
+  box-shadow: inset 3px 0 var(--primary);
+}
+.af-area > :last-child {
+  border-left: 1px dashed var(--strong);
+}
+.af-area button {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+.af-area button:hover {
+  background: var(--hover);
+}
+.af-area > [role='rowheader'] button {
+  display: grid;
+  align-content: center;
+  gap: 1px;
+  padding: 0 6px 0 18px;
+  text-align: left;
+}
+.af-area > [role='rowheader'] strong {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.af-area > [role='rowheader'] small {
+  color: var(--sub);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.af-area > [role='cell'] button {
+  display: grid;
+  grid-template-rows: 1fr 17px;
+  padding: 8px 14% 4px;
+}
+.af-area > [role='cell'] b {
+  font-size: 12px;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+  line-height: 17px;
+  text-align: center;
+}
+.af-area em {
+  position: absolute;
+  top: 8px;
+  right: 7px;
+  display: grid;
+  gap: 5px;
+}
+.af-area s,
+.af-legend .mark {
+  width: 8px;
+  height: 8px;
+  transform: rotate(45deg);
+  border-radius: 2px;
+  background: var(--viz-info);
+}
+.af-tower {
+  position: relative;
+  display: block;
+  border-bottom: 1px solid var(--line);
+}
+.af-tower > * {
+  position: absolute;
+  bottom: 0;
+}
+.af-tower .now {
+  inset-inline: 18%;
+  border-radius: 3px 3px 0 0;
+  background: var(--mark);
+}
+.af-tower .was {
+  inset-inline: 4%;
+  border: 1.5px dashed var(--viz-neutral);
+  border-bottom: 0;
+  border-radius: 4px 4px 0 0;
+}
+.af-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  min-height: 48px;
+  margin: auto 0 0;
+  padding: 10px 18px;
+  color: var(--sub);
+  font-size: 12.5px;
+  list-style: none;
+}
+.af-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.af-legend i {
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  background: var(--mark);
+}
+.af-legend i.was {
+  border: 1.5px dashed var(--viz-neutral);
+  background: none;
+}
+.af-sheet {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 544px;
+  padding: 16px 18px;
+  border-left: 1px solid var(--line);
+}
+.af-sheet-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 66px;
+}
+.af-sheet-head > div {
+  min-width: 0;
+}
+.af-sheet-head h3 {
+  overflow: hidden;
+  margin: 0 0 3px;
+  font-size: 16px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.af-sheet-head p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.af-sheet-head .af-value b {
+  font-size: 25px;
+  line-height: 1.1;
+}
+.af-sheet-head .af-value b.neutral {
+  color: var(--sub);
+}
+.af-sheet h4 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 16px 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.af-sheet h4 > span {
+  flex: 1;
+}
+.af-sheet h4 small {
+  min-width: 40px;
+  color: var(--sub);
+  font-size: 11.5px;
+  font-weight: 450;
+  text-align: right;
+}
+.af-lines {
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  list-style: none;
+}
+.af-lines li + li {
+  border-top: 1px solid var(--line);
+}
+.af-lines li.sub {
+  line-height: 34px;
+}
+.af-lines li > :is(div, button) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  text-align: left;
+}
+.af-lines bdi {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.af-lines :is(span, b) {
+  min-width: 40px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.af-sheet-foot {
+  margin-top: auto;
+  padding-top: 13px;
+}
+.af-sheet-foot::before {
+  content: '';
+  display: block;
+  margin-bottom: 13px;
+  border-top: 1px solid var(--line);
+}
+.af-sheet-foot > small {
+  display: block;
+  color: var(--sub);
+  font-size: 12px;
+}
+.af-sheet-foot > strong {
+  display: block;
+  min-height: 40px;
+  font-size: 14px;
+  line-height: 20px;
+}
+.af-sheet-foot > div {
+  display: flex;
+  gap: 8px;
+  min-height: 36px;
+  margin-top: 10px;
+}
+.af-sheet-foot .btn:not(.af-task) {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+.btn.af-toggle {
+  border: 1px solid var(--line);
+}
+
+@container page (max-width: 1100px) {
+  .af-area em {
+    right: -5px;
+  }
+  .af-ranks {
+    grid-auto-rows: minmax(100px, 1fr);
+  }
+  .af-area.head b.neutral {
+    font-size: 11.5px;
+    text-align: center;
+  }
+  .af-page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container page (max-width: 900px) {
+  .af-duo,
+  .af-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .af-matrix {
+    grid-auto-rows: 68px;
+  }
+  .af-ranks {
+    grid-auto-rows: minmax(68px, auto);
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .af-sheet {
+    min-height: 480px;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+}
+@container page (max-width: 560px) {
+  .af-ranks {
+    grid-auto-rows: minmax(98px, auto);
+  }
+  .af-ranks li > * {
+    grid-template-columns: 18px minmax(0, 1fr) auto;
+    gap: 10px;
+    padding-inline: 14px;
+  }
+  .af-proof,
+  .af-sheet {
+    padding-inline: 14px;
+  }
+  .af-examples button {
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    padding-block: 7px;
+  }
+  .af-examples button:has(.af-move) bdi {
+    flex-basis: 100%;
+  }
+  .af-examples .af-move {
+    flex: 1;
+  }
+  .af-next {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .af-area {
+    grid-template-columns: 100px repeat(5, minmax(0, 1fr)) minmax(0, 1.25fr);
+  }
+  .af-area.head > :first-child,
+  .af-area > [role='rowheader'] button {
+    padding-left: 12px;
+  }
+  .af-area.head b.neutral {
+    font-size: 11.5px;
+    text-align: center;
+  }
+  .af-area > [role='cell'] button {
+    padding-inline: 8%;
+  }
+  .af-area > [role='rowheader'] strong {
+    font-size: 12.5px;
+    line-height: 1.25;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .af-area > [role='rowheader'] small {
+    font-size: 11.5px;
+  }
+  .af-table :is(th, td).col-was {
+    display: none;
+  }
+  .af-table .col-now {
+    width: 98px;
+  }
+  .af-table :is(.col-clicks, .col-impressions) {
+    width: 98px;
+  }
+  .af-table .af-path {
+    white-space: normal;
+  }
+  .af-table .af-path bdi {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .af-board > .panel-title:has(.segment) {
+    flex-wrap: wrap;
+  }
+  .af-board > .panel-title:has(.segment) > h2 {
+    flex: 1 0 100%;
+  }
+}

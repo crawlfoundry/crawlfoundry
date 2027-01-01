@@ -46,8 +46,10 @@ export type SchedulerDeps = {
 }
 // Only old direct orders and platform contracts can name a model outside the list.
 async function orderFor(deps: SchedulerDeps, run: PlannedRun, role: AgentRole, price: RunPrice | null) {
-  const platform = price?.billed && (price.instruction || price.channel === 'connect')
   const proof = run.wake?.approved
+  const platform =
+    price?.billed &&
+    (price.instruction || price.channel === 'connect' || (price.channel === 'cloud' && !!proof))
   if (platform && proof) {
     if (!proof.tariff || !proof.eurPerUsd || priceProof(proof.price).hash !== proof.hash) return null
     return {
@@ -95,6 +97,12 @@ function pickedOrder(picked: ReturnType<typeof orderModel>) {
 }
 // One pass: wakes first, then due agents. Admission checks budgets, the
 // website cap and the balance again in SQL. Only unapproved hints stay open.
+// A wallet run and a single instruction can be waiting on the same website.
+function wakePrice(price: RunPrice | null, instruction: number | undefined): RunPrice | null {
+  return instruction && price?.billed && price.channel === 'cloud' && !price.instruction
+    ? { ...price, priceVersion: instruction, instruction: true }
+    : price
+}
 export async function schedulePass(deps: SchedulerDeps) {
   const now = deps.clock()
   const [wakes, schedule] = await Promise.all([deps.store.openWakes(50), deps.store.schedule()])
@@ -118,7 +126,7 @@ export async function schedulePass(deps: SchedulerDeps) {
       await deps.store.refuse?.(run.wake.wakeId, 'refused', now, 'preview_expired')
       return
     }
-    const price = await deps.store.price(run.workspaceId)
+    const price = wakePrice(await deps.store.price(run.workspaceId), run.wake?.instructionVersion)
     const remote = price?.billed && price.channel === 'connect'
     // Fixed model, then the strategist's assignment, then our own agent. The
     // run resolves again when it starts and records a fallback as a step.

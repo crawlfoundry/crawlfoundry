@@ -50,8 +50,8 @@ export const ruleReasons = {
     'Multiple descriptions give conflicting suggestions for the page summary.',
   ],
   auWhat_language_missing: [
-    'Am HTML-Element fehlt eine Sprachangabe im Attribut lang.',
-    'The HTML element lacks a language declaration in the lang attribute.',
+    'Der Seite fehlt eine gültige Sprachangabe.',
+    'The page lacks a valid language declaration.',
   ],
   auWhy_language_missing: [
     'Screenreader benötigen die Seitensprache für die richtige Aussprache.',
@@ -66,16 +66,16 @@ export const ruleReasons = {
     'Screen readers cannot convey the meaning of an informative image without a text alternative.',
   ],
   auWhat_noindex: [
-    'Im HTML weist ein Robots-Meta-Element Suchmaschinen mit noindex oder none an, die URL nicht zu indexieren.',
-    'A robots meta element tells search engines to exclude this URL with noindex or none.',
+    'Die Seite oder die Serverantwort schließt die URL für mindestens eine Suchmaschine aus.',
+    'The page or server response excludes this URL for at least one search engine.',
   ],
   auWhy_noindex: [
-    'Die Anweisung schließt diese Seite von der Indexierung aus. Das kann bei internen Seiten beabsichtigt sein.',
-    'The directive excludes this page from indexing. This may be intentional for internal pages.',
+    'Die betroffene Suchmaschine zeigt die Seite nicht an. Bei internen Seiten kann das gewollt sein.',
+    'The affected search engine excludes this page. This may be intentional for internal pages.',
   ],
   auWhat_canonical_multiple: [
-    'Die Seite nennt mehr als einen Canonical-Verweis.',
-    'The page declares more than one canonical link.',
+    'Die Seite nennt unterschiedliche Hauptadressen.',
+    'The page declares conflicting preferred addresses.',
   ],
   auWhy_canonical_multiple: [
     'Mehrere kanonische URLs geben widersprüchliche Hinweise auf die bevorzugte Adresse.',
@@ -98,8 +98,8 @@ export const ruleReasons = {
     'The destination returned an HTTP error instead of the expected content. Check the status and referring page.',
   ],
   auWhat_canonical_target: [
-    'Der Canonical-Verweis zeigt auf eine URL dieser Prüfung, die mit einem HTTP-Fehler antwortet, weiterleitet oder noindex enthält. Nicht abgerufene oder externe Ziele bleiben ungeprüft und zählen nicht.',
-    'The canonical link points to a URL in this run that returns an HTTP error, redirects or contains noindex. Targets that were not fetched or are external remain unchecked and do not count.',
+    'Die gemessene Hauptadresse zeigt auf eine weitere Seite, führt im Kreis, meldet einen Fehler oder schließt die Aufnahme in den Index aus.',
+    'The measured preferred address points elsewhere, forms a cycle, returns an error or excludes indexing.',
   ],
   auWhy_canonical_target: [
     'Ein Canonical-Verweis auf eine fehlerhafte, weitergeleitete oder mit noindex markierte URL ist ein widersprüchliches Signal. Suchmaschinen ignorieren es oder indexieren die falsche Seite.',
@@ -114,8 +114,8 @@ export const ruleReasons = {
     'Language versions that fail, redirect or carry noindex are not served as alternates.',
   ],
   auWhat_hreflang_return: [
-    'Eine abgerufene Sprachversion nennt diese Seite nicht in ihren eigenen hreflang-Angaben. Gezählt werden nur Ziele, deren Angaben vollständig gelesen wurden.',
-    'A fetched language version does not list this page in its own hreflang annotations. Only targets whose annotations were read completely are counted.',
+    'Eine geprüfte Sprachversion verweist nicht mit dem passenden Sprachcode auf diese Seite zurück.',
+    'A measured language version does not link back to this page with the matching language code.',
   ],
   auWhy_hreflang_return: [
     'Ohne gegenseitigen Verweis können Suchmaschinen die Zuordnung der Sprachversionen verwerfen.',
@@ -146,16 +146,16 @@ export const ruleReasons = {
     'Identical main headings make it harder to assign a distinct topic to each page.',
   ],
   auWhat_content_duplicate: [
-    'Der bereinigte Haupttext stimmt mit mindestens einer weiteren indexierbaren Seite überein. Verglichen werden nur Seiten ab {minimum, number} Wörtern.',
-    'The extracted main text matches at least one other indexable page. Only pages with at least {minimum, number} words are compared.',
+    'Der sichtbare Text stimmt mit dem einer weiteren Seite überein. Fehlt ein eigener Hauptbereich, zählt der Seitentext. Verglichen werden nur Seiten ab {minimum, number} Wörtern.',
+    'The visible text matches another page. Without a declared main area, we compare the page text. Only pages with at least {minimum, number} words are compared.',
   ],
   auWhy_content_duplicate: [
     'Bei identischem Haupttext wählt die Suchmaschine selbst eine Version. Die anderen Seiten erscheinen dann meist nicht.',
     'With identical main text, the search engine picks one version itself. The other pages then usually do not appear.',
   ],
   auWhat_redirect_chain: [
-    'Mindestens eine intern aufgerufene Adresse erreichte diese Seite erst nach zwei oder mehr HTTP-Weiterleitungen.',
-    'At least one internally requested address reached this page only after two or more HTTP redirects.',
+    'Mindestens eine Adresse leitete zweimal oder öfter weiter. Endet die Kette mit einem Fehler, findest du den Ausgangspfad auf der Startseite.',
+    'At least one address redirected twice or more. For chains ending in an error, see the original path on the home page.',
   ],
   auWhy_redirect_chain: [
     'Jede weitere Weiterleitung verzögert den Aufruf und kostet Crawl-Budget. Bei langen Ketten brechen Suchmaschinen ab.',
@@ -226,8 +226,8 @@ export const ruleReasons = {
     'Garbled characters appear as such in search results and look untrustworthy.',
   ],
   auWhat_robots_nofollow: [
-    'Das Meta-Robots-Element oder der X-Robots-Tag-Header enthält nofollow oder none.',
-    'The robots meta element or the X-Robots-Tag header contains nofollow or none.',
+    'Die Seite oder die Serverantwort weist mindestens eine Suchmaschine an, Links nicht zu folgen.',
+    'The page or server response tells at least one search engine not to follow links.',
   ],
   auWhy_robots_nofollow: [
     'Suchmaschinen folgen den Links dieser Seite nicht. Verlinkte Seiten werden schlechter gefunden.',
@@ -242,8 +242,8 @@ export const ruleReasons = {
     'Without a canonical, the search engine picks the main URL itself when variants with parameters or spellings exist.',
   ],
   auWhat_hreflang_invalid: [
-    'Mindestens eine hreflang-Angabe hat einen ungültigen Sprachcode oder keine gültige Adresse.',
-    'At least one hreflang annotation has an invalid language code or no valid address.',
+    'Bei einer Sprachversion ist der Sprachcode ungültig oder die vollständige Adresse fehlt.',
+    'A language version has an invalid code or lacks a full address.',
   ],
   auWhy_hreflang_invalid: [
     'Ungültige Sprach- oder Ländercodes und fehlerhafte Adressen werden ignoriert.',
@@ -258,8 +258,8 @@ export const ruleReasons = {
     'Each language version should list itself in its hreflang annotations. Otherwise the pairing can fail.',
   ],
   auWhat_sitemap_noindex: [
-    'Die Seite wurde über die Sitemap gefunden und trägt noindex. Seiten, die auch verlinkt waren, werden hier nicht erkannt.',
-    'The page was found through the sitemap and carries noindex. Pages that were also linked are not detected here.',
+    'Die Seite steht in der Sitemap und trägt noindex.',
+    'The page is listed in the sitemap and carries noindex.',
   ],
   auWhy_sitemap_noindex: [
     'Die Sitemap meldet die Seite zur Indexierung, die Seite selbst verbietet sie. Das widersprüchliche Signal kostet Crawl-Budget.',
@@ -346,8 +346,8 @@ export const ruleReasons = {
     'The same anchor text for different targets makes it unclear which page covers the topic.',
   ],
   auWhat_link_body_missing: [
-    'Die indexierbare Seite mit mindestens {minimum, number} Wörtern hat keinen internen Link außerhalb von Navigation, Kopf- und Fußzeile.',
-    'The indexable page with at least {minimum, number} words has no internal link outside navigation, header and footer.',
+    'Der Text umfasst mindestens {minimum, number} Wörter und verlinkt auf keine andere Seite der Website.',
+    'The text has at least {minimum, number} words and no links to another page on the site.',
   ],
   auWhy_link_body_missing: [
     'Links aus dem Fließtext zeigen thematische Zusammenhänge und werden stärker gewichtet als Menülinks.',
@@ -394,40 +394,40 @@ export const ruleReasons = {
     'Input is sent unencrypted. Browsers warn before submitting.',
   ],
   auWhat_link_script: [
-    'Mindestens ein Link nutzt eine javascript:-, vbscript:- oder data:-Adresse.',
-    'At least one link uses a javascript:, vbscript: or data: address.',
+    'Mindestens ein Link löst beim Klicken eine Aktion aus oder enthält eine Anweisung statt einer direkten Adresse.',
+    'At least one link runs an action on click or contains an instruction instead of a direct address.',
   ],
   auWhy_link_script: [
-    'Solche Links sind für Suchmaschinen keine Links und funktionieren ohne Skript nicht.',
-    'Such links are not links for search engines and do not work without scripts.',
+    'Ohne direkte Adresse können Suchmaschinen dem Link oft nicht folgen.',
+    'Search engines often cannot follow a link without a direct address.',
   ],
   auWhat_structured_fields: [
-    'Ein unterstütztes Profil (etwa Produkt, Brotkrumen oder Veranstaltung) nennt nicht alle Pflichtfelder.',
-    'A supported profile (such as product, breadcrumb or event) lacks required fields.',
+    'Bei einem unterstützten Typ fehlen Angaben oder Werte passen nicht zusammen.',
+    'An item of a supported type has missing or inconsistent values.',
   ],
   auWhy_structured_fields: [
-    'Ohne Pflichtfelder kommt die Seite für erweiterte Suchergebnisse nicht in Frage.',
-    'Without required fields the page is not eligible for rich results.',
+    'Fehlerhafte Angaben können verhindern, dass Suchmaschinen zusätzliche Details anzeigen.',
+    'Invalid fields can keep search engines from showing extra details.',
   ],
   auWhat_structured_untyped: [
-    'Mindestens ein JSON-LD-Block hat keinen @type.',
-    'At least one JSON-LD block has no @type.',
+    'Mindestens einem eigenständig beschriebenen Objekt fehlt der Typ.',
+    'At least one independently described item lacks a type.',
   ],
   auWhy_structured_untyped: [
-    'Ein Block ohne @type wird von Suchmaschinen nicht zugeordnet und bleibt wirkungslos.',
-    'A block without @type cannot be assigned by search engines and has no effect.',
+    'Ohne Typ können Suchmaschinen ein Objekt schwerer zuordnen.',
+    'Without a type, search engines may struggle to identify an item.',
   ],
   auWhat_hsts_missing: [
-    'Die Antwort enthält keinen Strict-Transport-Security-Header.',
-    'The answer contains no Strict-Transport-Security header.',
+    'Die Antwort legt keine gültige Dauer für den Schutz vor unverschlüsselten Aufrufen fest.',
+    'The response sets no valid positive duration for strict transport security.',
   ],
   auWhy_hsts_missing: [
     'Ohne HSTS kann der erste Aufruf über http:// laufen und unterwegs abgefangen oder umgeleitet werden.',
     'Without HSTS the first visit can go over http:// and be intercepted or redirected on the way.',
   ],
   auWhat_security_headers: [
-    'Mindestens einer fehlt: Content-Security-Policy, X-Frame-Options oder frame-ancestors, X-Content-Type-Options, Referrer-Policy.',
-    'At least one is missing: Content-Security-Policy, X-Frame-Options or frame-ancestors, X-Content-Type-Options, Referrer-Policy.',
+    'Mindestens eine Schutzangabe fehlt oder lässt das Einbetten der Seite offen.',
+    'At least one security header is missing or leaves framing unrestricted.',
   ],
   auWhy_security_headers: [
     'Ohne diese Header ist die Seite leichter für Clickjacking und eingeschleuste Skripte angreifbar und gibt ihre volle Adresse an fremde Seiten weiter.',
@@ -482,24 +482,24 @@ export const ruleReasons = {
     'Little text often answers the query only in part. More thorough pages then have the edge.',
   ],
   auWhat_content_script_only: [
-    'Das gelieferte HTML hat keinen Text im Hauptbereich, aber Skripte. Der Text entsteht erst im Browser.',
-    'The delivered HTML has no text in the main area but has scripts. The text only appears in the browser.',
+    'Die Seite enthält Skripte. Im geprüften Bereich haben wir vor ihrer Ausführung keinen Text gefunden.',
+    'The page includes scripts. We found no text in the checked area before they ran.',
   ],
   auWhy_content_script_only: [
-    'Suchmaschinen führen JavaScript verzögert und nicht immer aus. Bis dahin sehen sie eine Seite ohne Text.',
-    'Search engines run JavaScript late and not always. Until then they see a page without text.',
+    'Suchmaschinen führen Skripte manchmal erst später aus. Prüfe, wann der Text sichtbar wird.',
+    'Search engines may run scripts later. Check when the text becomes visible.',
   ],
   auWhat_external_link_broken: [
-    'Mindestens ein externes Linkziel antwortete mit einem Fehlerstatus oder hat keine öffentliche Adresse. Bot-Schutz und Ratenbegrenzung zählen nicht als Fehler.',
-    'At least one external link target answered with an error status or has no public address. Bot protection and rate limits do not count as errors.',
+    'Ein externes Ziel meldet einen Fehler, leitet im Kreis weiter oder nennt kein Ziel.',
+    'An external target returned an error, redirected in a loop or gave no redirect destination.',
   ],
   auWhy_external_link_broken: [
     'Ein Link ins Leere enttäuscht Besucher und lässt die Seite ungepflegt wirken. Suchmaschinen werten das als schwaches Qualitätssignal.',
     'A link to nowhere disappoints visitors and makes the page look neglected. Search engines read it as a weak quality signal.',
   ],
   auWhat_external_link_redirect: [
-    'Mindestens ein externes Linkziel antwortete mit 301 oder 308.',
-    'At least one external link target answered with 301 or 308.',
+    'Ein externes Ziel leitet dauerhaft weiter. Die Zielseite hat geantwortet.',
+    'An external link redirects permanently to a reachable destination.',
   ],
   auWhy_external_link_redirect: [
     'Jede Umleitung kostet Ladezeit. Eine dauerhafte Umleitung zeigt, dass die verlinkte Adresse veraltet ist.',
@@ -530,8 +530,8 @@ export const ruleReasons = {
     'Visitors cannot reach localhost, staging systems or private addresses. The link also reveals internal systems.',
   ],
   auWhat_link_redirect_broken: [
-    'Mindestens ein interner Link führt auf eine Weiterleitung, die sich im Kreis dreht, mehr als fünf Sprünge braucht, kein Ziel nennt oder die Website verlässt.',
-    'At least one internal link leads to a redirect that loops, needs more than five hops, names no target or leaves the website.',
+    'Mindestens ein interner Link führt auf eine Weiterleitung, die sich im Kreis dreht oder kein Ziel nennt.',
+    'At least one internal link leads to a redirect that loops or names no target.',
   ],
   auWhy_link_redirect_broken: [
     'Eine Schleife oder eine Weiterleitung ohne Ziel endet für Besucher und Crawler ohne Seite.',
@@ -562,16 +562,16 @@ export const ruleReasons = {
     'Deep pages are crawled less often and get less internal weight. Visitors find them hard to reach.',
   ],
   auWhat_sitemap_redirect: [
-    'Mindestens eine URL aus der Sitemap leitet auf diese Seite weiter.',
-    'At least one URL from the sitemap redirects to this page.',
+    'Mindestens eine Adresse aus der Sitemap leitet weiter. Bei einem Fehler am Ziel findest du den Ausgangspfad auf der Startseite.',
+    'At least one sitemap address redirects. For failed destinations, see the original path on the home page.',
   ],
   auWhy_sitemap_redirect: [
     'Eine Sitemap soll nur endgültige URLs nennen. Umleitende Einträge verschwenden Crawlbudget und schwächen das Signal der Sitemap.',
     'A sitemap should list only final URLs. Redirecting entries waste crawl budget and weaken the sitemap signal.',
   ],
   auWhat_sitemap_error: [
-    'URLs aus der Sitemap antworteten mit einem Fehlerstatus oder waren nicht erreichbar. Der Befund steht auf der Startseite.',
-    'URLs from the sitemap answered with an error status or could not be reached. The finding sits on the homepage.',
+    'Seiten aus der Sitemap haben mit einem Fehler geantwortet.',
+    'Pages listed in the sitemap returned an error status.',
   ],
   auWhy_sitemap_error: [
     'Fehlerhafte Einträge zeigen Suchmaschinen eine ungepflegte Sitemap. Sie vertrauen ihr dann weniger.',
@@ -602,8 +602,8 @@ export const ruleReasons = {
     'If a language code names two targets, search engines cannot tell which version to show and often ignore the annotations.',
   ],
   auWhat_hreflang_default: [
-    'Die Seite nennt mindestens zwei Sprachversionen, aber keine x-default-Angabe.',
-    'The page names at least two language versions but no x-default annotation.',
+    'Für die Sprachversionen ist kein Standard angegeben. Diese Angabe ist freiwillig.',
+    'The language versions have no fallback. This setting is optional.',
   ],
   auWhy_hreflang_default: [
     'x-default nennt die Seite für alle übrigen Sprachen. Ohne sie wählt die Suchmaschine selbst.',
@@ -618,20 +618,20 @@ export const ruleReasons = {
     'hreflang and canonical contradict each other. Search engines then often drop the language mapping.',
   ],
   auWhat_dom_large: [
-    'Das HTML enthält mehr als {elements, number} Elemente.',
-    'The HTML contains more than {elements, number} elements.',
+    'Die gelieferte Seite oder die fertig geladene Ansicht enthält mehr als {elements, number} Elemente.',
+    'The delivered page or its fully loaded view contains more than {elements, number} elements.',
   ],
   auWhy_dom_large: [
     'Viele Elemente verlangsamen Aufbau und Interaktion im Browser, besonders auf Smartphones.',
     'Many elements slow down rendering and interaction in the browser, especially on phones.',
   ],
   auWhat_rendered_content_delta: [
-    'Nach dem Rendern zeigt die Seite deutlich mehr Text oder erst dann eine H1 als im HTML der Serverantwort.',
-    'After rendering, the page shows clearly more text, or only then an H1, than the HTML of the server response.',
+    'Mit JavaScript kommt viel Text oder die Hauptüberschrift hinzu oder verschwindet.',
+    'A substantial amount of text or the main heading appears or disappears with JavaScript.',
   ],
   auWhy_rendered_content_delta: [
-    'Suchmaschinen rendern JavaScript erst später und nicht immer. KI-Crawler lesen meist nur das HTML. Text, der erst im Browser entsteht, wird dann spät oder gar nicht gefunden.',
-    'Search engines render JavaScript later and not always. AI crawlers mostly read only the HTML. Text created in the browser is then found late or not at all.',
+    'Je nachdem, wann eine Suchmaschine die Seite liest, sieht sie andere Inhalte.',
+    'Search engines may see different content depending on when they read the page.',
   ],
   auWhat_rendered_metadata_delta: [
     'Titel, Canonical oder Robots-Angabe unterscheiden sich zwischen HTML und gerenderter Seite, oder ein Skript leitet weiter.',
@@ -642,16 +642,16 @@ export const ruleReasons = {
     'Search engines read title, canonical and robots in the HTML first. When a script changes them, the signals contradict each other. A noindex in the HTML can even prevent rendering.',
   ],
   auWhat_rendered_links_delta: [
-    'Die gerenderte Seite enthält interne Links, die im HTML der Serverantwort fehlen.',
-    'The rendered page contains internal links that are missing from the HTML of the server response.',
+    'Mit JavaScript kommen interne Ziele hinzu oder verschwinden.',
+    'Internal destinations appear or disappear with JavaScript.',
   ],
   auWhy_rendered_links_delta: [
-    'Links, die erst ein Skript erzeugt, entdecken Crawler später oder nicht. Seiten dahinter werden dann langsamer gefunden und erhalten weniger interne Stärke.',
-    'Crawlers discover links created by scripts later or not at all. Pages behind them are found more slowly and receive less internal strength.',
+    'Suchmaschinen und Besucher erreichen dann möglicherweise unterschiedliche Seiten.',
+    'Search engines and visitors may reach different pages.',
   ],
   auWhat_render_script_error: [
-    'Beim Rendern traten unbehandelte Skriptfehler oder Hydrationswarnungen auf.',
-    'Uncaught script errors or hydration warnings occurred while rendering.',
+    'Bei der Darstellung trat ein Fehler oder eine Warnung auf, auch wenn die Prüfung später abbrach.',
+    'An error or warning appeared during rendering, even if the check later stopped.',
   ],
   auWhy_render_script_error: [
     'Ein Fehler beim Rendern kann Inhalte, Links oder Metadaten unvollständig lassen. Suchmaschinen sehen dann eine andere Seite als Besucher.',
@@ -666,8 +666,8 @@ export const ruleReasons = {
     'Search engines follow robots.txt while rendering too. Blocked scripts are missing for them, and the page can look empty or broken.',
   ],
   auWhat_http_redirect_missing: [
-    'Die Adresse dieser Seite mit http:// antwortet selbst oder führt auf eine andere HTTP-Adresse oder Website statt auf HTTPS.',
-    'The http:// address of this page answers itself or leads to another HTTP address or website instead of HTTPS.',
+    'Die HTTP-Adresse antwortet selbst oder führt zu einer anderen Seite.',
+    'The HTTP address serves content directly or leads to a different page.',
   ],
   auWhy_http_redirect_missing: [
     'Alte Links und Lesezeichen führen weiter auf die HTTP-Adresse. Ohne Umleitung bleiben zwei Fassungen erreichbar, Signale teilen sich auf und Besucher landen ungeschützt.',
@@ -690,8 +690,8 @@ export const ruleReasons = {
     'Every click on an HTTP link costs a redirect, and crawlers follow the old address first. Without a redirect visitors land on the insecure version.',
   ],
   auWhat_device_content_delta: [
-    'Die Desktopfassung dieser Seite hat deutlich mehr Wörter oder eine H1, die mobil fehlt.',
-    'The desktop version of this page has clearly more words or an H1 missing on mobile.',
+    'Mobil fehlt die Hauptüberschrift oder ein erheblicher Teil der Wörter aus dem Haupttext am Desktop.',
+    'Mobile lacks the main heading or a substantial share of the words in the desktop text.',
   ],
   auWhy_device_content_delta: [
     'Google bewertet die Mobilfassung. Text, der nur am Desktop steht, zählt für das Ranking nicht.',
@@ -706,12 +706,12 @@ export const ruleReasons = {
     'Google reads title, robots and canonical of the mobile version. Different desktop values hide what ends up in the index.',
   ],
   auWhat_device_structured_missing: [
-    'Die Desktopfassung enthält mehr strukturierte Objekte als die Mobilfassung.',
-    'The desktop version contains more structured items than the mobile version.',
+    'Mobil gibt es insgesamt oder bei einem bestimmten Typ weniger strukturierte Objekte.',
+    'Mobile has fewer structured items overall or for a specific type.',
   ],
   auWhy_device_structured_missing: [
-    'Google liest strukturierte Daten nur aus der Mobilfassung. Fehlen sie dort, entfallen Rich Results.',
-    'Google reads structured data from the mobile version only. Missing there, rich results are lost.',
+    'Google liest die Mobilfassung. Dort fehlende Angaben können auch im Suchergebnis fehlen.',
+    'Google reads the mobile version. Details missing there may be absent from search results.',
   ],
   auWhat_device_links_missing: [
     'Die Desktopfassung verlinkt interne Ziele, die mobil fehlen.',
@@ -722,12 +722,68 @@ export const ruleReasons = {
     'Google follows the links of the mobile version. Pages linked only on desktop are found and weighted less.',
   ],
   auWhat_mobile_alternate_invalid: [
-    'Der mobile Abruf wird auf einen anderen Host umgeleitet, die Desktopseite nennt aber keine mobile Alternative.',
-    'The mobile request is redirected to another host, but the desktop page names no mobile alternate.',
+    'Der mobile Abruf wird auf einen anderen Host umgeleitet, die Desktopseite nennt aber keine passende mobile Adresse.',
+    'The mobile request is redirected to another host, but the desktop page names no matching mobile alternate.',
   ],
   auWhy_mobile_alternate_invalid: [
     'Ohne gegenseitige Verweise erkennt Google mobile und Desktopadresse nicht als dieselbe Seite. Signale teilen sich auf.',
     'Without mutual annotations Google does not see the mobile and desktop address as one page. Signals split.',
+  ],
+  auWhat_asset_broken: [
+    'Die Website meldet einen Fehler für ein Bild, ein Skript oder eine Stilvorlage. Wir prüfen bis zu {assetRequestLimit, number} Dateien pro Lauf.',
+    'The website returns an error for an image, script or stylesheet. We check up to {assetRequestLimit, number} files per run.',
+  ],
+  auWhy_asset_broken: [
+    'Auf der Seite können Inhalte fehlen oder Funktionen ausfallen.',
+    'Content may be missing or parts of the page may stop working.',
+  ],
+  auWhat_asset_large: [
+    'Die Website meldet für die Übertragung einer Datei mehr als 1 MB. Wir prüfen bis zu {assetRequestLimit, number} Dateien pro Lauf.',
+    'The website reports a transfer size over 1 MB for an embedded file. We check up to {assetRequestLimit, number} files per run.',
+  ],
+  auWhy_asset_large: [
+    'Große Dateien verlängern die Ladezeit besonders bei langsamen Verbindungen.',
+    'Large files increase loading time, especially on slow connections.',
+  ],
+  auWhat_asset_empty: [
+    'Die Website meldet für eine Datei eine Größe von 0 Byte.',
+    'The website reports a file size of zero bytes.',
+  ],
+  auWhy_asset_empty: [
+    'Ein Bild kann fehlen oder eine Funktion ausfallen.',
+    'An image may be missing or a feature may stop working.',
+  ],
+  auWhat_asset_type: [
+    'Der gemeldete Dateityp passt nicht dazu, wie die Seite die Datei verwendet.',
+    'The reported file type does not match how the page uses the file.',
+  ],
+  auWhy_asset_type: [
+    'Der Browser kann die Datei ablehnen, auch wenn sie erreichbar ist.',
+    'Browsers may reject the file even when it is available.',
+  ],
+  auWhat_asset_cache: [
+    'Die Website gibt nicht an, wie lange der Browser die Datei speichern darf.',
+    'The site gives no instructions on keeping a local copy of the file.',
+  ],
+  auWhy_asset_cache: [
+    'Bei weiteren Besuchen muss der Browser die Datei möglicherweise erneut laden.',
+    'The browser may need to download the file again on later visits.',
+  ],
+  auWhat_asset_slow: [
+    'Die Website brauchte mehr als {slowMs, number} ms, um mit der Antwort zu beginnen.',
+    'The website took more than {slowMs, number} ms to start responding.',
+  ],
+  auWhy_asset_slow: [
+    'Besucher warten länger, bis sie Bilder sehen oder die Seite nutzen können.',
+    'Visitors may wait longer to see images or use the page.',
+  ],
+  auWhat_soft_404: [
+    'Die Seite meldet Erfolg, zeigt aber denselben Fehlertext wie andere Adressen.',
+    'The page reports success but shows the same error text as other addresses.',
+  ],
+  auWhy_soft_404: [
+    'Google erkennt solche Seiten oft als fehlend und nimmt sie nicht auf. Besucher landen in einer Sackgasse.',
+    'Google often treats such pages as missing and leaves them out. Visitors reach a dead end.',
   ],
   auWhat_viewport_fixed: [
     'Das Viewport-Tag setzt eine feste Breite statt width=device-width.',

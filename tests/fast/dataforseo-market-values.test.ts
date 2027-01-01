@@ -326,6 +326,24 @@ await test('backlink excerpts preserve whole Unicode characters on both edges', 
   assert.doesNotMatch(JSON.stringify(result), /secret|withheld|private/)
 })
 
+await test('snapshots distinguish a confirmed empty list from an unknown index size', () => {
+  for (const [request, response] of [
+    [selection, result],
+    [links, backlinks],
+  ] as const) {
+    for (const total_count of [null, undefined]) {
+      const data = { ...response, total_count }
+      const empty = readMarketValues(request, { ...data, items_count: 0, items: null }, day, 1)
+      assert.equal(empty.total, 0)
+      assert.deepEqual(empty.kind === 'marketLinks' ? empty.links : empty.rows, [])
+      const hits = readMarketValues(request, data, day, 1)
+      assert.ok(!('total' in hits))
+      assert.equal((hits.kind === 'marketLinks' ? hits.links : hits.rows).length, 1)
+      assert.throws(() => readMarketValues(request, { ...data, items_count: 0 }, day, 1))
+    }
+  }
+})
+
 await test('the consented target, day, first page, counts and limit are binding, even for empty data', () => {
   for (const [request, response] of [
     [selection, result],

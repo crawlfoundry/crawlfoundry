@@ -10,7 +10,7 @@ import type { Scope } from '@crawlfoundry/database'
 import { answerRounding, visibilityRunCents } from '@crawlfoundry/contracts/visibility'
 import { Fault } from './fault.ts'
 import { sumDecimalAmounts } from './providers/visibility-models.ts'
-import { answerPrice, sellable } from './visibility-terms.ts'
+import { answerPrice, missingAssistant, sellable } from './visibility-terms.ts'
 import type { PurchaseChannel } from './wallet-purchase.ts'
 
 type Preview = VisibilityTarget | Extract<VisibilityAction, { action: 'explorer-quote' }>
@@ -36,14 +36,25 @@ function target(input: Purchase): Preview {
   }
 }
 
-function selection(order: Preview, offers: readonly VisibilityOffer[], channel: PurchaseChannel) {
+function selection(
+  order: Preview,
+  offers: readonly VisibilityOffer[],
+  channel: PurchaseChannel,
+  preview = false,
+) {
   const providers = 'providers' in order ? order.providers : [order.provider]
   if (new Set(providers).size !== providers.length) throw new Fault('invalid_request')
   if ('prompts' in order && new Set(order.prompts.map((p) => p.prompt)).size !== order.prompts.length)
     throw new Fault('invalid_request')
   const lines = providers.map((provider) => {
     const offer = offers.find((o) => o.provider === provider)
-    if (!offer) throw new Fault('conflict')
+    if (!offer) {
+      if (!preview) throw new Fault('conflict')
+      throw missingAssistant(
+        offers.map((item) => item.provider),
+        'providers' in order ? 'providers' : 'provider',
+      )
+    }
     return offer
   })
   const quantity = 'prompts' in order ? order.prompts.length : 'runs' in order ? order.runs : 1
@@ -94,11 +105,11 @@ export function visibilityQuotes(key: Buffer, channel: PurchaseChannel = 'selfho
     offers: readonly VisibilityOffer[],
     wallet: VisibilityWallet,
     available: (lines: VisibilityOffer[], quantity: number) => Promise<boolean>,
+    request: string = randomUUID(),
   ): Promise<VisibilityQuote> {
-    const cost = selection(order, offers, channel)
+    const cost = selection(order, offers, channel, true)
     const { lines, quantity, totalMaximumCents, externalMaximumCents } = cost
     const paid = lines.filter((o) => o.paid)
-    const request = randomUUID()
     const now = Date.now()
     const expiresAt = Math.min(now + 300_000, ...paid.map((o) => o.validUntil ?? Infinity))
     if (expiresAt <= now) throw new Fault('conflict')
@@ -109,7 +120,7 @@ export function visibilityQuotes(key: Buffer, channel: PurchaseChannel = 'selfho
         : null
     const { availableCents, limitRemainingCents } = wallet
     // A run holds its amount on every limit, whoever pays (billing.hold_visibility_batch).
-    const held = totalMaximumCents + ('prompts' in order ? externalMaximumCents : 0)
+    const held = totalMaximumCents + externalMaximumCents
     return {
       approval: { request, expiresAt, externalMaximumCents, signature },
       lines,

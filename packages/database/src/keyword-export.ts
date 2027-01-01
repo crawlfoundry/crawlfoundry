@@ -4,6 +4,11 @@ import { z } from 'zod'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 
+// Restrict both the filter and the rows, before any measurements are read.
+export async function exportingQuestions(tx: Tx) {
+  await tx.execute(sql`SET LOCAL cf.question_export = 'yes'`)
+}
+
 export async function rankingExportAllowed(tx: Tx, s: Scope, ids: string[]) {
   const result = await tx.execute(
     sql`SELECT data.keyword_csv(${s.site},${sql.param(ids)}::uuid[]) AS permitted`,

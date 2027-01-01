@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
+import { jobTotals, siteJobs } from '../../apps/web/src/dashboard-figures.ts'
+import { WorkspaceId, OrganizationId } from '@crawlfoundry/contracts/access'
 import { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import { shiftDay } from '@crawlfoundry/contracts/monitoring'
 import { olderData } from '../../apps/web/src/window-report-data.ts'
@@ -9,6 +11,7 @@ import {
   aggregate,
   countJobs,
   groupsOf,
+  currentFailures,
   liveWebsite,
   needsDailyVisits,
   searchReading,
@@ -147,6 +150,35 @@ await test('website totals keep sources, full job counts and stale state, and ke
   })
   const a = liveWebsite(raw, 0, true, 'all')
   const b = liveWebsite({ ...raw, domain: 'two.example', indicators: { search } }, 1, false, 'all')
+  const cell = {
+    workspaceId: raw.workspaceId,
+    organizationId: raw.organizationId,
+    service: 'rankings',
+    state: 'running',
+    count: 2,
+  } as const
+  const cells = [
+    cell,
+    { ...cell, service: 'content' as const, state: 'partial' as const, count: 1 },
+    { ...cell, service: 'agents' as const },
+    { ...cell, service: 'reports' as const },
+    { ...cell, organizationId: OrganizationId.parse(randomUUID()) },
+    { ...cell, workspaceId: WorkspaceId.parse(randomUUID()) },
+  ]
+  const sites = new Map([[a.id, a.org]])
+  const matrix = siteJobs(cells, sites)
+  assert.deepEqual(matrix.get(a.id), {
+    rankings: [{ state: 'running', count: 2 }],
+    content: [{ state: 'partial', count: 1 }],
+    reports: [{ state: 'running', count: 2 }],
+  })
+  assert.equal(matrix.size, 1)
+  assert.deepEqual(jobTotals(matrix, [a.id]), { running: 4, queued: 0, open: 1, failed: 0 })
+  assert.equal(siteJobs([], sites).size, 0)
+  const historical = { ...a, counts: { ...a.counts, failed: 8 } }
+  assert.equal(countJobs([currentFailures(historical, matrix)], 'failed'), 0)
+  const failed = siteJobs([{ ...cell, service: 'audit', state: 'failed', count: 1 }], sites)
+  assert.equal(countJobs([currentFailures(historical, failed)], 'failed'), 1)
   assert.equal(countJobs([a]), 57)
   assert.equal(countJobs([a], 'blocked'), 2)
   assert.equal(aggregate([a, b], 'b').count, 1)

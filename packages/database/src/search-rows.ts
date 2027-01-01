@@ -128,7 +128,7 @@ export async function list(tx: Tx, s: Scope, rawQuery: SearchRowQuery) {
       ${s.site},
       ${query.period?.from ?? null}::date,
       ${query.period?.to ?? null}::date,
-      ${query.span ?? null}::integer,
+      ${query.span ?? (query.compare === 'year' ? 30 : null)}::integer,
       ${query.dimension},
       ${query.search ?? null}::text,
       ${query.focus ?? 'all'},
@@ -138,7 +138,8 @@ export async function list(tx: Tx, s: Scope, rawQuery: SearchRowQuery) {
       ${query.sort ?? 'clicks'},
       ${query.direction ?? 'desc'},
       ${query.page ?? 1}::integer,
-      ${query.pageSize ?? 50}::integer
+      ${query.pageSize ?? 50}::integer,
+      ${query.compare ?? 'previous'}::text
     ) AS value`,
   )
   const value = result.rows[0]?.value

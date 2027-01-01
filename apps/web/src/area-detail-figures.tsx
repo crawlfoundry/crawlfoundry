@@ -9,6 +9,7 @@ import { Spark } from './area-spark.tsx'
 import {
   averageLevel,
   nextStepOf,
+  outsideFront,
   partLevel,
   verdictOf,
   type comparePoints,
@@ -71,14 +72,8 @@ export function Figures({
   const { average, front, top3, measured } = counts
   const hint = against ? t('lrSince', { date: shortDay(against.at, locale) }) : ''
   const failed = points.filter((point) => point.checked === null && !point.waiting).length
-  const limit = whole ? Infinity : 10
-  const absent = points.filter(
-    (point) => point.checked !== null && !point.waiting && (point.rank ?? Infinity) > limit,
-  )
-  // A list shorter than ten places is still page one, so only a missing place counts there.
-  const missing = whole
-    ? points.filter((p) => p.checked !== null && !p.waiting && p.rank === null)
-    : absent
+  const missing = points.filter((point) => outsideFront(point, whole))
+  const behind = missing.some((point) => point.rank !== null)
   const interim = t('lrInterim')
   return (
     <div className="lr-kpis">
@@ -120,12 +115,12 @@ export function Figures({
             ? interim
             : failed
               ? t('lrFailedPoints', { count: failed })
-              : !front
+              : !front && !behind
                 ? t('lrAtNoPoint')
                 : missing.length > 2
-                  ? t('lrMissingCount', { count: missing.length })
+                  ? t(behind ? 'lrOutsideCount' : 'lrMissingCount', { count: missing.length })
                   : missing.length
-                    ? t('lrMissing', {
+                    ? t(behind ? 'lrOutside' : 'lrMissing', {
                         names: listed(missing, locale),
                       })
                     : t('lrEverywhere')}
@@ -145,6 +140,7 @@ export function Figures({
 }
 
 const steps = {
+  repeat: ['lrStepRepeat', 'lrStepPartial'],
   reviews: ['lrStepReviews', 'lrStepReviewsText'],
   page: ['lrStepPage', 'lrStepPageText'],
   gaps: ['lrStepGaps', 'lrStepGapsText'],
@@ -184,7 +180,8 @@ export function Next({
       </div>
     )
   const step = nextStepOf(counts, surface)
-  const gaps = points.filter((point) => point.checked !== null && point.rank === null)
+  const gaps = points.filter((point) => outsideFront(point, surface === 'maps'))
+  const behind = gaps.some((point) => point.rank !== null)
   const [name, text] = steps[step]
   const task =
     (step === 'page' || step === 'gaps') && site.canStart && site.modules?.includes('agents') === true
@@ -208,10 +205,10 @@ export function Next({
       {title}
       <b>
         {step === 'gaps' && gaps.length < 3
-          ? t('lrStepGap', {
+          ? t(behind ? 'lrOutside' : 'lrStepGap', {
               names: listed(gaps, locale),
             })
-          : t(name, { count: gaps.length })}
+          : t(step === 'gaps' && behind ? 'lrOutsideCount' : name, { count: gaps.length })}
       </b>
       <small>
         {command.error === undefined ? t(text, { phrase }) : <Refusal error={command.error} />}

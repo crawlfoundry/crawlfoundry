@@ -36,12 +36,9 @@ export async function prepare({ admin, app, owner, site, org, customer }: Prepar
 }
 
 // Free texts of an answer that are not marked as untrusted, with the reason (untrusted.test.ts).
-const own = 'a name the people of this organization gave'
 export const plainTexts: PlainTexts = {
-  'sites.list': { 'organization.name': own },
+  'sites.figures': { 'items.areas.figures.name': 'the name of a figure in this server' },
   'sites.overview': { 'areas.figures.name': 'the name of a figure in this server' },
-  'sites.context': { 'website.organization': own, next: 'a sentence this server writes' },
+  'sites.context': { next: 'a sentence this server writes' },
   'sites.connections': { providers: 'the services this server knows' },
-  'sites.connection': { label: own, 'organization.name': own },
-  'sites.card': { 'organization.name': own },
 }

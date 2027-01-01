@@ -8,6 +8,7 @@ import type { Locator } from 'playwright'
 import { agentConnections, automationService, scheduleService, trashService } from '@crawlfoundry/core'
 import { featureClient, ok } from '../features.ts'
 import { pictures } from './browser.ts'
+import { switchLanguage } from './language.ts'
 import { product } from './product.ts'
 import { visibilityRows } from '../db/visibility-rows.ts'
 
@@ -264,7 +265,7 @@ await test('the trash shows steps and brings them back', async () => {
   // In English and for the organization.
   await page.goto(site.origin + '/#/papierkorb?site=' + a + '&filter=keywords')
   assert.equal(await toast.getByRole('button', { name: 'Rückgängig' }).count(), 0)
-  await page.locator('.lang').click()
+  await switchLanguage(page, 'EN')
   // The entries are up to a few hours old, so right after midnight they are from yesterday.
   await main
     .getByText(/^(Today|Yesterday)$/)

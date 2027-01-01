@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Button, Dialog, Icon, Pager, Panel, Stars, Steady, TextArea } from '@crawlfoundry/ui'
 import {
   longestAnswer,
@@ -6,7 +6,7 @@ import {
   type ReviewShow,
 } from '@crawlfoundry/contracts/evaluations'
 import { collectPages } from './collect-pages.ts'
-import { atGoogle, starsText, type Chosen } from './business-profiles-data.ts'
+import { atGoogle, starsText, textPages, type Chosen } from './business-profiles-data.ts'
 import { usePage, type Search } from './context.ts'
 import { dayText, useEvaluations } from './evaluations-api.ts'
 import { LoadProblem } from './evidence.tsx'
@@ -15,7 +15,9 @@ import { reviewArea } from './export-reviews.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { pagerText } from './keyword-discovery-table.tsx'
 import type { Label } from './messages.ts'
+import { Paged } from './paged.tsx'
 import { Suggestion, type Draft } from './review-suggestion.tsx'
+import { useNarrow } from './window-frame.tsx'
 
 const perPage = 10
 const filters = { open: 'lpOpen', low: 'lpLow', all: 'lpAll' } as const satisfies Record<
@@ -227,6 +229,8 @@ function AnswerDialog({
   close: () => void
 }) {
   const { t, locale } = usePage()
+  const box = useRef<HTMLDivElement>(null)
+  const narrow = useNarrow(box, 480)
   const [state, setState] = useState<'copied' | 'failed'>()
   const page = atGoogle(chosen)
   const text = draft.text.trim()
@@ -242,7 +246,7 @@ function AnswerDialog({
   return (
     // The list keeps the draft, so closing loses nothing.
     <Dialog title={t('lpAnswerTitle')} closeLabel={t('close')} close={close} settled>
-      <div className="lp-answer">
+      <div className="lp-answer" ref={box}>
         <section aria-label={t('lpReviews')}>
           <header>
             {review.rating === null ? (
@@ -254,13 +258,19 @@ function AnswerDialog({
               {dayText(review.at, locale)}, <bdi>{chosen.name}</bdi>
             </span>
           </header>
-          {review.text ? <p dir="auto">{review.text}</p> : <p className="sub">{t('lpNoText')}</p>}
+          {review.text ? (
+            <Paged items={textPages(review.text, narrow ? 130 : 220)} most={1}>
+              {([text]) => <p dir="auto">{text}</p>}
+            </Paged>
+          ) : (
+            <p className="sub">{t('lpNoText')}</p>
+          )}
         </section>
         <div>
           <TextArea
             label={t('lpAnswerField')}
             placeholder={t('lpAnswerExample')}
-            rows={8}
+            rows={narrow ? 4 : 5}
             maxLength={longestAnswer}
             value={draft.text}
             change={(value) => {
@@ -278,10 +288,11 @@ function AnswerDialog({
             }}
           />
         </div>
-        <p id="lp-answer-hint" className="sub">
-          {t('lpAnswerWhat')} {t('lpAnswerHow')}
-        </p>
-        <div className="lp-answer-end">
+        {/* What copying led to stands where the note was, so nothing moves. */}
+        <div className="lp-answer-note">
+          <p id="lp-answer-hint" className="sub" hidden={!!state}>
+            {t('lpAnswerWhat')} {t('lpAnswerHow')}
+          </p>
           <div role="status">
             {state && (
               <span className={state === 'failed' ? 'bad' : 'sub'}>
@@ -289,18 +300,18 @@ function AnswerDialog({
               </span>
             )}
           </div>
-          <div className="actions end">
-            {state === 'failed' && page ? (
-              <a className="btn primary" href={page} target="_blank" rel="noreferrer">
-                <Icon name="external" />
-                {t('lpOpenGoogle')}
-              </a>
-            ) : (
-              <Button variant="primary" icon="external" disabled={!text || !page} onClick={copy}>
-                {t('lpCopyOpen')}
-              </Button>
-            )}
-          </div>
+        </div>
+        <div className="actions end">
+          {state === 'failed' && page ? (
+            <a className="btn primary" href={page} target="_blank" rel="noreferrer">
+              <Icon name="external" />
+              {t('lpOpenGoogle')}
+            </a>
+          ) : (
+            <Button variant="primary" icon="external" disabled={!text || !page} onClick={copy}>
+              {t('lpCopyOpen')}
+            </Button>
+          )}
         </div>
       </div>
     </Dialog>

@@ -13,6 +13,7 @@ import { secret } from '../../tools/postgres.ts'
 import { login } from '../client.ts'
 import { launch } from './browser.ts'
 import { accessibility, verifyLayout } from './checks.ts'
+import { switchLanguage } from './language.ts'
 
 async function issuer(t: Local) {
   const cookie = await login(t, 'owner')
@@ -255,14 +256,16 @@ await test('invitation links open privately and end at the appropriate organizat
         await privatePage(page)
         await page.goto(link(token))
         await page.getByText(/Finanzrecht/).waitFor()
-        await button(page, 'Sprache wechseln · EN').click()
-        await button(page, 'Dark theme').click()
+        await switchLanguage(page, 'EN')
+        // Before the sign-in the colours follow the device.
+        await page.emulateMedia({ colorScheme: 'dark' })
+        await page.locator('html[data-theme=dark]').waitFor()
         await page.getByText(/Billing permission/).waitFor()
         await page.getByRole('heading', { name: 'Invitation to Studio Nord' }).waitFor()
         await verifyLayout(page, 'Finance invitation in English')
         await accessibility(page)
-        await button(page, 'Change language · DE').click()
-        await button(page, 'Helle Darstellung').click()
+        await switchLanguage(page, 'DE')
+        await page.emulateMedia({ colorScheme: 'light' })
         await page.reload()
         await page.getByText(invalid, { exact: true }).waitFor()
         await privatePage(page)

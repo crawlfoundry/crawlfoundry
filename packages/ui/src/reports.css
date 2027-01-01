@@ -156,6 +156,12 @@
 .rp-mobile-meta {
   display: none;
 }
+@container (max-width:49.3rem) {
+  .rp-list .rp-mobile-meta {
+    display: block;
+    font-size: 0.84rem;
+  }
+}
 @container (max-width:500px) {
   .rp-index :is(th, td):nth-child(3),
   .rp-none-own {
@@ -253,7 +259,7 @@
     grid-column: 1/-1;
   }
   .rp-builder .rp-document {
-    --rp-space: clamp(22px, 2.4vw, 36px);
+    --rp-space: clamp(22px, 2.4 * var(--page-vw), 36px);
     width: 100%;
   }
   .rp-builder .rp-document header h2 {
@@ -275,7 +281,7 @@
   white-space: normal;
 }
 .rp-document {
-  --rp-space: clamp(18px, 4vw, 50px);
+  --rp-space: clamp(18px, 4 * var(--page-vw), 50px);
   container-type: inline-size;
   min-width: 0;
   width: min(100%, 880px);
@@ -301,7 +307,7 @@
   color: var(--teal);
 }
 .rp-document header :is(h1, h2) {
-  font-size: clamp(1.65rem, 3vw, 2.2rem);
+  font-size: clamp(1.65rem, 3 * var(--page-vw), 2.2rem);
   margin-bottom: 14px;
   line-height: 1.24;
   letter-spacing: -0.035em;
@@ -575,6 +581,13 @@
   grid-column: 3;
   grid-row: 1 / span 2;
   font-size: 0.85rem;
+}
+.page-actions .btn.rp-reply {
+  width: 8.25rem;
+  padding-inline: 4px;
+}
+.rp-answer {
+  overflow-wrap: anywhere;
 }
 .rs-list .toolbar {
   display: flex;

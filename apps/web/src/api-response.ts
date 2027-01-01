@@ -5,6 +5,7 @@ import {
   type ConflictReason,
   type FieldIssue,
   type Retry,
+  type WatchingIssue,
 } from '@crawlfoundry/contracts/errors'
 import type { StartDetails } from '@crawlfoundry/contracts/reasons'
 import type { Label } from './messages.ts'
@@ -20,7 +21,10 @@ export class RequestError extends Error {
   readonly reason: ConflictReason | undefined
   // Only with a refused start of an agent: which agent, run or time it is about.
   readonly start: StartDetails | undefined
+  // Only with a refused change of what a schedule measures: which one, and how much room it has.
+  readonly watching: WatchingIssue | undefined
   readonly crawlerMissing: boolean
+  readonly writing: boolean
   // Only with invalid_request: the refused entries and why.
   readonly fields: readonly FieldIssue[]
   readonly retry: Retry
@@ -34,7 +38,9 @@ export class RequestError extends Error {
       start?: StartDetails
       retry?: Retry
       retryAfter?: number
+      watching?: WatchingIssue
       crawlerMissing?: boolean
+      writing?: boolean
       fields?: readonly FieldIssue[]
     } = {},
   ) {
@@ -43,6 +49,8 @@ export class RequestError extends Error {
     this.id = id
     this.reason = detail.reason
     this.start = detail.start
+    this.watching = detail.watching
+    this.writing = detail.writing ?? false
     this.crawlerMissing = detail.crawlerMissing ?? false
     this.fields = detail.fields ?? []
     this.retry =
@@ -62,6 +70,10 @@ export class RequestError extends Error {
     remember(this)
   }
 }
+
+// A lost connection takes nothing away, only an answer of the server does.
+export const refused = (error: unknown) =>
+  error instanceof RequestError && ['unauthorized', 'forbidden', 'not_found'].includes(error.code)
 // How a failed request may go on. A failure outside a request (a defect in the page)
 // is repeated once.
 export function retryOf(e: unknown): Retry {
@@ -89,8 +101,37 @@ function remember(error: RequestError) {
 export function recentProblems(): RecentProblem[] {
   return recent.map((problem) => ({ ...problem }))
 }
+function invalidLabel(fields: readonly FieldIssue[]): Label {
+  for (const { path, issue } of fields) {
+    if (issue === 'visible_text_required') return 'auVisibleSearch'
+    if (issue === 'invalid_characters') return 'invalidCharacter'
+    if (path === 'seeds') {
+      switch (issue) {
+        case 'seed_empty':
+          return 'kdRejectEmpty'
+        case 'seed_numeric':
+          return 'kdRejectNumeric'
+        case 'seed_url':
+          return 'kdRejectUrl'
+        case 'seed_length':
+          return 'kdSeedSize'
+        case 'seed_words':
+          return 'kdSeedWords'
+        case 'seed_secret':
+          return 'kdRejectSecret'
+      }
+    }
+    if (path === 'domain' && issue === 'host_is_not_a_public_domain') return 'osUnreachable'
+    if (path === 'list' && issue === 'use_name_from_lists') return 'dcChooseList'
+    if (path.startsWith('targets.') && issue === 'public_address') return 'dcSeparateTargets'
+  }
+  return 'invalid'
+}
+
 export function errorLabel(e: unknown): Label {
   if (!(e instanceof RequestError)) return 'unavailable'
+  if (e.reason === 'ai_day') return 'aiDayLimit'
+  if (e.reason === 'ai_month') return 'aiMonthLimit'
   switch (e.code) {
     case 'network':
     case 'unavailable':
@@ -131,16 +172,19 @@ export function errorLabel(e: unknown): Label {
     case 'too_large':
       return 'invalid'
     case 'invalid_request':
-      return e.fields.some(
-        (field) => field.path === 'domain' && field.issue === 'host_is_not_a_public_domain',
-      )
-        ? 'osUnreachable'
-        : 'invalid'
+      if (e.fields.some((field) => field.issue === 'use_letters_or_numbers')) return 'kdFilterText'
+      return invalidLabel(e.fields)
+    case 'content_conflict':
+      return 'contentConflict'
     case 'conflict':
+      if (e.reason === 'missing_list') return 'caMissingList'
+      if (e.reason === 'partial_list') return 'caPartialList'
+      if (e.reason === 'no_rivals') return 'caNoRivals'
       return e.reason === 'sale_closed' ? 'visSaleClosed' : 'conflict'
     case 'unsupported_version':
-    case 'internal_error':
       return 'unavailable'
+    case 'internal_error':
+      return e.writing ? 'writeFailed' : 'unavailable'
   }
 }
 const release =
@@ -148,16 +192,29 @@ const release =
     ? undefined
     : document.querySelector<HTMLMetaElement>('meta[name="cf-release"]')?.content
 // Runs only on a would-be proxy fault and never repeats the request.
-const proxy = async (response?: Response): Promise<never> => {
+const proxy = async (response: Response, error?: z.ZodError): Promise<never> => {
+  // Browser checks use the same schema as the page. Never forward the body or Zod messages.
+  if (error && typeof window !== 'undefined') {
+    const issues = error.issues.slice(0, 3).map(({ path, code }) => [path.join('.') || '$', code])
+    const endpoint = response.url && new URL(response.url).pathname.split('/').at(-1)
+    window.dispatchEvent(
+      new CustomEvent('cf:invalid-response', {
+        detail: { endpoint, status: response.status, issues },
+      }),
+    )
+  }
   throw new RequestError(
-    (await buildChanged(response?.headers.get('X-Crawl-Build'))) ? 'update' : 'proxy',
+    (await buildChanged(response.headers.get('X-Crawl-Build'))) ? 'update' : 'proxy',
   )
 }
 // The server accepts POST only as JSON, also for a command without a body.
 export const bare = { headers: { 'Content-Type': 'application/json' } }
+// This page knows the limits in a purchase preview. Pages from before them get a preview without.
+export const budgets = { 'X-Crawl-Budgets': '1' }
 export async function read<S extends z.ZodType>(
   pending: Promise<Response>,
   schema: S,
+  writing = false,
 ): Promise<z.output<S>> {
   const response = await pending.catch(() => {
     throw new RequestError('network')
@@ -179,20 +236,27 @@ export async function read<S extends z.ZodType>(
   const value: unknown = await response.json().catch(() => proxy(response))
   if (!response.ok) {
     const problem = Problem.safeParse(value)
-    if (!problem.success) return proxy(response)
-    const { error, requestId, reason, start, retry, retryAfter, fields = [] } = problem.data
+    if (!problem.success) return proxy(response, problem.error)
+    const { error, requestId, reason, start, watching, retry, retryAfter, fields = [] } = problem.data
     throw new RequestError(error, requestId, {
+      writing,
       crawlerMissing:
         error === 'not_configured' &&
         fields.some(({ path, issue }) => path === 'crawler' && issue === 'not_running'),
       fields,
       ...(reason ? { reason } : {}),
       ...(start ? { start } : {}),
+      ...(watching ? { watching } : {}),
       ...(retry ? { retry } : {}),
       ...(retryAfter ? { retryAfter } : {}),
     })
   }
   const parsed = schema.safeParse(value)
-  if (!parsed.success) return proxy(response)
+  if (!parsed.success) return proxy(response, parsed.error)
   return parsed.data
+}
+
+// A POST can be a search or a preview. Only the caller knows which requests save data.
+export function write<S extends z.ZodType>(pending: Promise<Response>, schema: S) {
+  return read(pending, schema, true)
 }

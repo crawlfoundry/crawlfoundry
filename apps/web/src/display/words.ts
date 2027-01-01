@@ -10,72 +10,60 @@ export const commonWords = {
   asOf: ['Stand {date}', 'As of {date}'],
   unknown: ['unbekannt', 'unknown'],
   loading: ['Wird geladen', 'Loading'],
-  cancelled: ['Der Aufruf wurde abgebrochen.', 'The call was cancelled.'],
+  cancelled: ['Aufruf abgebrochen.', 'Call cancelled.'],
   noAnswer: [
-    'Diese Antwort lässt sich nicht als Anzeige zeigen. Der Text im Gespräch ist vollständig.',
-    'This answer cannot be shown as a display. The text in the chat is complete.',
+    'Keine Anzeige möglich. Die ganze Antwort steht im Chat.',
+    'Cannot display this. See the full answer in the chat.',
   ],
-  sourceEntered: ['selbst eingetragen', 'entered by hand'],
-  sourcePurchased: ['gekaufte Daten', 'purchased data'],
-  sourceSearchConsole: ['Google Search Console', 'Google Search Console'],
-  sourceAnalytics: ['Besuchermessung', 'visitor analytics'],
-  sourceCrawl: ['Website-Prüfung', 'website crawl'],
-  sourceChrome: ['echte Besuche mit Chrome', 'real visits with Chrome'],
-  sourceBing: ['Bing Webmaster Tools', 'Bing Webmaster Tools'],
-  sourceCalculated: ['berechnet', 'calculated'],
-  sourceMixed: ['mehrere Quellen', 'several sources'],
-  covered: [
-    '{known, number} von {total, number} mit Wert',
-    '{known, number} of {total, number} with a value',
+  source_entered: ['selbst eingetragen', 'entered by hand'],
+  source_purchased: ['gekaufte Daten', 'purchased data'],
+  source_search_console: ['Google Search Console', 'Google Search Console'],
+  source_analytics: ['Besuchermessung', 'visitor analytics'],
+  source_crawl: ['Website-Prüfung', 'website crawl'],
+  source_chrome: ['echte Besuche mit Chrome', 'real visits with Chrome'],
+  source_bing: ['Bing Webmaster Tools', 'Bing Webmaster Tools'],
+  source_calculated: ['berechnet', 'calculated'],
+  source_mixed: ['mehrere Quellen', 'several sources'],
+  covered: ['{known} von {total} mit Wert', '{known} of {total} with a value'],
+  missing_not_measured: [
+    'Leere Felder wurden noch nicht gemessen.',
+    'Empty fields have not been measured yet.',
   ],
-  missingNotMeasured: [
-    'Leere Felder hat noch niemand gemessen.',
-    'Nobody has measured the empty fields yet.',
+  missing_not_connected: [
+    'Bei leeren Feldern fehlt die Verbindung zur Quelle.',
+    'Empty fields lack a connected source.',
   ],
-  missingNotConnected: [
-    'Für leere Felder fehlt die verbundene Quelle.',
-    'The source of the empty fields is not connected.',
+  missing_not_shared: [
+    'Gekaufte Werte bleiben in der App. Diese Felder bleiben leer.',
+    'Purchased values must stay in the app. Those fields stay empty.',
   ],
-  missingNotShared: [
-    'Gekaufte Werte dürfen die App hier nicht verlassen und bleiben leer.',
-    'Purchased values may not leave the app here and stay empty.',
+  missing_no_right: ['Kein Leserecht für leere Bereiche.', 'No read access to empty sections.'],
+  missing_expired: ['Ältere Details sind abgelaufen.', 'Older details expired.'],
+  missing_not_delivered: [
+    'Für leere Felder lieferte der Anbieter nichts.',
+    'The provider sent no data for empty fields.',
   ],
-  missingNoRight: [
-    'Leere Bereiche darf diese Verbindung nicht lesen.',
-    'This connection may not read the empty areas.',
+  missing_no_comparison: [
+    'Zum Vergleich fehlt eine frühere Messung.',
+    'No earlier measurement to compare.',
   ],
-  missingExpired: ['Ältere Einzelheiten sind abgelaufen.', 'Older details have expired.'],
-  missingNotDelivered: [
-    'Leere Felder hat der Datenanbieter nicht geliefert.',
-    'The data provider did not deliver the empty fields.',
+  missing_nothing_found: [
+    'Leere Bereiche wurden geprüft und ergaben keine Treffer.',
+    'Empty sections were checked and had no results.',
   ],
-  missingNoComparison: [
-    'Für einen Vergleich fehlt noch eine frühere Messung.',
-    'An earlier measurement to compare with is still missing.',
-  ],
-  missingNothingFound: [
-    'Leere Teile wurden gemessen, dort gibt es nichts zu zeigen.',
-    'Empty parts were measured, there is nothing to show.',
-  ],
-  missingLeftOut: [
-    'Leere Teile lässt die gewählte Einstellung weg.',
-    'The chosen setting leaves the empty parts out.',
+  missing_left_out: [
+    'Leere Bereiche fehlen wegen der gewählten Einstellung.',
+    'Your setting excludes the empty sections.',
   ],
   failed: ['Das hat nicht geklappt.', 'That did not work.'],
   failedForbidden: [
-    'Diese Verbindung darf das nicht. Ändern lässt sich das in der App unter Agenten.',
-    'This connection may not do that. Change it in the app under Agents.',
+    'Das darf diese Verbindung nicht. Ändere die Rechte in der App unter Agenten.',
+    'Access denied. Change permissions under Agents in the app.',
   ],
-  failedConflict: [
-    'Der Stand hat sich inzwischen geändert. Bitte neu laden.',
-    'The state has changed in the meantime. Please load it again.',
-  ],
+  failedConflict: ['Der Stand hat sich geändert. Lade neu.', 'Data changed. Reload.'],
   failedLimit: ['Eine Grenze ist erreicht.', 'A limit is reached.'],
-  failedLater: [
-    'Gerade nicht möglich. Bitte gleich noch einmal versuchen.',
-    'Not possible right now. Please try again in a moment.',
-  ],
-  failedMissing: ['Der Eintrag ist nicht mehr da.', 'The entry is no longer there.'],
+  failedLater: ['Versuche es gleich noch mal.', 'Try again shortly.'],
+  failedMissing: ['Eintrag nicht mehr da.', 'Entry no longer available.'],
   reference: ['Kennung {id}', 'Reference {id}'],
   back: ['Zurück', 'Back'],
   more: ['Weitere laden', 'Load more'],
@@ -83,23 +71,20 @@ export const commonWords = {
   month: ['1 Monat', '1 month'],
   quarter: ['3 Monate', '3 months'],
   year: ['12 Monate', '12 months'],
-  textOnly: [
-    'Diese Antwort steht vollständig als Text im Gespräch.',
-    'This answer is complete as text in the chat.',
-  ],
+  textOnly: ['Die ganze Antwort steht im Chat.', 'See the full answer in the chat.'],
 } as const satisfies Words
 export type CommonWord = keyof typeof commonWords
 // Why a single part is empty. Only for displays that say so in its place, see reasonText.
 export const whyWords = {
-  whyNotMeasured: ['Noch nicht gemessen.', 'Not measured yet.'],
-  whyNotConnected: ['Die Quelle ist nicht verbunden.', 'The source is not connected.'],
-  whyNotShared: ['Gekaufte Werte bleiben hier in der App.', 'Purchased values stay in the app here.'],
-  whyNoComparison: ['Es fehlt eine frühere Messung.', 'There is no earlier measurement.'],
-  whyNoRight: ['Diese Verbindung darf hier nicht lesen.', 'This connection may not read this.'],
-  whyExpired: ['Die Einzelheiten sind abgelaufen.', 'The details have expired.'],
-  whyNotDelivered: ['Der Datenanbieter hat nichts geliefert.', 'The data provider delivered nothing.'],
-  whyNothingFound: ['Hier gibt es nichts zu zeigen.', 'There is nothing to show here.'],
-  whyLeftOut: ['Die gewählte Einstellung lässt das weg.', 'The chosen setting leaves this out.'],
+  why_not_measured: ['Noch nicht gemessen.', 'Not measured yet.'],
+  why_not_connected: ['Die Quelle ist nicht verbunden.', 'The source is not connected.'],
+  why_not_shared: ['Gekaufte Werte bleiben hier in der App.', 'Purchased values stay in the app here.'],
+  why_no_comparison: ['Es fehlt eine frühere Messung.', 'There is no earlier measurement.'],
+  why_no_right: ['Diese Verbindung darf hier nicht lesen.', 'This connection may not read this.'],
+  why_expired: ['Die Einzelheiten sind abgelaufen.', 'The details have expired.'],
+  why_not_delivered: ['Der Datenanbieter hat nichts geliefert.', 'The data provider delivered nothing.'],
+  why_nothing_found: ['Hier gibt es nichts zu zeigen.', 'There is nothing to show here.'],
+  why_left_out: ['Die gewählte Einstellung lässt das weg.', 'The chosen setting leaves this out.'],
 } as const satisfies Words
 
 const field = /\s*(\w+)\s*(?:,\s*(\w+)\s*(,)?)?/y

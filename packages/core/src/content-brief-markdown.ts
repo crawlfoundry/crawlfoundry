@@ -208,6 +208,12 @@ export function briefMarkdown(body: ContentBriefBody, locale: Locale) {
       ),
     )
   add(
+    locale === 'de' ? 'Wörter, die du vermeiden solltest' : 'Words to avoid',
+    (body.words ?? []).map(({ avoid, use }) =>
+      use ? '- ' + quoted(avoid) + ' → ' + quoted(use) : '- ' + quoted(avoid),
+    ),
+  )
+  add(
     t.links,
     body.linkTargets.map(
       ({ url, title, anchor }) =>

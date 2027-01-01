@@ -2,7 +2,14 @@ import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
-import { ruleLevel, ruleVersion, type Finding, type Rule } from '@crawlfoundry/contracts/evidence'
+import {
+  pageAddress,
+  ruleComparable,
+  ruleLevel,
+  ruleVersion,
+  type Finding,
+  type Rule,
+} from '@crawlfoundry/contracts/evidence'
 import { Badge, Button, DataTable, Loading, Notice, Panel } from '@crawlfoundry/ui'
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
@@ -32,7 +39,11 @@ export function Findings({ result }: { result: AuditSummary }) {
     .flatMap((page) => page.findings)
     .sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'error' ? -1 : 1))
   return (
-    <FindingCards issues={issues} auditId={auditId} version={query.data.ruleVersion}>
+    <FindingCards
+      issues={issues}
+      auditId={auditId}
+      version={query.data.normalization === 1 ? query.data.ruleVersion : null}
+    >
       <div className="toolbar">
         <Button
           variant="link"
@@ -138,13 +149,7 @@ export function useFindingActions(auditId: AuditId, enabled: boolean, version: n
         before.snapshot.rule === item.rule,
     )
     if (!linked && !site.canStart) return null
-    // Mirrors data.baseline_supported. Version 3 rules are unchanged in version 4.
-    if (
-      !linked &&
-      version !== ruleVersion &&
-      version !== 3 &&
-      (version !== 2 || item.rule === 'noindex' || item.rule === 'jsonld_malformed')
-    )
+    if (!linked && !ruleComparable(version, ruleVersion, item.rule))
       return (
         <Button variant="link" onClick={() => openSite(site, '/audit')}>
           {t('auNewBaseline')}
@@ -154,7 +159,7 @@ export function useFindingActions(auditId: AuditId, enabled: boolean, version: n
     return (
       <Button
         icon="list"
-        aria-label={text + ' · ' + t(item.rule) + ' · ' + item.path}
+        aria-label={text + ' · ' + t(item.rule) + ' · ' + pageAddress(item)}
         title={text}
         disabled={!linked && (create.busy || tasks.isPending || tasks.isError)}
         onClick={() => (linked ? openSite(site, '/action', { task: linked.packageId }) : save(item))}

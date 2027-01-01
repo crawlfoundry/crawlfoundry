@@ -16,7 +16,7 @@ import {
 import { without } from '../agent.ts'
 import { buying } from '../purchases.ts'
 import { setup } from '../setup.ts'
-import { usage } from './company-brief-fixture.ts'
+import { briefSystem, usage } from './company-brief-fixture.ts'
 import { analysing, key } from './knowledge-analysis-fixture.ts'
 
 const fresh = () => DocumentId.parse(randomUUID())
@@ -92,6 +92,33 @@ await test('a program buys an analysis only within its budget and confirms nothi
   const runs = async () =>
     (await base.admin.query("SELECT FROM jobs.knowledge_analysis WHERE state<>'preview'")).rowCount
 
+  await suite.test('a program can preview more than ten groups without buying', async () => {
+    await site.pages(Array.from({ length: 102 }, (_, i) => '/info-' + i))
+    const path = '/knowledge/analysis/preview'
+    const offer = t.data(
+      PurchasePreview,
+      await t.ask(program, path, 'knowledge_preview', { pages: 101 }),
+    )
+    assert.equal(offer.analysis?.pages, 101)
+    const paths = Array.from(
+      { length: 500 },
+      (_, i) => '/abc'.repeat(149) + '/' + String(i).padStart(3, '0'),
+    )
+    await site.pages(paths)
+    const largest = t.data(
+      PurchasePreview,
+      await t.ask(program, path, 'knowledge_preview', { pages: 500 }),
+    )
+    assert.equal(largest.analysis?.pages, 500)
+    const stored = await base.admin.query<{ bytes: number }>(
+      'SELECT octet_length(terms::text) AS bytes FROM jobs.agent_offer WHERE id=$1',
+      [largest.previewId],
+    )
+    assert.ok(stored.rows[0]!.bytes >= 300_000 && stored.rows[0]!.bytes <= 1_048_576)
+    assert.deepEqual([await runs(), site.sent.length], [0, 0])
+    await site.pages(['/', '/preise', '/kontakt'])
+  })
+
   await suite.test('without a budget a person decides', async () => {
     const offer = await preview()
     assert.ok(offer.maximumCents > 0)
@@ -139,6 +166,14 @@ await test('a program buys an analysis only within its budget and confirms nothi
     // The same state of the run for the app and for programs.
     const shown = await t.server.call(program, 'knowledge_get', { site: a, view: 'analysis' })
     assert.deepEqual(shown.body.data, await analysisStatus(base.app, owner, a, {}))
+    const reader = await t.server.connect('mcp', { rights: without('knowledge', 'buy') })
+    const limited = await t.server.call(reader, 'knowledge_get', { site: a, view: 'analysis' })
+    const hidden = { state: 'completed', maximumCents: null, chargedCents: null }
+    assert.partialDeepStrictEqual(limited.body.data, { run: hidden, completed: hidden })
+    const readOnly = await t.server.connect('api', { rights: without('knowledge', 'buy') })
+    const status = await t.server.rest(readOnly, 'GET', `/api/v1/sites/${a}/knowledge/analysis`)
+    assert.deepEqual([limited.status, status.status], [200, 200])
+    assert.deepEqual(status.body.data, limited.body.data)
   })
   await suite.test('no detour confirms', async () => {
     const call = (action: string, args: object) =>
@@ -194,8 +229,59 @@ await test('a program buys an analysis only within its budget and confirms nothi
   await suite.test('without the right to buy there is not even a price', async () => {
     for (const channel of ['api', 'mcp'] as const) {
       const poor = await t.server.connect(channel, { rights: without('knowledge', 'buy') })
+      const draft = await t.ask(poor, '/knowledge/brief/preview', 'knowledge_site_buy', {
+        language: 'de',
+        source: { kind: 'stored' },
+      })
+      assert.equal(draft.status, 403, draft.text)
       const reply = await t.ask(poor, '/knowledge/analysis/preview', 'knowledge_preview', { site: a })
       assert.equal(reply.status, 403, reply.text)
     }
   })
+})
+
+await test('a paid draft needs its own mandate, and retrying an accepted preview sends once', async () => {
+  await using stack = new AsyncDisposableStack()
+  const base = stack.use(await setup())
+  const worker = stack.adopt(await base.worker(), (db) => db.close())
+  const { app, admin, fixture } = base
+  const site = await briefSystem({ app, worker, admin, owner: fixture.owner }, false)
+  const t = await buying(stack, {
+    app,
+    worker,
+    admin,
+    fixture,
+    options: { connectionKey: site.key, providers: { externalSend: site.options.send } },
+    desk: { knowledgeHub: site.options.hub },
+    source: () => assert.fail('Unexpected keyword order'),
+  })
+  const api = await t.server.connect('api')
+  const other = await t.server.connect('mcp')
+  const draft = {
+    language: 'de',
+    source: { kind: 'document', text: 'Wir bauen Gartenmöbel aus Holz für Hausbesitzer in Tirol.' },
+  }
+  const preview = async () =>
+    t.data(PurchasePreview, await t.ask(api, '/knowledge/brief/preview', 'knowledge_site_buy', draft))
+  const blocked = await preview()
+  assert.equal(blocked.state, 'check_unavailable')
+  assert.equal(blocked.reason, 'no_budget')
+  assert.ok(blocked.previewId)
+  const confirm = (previewId: string) => t.ask(api, '/purchases', 'purchases_confirm', { previewId })
+  const denied = await confirm(blocked.previewId)
+  assert.equal(denied.body.error, 'limit_reached', denied.text)
+  assert.equal(site.sent.length, 0)
+  await t.agree(api, { groups: ['knowledge'] })
+  const offer = await preview()
+  assert.equal(offer.state, 'ready')
+  assert.ok(offer.previewId)
+  const foreign = await t.ask(other, '/purchases', 'purchases_confirm', { previewId: offer.previewId })
+  assert.equal(foreign.status, 404, foreign.text)
+  assert.equal(site.sent.length, 0)
+  const first = t.data(Purchase, await confirm(offer.previewId))
+  const again = t.data(Purchase, await confirm(offer.previewId))
+  assert.equal(first.previewId, offer.previewId)
+  assert.equal(again.previewId, first.previewId)
+  assert.equal(site.sent.length, 1)
+  assert.equal((await usage(admin)).length, 1)
 })

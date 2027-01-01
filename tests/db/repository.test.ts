@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict'
-import { createSecretKey, randomBytes, randomUUID } from 'node:crypto'
+import { createHmac, createSecretKey, randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { AgentRunId, ProposalId } from '@crawlfoundry/contracts/agents'
 import { RepositoryResult, type RepositoryAction } from '@crawlfoundry/contracts/repository'
 import { agents, impact, type Principal } from '@crawlfoundry/database'
 import { digest } from '@crawlfoundry/core'
+import { providerHub, providerSettingsService } from '@crawlfoundry/core/provider-settings'
 import { repositoryService, type RepositoryIntegration } from '@crawlfoundry/core/repository'
+import { claimWork } from '@crawlfoundry/core/task-work'
+import { addInstruction, removeTask } from '@crawlfoundry/core/tasks'
 import { createApp } from '@crawlfoundry/server/app'
+import { agentServer } from '../agent.ts'
 import { setup, type TestSystem } from '../setup.ts'
 import { agent, fixed, site, task } from './action-agent-fixture.ts'
 
@@ -35,6 +39,7 @@ function fake(t: TestSystem) {
   const allowed: string[] = []
   const uploaded: string[] = []
   const flags = {
+    policy: 'merge' as 'merge' | 'squash' | 'rebase' | 'merge_unreadable' | 'merge_restricted',
     head,
     CI: true,
     preview: true,
@@ -44,6 +49,7 @@ function fake(t: TestSystem) {
     production: 'https://garten.example',
     check: true,
     pending: false,
+    unverified: false,
     pull: false,
     deployment: mergeCommit,
     beforeSend: async () => {},
@@ -60,24 +66,32 @@ function fake(t: TestSystem) {
         return Promise.resolve()
       },
       readVersion: () => Promise.resolve(base),
+      detectProject: () => Promise.resolve({ kind: 'Astro' as const, file: 'astro.config.mjs' }),
       inspectResult: () =>
         Promise.resolve({
+          mergePolicy: flags.policy,
           ...(flags.quarantined ? { quarantined: true as const } : {}),
           base,
           head: flags.head,
           diffDigest: patch,
+          before: [],
+          files: [],
           checks: flags.CI ? 'passed' : 'blocked',
           pullNumber: flags.pull ? 9 : null,
           pullStatus: flags.pull ? 'draft' : 'absent',
           mergeCommit: null,
         }),
-      readPull: () => Promise.resolve(null),
+      readPull: () =>
+        Promise.resolve(
+          flags.unverified ? { status: 'merged', number: 9, base, head: flags.head, mergeCommit } : null,
+        ),
       readPreview: () => Promise.resolve({ url: flags.origin, head: flags.head, deploymentId: 4 }),
       readDeployment: () =>
         Promise.resolve(
           flags.live ? { url: flags.production, head: flags.deployment, deploymentId: 5 } : null,
         ),
-      applyApproved: async (_, op, authorize) => {
+      applyApproved: async (connection, op, authorize) => {
+        assert.equal(op.mergeMethod, connection.access === 'merge' ? flags.policy : undefined)
         effects.push(op.action)
         await flags.beforeSend()
         if (!(await authorize())) return { status: 'blocked', pullNumber: null, mergeCommit: null }
@@ -160,6 +174,37 @@ async function proposal(t: TestSystem, source: Principal) {
   return { ...f, id, proposalId, act, review, reconcile: () => act({ action: 'reconcile' }) }
 }
 
+await test('REST and MCP show the detected project without granting access to files', async () => {
+  await using t = await setup()
+  const { owner, a, b } = t.fixture
+  const { r } = fake(t)
+  await using server = await agentServer(t)
+  const rights = { actions: ['read' as const] }
+  const api = await server.connect('api', { rights })
+  const mcp = await server.connect('mcp', { rights })
+  const project = () => server.rest(api, 'GET', `/api/v1/sites/${a}/repository`)
+  assert.deepEqual((await project()).body.data, { repository: null })
+  await r.change(owner, a, bind)
+  for (const result of [
+    await project(),
+    await server.call(mcp, 'actions_get', { site: a, view: 'project' }),
+  ]) {
+    assert.equal(result.status, 200, result.text)
+    assert.deepEqual(result.body.data, {
+      repository: {
+        name: 'studio/site',
+        branch: 'main',
+        root: '',
+        access: 'merge',
+        projectHint: { kind: 'Astro', file: 'astro.config.mjs' },
+      },
+    })
+  }
+  assert.equal((await server.rest(api, 'GET', `/api/v1/sites/${b}/repository`)).status, 404)
+  await r.change(owner, a, { action: 'disconnect', revision: 1 })
+  assert.deepEqual((await project()).body.data, { repository: null })
+})
+
 await test('repository approvals are bound to an existing proposal and a current manager', async (suite) => {
   await using t = await setup()
   const { a, b, c, owner, editor, other } = t.fixture
@@ -174,6 +219,7 @@ await test('repository approvals are bound to an existing proposal and a current
     assert.equal(result.connection?.organizationId, t.fixture.org)
     assert.equal(result.connection?.workspaceId, a)
     assert.equal(result.revision, 1)
+    assert.deepEqual(result.projectHint, { kind: 'Astro', file: 'astro.config.mjs' })
     assert.ok(!JSON.stringify(result).includes('private'))
     await assert.rejects(r.change(owner, a, bind), conflict)
     await assert.rejects(r.change(other, c, bind), forbidden)
@@ -375,6 +421,74 @@ await test('repository approvals are bound to an existing proposal and a current
     assert.deepEqual(f.effects, ['draft'])
   })
 
+  await suite.test('new instructions stop dispatch but keep pending receipts readable', async () => {
+    const instruct = (f: Awaited<ReturnType<typeof proposal>>) =>
+      addInstruction(t.app, owner, a, f.id, { key: randomUUID(), text: 'Change the title again.' })
+    const blocked = await proposal(t, source)
+    blocked.flags.beforeSend = async () => {
+      await instruct(blocked)
+    }
+    assert.equal((await blocked.act(await blocked.review())).state, 'stale')
+    assert.deepEqual(blocked.allowed, [])
+
+    const draft = await proposal(t, source)
+    draft.flags.pending = true
+    assert.equal((await draft.act(await draft.review())).state, 'draft_pending')
+    await instruct(draft)
+    await assert.rejects(claimWork(t.app, owner, a, draft.id, { key: randomUUID() }), conflict)
+    draft.flags.pending = false
+    assert.equal((await draft.reconcile()).state, 'stale')
+    assert.deepEqual(draft.effects, ['draft'])
+
+    const merge = await proposal(t, source)
+    assert.equal((await merge.act(await merge.review())).state, 'draft')
+    merge.flags.pending = true
+    assert.equal((await merge.reconcile()).state, 'merge_pending')
+    await assert.rejects(
+      removeTask(t.app, owner, a, merge.id, { code: 'not_now', key: randomUUID() }),
+      conflict,
+    )
+    await instruct(merge)
+    merge.flags.pending = false
+    assert.equal((await merge.reconcile()).state, 'merged')
+    assert.deepEqual(merge.effects, ['draft', 'merge'])
+  })
+
+  await suite.test('only the manager can approve the inspected merge method', async () => {
+    const f = await proposal(t, source)
+    const review = { action: 'review', proposalId: f.proposalId } as const
+    for (const reason of ['merge_unreadable', 'merge_restricted'] as const) {
+      f.flags.policy = reason
+      const stopped = await f.act(review)
+      assert.deepEqual([stopped.stage, stopped.reason, stopped.review], ['stopped', reason, undefined])
+    }
+    f.flags.policy = 'squash'
+    const approval = await f.review()
+    await assert.rejects(f.r.act(other, a, f.id, approval), { code: 'not_found' })
+    await assert.rejects(f.r.act(editor, a, f.id, approval), forbidden)
+    await assert.rejects(f.r.act(t.fixture.reader, a, f.id, approval), forbidden)
+    f.flags.policy = 'rebase'
+    assert.equal((await f.act(approval)).reason, 'merge_restricted')
+    assert.deepEqual(f.effects, [])
+    assert.equal((await f.act(await f.review())).state, 'draft')
+    f.flags.policy = 'squash'
+    assert.equal((await f.reconcile()).reason, 'merge_restricted')
+    assert.deepEqual(f.effects, ['draft'])
+    assert.equal((await f.act(await f.review())).state, 'draft')
+    assert.equal((await f.reconcile()).state, 'merged')
+    assert.deepEqual(f.effects, ['draft', 'merge'])
+  })
+
+  await suite.test('a replaced head stays unconfirmed even after the approval ends', async () => {
+    const f = await proposal(t, source)
+    assert.equal((await f.act(await f.review())).state, 'draft')
+    f.flags.head = 'f'.repeat(40)
+    f.flags.unverified = true
+    assert.equal((await f.reconcile()).reason, 'revision')
+    assert.equal((await f.reconcile()).state, 'stale')
+    assert.deepEqual(f.effects, ['draft'])
+  })
+
   await suite.test('a lost receipt is polled without ever repeating the write', async () => {
     const f = await proposal(t, source)
     f.flags.pending = true
@@ -388,6 +502,7 @@ await test('repository approvals are bound to an existing proposal and a current
     f.flags.pending = true
     const parallel = await Promise.allSettled([f.reconcile(), f.reconcile()])
     assert.ok(parallel.some((x) => x.status === 'fulfilled' && x.value.state === 'merge_pending'))
+    f.flags.unverified = true
     assert.equal((await f.reconcile()).reason, 'unknown')
     f.flags.pending = false
     assert.equal((await f.reconcile()).state, 'merged')
@@ -445,6 +560,22 @@ await test('repository approvals are bound to an existing proposal and a current
       assert.equal((await check()).state, 'verified')
     },
   )
+
+  await suite.test('a draft from before content checks can be reviewed and merged', async () => {
+    const f = await proposal(t, source)
+    assert.equal((await f.act(await f.review())).state, 'draft')
+    const missing = await t.admin.query(
+      `DELETE FROM jobs.request WHERE command='content.review' AND operation_id=$1`,
+      [f.proposalId],
+    )
+    assert.equal(missing.rowCount, 1)
+    const paused = await f.reconcile()
+    assert.deepEqual([paused.stage, paused.reason], ['stopped', 'content'])
+    assert.deepEqual(f.effects, ['draft'])
+    assert.equal((await f.act(await f.review())).state, 'draft')
+    assert.equal((await f.reconcile()).state, 'merged')
+    assert.deepEqual(f.effects, ['draft', 'merge'])
+  })
 
   await suite.test('both a new review and a moved commit invalidate the previous approval', async () => {
     const f = await proposal(t, source)
@@ -552,4 +683,132 @@ await test('repository approvals are bound to an existing proposal and a current
       assert.deepEqual(f.effects, ['draft'])
     },
   )
+
+  await suite.test('a person can drop a task whose receipt can no longer arrive', async () => {
+    type Change = Awaited<ReturnType<typeof proposal>>
+    const drop = (f: Change) => removeTask(t.app, owner, a, f.id, { code: 'not_now', key: randomUUID() })
+    const receipt = (f: Change) =>
+      t.admin.query<{ state: string }>(
+        'SELECT state FROM data.repository_publication WHERE proposal_id=$1 ORDER BY expires_at DESC LIMIT 1',
+        [f.proposalId],
+      )
+    const ended = await proposal(t, source)
+    ended.flags.pending = true
+    assert.equal((await ended.act(await ended.review())).state, 'draft_pending')
+    await assert.rejects(drop(ended), conflict)
+    await t.admin.query(
+      "UPDATE data.repository_publication SET expires_at=$2 WHERE proposal_id=$1 AND state='draft_pending'",
+      [ended.proposalId, Date.now() - 61_000],
+    )
+    await drop(ended)
+    assert.equal((await receipt(ended)).rows[0]?.state, 'stale')
+
+    const merge = await proposal(t, source)
+    assert.equal((await merge.act(await merge.review())).state, 'draft')
+    merge.flags.pending = true
+    assert.equal((await merge.reconcile()).state, 'merge_pending')
+    const { connection, revision } = await merge.r.settings(owner, a)
+    assert.ok(connection)
+    await merge.r.change(owner, a, { action: 'disconnect', revision })
+    await assert.rejects(merge.reconcile(), forbidden)
+    await drop(merge)
+    assert.equal((await receipt(merge)).rows[0]?.state, 'stale')
+  })
+})
+
+await test('only a signed GitHub revocation stops the current publication', async () => {
+  await using t = await setup()
+  const { owner, editor, a, b } = t.fixture
+  const source = await proposer(t)
+  const f = await proposal(t, source)
+  const key = randomBytes(32)
+  const secret = randomBytes(32).toString('hex')
+  await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+  const setupService = providerSettingsService(t.app, key, providerHub(t.app, key))
+  await assert.rejects(setupService.githubHook(editor, { version: 0, secret }), forbidden)
+  await setupService.githubHook(owner, { version: 0, secret })
+  const setupView = await setupService.github(owner)
+  assert.equal(setupView.steps.find((step) => step.id === 'webhook')?.state, 'done')
+  assert.ok(!JSON.stringify(setupView).includes(secret))
+  const origin = 'https://crawl.example'
+  const server = await createApp({
+    db: t.app,
+    origin,
+    connectionKey: key,
+    auth: {
+      actor: () => Promise.resolve(owner),
+      login: () => Promise.resolve([]),
+      logout: () => Promise.resolve([]),
+      renewed: () => [],
+      close: () => Promise.resolve(),
+    },
+  })
+  await using stack = new AsyncDisposableStack()
+  stack.defer(() => server.close())
+  const post = (body: string, delivery = randomUUID(), signed = body) =>
+    server.app.request(
+      new Request(origin + '/api/v1/github/webhook', {
+        method: 'POST',
+        headers: {
+          host: 'crawl.example',
+          'content-type': 'application/json',
+          'x-github-event': body.includes('repositories_removed')
+            ? 'installation_repositories'
+            : 'installation',
+          'x-github-delivery': delivery,
+          'x-hub-signature-256': 'sha256=' + createHmac('sha256', secret).update(signed).digest('hex'),
+        },
+        body,
+      }),
+    )
+  const event = (action: string, id = 10, time = Date.now()) =>
+    JSON.stringify({ action, installation: { id, updated_at: new Date(time).toISOString() } }, null, 2)
+  await f.r.change(owner, a, bind)
+  await f.r.change(owner, b, { ...bind, repositoryId: 12, repo: 'other' })
+  const delivery = randomUUID()
+  const removed = JSON.stringify({
+    action: 'removed',
+    installation: { id: 10, updated_at: new Date().toISOString() },
+    repositories_removed: [{ id: 11 }],
+  })
+  assert.equal((await post(removed + ' ', delivery, removed)).status, 403)
+  assert.equal((await post(' '.repeat(65_537))).status, 413)
+  assert.equal((await post(event('deleted', 999))).status, 200)
+  assert.equal((await post(event('suspend', 10, Date.now() - 60_000))).status, 200)
+  assert.equal((await f.r.settings(owner, a)).revision, 1)
+  const other = await proposal(t, source)
+  await other.review()
+  f.flags.beforeSend = async () => {
+    assert.equal((await post(removed, delivery)).status, 200)
+  }
+  await assert.rejects(f.act(await f.review()), forbidden)
+  assert.deepEqual(f.allowed, [])
+  assert.equal((await f.r.settings(owner, a)).connection, null)
+  assert.equal((await f.r.settings(owner, b)).connection?.repositoryId, 12)
+  const receipts = await t.admin.query(
+    `SELECT p.state,c.approved_at FROM data.repository_publication p JOIN data.change_proposal c ON c.id=p.proposal_id
+     WHERE p.proposal_id IN ($1,$2) ORDER BY p.state`,
+    [f.proposalId, other.proposalId],
+  )
+  assert.deepEqual(receipts.rows, [
+    { state: 'draft_pending', approved_at: null },
+    { state: 'stale', approved_at: null },
+  ])
+  await f.r.change(owner, a, { ...bind, revision: 2 })
+  assert.equal((await post(removed, delivery)).status, 200)
+  assert.equal((await post(removed)).status, 200)
+  assert.equal((await f.r.settings(owner, a)).revision, 3)
+  const undated = JSON.stringify({ action: 'suspend', installation: { id: 10 } })
+  assert.equal((await post(undated)).status, 400)
+  // GitHub also sends seconds. A message from before the new connection changes nothing.
+  const seconds = Math.floor(Date.now() / 1000) - 60
+  const late = JSON.stringify({ action: 'suspend', installation: { id: 10, updated_at: seconds } })
+  assert.equal((await post(late)).status, 200)
+  assert.equal((await f.r.settings(owner, a)).revision, 3)
+  assert.equal((await post(event('suspend'))).status, 200)
+  assert.equal((await post(event('unsuspend'))).status, 200)
+  assert.equal((await f.r.settings(owner, a)).connection, null)
+  assert.equal((await f.r.settings(owner, b)).connection, null)
+  await setupService.githubHook(owner, { version: 1, secret: null })
+  assert.equal((await post(event('deleted'))).status, 403)
 })

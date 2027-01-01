@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { DecimalAmount } from '../order-money.ts'
 import {
   DomainPageQuery,
   domainKeywordSorts,
@@ -9,7 +10,7 @@ import {
   SaveTarget,
 } from '../domain-insights.ts'
 import { DomainValues } from '../data-suppliers.ts'
-import { ModuleReason, ModuleState, type TrendFigure } from '../domain-profile.ts'
+import { domainLimit, ModuleReason, ModuleState, type TrendFigure } from '../domain-profile.ts'
 import { Intent, Phrase } from '../keyword-filters.ts'
 import { MarketDomain } from '../market-domain.ts'
 import { Preferences } from '../settings.ts'
@@ -144,8 +145,20 @@ export const DomainItems = z.strictObject({
   ),
 })
 export const CompareDomainsInput = z.strictObject({
-  domains: z.array(MarketDomain).min(1).max(20).describe('Domains with saved data.'),
+  domains: z.array(MarketDomain).min(1).max(domainLimit).describe('Domains to compare.'),
   ...placeInput,
+})
+export const RecentInput = z.strictObject(placeInput)
+const Suggestion = z.strictObject({
+  domain: text,
+  day: Day.nullable(),
+  parts: z.array(z.strictObject({ part: Part, day: Day, fresh: z.boolean() })),
+  visits: amount.nullable(),
+  trend: z.array(amount).max(12),
+})
+export const DomainSuggestions = z.strictObject({ items: z.array(Suggestion).max(domainLimit) })
+export const RecentDomains = z.strictObject({
+  items: z.array(Suggestion.extend({ opened: Instant })).max(domainLimit),
 })
 export const ComparedDomains = z.strictObject({
   ...place,
@@ -172,6 +185,7 @@ export const ComparedDomains = z.strictObject({
 const PartState = z.enum([...ModuleState.options, 'not_shared'])
 export const DomainSummary = z.strictObject({
   ...head,
+  eurPerUsd: DecimalAmount.optional(),
   own: z.boolean(),
   figures: z.array(Figure),
   movements: Moves,
@@ -382,6 +396,7 @@ export const TrendsInput = z.strictObject({
 })
 export const Trends = z.strictObject({
   ...head,
+  eurPerUsd: DecimalAmount.optional(),
   interval: Interval,
   trends: z.array(
     z.strictObject({

@@ -1,4 +1,14 @@
-import { useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
+import { createPortal } from 'react-dom'
 import { useEntries } from './dialog-entries.ts'
 import { Button } from './primitives.tsx'
 import { useSharedWords, type SharedWords } from './words.ts'
@@ -27,10 +37,13 @@ export function Dialog({
 }) {
   return (
     <DialogFrame {...closing}>
-      {(leave, id) => (
+      {(leave, id, back) => (
         <>
           <div className="dialog-heading">
-            <h2 id={id}>{title}</h2>
+            {back}
+            <h2 id={id} tabIndex={-1}>
+              {title}
+            </h2>
             {actions}
             <Button variant="ghost" icon="close" aria-label={closing.closeLabel} onClick={leave} />
           </div>
@@ -41,8 +54,44 @@ export function Dialog({
   )
 }
 
-// The window itself with its ways out. What it shows names it with the given ID.
-export function DialogFrame({
+type FrameProps = Closing & {
+  entered?: boolean
+  className?: string
+  children: (leave: () => void, id: string, back: ReactNode) => ReactNode
+}
+
+// Undefined outside a window, null until the frame is mounted.
+const Frame = createContext<HTMLDialogElement | null | undefined>(undefined)
+
+export function DialogFrame(props: FrameProps) {
+  const parent = useContext(Frame)
+  if (parent === null) return null
+  // A page is a sibling of the original form, even when its button is deep inside it.
+  return parent ? createPortal(<Surface {...props} parent={parent} />, parent) : <Surface {...props} />
+}
+
+function suspendOthers(active: HTMLElement) {
+  const before = document.activeElement
+  const owner = active.parentElement!
+  const rest = [...owner.children].filter(
+    (part): part is HTMLElement => part instanceof HTMLElement && part !== active && !part.inert,
+  )
+  for (const part of rest) part.inert = true
+  return () => {
+    for (const part of rest) part.inert = false
+    // Wait until the old page is gone. A successful request can replace its button.
+    queueMicrotask(() => {
+      if (!owner.isConnected || owner.inert) return
+      if (before instanceof HTMLElement && owner.contains(before))
+        return before.focus({ preventScroll: true })
+      const title = owner.closest('dialog')?.getAttribute('aria-labelledby')
+      if (title) document.getElementById(title)?.focus({ preventScroll: true })
+    })
+  }
+}
+
+function Surface({
+  parent,
   dismissible = false,
   settled = false,
   entered,
@@ -50,36 +99,60 @@ export function DialogFrame({
   closeLabel,
   className,
   children,
-}: Closing & {
-  // Known by the window itself, when its fields do not tell.
-  entered?: boolean
-  className?: string
-  children: (leave: () => void, id: string) => ReactNode
-}) {
-  const ref = useRef<HTMLDialogElement>(null)
+}: FrameProps & { parent?: HTMLDialogElement }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const page = useRef<HTMLDivElement>(null)
+  const [host, mount] = useState<HTMLDialogElement | null>(null)
   const id = useId()
   const words = useSharedWords()
   const [asking, ask] = useState(false)
+  const search = useRef(dismissible)
   useLayoutEffect(() => {
-    const dialog = ref.current
+    if (parent && page.current) {
+      const restore = suspendOthers(page.current)
+      const title = parent.getAttribute('aria-labelledby')
+      parent.setAttribute('aria-labelledby', id)
+      document.getElementById(id)?.focus({ preventScroll: true })
+      return () => {
+        if (title) parent.setAttribute('aria-labelledby', title)
+        restore()
+      }
+    }
+    const box = dialog.current!
     const before = document.activeElement
-    dialog?.showModal()
-    if (dismissible)
-      dialog?.querySelector<HTMLInputElement>('input[type="search"]')?.focus({ preventScroll: true })
+    box.showModal()
+    mount(box)
+    if (search.current)
+      box.querySelector<HTMLInputElement>('input[type="search"]')?.focus({ preventScroll: true })
     return () => {
-      dialog?.close()
+      box.close()
       if (before instanceof HTMLElement && before.isConnected) before.focus({ preventScroll: true })
     }
-  }, [dismissible])
-  const entries = useEntries(ref, settled)
+  }, [parent, id])
+  const entries = useEntries(parent ? page : dialog, settled)
   const any = () => entered ?? (!settled && entries.any())
   const touched = () => entered ?? (!settled && entries.touched())
   const leave = () => {
-    if (words && any()) ask(true)
+    if (asking) ask(false)
+    else if (words && any()) ask(true)
     else close()
   }
+  // Only the visible page handles a native cancel, never a cancelled file picker.
+  useLayoutEffect(() => {
+    const box = parent ?? dialog.current!
+    const cancel = (event: Event) => {
+      if (event.target !== box || box.getAttribute('aria-labelledby') !== id) return
+      event.preventDefault()
+      // The page below becomes the visible one while this event is still on its way.
+      event.stopImmediatePropagation()
+      leave()
+    }
+    box.addEventListener('cancel', cancel)
+    return () => box.removeEventListener('cancel', cancel)
+  })
   const beside = (e: MouseEvent<HTMLDialogElement>) => {
-    if (!dismissible || e.target !== e.currentTarget || touched()) return
+    if (!dismissible || asking || e.target !== e.currentTarget || touched()) return
+    if (e.currentTarget.getAttribute('aria-labelledby') !== id) return
     const rect = e.currentTarget.getBoundingClientRect()
     if (
       e.clientX < rect.left ||
@@ -89,35 +162,15 @@ export function DialogFrame({
     )
       close()
   }
-  return (
-    <dialog
-      aria-labelledby={id}
-      className={className}
-      ref={ref}
-      onClick={beside}
-      onKeyDown={(e) => {
-        // A browser may close a window that refuses Escape twice. Answering the key itself
-        // keeps the entries. A search first empties itself, an open list closes first.
-        if (e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing) return
-        if (e.target instanceof HTMLInputElement && e.target.type === 'search' && e.target.value) return
-        if (e.currentTarget.querySelector(':popover-open')) return
-        e.stopPropagation()
-        e.preventDefault()
-        leave()
-      }}
-      onCancel={(e) => {
-        e.stopPropagation()
-        // A file choice that was cancelled is no wish to close the window.
-        if (e.target !== e.currentTarget) return
-        e.preventDefault()
-        leave()
-      }}
-    >
-      {children(leave, id)}
+  const back = parent && (
+    <Button variant="ghost" icon="left" aria-label={words?.steps?.back ?? closeLabel} onClick={leave} />
+  )
+  const content = (
+    <Frame.Provider value={parent ?? host}>
+      {children(leave, id, back)}
       {asking && words && (
         <Discard
           words={words.discard}
-          closeLabel={closeLabel}
           stay={() => ask(false)}
           leave={() => {
             ask(false)
@@ -125,37 +178,70 @@ export function DialogFrame({
           }}
         />
       )}
+    </Frame.Provider>
+  )
+  if (parent)
+    return (
+      <div
+        ref={page}
+        className={'dialog-page' + (className ? ' ' + className : '')}
+        onSubmit={(event) => event.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
+      >
+        {content}
+      </div>
+    )
+  return (
+    <dialog
+      aria-labelledby={id}
+      className={className}
+      ref={dialog}
+      onClick={beside}
+      onKeyDown={(e) => {
+        // Keep repeated Escape from forcing a native close. Searches and popovers go first.
+        if (e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing) return
+        if (e.target instanceof HTMLInputElement && e.target.type === 'search' && e.target.value) return
+        if (e.currentTarget.querySelector(':popover-open')) return
+        e.stopPropagation()
+        e.preventDefault()
+        e.currentTarget.dispatchEvent(new Event('cancel', { cancelable: true }))
+      }}
+    >
+      {content}
     </dialog>
   )
 }
 
 function Discard({
   words,
-  closeLabel,
   stay,
   leave,
 }: {
   words: SharedWords['discard']
-  closeLabel: string
   stay: () => void
   leave: () => void
 }) {
   const id = useId()
-  // Enter keeps the entries.
-  useLayoutEffect(() => document.getElementById(id)?.focus(), [id])
+  const footer = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    const bar = footer.current!
+    const restore = suspendOthers(bar)
+    bar.querySelector('button')?.focus({ preventScroll: true })
+    return restore
+  }, [])
   return (
-    <Dialog title={words.title} close={stay} closeLabel={closeLabel}>
-      <div className="stack">
-        <p>{words.text}</p>
-        <div className="actions end">
-          <Button className="danger" onClick={leave}>
-            {words.leave}
-          </Button>
-          <Button id={id} variant="primary" onClick={stay}>
-            {words.stay}
-          </Button>
-        </div>
+    <footer ref={footer} className="dialog-discard" role="group" aria-labelledby={id}>
+      <strong id={id} role="alert">
+        {words.title}
+      </strong>
+      <div className="actions">
+        <Button variant="primary" onClick={stay}>
+          {words.stay}
+        </Button>
+        <Button className="danger" onClick={leave}>
+          {words.leave}
+        </Button>
       </div>
-    </Dialog>
+    </footer>
   )
 }

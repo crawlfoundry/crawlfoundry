@@ -88,8 +88,12 @@
 }
 
 /* Import */
-dialog:has(.bl3-import) {
+dialog:has(> .dialog-content > .step-form .bl3-import) {
   width: min(900px, calc(100vw - 28px));
+}
+.bl3-check {
+  display: grid;
+  gap: 14px;
 }
 .bl3-import {
   display: grid;
@@ -152,6 +156,7 @@ dialog:has(.bl3-import) {
 }
 .bl3-slot {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto 1fr auto;
   gap: 8px;
   min-width: 0;
@@ -164,7 +169,13 @@ dialog:has(.bl3-import) {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   font-size: 0.84rem;
+  /* How many rows were taken needs two lines beside other files. */
+  & > .bl2-state {
+    min-width: 0;
+    white-space: normal;
+  }
 }
 .bl3-columns {
   color: var(--sub);
@@ -235,28 +246,27 @@ dialog:has(.bl3-import) {
   gap: 6px;
   color: var(--viz-up-text);
 }
-.bl3-import .bl3-table th:first-child,
-.bl3-import .bl3-table td:first-child {
+.bl3-check .bl3-table th:first-child,
+.bl3-check .bl3-table td:first-child {
   padding-left: 0;
 }
-.bl3-import-foot {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
-.bl3-import-foot .sub {
-  flex: 1;
-  font-size: 0.82rem;
-}
 @media (max-width: 760px) {
-  .bl3-slots,
   .bl3-steps,
   .bl3-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bl3-steps li,
+  .bl3-facts > div {
+    padding: 6px 8px;
+  }
+  .bl3-slots {
     grid-template-columns: minmax(0, 1fr);
   }
-  .bl3-import-foot {
-    flex-wrap: wrap;
+  .bl3-steps svg {
+    display: none;
+  }
+  .bl3-slot {
+    gap: 4px;
+    padding: 8px 10px;
   }
 }

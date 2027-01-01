@@ -4,7 +4,7 @@ import { hkdfSync } from 'node:crypto'
 import { once } from 'node:events'
 import { resolve } from 'node:path'
 import { z } from 'zod'
-import { openDatabase, setDatabaseLog } from '@crawlfoundry/database'
+import { mail, openDatabase, setDatabaseLog } from '@crawlfoundry/database'
 import { assertMarketMode, configuration, secretFile } from '@crawlfoundry/database/runtime'
 import { policy, connectionKey, finishPurchases, mountedConnect } from '@crawlfoundry/core'
 import { waitForCleanup } from '@crawlfoundry/core/purchase-stop'
@@ -43,6 +43,7 @@ async function start() {
       marketService: configured === undefined ? 'missing' : 'configured',
     }),
   })
+  await mail.setOrigin(db, origin)
   const provider = process.env.CF_MAP_PROVIDER || 'openfreemap'
   const profile = MapProfile.safeParse(
     provider === 'google'

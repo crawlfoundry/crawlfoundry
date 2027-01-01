@@ -2,7 +2,7 @@ import { logOutput } from '@crawlfoundry/core/log'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { z } from 'zod'
-import { Keyword, Results, Statistics } from '@crawlfoundry/contracts/keywords'
+import { eligibleKeywords, Keyword, Results, Statistics } from '@crawlfoundry/contracts/keywords'
 import {
   prepareKeywordData,
   type KeywordDataRequest,
@@ -328,6 +328,30 @@ await test('market targets are explicit and unknown or contradictory rows are ne
   }
 })
 
+await test('an empty overview still needs a bound market, counts and base charge', async () => {
+  const read = async (result: unknown, result_count = 1, cost = 0.01) => {
+    const response = await prepareKeywordData(input).submit((req) => {
+      const task = overview(first(posted(req)), [])
+      return Promise.resolve(envelope([{ ...task, cost, result_count, result }], cost))
+    })
+    return first(response.items).state
+  }
+  const empty = { ...fields, total_count: null, items_count: 0, items: null }
+  const missing = { ...empty, location_code: null, language_code: null }
+  for (const group of [empty, missing]) {
+    assert.equal(await read([group]), 'empty')
+    assert.equal(await read([group], 1, 0.01212), 'failed')
+    assert.equal(await read([{ ...group, items_count: 1 }]), 'failed')
+  }
+  assert.equal(await read([{ ...empty, location_code: 2276 }]), 'failed')
+  assert.equal(await read([{ ...empty, items_count: 1, items: [row] }]), 'complete')
+  assert.equal(await read([{ ...missing, items_count: 1, items: [row] }]), 'failed')
+  for (const result of [null, [], undefined]) {
+    assert.equal(await read(result, 0), 'empty')
+    assert.equal(await read(result, 1), 'acceptance_unknown')
+  }
+})
+
 await test('malformed measurements do not become zeroes or duplicate months', async () => {
   for (const info of [
     { competition: 40 },
@@ -368,6 +392,7 @@ await test('SERP task IDs are associated by tag, not response order, before any 
       max_crawl_pages: 1,
       tag: a.tag,
       priority: 1,
+      resolve_goto_urls: true,
       resolve_poisoned_results: false,
       load_async_ai_overview: false,
     })
@@ -397,6 +422,7 @@ await test('tracking accepts only a complete verified organic order and safely r
   const { body, get, poll } = await order({ ...serp, kind: 'tracking', depth: 100 })
   assert.equal(body.max_crawl_pages, 10)
   assert.equal(body.priority, 1)
+  assert.equal(body.resolve_goto_urls, true)
   const pages = organicRows(100)
   assert.ok(pages[4])
   pages[4].url = 'https://shop.example/shop?key=raw-secret#details'
@@ -578,6 +604,16 @@ await test('complete pages with too few results are marked, a missing page is no
   assert.equal(short.serp?.whole, undefined)
 })
 
+await test('the optional redirect receipt cannot contradict the organic task', async () => {
+  for (const flag of [undefined, true, false]) {
+    const batch = await prepareKeywordData(serp).submit((sent) => {
+      const body = { ...first(posted(sent)), resolve_goto_urls: flag }
+      return Promise.resolve(envelope([submitted(body)]))
+    })
+    assert.equal(first(batch.items).state, flag === false ? 'acceptance_unknown' : 'pending')
+  }
+})
+
 await test('a protected request accepts a receipt with or without the flag, an old one only without it', async () => {
   const accepts = async (protect: boolean, flag: boolean | undefined) => {
     const batch = await prepareKeywordData({ ...serp, ...(protect && { protect: true }) }).submit(
@@ -689,17 +725,54 @@ await test('SERP never persists a shortened or gapped ranking as a loss', async 
     ...[{ rank_group: 2 }, { rank_absolute: 0 }, { rank_absolute: 3 }, { rank_group: null }].map(
       (change) => [{ ...first(organicRows()), ...change }, ...organicRows().slice(1)],
     ),
-    // Not one owner is readable.
-    organicRows().map((item) => ({ ...item, url: 'https://private.lan/path' })),
   ]) {
     const batch = await poll(get(results(rows)))
     assert.equal(first(batch.items).state, 'partial')
     assert.equal(first(batch.items).serp, undefined)
     assert.doesNotMatch(JSON.stringify(batch), /secret|token|private/)
   }
-  assert.ok(events.some((s) => s.includes('result_url')))
+  const rows = organicRows().map((item) => ({ ...item, url: 'https://private.lan/path' }))
+  const hidden = first((await poll(get(results(rows)))).items)
+  assert.equal(hidden.state, 'complete')
+  assert.deepEqual(
+    hidden.serp?.unknown,
+    rows.map((row) => row.rank_group),
+  )
+  assert.deepEqual(hidden.serp?.results, [])
+  assert.doesNotMatch(JSON.stringify(hidden), /secret|token|private/)
+  assert.ok(!events.some((s) => s.includes('result_url')))
   assert.ok(events.some((s) => s.includes('rank_sequence')))
   assert.doesNotMatch(events.join(''), /secret|token|private|pages\.example/)
+})
+
+await test('a page of redirects keeps the overview and related searches without guessing owners', async () => {
+  const { get, poll } = await order()
+  const rows = organicRows().map((item) => ({
+    ...item,
+    url: '/url?q=opaque',
+    domain: 'shop.example',
+    website_name: 'Shop',
+    breadcrumb: 'https://shop.example › blog',
+  }))
+  const page = results([
+    {
+      type: 'ai_overview',
+      rank_absolute: 1,
+      items: [{ type: 'ai_overview_element', text: 'Ein Gartenhaus braucht ein Fundament.' }],
+    },
+    ...rows,
+    { type: 'related_searches', rank_absolute: 12, items: ['Gartenhaus bauen'] },
+  ])
+  const item = first((await poll(get(page))).items)
+  assert.equal(item.state, 'complete')
+  assert.deepEqual(
+    item.serp?.unknown,
+    rows.map((row) => row.rank_group),
+  )
+  assert.deepEqual(item.serp?.results, [])
+  assert.deepEqual(item.serp?.related, ['Gartenhaus bauen'])
+  assert.match(item.serp?.overview?.response ?? '', /Fundament/)
+  assert.doesNotMatch(JSON.stringify(item), /shop\.example|opaque/)
 })
 
 await test('an unreadable address keeps its place as unknown, never its text', async () => {
@@ -800,6 +873,10 @@ await test('polling preserves acceptance across a worker restart and validates t
     assert.deepEqual(result.items, [{ id: stored.id, ticket: saved, state }])
   }
   assert.equal(first((await poll(get(results([])))).items).state, 'empty')
+  for (const items of [[], organicRows()]) {
+    const answer = await poll(get({ ...results(items), total_count: null }))
+    assert.equal(first(answer.items).state, items.length ? 'complete' : 'empty')
+  }
 })
 
 await test('the original tag survives a lost POST and maps to the same target after resumption', async () => {
@@ -891,4 +968,20 @@ await test('known refusals, omitted tasks and duplicate tickets remain isolated 
       ],
     )
   }
+})
+
+await test('a mixed selection keeps the same keywords for preview and provider', () => {
+  const rows = [
+    stored,
+    ...['a'.repeat(81), 'b'.repeat(78) + '+', 'rot '.repeat(10) + 'blau'].map((phrase) => ({
+      ...another,
+      phrase,
+    })),
+  ]
+  const { eligible, skipped } = eligibleKeywords(rows, 'metrics')
+  assert.deepEqual(skipped, { length: 2, words: 1, operator: 0 })
+  assert.deepEqual(eligible, [stored])
+  assert.doesNotThrow(() => prepareKeywordData({ ...input, keywords: eligible }))
+  for (const keyword of rows.slice(1))
+    assert.throws(() => prepareKeywordData({ ...input, keywords: [keyword] }))
 })

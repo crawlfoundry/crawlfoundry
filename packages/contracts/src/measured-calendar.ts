@@ -1,9 +1,17 @@
-import { monthsBefore, type Comparison, type Interval, type MissingReason } from './agent/common.ts'
+import type { Comparison, Interval, MissingReason } from './agent/common.ts'
 import { searchSummary, type SearchValue, type Window } from './analytics.ts'
 import { samePeriod } from './measured-period.ts'
 import { change, type Measure, type Measures } from './measures.ts'
 import type { AnalyticsDay, AnalyticsValues } from './monitoring.ts'
-import { calendarDay, isAfter, openDay, shiftDay, trafficTotals, windowDays } from './period-data.ts'
+import {
+  calendarDay,
+  isAfter,
+  openDay,
+  previousYear,
+  shiftDay,
+  trafficTotals,
+  windowDays,
+} from './period-data.ts'
 
 // The one place that reads clicks and visits of any period from the stored reports of a source.
 // Single answers, the overview, the course of a goal and reports show the same figures through it.
@@ -147,6 +155,7 @@ export function measuredCalendar<D extends { date: string }, T extends Measures>
   }
   return {
     last,
+    first: [...days.keys()].reduce<string | null>((a, b) => (!a || a > b ? b : a), null),
     has: (day: string) => days.has(day),
     // From the first to the last delivered day inside a period.
     part({ from, to }: Window): Window | null {
@@ -199,6 +208,7 @@ export function split({ from, to }: Window, interval: Interval) {
 // The equally long period right before, or the same days a year earlier.
 export function comparedWindow(current: Window, compare: Exclude<Comparison, 'none'>): Window {
   const size = windowDays(current)
-  const from = compare === 'year' ? monthsBefore(current.from, 12) : shiftDay(current.from, -size)
+  if (compare === 'year') return previousYear(current)
+  const from = shiftDay(current.from, -size)
   return { from, to: shiftDay(from, size - 1) }
 }

@@ -9,6 +9,7 @@ import {
   type Statistics,
 } from '@crawlfoundry/contracts/keywords'
 import { monthChange, monthNumber } from '@crawlfoundry/contracts/keyword-insights'
+import { supplierAmount } from './order-money-data.ts'
 import type { Locale } from './messages.ts'
 
 export {
@@ -29,6 +30,7 @@ const originLabels = {
   search_console: 'krConsole',
   audit: 'krAudit',
   domains: 'klOriginDomains',
+  ai_answers: 'klOriginAiAnswers',
   ideas: 'klOriginIdeas',
 } as const satisfies Record<Origin, string>
 export function originLabel(origin: Origin) {
@@ -57,7 +59,12 @@ export type Entry = {
 export type Summary = Pick<Library, 'total' | 'summary' | 'withSerp' | 'topTen' | 'lists'>
 export const libraryDefaults: Filter = { page: 1, order: 'volume', desc: true }
 export const rankingDefaults: Filter = { page: 1, tracked: true, order: 'position', desc: false }
-export function currency(price: Statistics['cpc'] | undefined, locale: Locale) {
+export function currency(
+  price: { minor: number; currency: string } | null | undefined,
+  locale: Locale,
+  rate?: string,
+) {
+  if (price?.currency === 'USD') return supplierAmount((price.minor / 100).toFixed(2), locale, rate)
   return price
     ? new Intl.NumberFormat(locale, { style: 'currency', currency: price.currency }).format(
         price.minor / 100,

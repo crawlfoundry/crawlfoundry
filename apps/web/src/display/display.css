@@ -33,6 +33,18 @@ body {
 main {
   container-type: inline-size;
 }
+.money-tip {
+  border-bottom: 1px dotted;
+}
+.money-tip:is(:focus, :hover)::after {
+  content: attr(aria-description);
+  position: fixed;
+  inset: auto 8px 8px;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  text-align: center;
+}
 .card {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -287,11 +299,11 @@ section > .btn {
 .entries p {
   color: var(--sub);
 }
-.meter {
+.gauge {
   display: grid;
   gap: 4px;
 }
-.meter > div:first-child {
+.gauge > div:first-child {
   display: flex;
   justify-content: space-between;
   gap: 16px;
@@ -532,21 +544,21 @@ blockquote {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.swap {
+.task-change {
   display: grid;
   gap: 6px 16px;
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
 }
-.group + .group {
+.task-group + .task-group {
   margin-top: 8px;
 }
 @container (min-width: 560px) {
-  .swap {
+  .task-change {
     grid-template-columns: 1fr 1fr;
   }
-  .swap > .strong {
+  .task-change > .strong {
     grid-column: 1 / -1;
   }
 }
@@ -563,7 +575,7 @@ blockquote {
   font-size: 0.91rem;
   font-weight: 450;
 }
-textarea {
+.instruction {
   width: 100%;
   min-height: 84px;
   padding: 8px 10px;
@@ -807,12 +819,12 @@ td b {
   padding: 0;
   background: none;
 }
-.entry {
+.list-name {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
 }
-.entry input {
+.list-name input {
   flex: 1 1 180px;
   min-width: 0;
   min-height: 36px;
@@ -825,7 +837,8 @@ td b {
   border: 1px solid var(--line);
   border-radius: 8px;
 }
-input[type='checkbox'] {
+.box input,
+.boxes input {
   accent-color: var(--primary);
   width: 16px;
   height: 16px;

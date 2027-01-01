@@ -6,13 +6,28 @@ import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Client } from 'pg'
 import { DocumentId, type Report, type ReportChapter } from '@crawlfoundry/contracts/documents'
-import { digest, reportDelivery, reportLinks, sharedReports, storeDocument } from '@crawlfoundry/core'
-import { printExport } from '@crawlfoundry/core/worker'
-import { listScopes, type Principal } from '@crawlfoundry/database'
+import {
+  digest,
+  reportDelivery,
+  reportLinks,
+  sharedReports,
+  storeDocument,
+  trashService,
+} from '@crawlfoundry/core'
+import { deliverMail } from '@crawlfoundry/core/mail'
+import { printExport, printReport } from '@crawlfoundry/core/worker'
+import {
+  listScopes,
+  mail as outbox,
+  reportDelivery as deliveries,
+  type Principal,
+} from '@crawlfoundry/database'
 import { agentServer, origin, without, type Channel } from '../agent.ts'
 import { october, ranked } from '../capabilities/reports.ts'
 import { setSetupModules, setup, type TestSystem } from '../setup.ts'
+import { fakeSmtp } from '../smtp.ts'
 import { marketReceipt } from './market-channel-fixture.ts'
+import { reportPrintFixture } from './report-print-fixture.ts'
 
 const day = 86400000
 const iso = (time: number) => new Date(time).toISOString().slice(0, 10)
@@ -343,6 +358,35 @@ await test('a report is mailed once, after a confirmation and to allowed address
     assert.equal(await mails(t), 0)
     code = shown.confirm ?? assert.fail()
   })
+  await suite.test('REST and MCP bind the PDF choice to confirmation', async () => {
+    const kept = process.env.CF_RENDER_ENABLED
+    try {
+      delete process.env.CF_RENDER_ENABLED
+      const missing = await send({ pdf: true, recipients })
+      assert.equal(missing.body.error, 'not_configured')
+      assert.deepEqual(missing.body.fields, [{ path: 'pdf', issue: 'not_set_up' }])
+      process.env.CF_RENDER_ENABLED = '1'
+      const preview = await send({ pdf: true, recipients })
+      assert.equal((preview.body.data as { pdf: boolean }).pdf, true)
+      const changed = await send({ pdf: true, confirm: code, note: 'Der Oktober lief gut.' })
+      assert.equal(changed.status, 400)
+      const api = await server.connect('api')
+      const list = await server.rest(api, 'GET', `/api/v1/sites/${a}/report-recipients`)
+      assert.equal(list.status, 200)
+      assert.equal((list.body.data as { way: string }).way, 'smtp')
+      assert.deepEqual(Object.keys(list.body.data as object).sort(), ['items', 'way'])
+      const rest = await server.rest(api, 'POST', `/api/v1/sites/${a}/reports/${id}/deliveries`, {
+        recipients,
+        pdf: true,
+      })
+      assert.equal(rest.status, 200)
+      assert.equal((rest.body.data as { pdf: boolean }).pdf, true)
+      assert.equal(await mails(t), 0)
+    } finally {
+      if (kept === undefined) delete process.env.CF_RENDER_ENABLED
+      else process.env.CF_RENDER_ENABLED = kept
+    }
+  })
   await suite.test('another mail than the confirmed one is refused', async () => {
     for (const args of [
       { note: 'Etwas anderes.' },
@@ -371,7 +415,8 @@ await test('a report is mailed once, after a confirmation and to allowed address
     assert.equal(await mails(t), 1)
     const { data } = (await server.call(program, 'reports_get', { reportId: id, view: 'deliveries' }))
       .body
-    const { items } = data as { items: { state: string }[] }
+    const { items, way } = data as { items: { state: string }[]; way: string }
+    assert.equal(way, 'smtp')
     assert.deepEqual(
       items.map(({ state }) => state),
       ['sent'],
@@ -735,4 +780,226 @@ await test('branding of one website leaves the default of the organization alone
   assert.equal((await server.rest(api, 'POST', written + '/restore', {})).status, 200)
   const back = await server.rest(api, 'GET', written)
   assert.equal((back.body.data as { name: string }).name, 'Eigene')
+})
+
+await test('report PDFs stay bound to the delivery, website and live link', async (suite) => {
+  await using t = await setup()
+  const worker = await t.worker()
+  const kept = process.env.CF_RENDER_ENABLED
+  const { a, b } = t.fixture
+  const manager = await person(t)
+  const report = await saved(t, october)
+  const input = {
+    recipients: ['client@kunde.example'],
+    expiry: '90d' as const,
+    confirmed: true as const,
+    pdf: true,
+  }
+  const send = (delivery: string, at?: number) =>
+    reportDelivery.deliver(t.app, manager, origin, a, report, {
+      ...input,
+      delivery,
+      ...(at && { at }),
+    })
+  const { jobs, build, pdf, print } = reportPrintFixture(t)
+  try {
+    await mailServer(t)
+    delete process.env.CF_RENDER_ENABLED
+    await assert.rejects(send(randomUUID()), fails('not_configured'))
+    await assert.rejects(
+      reportDelivery.savePlan(t.app, manager, origin, a, report, {
+        version: 0,
+        recipients: input.recipients,
+        note: null,
+        pdf: true,
+      }),
+      fails('not_configured'),
+    )
+    assert.equal(await mails(t), 0)
+    process.env.CF_RENDER_ENABLED = '1'
+    await suite.test('a report of another website cannot be queued', async () => {
+      const [scope] = await t.app.read(t.fixture.owner, (tx) => listScopes(tx, b))
+      assert.ok(scope)
+      await assert.rejects(
+        reportDelivery.send(
+          t.app,
+          { ...t.fixture.owner, expectedAccess: scope.stamp },
+          origin,
+          b,
+          report,
+          input,
+        ),
+        fails('not_found'),
+      )
+      assert.equal(await mails(t), 0)
+    })
+    await suite.test('immediate mail waits for print and replays never enqueue it twice', async () => {
+      const id = randomUUID()
+      assert.equal((await send(id)).state, 'sent')
+      const { job, mail } = await jobs(id)
+      assert.equal(await outbox.claim(worker, mail), null)
+      await printReport(worker, job, print, build)
+      // Simulate a crash after the print transaction, before the mail job runs.
+      await printReport(worker, job, () => assert.fail(), build)
+      await assert.rejects(send(id), fails('conflict'))
+      const accepted: string[] = []
+      const deliver = () =>
+        deliverMail(worker, mail, Buffer.alloc(32), {}, (_, message) => {
+          accepted.push(message.attachment?.content ?? '')
+          return Promise.resolve()
+        })
+      assert.equal(await deliver(), 'sent')
+      assert.equal(await deliver(), 'same')
+      assert.deepEqual(accepted, [pdf.toString('base64')])
+      assert.equal(
+        (await t.admin.query('SELECT FROM app.report_print WHERE delivery=$1', [id])).rowCount,
+        0,
+      )
+    })
+    await suite.test('the timer releases a planned PDF once and an abandoned claim stops', async () => {
+      const id = randomUUID()
+      assert.equal((await send(id, Date.now() + day)).state, 'planned')
+      await t.admin.query('UPDATE app.report_send SET due_at=1 WHERE id=$1', [id])
+      await reportDelivery.sendDue(worker)
+      const { job, mail } = await jobs(id)
+      await printReport(worker, job, print, build)
+      const claimed = await outbox.claim(worker, mail)
+      assert.ok(claimed && 'attachment' in claimed && claimed.attachment)
+      assert.equal(await outbox.claim(worker, mail), null)
+    })
+    for (const why of ['print_failed', 'too_large'] as const) {
+      await suite.test(why + ' keeps the link and records the reason', async () => {
+        const id = randomUUID()
+        await send(id)
+        const { job, mail } = await jobs(id)
+        await printReport(
+          worker,
+          job,
+          () =>
+            why === 'print_failed'
+              ? Promise.reject(new Error('Print failed'))
+              : Promise.resolve({ ok: false, reason: 'oversize' }),
+          build,
+        )
+        const sent: string[] = []
+        const result = await deliverMail(
+          worker,
+          mail,
+          Buffer.alloc(32),
+          {},
+          (_, message) =>
+            new Promise<void>((resolve) => {
+              assert.equal(message.attachment, null)
+              sent.push(message.text)
+              resolve()
+            }),
+        )
+        assert.equal(result, 'sent')
+        assert.match(sent[0] ?? '', /\/r\//)
+        const { items } = await reportDelivery.deliveries(t.app, manager, a, report)
+        assert.equal(items.find((r) => r.id === id)?.recipients[0]?.pdfFailure, why)
+      })
+    }
+    await suite.test('only a removed recipient loses the mail', async () => {
+      const delivery = randomUUID()
+      const address = 'former@kunde.example'
+      await reportDelivery.deliver(t.app, manager, origin, a, report, {
+        ...input,
+        delivery,
+        recipients: [...input.recipients, address],
+      })
+      const { rows } = await t.admin.query<{ job: string; id: string; recipient: string }>(
+        'SELECT p.job,m.id,m.recipient FROM app.report_print p JOIN app.mail_outbox m ON m.report_id=p.delivery WHERE p.delivery=$1',
+        [delivery],
+      )
+      await reportDelivery.decideRecipient(t.app, manager, a, { address, decision: 'remove' })
+      assert.equal(rows.length, 2)
+      await printReport(worker, rows[0]?.job ?? assert.fail(), print, build)
+      for (const row of rows) {
+        const claim = await outbox.claim(worker, row.id)
+        if (row.recipient === address) assert.equal(claim, null)
+        else assert.ok(claim && 'attachment' in claim && claim.attachment)
+      }
+    })
+    await suite.test('a queue backlog does not consume the print deadline', async () => {
+      const id = randomUUID()
+      await send(id)
+      const { job, mail } = await jobs(id)
+      await t.admin.query('UPDATE app.report_print SET at=at-3600000 WHERE job=$1', [job])
+      await reportDelivery.sendDue(worker)
+      assert.equal(await outbox.claim(worker, mail), null)
+      await deliveries.printSource(worker, job)
+      const stale = await t.admin.query(
+        'UPDATE app.report_print SET started=started-300001 WHERE job=$1 AND started>at+300000',
+        [job],
+      )
+      assert.equal(stale.rowCount, 1)
+      await reportDelivery.sendDue(worker)
+      const claim = await outbox.claim(worker, mail)
+      assert.ok(claim && 'attachment' in claim && claim.attachment === null)
+    })
+    await suite.test('a lost print job eventually releases just the link', async () => {
+      const id = randomUUID()
+      await send(id)
+      const { job, mail } = await jobs(id)
+      await t.admin.query('UPDATE app.report_print SET at=1 WHERE job=$1', [job])
+      await reportDelivery.sendDue(worker)
+      await printReport(worker, job, () => assert.fail(), build)
+      const claimed = await outbox.claim(worker, mail)
+      assert.ok(claimed && 'attachment' in claimed && claimed.attachment === null)
+      await outbox.finish(worker, mail, claimed.attempt, 'sent', { tooLarge: false, uncertain: false })
+    })
+    await suite.test('the SMTP limit is recorded against the recipient', async () => {
+      await using smtp = await fakeSmtp({ capabilities: ['SIZE 1500'] })
+      await t.admin.query('UPDATE app.mail_setting SET port=$1', [smtp.port])
+      const id = randomUUID()
+      await send(id)
+      const { job, mail } = await jobs(id)
+      await printReport(
+        worker,
+        job,
+        () => Promise.resolve({ ok: true, pdf: Buffer.concat([pdf, Buffer.alloc(1400)]) }),
+        build,
+      )
+      const result = await deliverMail(worker, mail, Buffer.alloc(32), {
+        plaintext: true,
+        resolve: () => Promise.resolve('127.0.0.1'),
+      })
+      assert.equal(result, 'sent')
+      assert.equal(smtp.messages.length, 1)
+      assert.doesNotMatch(smtp.messages[0] ?? '', /multipart\/mixed/)
+      const { items } = await reportDelivery.deliveries(t.app, manager, a, report)
+      assert.equal(items.find((r) => r.id === id)?.recipients[0]?.pdfFailure, 'too_large')
+    })
+    await suite.test('withdrawal before print or after print prevents dispatch', async () => {
+      for (const printed of [false, true]) {
+        const id = randomUUID()
+        const sent = await send(id)
+        assert.ok(sent.state === 'sent')
+        const { job, mail } = await jobs(id)
+        if (printed) await printReport(worker, job, print, build)
+        await reportLinks.revokeLink(t.app, manager, a, sent.link.id)
+        if (!printed)
+          await printReport(
+            worker,
+            job,
+            () => assert.fail(),
+            () => assert.fail(),
+          )
+        assert.equal(await outbox.claim(worker, mail), null)
+      }
+    })
+    await suite.test('moving the report to the trash stops a printed mail', async () => {
+      const id = randomUUID()
+      await send(id)
+      const { job, mail } = await jobs(id)
+      await printReport(worker, job, print, build)
+      await trashService(t.app).put(manager, a, { kind: 'reports.report', items: [report] })
+      assert.equal(await outbox.claim(worker, mail), null)
+    })
+  } finally {
+    if (kept === undefined) delete process.env.CF_RENDER_ENABLED
+    else process.env.CF_RENDER_ENABLED = kept
+    await worker.close()
+  }
 })

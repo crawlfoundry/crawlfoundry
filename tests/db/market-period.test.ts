@@ -84,6 +84,16 @@ await test('market quotes, competing admissions and settlement carry open holds 
         [budget],
       )
     ).rows[0]
+  // A series can expose only coverage without a visible budget.
+  const projected = await db.query(
+    `SELECT jobs.market_available(j.workspace_id,j.organization_id,j.customer_id,j.actor,j.plan,$2)::int AS raw,
+       billing.series_coverage(jsonb_populate_record(NULL::jobs.market_series,
+         jsonb_build_object('workspace_id',j.workspace_id,'organization_id',j.organization_id,
+           'customer_id',j.customer_id,'plan',j.plan)),$2)::int AS shown
+     FROM jobs.market_order j WHERE j.id=$1`,
+    [prior.id, Date.now()],
+  )
+  assert.deepEqual(projected.rows, [{ raw: 2 * cost, shown: cost }])
   await accept(prior)
   const claim = await marketOrders.claim(worker, prior.id, supplierScope(config))
   assert.ok(claim && (await marketOrders.authorizeDispatch(worker, prior.id, claim.generation)))

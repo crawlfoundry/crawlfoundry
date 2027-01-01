@@ -1,10 +1,12 @@
 // People, organizations and credit on the operator's pages, and the page behind the
 // mailed link. Everything runs against the real server and database.
+import { randomBytes } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
+import { switchTheme } from './language.ts'
 
 await test('the operator finds a person, helps with credit and access, and removes an account', async () => {
   await using app = await product()
@@ -72,7 +74,7 @@ await test('the operator finds a person, helps with credit and access, and remov
     await line(/^Passwort/)
       .getByText('Der E-Mail-Versand ist nicht eingerichtet.')
       .waitFor()
-    assert.equal(await main.getByRole('button', { name: 'Link schicken' }).count(), 0)
+    assert.equal(await main.getByRole('button', { name: 'Hinweis schicken' }).count(), 0)
 
     // Credit belongs to the organization and is booked once per dialog.
     const balance = async () =>
@@ -83,8 +85,8 @@ await test('the operator finds a person, helps with credit and access, and remov
         )
       ).rows[0]!.free
     const before = Number(await balance())
-    await main.getByRole('button', { name: 'Guthaben geben: Studio Nord' }).click()
-    const give = dialog.getByRole('button', { name: /geben$/ })
+    await main.getByRole('button', { name: 'Guthaben schenken: Studio Nord' }).click()
+    const give = dialog.getByRole('button', { name: /^Schenken/ })
     await dialog.getByLabel('Betrag in Euro').fill('501')
     // A refusal has the colour of an error, both while typing and after sending.
     const refused = (text: RegExp) =>
@@ -97,10 +99,11 @@ await test('the operator finds a person, helps with credit and access, and remov
         bad.remove()
         return same
       })
-    assert.ok(await refused(/^Mehr als 500,00/))
+    assert.ok(await refused(/^Mehr als 500/))
     await dialog.getByLabel('Grund').fill('Ticket 121')
     assert.ok(await give.isDisabled())
     await dialog.getByLabel('Betrag in Euro').fill('12,50')
+    await dialog.getByRole('button', { name: 'Schenken · 12,50 €' }).waitFor()
     await accessibility(page)
     await page.screenshot({ path: '.agent-work/staging/browser/admin-dialog-credit.png' })
     // The answer is lost after the booking. The same request again changes nothing.
@@ -144,16 +147,24 @@ await test('the operator finds a person, helps with credit and access, and remov
     await dialog.getByText(/^Das Konto hat sich inzwischen geändert/).waitFor()
     await page.keyboard.press('Escape')
 
-    // With mail the person gets a link the operator never sees.
+    // The operator sends a reminder without a link or a code.
     await pg.query(`INSERT INTO app.mail_setting(host,port,security,sender,version,updated_at)
       VALUES('smtp.example',465,'tls','post@seo.example',1,1)`)
     await page.goto(page.url())
-    await main.getByRole('button', { name: 'Link schicken' }).click()
+    await main.getByRole('button', { name: 'Hinweis schicken' }).click()
     const answer = page.waitForResponse((r) => r.url().endsWith('/change'))
-    await accept('Link schicken')
-    await dialog.getByText('Der Link ist an ' + person.email + ' unterwegs.').waitFor()
+    await accept('Hinweis schicken')
+    await dialog.getByText('Der Hinweis ist an ' + person.email + ' unterwegs.').waitFor()
     const mail = await pg.query<{ text_body: string }>('SELECT text_body FROM app.mail_outbox')
-    const token = /\/reset#([A-Za-z0-9_-]{43})/.exec(mail.rows[0]!.text_body)![1]!
+    assert.doesNotMatch(mail.rows[0]!.text_body, /#|\d{6}/)
+    assert.equal((await pg.query('SELECT FROM app.password_reset')).rowCount, 0)
+    // Keep checking links already issued before the upgrade.
+    const token = randomBytes(32).toString('base64url')
+    await pg.query(
+      `INSERT INTO app.password_reset(user_id,token_hash,epoch,created_at,expires_at)
+       VALUES($1,encode(sha256($2::bytea),'hex'),$3,1,9999999999999)`,
+      [editor.subject, token, site.epoch],
+    )
     assert.ok(!(await (await answer).text()).includes(token))
     await accept('Verstanden')
 
@@ -206,7 +217,7 @@ await test('the operator finds a person, helps with credit and access, and remov
     await accessibility(page)
     await page.screenshot({ path: '.agent-work/staging/browser/admin-dialog-invite.png' })
     await accept('Einladung schicken')
-    await dialog.getByText('Die Einladung ist an neu@seo.example unterwegs.').waitFor()
+    await dialog.getByText('Die Einladung wird an neu@seo.example verschickt.').waitFor()
     await accept('Verstanden')
     const invited = await pg.query<{ spend_cents: number; permission: { level: string } }>(
       'SELECT spend_cents,permission FROM app.invitation WHERE email=$1',
@@ -224,7 +235,7 @@ await test('the operator finds a person, helps with credit and access, and remov
     // Every page in both themes and on a small screen.
     for (const theme of ['light', 'dark']) {
       await page.setViewportSize({ width: 1440, height: 940 })
-      if (theme === 'dark') await page.getByRole('button', { name: 'Dunkle Darstellung' }).click()
+      if (theme === 'dark') await switchTheme(page, 'dark')
       for (const [name, path] of [
         ['users', '/admin/users'],
         ['user', '/admin/users/~' + editor.subject],

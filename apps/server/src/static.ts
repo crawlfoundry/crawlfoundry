@@ -5,7 +5,25 @@ import { promisify } from 'node:util'
 import { brotliCompress, constants, gzip } from 'node:zlib'
 import type { Context } from 'hono'
 import { getMimeType } from 'hono/utils/mime'
+import { starterPath } from '@crawlfoundry/contracts/computer'
 import { Fault } from '@crawlfoundry/core'
+
+export async function webBuild(webRoot?: string): Promise<string | undefined> {
+  if (!webRoot) return undefined
+  let html: string
+  try {
+    html = await readFile(join(webRoot, 'index.html'), 'utf8')
+  } catch {
+    return undefined
+  }
+  const scripts = [...html.matchAll(/<script\b([^>]*)>/gi)].filter(([, attrs]) =>
+    /(?:^|\s)type\s*=\s*(?:"module"|'module'|module(?=\s|\/|$))/i.test(attrs ?? ''),
+  )
+  if (scripts.length !== 1) return undefined
+  const src = /(?:^|\s)src\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/i.exec(scripts[0]?.[1] ?? '')
+  const target = src?.[1] ?? src?.[2] ?? src?.[3]
+  return target ? /^\/assets\/(index-[\w-]+\.js)$/.exec(target)?.[1] : undefined
+}
 
 // Paths the server answers itself (ADR 0010). Every other GET is an app address and
 // receives the shell, without a database call. Unknown reserved paths stay JSON 404.
@@ -103,6 +121,14 @@ function fresh(c: Context, etag: string) {
 }
 
 export function webFiles(webRoot: string, assetRoot = webRoot) {
+  async function starter(c: Context) {
+    if (new URL(c.req.url).pathname !== starterPath) throw new Fault('not_found')
+    const bytes = await readFile(join(webRoot, starterPath.slice(1))).catch(() => undefined)
+    if (!bytes) throw new Fault('not_found')
+    c.header('Content-Type', 'application/gzip')
+    c.header('Cache-Control', immutable)
+    return c.body(bytes)
+  }
   async function asset(c: Context): Promise<Response> {
     const name = assetPath.exec(c.req.path)?.[1]
     if (!name) throw new Fault('not_found')
@@ -125,7 +151,8 @@ export function webFiles(webRoot: string, assetRoot = webRoot) {
   // The shell is the same for every caller and holds no session data. Browsers revalidate
   // it on every start, so a release takes effect at the next load.
   async function shell(c: Context): Promise<Response> {
-    if (reserved.test(c.req.path)) throw new Fault('not_found')
+    if (reserved.test(c.req.path) || /^\/starter(?:[-./]|$)|\.tgz(?:\/|$)/i.test(c.req.path))
+      throw new Fault('not_found')
     const shared = publicReport.test(c.req.path)
     const html = await readFile(join(webRoot, 'index.html')).catch(() => undefined)
     if (!html) throw new Fault('not_found')
@@ -142,5 +169,5 @@ export function webFiles(webRoot: string, assetRoot = webRoot) {
     if (fresh(c, etag)) return c.body(null, 304)
     return c.body(html)
   }
-  return { asset, shell }
+  return { asset, starter, shell }
 }

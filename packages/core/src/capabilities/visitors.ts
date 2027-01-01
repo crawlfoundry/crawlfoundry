@@ -67,7 +67,7 @@ import {
 } from '../index.ts'
 import { paths, windowed, without } from './audit-parts.ts'
 import { wrong } from './execute.ts'
-import { asFile } from './items.ts'
+import { measurementFile } from './items.ts'
 import {
   accepted,
   because,
@@ -141,8 +141,22 @@ async function performance(call: Call, input: z.infer<typeof VisitorSummaryInput
   )
   const missing = [
     ...(current.missing ? [{ fields: ['figures'], reason: current.missing }] : []),
-    ...(compare !== 'none' && !change ? [{ fields: ['change'], reason: 'no_comparison' as const }] : []),
+    ...(compare !== 'none' && !change
+      ? [
+          {
+            fields: earlier?.values ? ['change'] : ['before', 'change'],
+            reason: 'no_comparison' as const,
+            availableFrom: found.availableFrom ?? null,
+          },
+        ]
+      : []),
   ]
+  if (compare === 'year' && earlier?.values && earlier.values.visitors === null)
+    missing.push({
+      fields: ['before.visitors', 'change.visitors'],
+      reason: 'no_comparison',
+      availableFrom: found.availableFrom ?? null,
+    })
   if (fields.length)
     missing.push({
       fields,
@@ -160,7 +174,7 @@ async function performance(call: Call, input: z.infer<typeof VisitorSummaryInput
       change: change && changes(change),
       ...{ days: current.days, known: current.known },
       series: course(found.series, figures),
-      seriesBefore: input.compare ? course(found.compareSeries, figures) : null,
+      seriesBefore: input.compare && earlier?.values ? course(found.compareSeries, figures) : null,
     },
     ...about({ source }, 'figures'),
     period: {
@@ -178,8 +192,8 @@ const summary = capability({
   ...read,
   title: { de: 'Besucher im Überblick', en: 'Visitors at a glance' },
   text: {
-    de: 'Besucher, Besuche, Aufrufe und Verweildauer mit der Veränderung zum Zeitraum davor, mit interval der Verlauf.',
-    en: 'Visitors, visits, views and length with the change against the period before, with interval the course.',
+    de: 'Besucher, Besuche, Aufrufe und Verweildauer im Vergleich zum Zeitraum davor oder zum Vorjahr. Mit interval siehst du den Verlauf.',
+    en: 'Visitors, visits, views and length against the previous period or the previous year. Add interval for the course.',
   },
   input: VisitorSummaryInput,
   output: VisitorSummary,
@@ -833,16 +847,12 @@ const file = capability({
   output: FileReady,
   rest: { method: 'GET', path: base + '/export' },
   example: { type: 'days' },
-  async run(call, { type = 'breakdown', by, format, period }) {
+  run(call, { type = 'breakdown', by, format, period }) {
     if (by && type !== 'breakdown') throw wrong('by', 'only_for_breakdown')
     const last = { last: lastOf(period) }
-    const data =
-      type === 'behavior'
-        ? await asFile(call, 'behavior.pages', format)
-        : type === 'days'
-          ? await asFile(call, 'visitors.days', format, last)
-          : await asFile(call, 'visitors.breakdown', format, { ...last, by: by ?? 'page' })
-    return { data }
+    if (type === 'behavior') return measurementFile(call, 'behavior.pages', format)
+    if (type === 'days') return measurementFile(call, 'visitors.days', format, last)
+    return measurementFile(call, 'visitors.breakdown', format, { ...last, by: by ?? 'page' })
   },
 })
 

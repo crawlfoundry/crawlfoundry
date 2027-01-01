@@ -319,3 +319,26 @@ await test('hidden candidates occupy their places in offers, admission and dispa
   await w.drain()
   assert.equal(w.posts(), 0)
 })
+
+await test('research creation and extension explain rejected seeds without repeating them', async () => {
+  await using t = await setup()
+  await using w = await world(t)
+  const { owner, a } = t.fixture
+  const create = (seed: string) =>
+    w.discovery.create(owner, a, { market: 'DE', language: 'de', seeds: [seed], groups: ['base'] })
+  const run = await create('Fahrrad')
+  assert.deepEqual(run.seeds, ['Fahrrad'])
+  for (const [seed, issue] of [
+    ['%', 'seed_empty'],
+    ['2024', 'seed_numeric'],
+    ['https://example.org', 'seed_url'],
+    ['x'.repeat(81), 'seed_length'],
+    ['rot '.repeat(11), 'seed_words'],
+  ] as const) {
+    const error = { code: 'invalid_request', details: { fields: [{ path: 'seeds', issue }] } }
+    await assert.rejects(create(seed), error)
+    await assert.rejects(w.discovery.extend(owner, a, run.number, { seeds: [seed] }), error)
+  }
+  const extended = await w.discovery.extend(owner, a, run.number, { seeds: ['Fahrradkette'] })
+  assert.ok(extended.seeds.includes('Fahrradkette'))
+})

@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { Client } from 'pg'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fakeSmtp } from '../smtp.ts'
 import { test } from 'node:test'
 import type { Page } from 'playwright'
 import { issueCode } from '@crawlfoundry/database/operator'
@@ -9,7 +12,11 @@ import { launch } from './browser.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 
 await test('an own server: setup, sign-up with approval, second step and a forgotten password', async () => {
-  await using t = await blankInstallation({ web: true })
+  await using smtp = await fakeSmtp()
+  await using t = await blankInstallation({
+    web: true,
+    mail: { resolve: () => Promise.resolve('127.0.0.1'), plaintext: true, timeout: 5000 },
+  })
   const [owner, guest] = [secret(), secret()]
   const browser = await launch()
   const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
@@ -45,6 +52,12 @@ await test('an own server: setup, sign-up with approval, second step and a forgo
     const operator = await open()
     await operator.goto(t.origin)
     await heading(operator, 'Willkommen bei Crawl Foundry')
+    const caps = await operator.request.get(t.origin + '/api/v1/capabilities')
+    const shared = ((await caps.json()) as { sharedNetwork?: boolean }).sharedNetwork
+    assert.equal(
+      await operator.getByText(/Alle teilen dieselben Anmeldegrenzen/).count(),
+      shared ? 1 : 0,
+    )
     await look(operator, 'setup')
     await operator.getByLabel('Einmalcode').fill(await issueCode(t.urls.migrate, t.epoch))
     await button(operator, 'Weiter').click()
@@ -65,11 +78,10 @@ await test('an own server: setup, sign-up with approval, second step and a forgo
 
     await operator.goto(t.origin + '/admin/registration')
     // The pages of the operator are the first group of the settings, even before any website.
-    await heading(operator, 'Einstellungen')
+    await heading(operator, 'Registrierung')
     const entry = operator.getByRole('group', { name: 'Betreiber Ganze Installation' })
     await entry.locator('[aria-current=page]', { hasText: 'Registrierung' }).waitFor()
     await operator.getByText('Jeder', { exact: true }).click()
-    await operator.getByText('Keine offenen Anfragen').waitFor()
 
     await visitor.goto(t.origin)
     await look(visitor, 'signin')
@@ -83,11 +95,13 @@ await test('an own server: setup, sign-up with approval, second step and a forgo
     await visitor.reload()
     await heading(visitor, 'Anfrage gesendet')
 
-    await operator.reload()
-    await operator.getByText('anna@guest.example').waitFor()
+    // The overview collects what waits, also a request for an account.
+    await operator.goto(t.origin + '/admin')
+    const request = operator.getByRole('button', { name: /^Neues Konto wartet.*anna@guest\.example/ })
+    await request.click()
     await look(operator, 'admin')
     await button(operator, 'Freigeben').click()
-    await operator.getByText('Keine offenen Anfragen').waitFor()
+    await request.waitFor({ state: 'detached' })
 
     await visitor.reload()
     await heading(visitor, 'Dein Konto ist freigegeben')
@@ -150,6 +164,42 @@ await test('an own server: setup, sign-up with approval, second step and a forgo
     await lost.getByText('Du betreibst sie selbst?').click()
     await lost.getByText('node dist/cf.mjs reset').waitFor()
     await look(lost, 'forgot')
+
+    const db = new Client({ connectionString: t.urls.migrate })
+    await db.connect()
+    try {
+      await db.query(
+        `INSERT INTO app.mail_setting(host,port,security,sender,version,updated_at)
+         VALUES('smtp.example',$1,'tls','post@seo.example',1,1)`,
+        [smtp.port],
+      )
+    } finally {
+      await db.end()
+    }
+    await lost.reload()
+    await lost.locator('input[type=email]').fill('anna@guest.example')
+    await button(lost, 'Code schicken').click()
+    await heading(lost, 'Code und neues Passwort')
+    await look(lost, 'reset-code')
+    for (let i = 0; i < 100 && !smtp.messages.length; i++) await delay(100)
+    const body = Buffer.from(smtp.messages[0]!.split('\r\n\r\n')[1]!, 'base64').toString()
+    const code = /\b([A-Z2-9]{4} [A-Z2-9]{4} [A-Z2-9]{4})\b/.exec(body)?.[1]
+    assert.ok(code)
+    const replacement = secret()
+    await lost.reload()
+    await lost.locator('input[type=email]').fill('anna@guest.example')
+    await button(lost, 'Code schicken').click()
+    await lost.getByText(/Versuche es ab .*Postfach/).waitFor()
+    await button(lost, 'Ich habe schon einen Code').click()
+    await lost.getByLabel('Code, 12 Zeichen').fill(code.toLowerCase().replaceAll(' ', '-'))
+    assert.equal(await lost.locator('input[name=code]').inputValue(), code)
+    await lost.locator('input[name=password]').fill(replacement)
+    await button(lost, 'Passwort speichern').click()
+    await heading(lost, 'Dein neues Passwort gilt')
+    await button(lost, 'Anmelden').click()
+    await enter(lost, 'anna@guest.example', replacement)
+    await button(lost, 'Anmelden').click()
+    await heading(lost, 'Zweite Anmeldung')
   } finally {
     await browser.close()
   }

@@ -31,7 +31,7 @@ import {
 import { Stored, type DocumentId } from '@crawlfoundry/contracts/documents'
 import { ExportFile, ExportFormat, type ExportLocale } from '@crawlfoundry/contracts/exports'
 import { TrashEntry } from '@crawlfoundry/contracts/trash'
-import { read, RequestError } from './api.ts'
+import { read, write, RequestError } from './api.ts'
 
 const Items = z.strictObject({ items: z.array(TrashEntry) })
 const Formats = z.strictObject({ formats: z.array(ExportFormat) })
@@ -51,8 +51,8 @@ export function reportApi(session: string, { workspaceId, accessRevision }: Site
       if (value.site.workspaceId !== workspaceId) throw new RequestError('proxy')
       return value
     },
-    create: (json: CreateReport) => read(route.$post({ param, json }), Stored),
-    template: (json: TemplateFromReport) => read(route.template.$post({ param, json }), ReportTemplate),
+    create: (json: CreateReport) => write(route.$post({ param, json }), Stored),
+    template: (json: TemplateFromReport) => write(route.template.$post({ param, json }), ReportTemplate),
     formats: (signal: AbortSignal) => read(route.files.$get({ param }, { init: { signal } }), Formats),
     // The finished file with its name. A PDF takes a moment to print.
     file: async (id: DocumentId, format: ExportFormat, locale: ExportLocale) => {
@@ -79,9 +79,9 @@ export function reportApi(session: string, { workspaceId, accessRevision }: Site
       ),
     recipients: (signal: AbortSignal) =>
       read(route.recipients.$get({ param }, { init: { signal } }), ReportRecipients),
-    decide: (json: DecideRecipient) => read(route.recipients.$post({ param, json }), ReportRecipients),
+    decide: (json: DecideRecipient) => write(route.recipients.$post({ param, json }), ReportRecipients),
     remove: (id: DocumentId) =>
-      read(route.trash[':id'].$post({ param: { ...param, id }, json: {} }), Items),
+      write(route.trash[':id'].$post({ param: { ...param, id }, json: {} }), Items),
   }
 }
 
@@ -93,9 +93,9 @@ export function templateApi(session: string, { organizationId, accessRevision }:
   const param = { organizationId }
   return {
     list: (signal: AbortSignal) => read(route.$get({ param }, { init: { signal } }), ReportTemplates),
-    save: (json: SaveTemplate) => read(route.$post({ param, json }), ReportTemplate),
+    save: (json: SaveTemplate) => write(route.$post({ param, json }), ReportTemplate),
     remove: (id: TemplateId) =>
-      read(route[':id'].trash.$post({ param: { ...param, id }, json: {} }), Items),
+      write(route[':id'].trash.$post({ param: { ...param, id }, json: {} }), Items),
   }
 }
 
@@ -112,7 +112,7 @@ export function deliveryApi(session: string, { workspaceId, accessRevision }: Si
     brand: async (signal: AbortSignal) =>
       scoped(await read(route.brand.$get({ param: { workspaceId } }, { init: { signal } }), BrandState)),
     saveBrand: async (json: SaveBrand) =>
-      scoped(await read(route.brand.$post({ param: { workspaceId }, json }), BrandState)),
+      scoped(await write(route.brand.$post({ param: { workspaceId }, json }), BrandState)),
     suggestBrand: () =>
       read(route.brand.suggestions.$post({ param: { workspaceId }, json: {} }), BrandSuggestion),
     recipients: (signal: AbortSignal) =>
@@ -137,6 +137,6 @@ export function deliveryApi(session: string, { workspaceId, accessRevision }: Si
         ),
       ),
     savePlan: async (id: DocumentId, json: SaveReportPlan) =>
-      scoped(await read(route.plan[':id'].$post({ param: { workspaceId, id }, json }), ReportPlan)),
+      scoped(await write(route.plan[':id'].$post({ param: { workspaceId, id }, json }), ReportPlan)),
   }
 }

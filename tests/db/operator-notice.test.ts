@@ -2,7 +2,12 @@
 // every SQL check list of a stored reason equals the enum derived from its family
 // map, and a purchase that failed for an operator reason leaves one activity entry
 // and one mail per reason and day. Other reasons notify nobody.
+import { ComparisonReason, PageReason } from '@crawlfoundry/contracts/content-comparison'
+import { LabReason } from '@crawlfoundry/contracts/answer-lab'
 import { BackupFailure } from '@crawlfoundry/contracts/session'
+import { StudyReason } from '@crawlfoundry/contracts/competitor-study'
+import { AnalysisReason } from '@crawlfoundry/contracts/website-knowledge'
+import { ChatReason } from '@crawlfoundry/contracts/chat'
 import { PaymentFailure, RefundFailure } from '@crawlfoundry/contracts/payments'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
@@ -11,10 +16,15 @@ import { Client } from 'pg'
 import { MarketFailure } from '@crawlfoundry/contracts/backlinks'
 import { KeywordFailure } from '@crawlfoundry/contracts/keyword-orders'
 import { LocalVolumeFailure } from '@crawlfoundry/contracts/local-volume'
+import { CodeDeliveryReason } from '@crawlfoundry/contracts/signup'
 import { MailFailure } from '@crawlfoundry/contracts/mail'
 import { PlaceFailure } from '@crawlfoundry/contracts/market-places'
 import { VisibilityFailure } from '@crawlfoundry/contracts/orders'
-import { ReportSendFailure } from '@crawlfoundry/contracts/shared-reports'
+import {
+  ReportMailFailure,
+  ReportPdfFailure,
+  ReportSendFailure,
+} from '@crawlfoundry/contracts/shared-reports'
 import { AgentStartReason, operatorReasons } from '@crawlfoundry/contracts/reasons'
 import { SourceFailure } from '@crawlfoundry/contracts/sources'
 import { PingIssue } from '@crawlfoundry/contracts/index-ping'
@@ -24,6 +34,25 @@ import { setup, type TestSystem } from '../setup.ts'
 
 const hex = () => createHash('sha256').update(randomUUID()).digest('hex')
 const checks = [
+  {
+    table: 'jobs.knowledge_analysis',
+    name: 'knowledge_analysis_reason_check',
+    values: AnalysisReason.options,
+  },
+  { table: 'data.content_comparison', name: 'comparison_reason', values: ComparisonReason.options },
+  {
+    table: 'jobs.content_comparison_part',
+    name: 'comparison_part_reason',
+    values: ComparisonReason.options,
+  },
+  { table: 'jobs.content_comparison_page', name: 'comparison_page_reason', values: PageReason.options },
+  { table: 'data.answer_lab', name: 'lab_reason', values: LabReason.options },
+  { table: 'data.answer_lab_check', name: 'lab_check_reason', values: LabReason.options },
+  { table: 'jobs.answer_lab', name: 'lab_job_reason', values: LabReason.options },
+  { table: 'jobs.answer_lab_part', name: 'lab_part_reason', values: LabReason.options },
+  { table: 'jobs.competitor_study', name: 'study_reason', values: StudyReason.options },
+  { table: 'data.competitor_study_result', name: 'study_text_reason', values: StudyReason.options },
+  { table: 'app.chat_turn', name: 'chat_turn_reason', values: ChatReason.options },
   { table: 'jobs.task_wake', name: 'task_wake_start_reason', values: AgentStartReason.options },
   { table: 'jobs.agent_start', name: 'agent_start_reason', values: AgentStartReason.options },
   { table: 'app.installation', name: 'backup_reason_bound', values: BackupFailure.options },
@@ -33,6 +62,7 @@ const checks = [
   { table: 'jobs.keyword_order', name: 'keyword_failure', values: KeywordFailure.options },
   { table: 'jobs.local_volume_order', name: 'local_volume_failure', values: LocalVolumeFailure.options },
   { table: 'data.visibility_run', name: 'visibility_run_bound', values: VisibilityFailure.options },
+  { table: 'app.mail_outbox', name: 'mail_code_reason', values: CodeDeliveryReason.options },
   { table: 'app.mail_outbox', name: 'mail_outbox_bound', values: MailFailure.options },
   { table: 'data.market_place_load', name: 'market_place_failure', values: PlaceFailure.options },
   { table: 'data.link_check_row', name: 'link_check_row_bound', values: LinkCheckReason.options },
@@ -43,6 +73,16 @@ const checks = [
   {
     ...{ table: 'data.site_comparison_page', name: 'site_comparison_page_bound' },
     values: LinkCheckReason.options,
+  },
+  {
+    table: 'app.report_delivery_recipient',
+    name: 'report_pdf_failure',
+    values: ReportPdfFailure.options,
+  },
+  {
+    table: 'app.report_delivery_recipient',
+    name: 'report_recipient_failure',
+    values: ReportMailFailure.options,
   },
   { table: 'app.report_send', name: 'report_send_failure', values: ReportSendFailure.options },
   { table: 'data.chrome_speed', name: 'chrome_speed_reason', values: SourceFailure.options },

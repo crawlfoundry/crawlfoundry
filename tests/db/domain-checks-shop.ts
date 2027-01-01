@@ -1,7 +1,10 @@
 // The purchase of a check step by step, as the app, the worker and the test play it.
 import assert from 'node:assert/strict'
 import { sql } from 'drizzle-orm'
-import type { Principal } from '@crawlfoundry/database'
+import { organizations, type Principal } from '@crawlfoundry/database'
+import { domainCheckService } from '@crawlfoundry/core/domain-checks'
+import { checkRunner } from '../../packages/core/src/domain-check-runner.ts'
+import { simulateChecks } from '../../packages/core/src/providers/check-simulator.ts'
 import { setup } from '../setup.ts'
 
 type Query = ReturnType<typeof sql>
@@ -105,4 +108,100 @@ export async function shop(resources: AsyncDisposableStack) {
       await admin('SELECT state FROM data.domain_check WHERE organization_id=$1 AND number=$2', [org, n])
     )[0]?.state
   return { t, app, run, admin, day, input, offer, quote, accept, send, receive, settle, wallet, state }
+}
+
+// The real signed relay with a played supplier. One order can have many requests.
+export async function connectShop(
+  resources: AsyncDisposableStack,
+  visibility = true,
+  claudeCost?: number,
+) {
+  const paths: string[] = []
+  const { linkedInstallation } = await import('./connect-linked-fixture.ts')
+  const play = simulateChecks()
+  const t = await linkedInstallation(
+    resources,
+    visibility ? ['marketLinks', 'visibility'] : ['marketLinks'],
+    async (request) => {
+      if (request.method === 'POST') paths.push(request.url)
+      const raw = await play(request)
+      if (claudeCost !== undefined && request.url.endsWith('/claude/llm_responses/live')) {
+        const answer = JSON.parse(raw) as { cost: number; tasks: [{ cost: number }] }
+        answer.cost = claudeCost
+        answer.tasks[0].cost = claudeCost
+        return JSON.stringify(answer)
+      }
+      if (!request.url.endsWith('/appendix/user_data')) return raw
+      const reply = JSON.parse(raw) as { tasks: [{ result: [{ price: Record<string, unknown> }] }] }
+      const rate = (cost: number) => ({ priority_normal: [{ cost_type: 'per_request', cost }] })
+      const scraper = { llm_scraper: { live: { advanced: rate(0.004) } } }
+      const { price } = reply.tasks[0].result[0]
+      price.ai_optimization = {
+        chat_gpt: { ...scraper, llm_responses: { live: rate(0.002) } },
+        claude: { llm_responses: { live: rate(0.005) } },
+        perplexity: { llm_responses: { live: rate(0.001) } },
+        gemini: scraper,
+        llm_mentions: {
+          search_mentions: {
+            live: {
+              priority_normal: [
+                { cost_type: 'per_request', cost: 0.1 },
+                { cost_type: 'per_result', cost: 0.001 },
+              ],
+            },
+          },
+        },
+      }
+      price.content_analysis = { summary: { live: rate(0.03) } }
+      return JSON.stringify(reply)
+    },
+  )
+  const { own, hub, team, worker } = t
+  const { owner } = own.fixture
+  const info = await own.app.read(owner, (tx) => organizations.info(tx, team))
+  assert.ok(owner.kind === 'session' && info)
+  const actor = { ...owner, expectedAccess: info.accessRevision }
+  const checks = domainCheckService(own.app, hub.checkAccount)
+  const quoteCheck = async (prompt = false) => {
+    const offer = await checks.quote(
+      actor,
+      team,
+      prompt
+        ? {
+            check: {
+              kind: 'prompt',
+              question: 'Welche Blumen blühen im Mai?',
+              domain: null,
+              brand: null,
+              engines: ['chatgpt', 'gemini'],
+            },
+            place: { market: 'DE', language: 'de' },
+          }
+        : {
+            check: {
+              kind: 'links',
+              domain: 'fremd.example',
+              modules: [
+                { module: 'linkTotals', rows: 1 },
+                { module: 'anchors', rows: 1000 },
+              ],
+            },
+          },
+    )
+    assert.ok(offer.state === 'offer')
+    const { id, maximumCents, priceVersion } = offer.quote
+    assert.equal(maximumCents, offer.cents)
+    assert.equal(offer.payer, 'connect')
+    assert.equal(offer.markupPercent, 40)
+    assert.ok(offer.quote.availableCents !== null && offer.quote.availableCents >= maximumCents)
+    return { id, maximumCents, priceVersion }
+  }
+  const runCheck = () => checkRunner(worker, () => hub.checkAccount(), new AbortController().signal)()
+  const buyCheck = async (price: Awaited<ReturnType<typeof quoteCheck>>) => {
+    const { number } = await checks.buy(actor, team, price)
+    assert.ok(number)
+    return { number }
+  }
+  const entry = (number: number) => checks.entry(actor, team, { number, site: null })
+  return { ...t, paths, checks, actor, quoteCheck, buyCheck, runCheck, entry }
 }

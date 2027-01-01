@@ -4,6 +4,12 @@ import { researchDevice } from '@crawlfoundry/contracts/keyword-discovery'
 import { rankingSeries } from './keyword-library.ts'
 import { sqlState, type Tx } from './connection.ts'
 
+export async function trackedQueries(tx: Tx, site: string, market: string, language: string) {
+  const { rows } = await tx.execute(sql`SELECT DISTINCT normalized FROM data.keyword
+    WHERE workspace_id=${site} AND market=${market} AND language=${language} AND engine='google' AND tracked`)
+  return rows.map(({ normalized }) => z.string().parse(normalized))
+}
+
 // Saved keywords of the market with their latest metrics reading, if any.
 const Saved = z.object({
   id: z.uuid(),
@@ -20,6 +26,34 @@ export async function savedKeywords(tx: Tx, site: string, market: string, langua
     WHERE k.workspace_id=${site} AND k.market=${market} AND k.language=${language} AND k.location=''
     ORDER BY k.created_at LIMIT 20000`)
   return z.array(Saved).parse(result.rows)
+}
+// Both the question and its answer must still be readable under visibility RLS.
+export async function savedSearches(tx: Tx, site: string, market: string, language: string) {
+  const { rows } = await tx.execute(sql`
+    WITH latest AS (
+      SELECT DISTINCT ON (a.prompt,a.provider,a.model)
+        a.workspace_id,a.answer,a.question,a.provider,a.model,a.measured_at
+      FROM data.visibility_answer a
+      JOIN data.document q ON q.workspace_id=a.workspace_id AND q.id=a.prompt AND q.kind='prompt'
+      WHERE a.workspace_id=${site} AND q.body->>'market'=${market} AND q.body->>'language'=${language}
+        AND q.body->>'text'=a.question AND a.provider IS NOT NULL
+      ORDER BY a.prompt,a.provider,a.model,a.measured_at DESC,a.answer
+    )
+    SELECT a.answer,a.question,a.provider,a.model,d.body->'followUps' AS searches
+    FROM latest a JOIN data.document d ON d.workspace_id=a.workspace_id AND d.id=a.answer AND d.kind='answer'
+    WHERE d.body->'followUps'<>'[]'::jsonb
+    ORDER BY a.measured_at DESC,a.answer LIMIT 500`)
+  return z
+    .array(
+      z.object({
+        answer: z.uuid(),
+        question: z.string(),
+        provider: z.string(),
+        model: z.string(),
+        searches: z.array(z.string()),
+      }),
+    )
+    .parse(rows)
 }
 // "People also ask" and related searches of the newest stored result page of
 // each keyword. Older pages carry neither and yield nothing.

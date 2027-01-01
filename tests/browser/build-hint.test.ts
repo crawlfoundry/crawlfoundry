@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { expectInvalidResponse } from './browser.ts'
 import { product } from './product.ts'
 
 await test('an invalid audit preferences response asks for a reload only when the served build changed', async () => {
@@ -26,8 +27,10 @@ await test('an invalid audit preferences response asks for a reload only when th
   const reload = page.getByRole('button', { name: 'Neu laden', exact: true })
 
   // The crawler settings read the audit preferences (alert rules) on open.
-  await page.goto(site.origin + '/#/einstellungen?site=' + site.fixture.a + '&s=crawler')
-  await visible(proxy)
+  await expectInvalidResponse(page, /audit-preferences.*workspaceId.*invalid_type/, async () => {
+    await page.goto(site.origin + '/#/einstellungen?site=' + site.fixture.a + '&s=crawler')
+    await visible(proxy)
+  })
   assert.ok(entries > 0)
   assert.equal(await page.getByText(update, { exact: true }).count(), 0)
   // A proxy fault keeps the current bundle, so the notice offers no reload.
@@ -44,8 +47,10 @@ await test('an invalid audit preferences response asks for a reload only when th
       await route.fulfill({ response, body: changed })
     },
   )
-  await page.reload()
-  await visible(update)
+  await expectInvalidResponse(page, /audit-preferences.*workspaceId.*invalid_type/, async () => {
+    await page.reload()
+    await visible(update)
+  })
   assert.equal(await page.getByText(proxy, { exact: true }).count(), 0)
   assert.ok(releases.length >= 2)
   assert.ok(releases.every((value) => value === (release ?? undefined)))

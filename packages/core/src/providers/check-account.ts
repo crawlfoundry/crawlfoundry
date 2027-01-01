@@ -1,3 +1,5 @@
+import { isLinkLogin } from '../connect-relay/account.ts'
+import { checkRelay, type CheckRelay } from '../connect-relay/checks.ts'
 import { nativeConfig, rowCap } from './dataforseo-config.ts'
 import { simulateChecks } from './check-simulator.ts'
 import { supplierScope, type MarketSupplier } from './market-supplier.ts'
@@ -15,12 +17,19 @@ export type CheckAccount = {
   ai: boolean
   simulated: boolean
   send?: Transport
+  relay?: CheckRelay
 }
 const none = '00000000-0000-4000-8000-000000000000'
 const standardRate = '0.95'
 
-export function checkAccount(source: MarketSupplier | undefined, ai: boolean): CheckAccount | undefined {
-  if (!source || source.validUntil <= Date.now()) return undefined
+export function checkAccount(
+  source: MarketSupplier | undefined,
+  ai: boolean,
+  running = false,
+): CheckAccount | undefined {
+  if (!source) return undefined
+  if (source.validUntil <= Date.now() && !(running && isLinkLogin(source.dataforseo?.login ?? '')))
+    return undefined
   const scope = supplierScope(source)
   if (source.simulated)
     // The played supplier answers in the real format, so a demo and the tests take the
@@ -49,7 +58,22 @@ export function checkAccount(source: MarketSupplier | undefined, ai: boolean): C
       send: simulateChecks(),
     }
   const channel = source.wallet?.channel ?? 'selfhost'
-  // A shop gateway sells fixed offers for one website. Connect has its own way to buy.
   if (!source.dataforseo || channel === 'connect') return undefined
+  const settings = source.dataforseo
+  if (isLinkLogin(settings.login)) {
+    if (!source.account || settings.login !== 'connect.' + source.account || source.wallet)
+      return undefined
+    // The link tariff already includes the markup. Only the signed transport
+    // may use the link key, including when another service reads this account.
+    return {
+      config: { ...source, dataforseo: { ...settings, login: 'checks', password: 'withheld' } },
+      scope,
+      channel: 'selfhost',
+      links: !!source.marketLinks,
+      ai,
+      simulated: false,
+      relay: checkRelay(settings.password),
+    }
+  }
   return { config: source, scope, channel, links: !!source.marketLinks, ai, simulated: false }
 }

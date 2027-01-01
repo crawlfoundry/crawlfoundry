@@ -581,6 +581,8 @@ function RunDistributions({ run }: { run: RunDetail }) {
         ]
       : []),
   ]
+  // An imported folder has no server. Without a single answer nothing was measured.
+  const answered = stats.http.unknown < checked
   return (
     <>
       <div className="as-grid three fill">
@@ -588,25 +590,34 @@ function RunDistributions({ run }: { run: RunDetail }) {
           <Donut
             label={t('asHttp')}
             total={checked}
-            figure={share(stats.http.ok, checked)}
+            figure={answered ? share(stats.http.ok, checked) : '–'}
             caption={t('auHttpOk')}
             rows={[
-              { key: 'ok', label: t('auHttpOk'), value: stats.http.ok, tone: 'teal' },
-              { key: 'redirect', label: t('auHttpRedirect'), value: stats.http.redirect, tone: 'blue' },
-              {
-                key: 'client',
-                label: t('auHttpClient'),
-                value: stats.http.clientError,
-                tone: 'amber',
-                open: crit('http_4xx'),
-              },
-              {
-                key: 'server',
-                label: t('auHttpServer'),
-                value: stats.http.serverError,
-                tone: 'red',
-                open: crit('http_5xx'),
-              },
+              ...(answered
+                ? [
+                    { key: 'ok', label: t('auHttpOk'), value: stats.http.ok, tone: 'teal' as const },
+                    {
+                      key: 'redirect',
+                      label: t('auHttpRedirect'),
+                      value: stats.http.redirect,
+                      tone: 'blue' as const,
+                    },
+                    {
+                      key: 'client',
+                      label: t('auHttpClient'),
+                      value: stats.http.clientError,
+                      tone: 'amber' as const,
+                      open: crit('http_4xx'),
+                    },
+                    {
+                      key: 'server',
+                      label: t('auHttpServer'),
+                      value: stats.http.serverError,
+                      tone: 'red' as const,
+                      open: crit('http_5xx'),
+                    },
+                  ]
+                : []),
               ...(stats.http.unknown
                 ? [
                     {

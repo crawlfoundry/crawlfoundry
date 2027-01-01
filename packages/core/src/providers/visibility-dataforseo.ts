@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
 import { units } from '../amount.ts'
-import { apiOrigin, locationCodes } from './dataforseo-products.ts'
+import { apiOrigin, googleRedirect, locationCodes, organicLiveMs } from './dataforseo-products.ts'
 import { liveSearchRefusal } from './dataforseo-client.ts'
 import { isLinkLogin } from '../connect-relay/account.ts'
 import { listedAmountMatches, listedStatus } from './dataforseo-lookup.ts'
@@ -13,6 +13,7 @@ import {
   dispatchJsonPost,
   extractBrands,
   invalidAnswer,
+  linkText,
   normalizeAnswer,
   type ProviderOutcome,
 } from './visibility-normalize.ts'
@@ -63,7 +64,11 @@ const TaskSchema = z.object({
   status_code: z.int(),
   status_message: z.string().optional(),
   cost: z.union([z.number(), z.string()]).optional(),
-  data: z.object({ tag: z.string(), resolve_poisoned_results: z.unknown().optional() }),
+  data: z.object({
+    tag: z.string(),
+    resolve_poisoned_results: z.unknown().optional(),
+    resolve_goto_urls: z.unknown().optional(),
+  }),
   result: z
     .array(
       z.object({
@@ -272,9 +277,7 @@ export function googleAnswerText(response: string) {
 // Compare the text of the two representations only. Keep the chosen document
 // intact, including its Markdown, citations and repeated passages.
 function content(value: string) {
-  return value
-    .replace(/^[ \t]*[-+*][ \t]+/gmu, '')
-    .replace(/\[([^\][\n]+)\]\(https?:\/\/[^)\n]+\)/gu, '$1')
+  return linkText(value.replace(/^[ \t]*[-+*][ \t]+/gmu, ''))
     .replace(/\*\*|__/gu, '')
     .replace(/\s+/gu, ' ')
     .trim()
@@ -326,6 +329,23 @@ function aiText(part: AiPart, citations: unknown[]): string {
   return combine(part, parts)
 }
 
+export function storedOverview(raw: unknown) {
+  const block = z.object({ items: z.array(z.unknown()) }).safeParse(raw).data
+  const citations: unknown[] = []
+  const joined = block?.items
+    .flatMap((row) => {
+      const item = SerpItem.safeParse(row).data
+      return item?.type === 'ai_overview' ? [aiText(item, citations)] : []
+    })
+    .join('\n\n')
+    .trim()
+  if (!joined) return
+  const answer = normalizeAnswer('Google', { joined, rawCitations: citations })
+  if (!answer) return
+  const { response, sources, followUps } = answer
+  return { response, sources, followUps, citations: answer.citations }
+}
+
 function readSerpItems(task: z.infer<typeof TaskSchema>) {
   const items = task.result?.[0]?.items ?? []
   const textChunks: string[] = []
@@ -338,7 +358,7 @@ function readSerpItems(task: z.infer<typeof TaskSchema>) {
       const text = aiText(item, rawCitations)
       if (text) textChunks.push(text)
     } else if (item.type === 'organic') {
-      if (item.url) rawSources.push(item.url)
+      if (item.url && !googleRedirect(item.url)) rawSources.push(item.url)
     } else if (item.type === 'people_also_ask' || item.type === 'related_searches') {
       for (const sub of item.items ?? []) {
         if (typeof sub === 'string') rawQueries.push(sub)
@@ -354,17 +374,26 @@ function readSerpItems(task: z.infer<typeof TaskSchema>) {
 // The supplier charges extra for checking results of others for manipulation, and does so unless told
 // otherwise. The offered price is without it. What was asked for stays with the answer, so that a later
 // look at the receipt compares with the order and not with today's rule.
-const unchecked = { resolve_poisoned_results: false } as const
+const unchecked = { resolve_poisoned_results: false, resolve_goto_urls: true } as const
 const ordered = (kind: 'google_ai_overview' | 'google_ai_mode') =>
   kind === 'google_ai_overview' && { sent: unchecked }
 export type SentOptions = Record<string, unknown> | null | undefined
-const sentUnchecked = (receipt: SentOptions) =>
-  z.object({ sent: z.object({ resolve_poisoned_results: z.literal(false) }) }).safeParse(receipt).success
+const sentOptions = z.object({
+  resolve_poisoned_results: z.literal(false),
+  resolve_goto_urls: z.literal(true).optional(),
+})
+const optionsOf = (receipt: SentOptions) => sentOptions.safeParse(receipt?.sent).data
 
 // Missing is accepted and noted. Another value belongs to another order.
 function matchesOrder(task: z.infer<typeof TaskSchema>, sent: SentOptions) {
-  const named = task.data.resolve_poisoned_results
-  return !sentUnchecked(sent) || named === undefined || named === false
+  const options = optionsOf(sent)
+  return (
+    !options ||
+    Object.entries(options).every(([key, value]) => {
+      const echo = task.data[key as keyof typeof options]
+      return echo === undefined || echo === value
+    })
+  )
 }
 
 // An empty account, and the cost limit that its owner has set there.
@@ -385,6 +414,8 @@ function parseSerpTask(
 ): ProviderOutcome {
   const actualUsd = [20100, 40601, 40602].includes(task.status_code) ? null : usdText(task.cost)
   const free = actualUsd !== null && units(actualUsd) === 0n
+  const options = optionsOf(sent)
+  const unconfirmed = Object.keys(options ?? {}).filter((key) => !Object.hasOwn(task.data, key))
   const receipt = {
     provider: kind,
     requestId,
@@ -393,11 +424,9 @@ function parseSerpTask(
     supplier: providerReceipt('dataforseo', task.id, actualUsd),
     statusCode: task.status_code,
     costUsd: actualUsd,
-    ...(sentUnchecked(sent) && {
-      ...sent,
-      ...(task.data.resolve_poisoned_results === undefined && {
-        unconfirmed: Object.keys(unchecked),
-      }),
+    ...(options && {
+      sent: options,
+      ...(unconfirmed.length && { unconfirmed }),
     }),
   }
   if (task.status_code !== 20000) {
@@ -522,7 +551,7 @@ export async function askDataForSeoVisibility(
     body: taskPayload,
     authorize,
     send,
-    timeoutMs: 60_000,
+    timeoutMs: kind === 'google_ai_overview' ? organicLiveMs : 60_000,
   })
   const sent = ordered(kind) || undefined
   if (!res.ok) return { kind: 'failed', ...res, ...(sent && { receipt: { ...res.receipt, ...sent } }) }
@@ -648,8 +677,7 @@ export async function reconcileDataForSeoVisibility(
   if (match.cost !== undefined) {
     if (!listedAmountMatches(String(match.cost), cost)) return 'pending'
   }
-  const kept = sentUnchecked(sent) ? { sent: unchecked } : undefined
-  const outcome = parseSerpTask(kind, model, task, prompt, requestId, kept)
+  const outcome = parseSerpTask(kind, model, task, prompt, requestId, sent)
   if (outcome.kind === 'failed' && (!outcome.confirmedUnbilled || units(cost) !== 0n)) return 'pending'
   return outcome
 }

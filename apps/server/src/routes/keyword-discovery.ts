@@ -28,6 +28,7 @@ import {
   UpdateRun,
   FanoutMatrix,
   FanoutModels,
+  StartMarket,
   SearchConsoleStarts,
   CompetitorSuggestions,
   LiveSuggest,
@@ -43,6 +44,7 @@ import {
   Topics,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { Cancellation } from '@crawlfoundry/contracts/cancellation'
+import { QuestionSourceQuery, QuestionSources } from '@crawlfoundry/contracts/connect-link'
 import {
   balanceDiscovery,
   cancelOrder,
@@ -52,7 +54,7 @@ import {
   type KeywordDiscovery,
 } from '@crawlfoundry/core'
 import type { Services } from '../services.ts'
-import { input, respond, respondDownload, type FailureStatus } from '../transport.ts'
+import { input, respond, respondDownload, sessionOnly, type FailureStatus } from '../transport.ts'
 
 const Number = z
   .string()
@@ -62,6 +64,7 @@ const Number = z
 // Keyword discovery of one workspace. Bodies only, never query strings, and
 // only for the signed-in app with its session and access headers.
 export function keywordDiscoveryRoutes({ db, actor }: Services, discovery: KeywordDiscovery) {
+  const person = sessionOnly(actor)
   const site = (raw: string | undefined) => input(WorkspaceId, raw)
   const run = (raw: string | undefined) => input(Number, raw)
   return (
@@ -73,6 +76,21 @@ export function keywordDiscoveryRoutes({ db, actor }: Services, discovery: Keywo
           throw new Fault('forbidden')
         await next()
       })
+      .post(
+        '/question-sources',
+        validator('json', (raw) => input(QuestionSourceQuery, raw)),
+        async (c) => {
+          const user = await actor(c.req.raw)
+          const siteId = site(c.req.param('workspaceId'))
+          const visibility = c.req.valid('json').ai ? user : undefined
+          return respond(
+            c,
+            QuestionSources,
+            await discovery.questionSources(user, siteId, visibility),
+            200,
+          )
+        },
+      )
       .get('/runs', async (c) =>
         respond(
           c,
@@ -244,12 +262,13 @@ export function keywordDiscoveryRoutes({ db, actor }: Services, discovery: Keywo
         validator('json', (raw) => input(CandidateQuery, raw)),
         async (c) => {
           const number = run(c.req.param('number'))
-          const text = await discovery.exportCsv(
+          const { text, omitted } = await discovery.exportFile(
             await actor(c.req.raw),
             site(c.req.param('workspaceId')),
             number,
             c.req.valid('json'),
           )
+          c.header('X-Omitted-Keywords', String(omitted))
           return respondDownload(c, {
             name: `keyword-discovery-${number}.csv`,
             type: 'text/csv; charset=utf-8',
@@ -414,6 +433,21 @@ export function keywordDiscoveryRoutes({ db, actor }: Services, discovery: Keywo
           200,
         ),
       )
+      .post(
+        '/search-console',
+        validator('json', (raw) => input(StartMarket, raw)),
+        async (c) =>
+          respond(
+            c,
+            SearchConsoleStarts,
+            await discovery.starts(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
       .get('/search-console', async (c) =>
         respond(
           c,
@@ -437,6 +471,21 @@ export function keywordDiscoveryRoutes({ db, actor }: Services, discovery: Keywo
           await discovery.budget(await actor(c.req.raw), site(c.req.param('workspaceId'))),
           200,
         ),
+      )
+      .post(
+        '/questions',
+        validator('json', (raw) => input(LiveSuggest, raw)),
+        async (c) =>
+          respond(
+            c,
+            LiveSuggestions,
+            await discovery.questions(
+              await person(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
       )
       .post(
         '/suggest',

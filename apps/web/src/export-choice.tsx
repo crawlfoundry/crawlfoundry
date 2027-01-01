@@ -1,12 +1,17 @@
 import { useState } from 'react'
 import { Button, Check, Field } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
-import { Pages } from './documents.tsx'
 import { matchPages, type ExportIndex } from './first-audit-files.ts'
+import { Paged } from './paged.tsx'
 
-export type ExportChoice = { include: string; exclude: string; unchecked: Set<string>; page: number }
-const initial: ExportChoice = { include: '', exclude: '', unchecked: new Set(), page: 1 }
-const perPage = 12
+export type ExportChoice = {
+  include: string
+  exclude: string
+  unchecked: Set<string>
+  // The first page in view.
+  first: number
+}
+const initial: ExportChoice = { include: '', exclude: '', unchecked: new Set(), first: 0 }
 
 export function ExportChooser({
   index,
@@ -23,7 +28,7 @@ export function ExportChooser({
 }) {
   const { t } = usePage()
   const [choice, choose] = useState(previous ?? initial)
-  const { include, exclude, unchecked, page } = choice
+  const { include, exclude, unchecked, first } = choice
   const matches = matchPages(index, include, exclude)
   const selected = new Set(matches?.filter(([path]) => !unchecked.has(path)).map(([path]) => path))
   const valid = !!matches && selected.size <= limit
@@ -78,30 +83,34 @@ export function ExportChooser({
               {t('faOnlyHome')}
             </Button>
           </div>
-          <ul className="fa-paths">
-            {matches.slice((page - 1) * perPage, page * perPage).map(([path, file]) => (
-              <li key={path}>
-                <Check
-                  label={path === '/' ? t('faScopeHome') : decodeURIComponent(path)}
-                  checked={selected.has(path)}
-                  disabled={path === '/'}
-                  change={(checked) => {
-                    const next = new Set(unchecked)
-                    if (checked) next.delete(path)
-                    else next.add(path)
-                    choose({ ...choice, unchecked: next })
-                  }}
-                />
-                <span className="sub">{size(file.size)}</span>
-              </li>
-            ))}
-          </ul>
-          <Pages
-            page={page}
-            total={matches.length}
-            limit={perPage}
-            change={(next) => choose({ ...choice, page: next })}
-          />
+          <Paged
+            items={matches}
+            most={6}
+            of={include + ' ' + exclude}
+            start={first}
+            turned={(next) => choose({ ...choice, first: next })}
+          >
+            {(shown) => (
+              <ul className="fa-paths">
+                {shown.map(([path, file]) => (
+                  <li key={path}>
+                    <Check
+                      label={path === '/' ? t('faScopeHome') : decodeURIComponent(path)}
+                      checked={selected.has(path)}
+                      disabled={path === '/'}
+                      change={(checked) => {
+                        const next = new Set(unchecked)
+                        if (checked) next.delete(path)
+                        else next.add(path)
+                        choose({ ...choice, unchecked: next })
+                      }}
+                    />
+                    <span className="sub">{size(file.size)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Paged>
           <div role="status">
             <strong>
               {t('faPathCount', { selected: selected.size, count: index.pages.length, limit })}

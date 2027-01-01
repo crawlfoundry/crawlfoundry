@@ -1,9 +1,12 @@
 // The short answers of the domain, competitor and backlink views and the decisions about their
 // rows (market_insights.sql, docs/domain-profile.md, docs/competitors.md, docs/backlinks.md).
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { exportService, exportSources, storeDocument } from '@crawlfoundry/core'
 import { competitorInsightService } from '@crawlfoundry/core/competitor-insights'
 import { domainProfileService } from '@crawlfoundry/core/domain-profile'
+import { DocumentId } from '@crawlfoundry/contracts/documents'
 import { profileBodies, readGaps } from '@crawlfoundry/contracts/competitor-figures'
 import { domainInsightService } from '@crawlfoundry/core/domain-insights'
 import { linkInsightService } from '@crawlfoundry/core/link-insights'
@@ -133,6 +136,78 @@ await test('domain views answer from complete lists and name what is missing', a
   })
 })
 
+await test('a foreign hit in the newer ranking cannot prove a loss', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const domains = domainInsightService(t.app)
+  await save(t, a, 'domainSnapshot', 2, ranked([keyword('rosen', 4, 20)]))
+  await save(t, a, 'domainSnapshot', 1, ranked([keyword('rosen', 1, 50, { host: 'fremd.example' })]))
+  const lost = await domains.keywords(owner, a, { domain, state: 'lost' })
+  assert.equal(lost.unknown, 'later_partial')
+  assert.deepEqual(lost.rows, [])
+})
+
+await test('exclusive checks the last page on both sides beyond ten thousand rows', async () => {
+  await using t = await setup()
+  const { a, owner, other } = t.fixture
+  const host = 'laube.example'
+  const service = competitorInsightService(t.app)
+  for (const name of [domain, host]) {
+    const delivery = randomUUID()
+    for (let page = 1; page <= 11; page++) {
+      const words =
+        page === 11
+          ? name === domain
+            ? ['Nur hier', 'Gemeinsam']
+            : ['gemeinsam', 'Dort']
+          : Array.from({ length: 1000 }, (_, i) => 'beet' + (page * 1000 + i))
+      const rows = words.map((term) => keyword(term, 2, 20, { host: name }))
+      const id = await save(
+        t,
+        a,
+        'domainSnapshot',
+        1,
+        ranked(rows, { domain: name, partial: true, total: 10002 }),
+      )
+      await t.admin.query(
+        'UPDATE data.domain_observation SET delivery=$2,page=$3 WHERE document_id=$1',
+        [id, delivery, page],
+      )
+    }
+  }
+  const query = { kind: 'exclusive' as const, rivals: [host], limit: 1 }
+  const result = await service.keywordGaps(owner, a, query)
+  assert.deepEqual(
+    result.compared.map((row) => row.whole),
+    [true, true],
+  )
+  assert.deepEqual(
+    [result.total, result.intentCounts?.commercial, phrases(result.rows)],
+    [1, 1, ['Nur hier']],
+  )
+  await assert.rejects(service.keywordGaps(other, a, query), { code: 'not_found' })
+})
+
+await test('gap tasks require an active Action Center in the same workspace', async () => {
+  await using t = await setup()
+  const { a, owner, other, reader, org } = t.fixture
+  const service = competitorInsightService(t.app)
+  const rival = 'eins.example'
+  await save(t, a, 'domainReport', 1, gap(rival, [['rosen', 4, 90]]))
+  const selection = { kind: 'phrases' as const, phrases: ['rosen'] }
+  const task = { selection, action: { do: 'task' as const, rivals: [rival] } }
+  await assert.rejects(service.changeKeywordGaps(other, a, task), { code: 'not_found' })
+  await assert.rejects(service.changeKeywordGaps(reader, a, task), { code: 'forbidden' })
+  await t.admin.query(
+    `UPDATE app.organization SET modules_version=modules_version+1,disabled_modules='{agents}' WHERE id=$1`,
+    [org],
+  )
+  assert.equal((await service.keywordGaps(owner, a, { rivals: [rival] })).total, 1)
+  await assert.rejects(service.changeKeywordGaps(owner, a, task), { code: 'forbidden' })
+  const check = await t.admin.query('SELECT 1 FROM data.work_package WHERE workspace_id=$1', [a])
+  assert.equal(check.rowCount, 0)
+})
+
 await test('competitor views, keyword gaps and link gaps', async (suite) => {
   await using t = await setup()
   const { a, owner, reader, other } = t.fixture
@@ -149,6 +224,15 @@ await test('competitor views, keyword gaps and link gaps', async (suite) => {
   const links = linkInsightService(t.app)
 
   await suite.test('several competitors change together or not at all', async () => {
+    const empty = await rivals.keywordGaps(reader, a, { kind: 'exclusive' })
+    assert.deepEqual([empty.unavailable, empty.intentCounts], ['no_rivals', null])
+    for (const kind of ['missing', 'shared', 'weaker', 'stronger', 'exclusive'] as const) {
+      const result = await rivals.keywordGaps(reader, a, { kind, rivals: ['absent.example'] })
+      assert.deepEqual(
+        [result.unavailable, result.intentCounts, result.rows],
+        ['missing_list', null, []],
+      )
+    }
     const names = ['eins.example', 'zwei.example']
     const { entries } = await rivals.change(owner, a, { domains: names, state: 'confirmed' })
     assert.deepEqual(
@@ -168,12 +252,12 @@ await test('competitor views, keyword gaps and link gaps', async (suite) => {
   await save(
     ...([t, a, 'domainReport', 2] as const),
     gap('eins.example', [
-      ['hortensie', 4, 900],
-      ['dahlie', 9, 500],
+      ['hortensie schneiden', 4, 900],
+      ['dahlie pflanzen', 9, 500],
       ['rosen', 8, 400],
     ]),
   )
-  await save(t, a, 'domainReport', 2, gap('zwei.example', [['hortensie', 2, 900]]))
+  await save(t, a, 'domainReport', 2, gap('zwei.example', [['hortensie schneiden', 2, 900]]))
   await save(t, a, 'domainSnapshot', 1, ranked([keyword('rosen', 6, 30), keyword('hecke', 2, 90)]))
   await save(t, a, 'domainSnapshot', 1, {
     ...ranked([
@@ -183,23 +267,45 @@ await test('competitor views, keyword gaps and link gaps', async (suite) => {
     domain: 'eins.example',
   })
 
+  await suite.test('gap files require a comparison even when filters leave no rows', async () => {
+    const files = exportService(t.app, exportSources(t.app))
+    const create = (filter: Record<string, unknown>) =>
+      files.create(owner, a, { kind: 'competitors.keyword_gaps', format: 'json', filter })
+    const weaker = await create({ kind: 'weaker' })
+    assert.equal(weaker.rows, 1)
+    assert.deepEqual(weaker.missingLists, ['zwei.example'])
+    const empty = await create({ rivals: ['eins.example', 'absent.example'], search: 'zzzz' })
+    assert.equal(empty.rows, 0)
+    assert.deepEqual(empty.missingLists, ['absent.example'])
+    const conflict = { code: 'conflict', details: { reason: 'missing_list' } }
+    await assert.rejects(create({ kind: 'shared', rivals: ['zwei.example'] }), conflict)
+    await assert.rejects(create({ kind: 'exclusive' }), conflict)
+  })
+
   await suite.test('gaps name the lists behind them and those nobody fetched', async () => {
     const saved = readGaps(await reports('keywords'), 'gap').get('eins.example')!
-    assert.deepEqual(phrases(saved.report.rows), ['hortensie', 'dahlie'])
+    assert.deepEqual(phrases(saved.report.rows), ['hortensie schneiden', 'dahlie pflanzen'])
     const gaps = await rivals.keywordGaps(owner, a, {})
     assert.deepEqual(
       gaps.rows.map((row) => [row.phrase, row.rivals.length, row.volume, row.volumeDay, row.own]),
       [
-        ['hortensie', 2, 900, date(2), null],
-        ['dahlie', 1, 500, date(2), null],
+        ['hortensie schneiden', 2, 900, date(2), null],
+        ['dahlie pflanzen', 1, 500, date(2), null],
       ],
     )
     assert.deepEqual(gaps.missing, [])
+    assert.equal(gaps.intentCounts?.unknown, 2)
+    const unavailable = await rivals.keywordGaps(owner, a, { kind: 'exclusive' })
+    assert.equal(unavailable.unavailable, 'missing_list')
+    assert.deepEqual(unavailable.missing, ['zwei.example'])
+    assert.equal(unavailable.intentCounts, null)
+    assert.deepEqual(unavailable.rows, [])
     const weaker = await rivals.keywordGaps(owner, a, { kind: 'weaker' })
     assert.deepEqual(phrases(weaker.rows), ['rosen'])
     // The volume of a shared keyword comes from the own list.
     assert.equal(weaker.rows[0]?.volumeDay, date(1))
     assert.deepEqual(weaker.missing, ['zwei.example'])
+    assert.deepEqual([weaker.unavailable, weaker.intentCounts], ['missing_list', null])
     assert.deepEqual(phrases((await rivals.keywordGaps(owner, a, { kind: 'stronger' })).rows), ['hecke'])
     const market = await rivals.market(owner, a, {})
     assert.deepEqual(
@@ -212,14 +318,50 @@ await test('competitor views, keyword gaps and link gaps', async (suite) => {
     )
     assert.deepEqual((await rivals.history(owner, a, {})).months, [])
   })
+  await suite.test('exclusive needs every rival list and counts all matches before paging', async () => {
+    const host = 'drei.example'
+    const filter = { kind: 'exclusive' as const, rivals: [host], minRivals: 2 }
+    const rows = [keyword('nelke', 5, 10, { host })]
+    await save(t, a, 'domainSnapshot', 2, ranked(rows, { domain: host, partial: true, total: 10 }))
+    const partial = await rivals.keywordGaps(reader, a, filter)
+    assert.equal(partial.unavailable, 'partial_list')
+    assert.equal(partial.intentCounts, null)
+    assert.deepEqual(partial.rows, [])
+    assert.equal(partial.compared.find((row) => row.domain === host)?.whole, false)
+    const selection = { kind: 'filter' as const, filter }
+    const change = { selection, action: { do: 'hide' as const } }
+    assert.equal((await rivals.changeKeywordGaps(owner, a, change)).changed, 0)
+    await assert.rejects(rivals.changeKeywordGaps(reader, a, change), { code: 'forbidden' })
+
+    await save(t, a, 'domainSnapshot', 1, ranked(rows, { domain: host }))
+    const query = { ...filter, sort: 'rivals' as const, limit: 1 }
+    const first = await rivals.keywordGaps(reader, a, query)
+    assert.equal(first.unavailable, null)
+    assert.deepEqual([first.total, first.nextCursor, first.intentCounts?.commercial], [2, '1', 2])
+    assert.deepEqual(first.rows[0]?.rivals, [])
+    const next = await rivals.keywordGaps(reader, a, { ...query, cursor: first.nextCursor! })
+    assert.deepEqual([phrases(first.rows), phrases(next.rows)], [['hecke'], ['rosen']])
+    assert.deepEqual(next.intentCounts, first.intentCounts)
+    assert.equal(next.nextCursor, null)
+    const byPosition = await rivals.keywordGaps(reader, a, {
+      ...filter,
+      sort: 'position',
+      direction: 'desc',
+    })
+    assert.deepEqual(phrases(byPosition.rows), ['rosen', 'hecke'])
+    const both = await rivals.keywordGaps(reader, a, { ...filter, rivals: [host, 'eins.example'] })
+    assert.deepEqual([both.total, both.intentCounts?.commercial], [0, 0])
+  })
   await suite.test('hidden gaps stay out until somebody shows them again', async () => {
-    const selection = { kind: 'phrases' as const, phrases: ['Dahlie'] }
+    const selection = { kind: 'phrases' as const, phrases: ['Dahlie pflanzen'] }
     const hide = () => rivals.changeKeywordGaps(owner, a, { selection, action: { do: 'hide' } })
     assert.deepEqual([(await hide()).changed, (await hide()).known], [1, 1])
     const filtered = readGaps(await reports('keywords'), 'gap').get('eins.example')!
-    assert.deepEqual(phrases(filtered.report.rows), ['hortensie'])
-    assert.deepEqual(phrases((await rivals.keywordGaps(owner, a, {})).rows), ['hortensie'])
-    assert.deepEqual(phrases((await rivals.keywordGaps(owner, a, { hidden: true })).rows), ['dahlie'])
+    assert.deepEqual(phrases(filtered.report.rows), ['hortensie schneiden'])
+    assert.deepEqual(phrases((await rivals.keywordGaps(owner, a, {})).rows), ['hortensie schneiden'])
+    assert.deepEqual(phrases((await rivals.keywordGaps(owner, a, { hidden: true })).rows), [
+      'dahlie pflanzen',
+    ])
     await assert.rejects(rivals.changeKeywordGaps(reader, a, { selection, action: { do: 'show' } }), {
       code: 'forbidden',
     })
@@ -227,6 +369,15 @@ await test('competitor views, keyword gaps and link gaps', async (suite) => {
     assert.equal((await rivals.keywordGaps(owner, a, {})).total, 2)
   })
   await suite.test('a gap becomes one task and a keyword', async () => {
+    // Only keywords that fit what the website offers become a task.
+    await storeDocument(t.app, owner, a, {
+      ...{ id: DocumentId.parse(randomUUID()), version: null, title: 'Profil', maximumCents: 0 },
+      body: {
+        ...{ kind: 'profile', brand: 'Garten Beispiel', audience: 'Gärtner', tone: null, words: [] },
+        offer:
+          'Wir zeigen dir, wie du Dahlien und Hortensien pflegst. Dahlie pflanzen, Hortensie schneiden.',
+      },
+    })
     const all = { kind: 'filter' as const, filter: {} }
     const task = () => rivals.changeKeywordGaps(owner, a, { selection: all, action: { do: 'task' } })
     const { matched, changed, known } = await task()
@@ -238,8 +389,8 @@ await test('competitor views, keyword gaps and link gaps', async (suite) => {
       [a],
     )
     assert.deepEqual(evidence.rows, [
-      { rival: 'eins.example', keyword: 'dahlie' },
-      { rival: 'zwei.example', keyword: 'hortensie' },
+      { rival: 'eins.example', keyword: 'dahlie pflanzen' },
+      { rival: 'zwei.example', keyword: 'hortensie schneiden' },
     ])
     const saved = await rivals.changeKeywordGaps(owner, a, { selection: all, action: { do: 'save' } })
     assert.equal(saved.changed, 2)

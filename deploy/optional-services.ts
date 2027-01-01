@@ -5,10 +5,14 @@ import { trackingFiles } from './tracking.ts'
 
 export type OptionalServices = Pick<
   Installation,
-  'providers' | 'tracking' | 'agentKeyMode' | 'mapProfile' | 'renderer' | 'github'
+  'providers' | 'tracking' | 'agentKeyMode' | 'mapProfile' | 'renderer' | 'lab' | 'github'
 >
 // The tracking service reads its script under its own account.
 export const definitionMode = (name: string) => (name === 'tracking-runtime.mjs' ? 0o444 : 0o600)
+// Lab overlays are used only for the isolated launch and worker attachment.
+export const labDefinitions = ['lab-firewall.yaml', 'lab.yaml']
+export const labFiles = (i: OptionalServices) =>
+  i.renderer ? labDefinitions : [...labDefinitions, ...rendererFiles.slice(1)]
 export function optionalFiles(i: OptionalServices) {
   return [
     ...providerTemplates(i.providers),

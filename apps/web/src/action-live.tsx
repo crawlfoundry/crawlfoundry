@@ -7,7 +7,8 @@ import { usePage } from './context.ts'
 import { usePublications, useRepository, type Publication } from './repository-api.ts'
 import { ChangeDialog, publicationLabel } from './repository-change.tsx'
 import { RepositoryConnect } from './repository-connect.tsx'
-import { TaskDialogs } from './task-dialogs.tsx'
+import { useAi } from './ai-display.ts'
+import { InstructionDialog } from './task-dialogs.tsx'
 import type { CardState } from './task-card.tsx'
 import type { Translate } from './messages.ts'
 
@@ -43,16 +44,19 @@ export function MakerLine({ agentId, cents }: { agentId: string; cents: number |
 // The one way to approve a change. A new instruction replaces it, never covers it.
 export function LiveDialog({ task, title, close }: { task: AnyTask; title: string; close: () => void }) {
   const { site } = usePage()
-  const [improving, improve] = useState(false)
+  const ai = useAi()
+  // The words to start with, once the person hands the change back.
+  const [draft, giveBack] = useState<string>()
   // The same name as on the card.
   const summary = usePublications().data?.get(task.packageId)?.summary
-  if (improving) return <TaskDialogs open="instruction" task={task} title={title} close={close} />
+  if (draft !== undefined)
+    return <InstructionDialog packageId={task.packageId} title={title} draft={draft} close={close} />
   return (
     <ChangeDialog
       packageId={task.packageId}
       title={summary || title}
       close={close}
-      {...(site.canStart && { improve: () => improve(true) })}
+      {...(ai && site.canStart && { improve: (words = '') => giveBack(words) })}
     />
   )
 }

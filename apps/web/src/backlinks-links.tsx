@@ -24,6 +24,7 @@ import { usePage, type Search } from './context.ts'
 import { taskLimit, useReferrerPrices, VerdictCell, type LinkActions } from './backlinks-actions.tsx'
 import { Duo, useOpened } from './backlinks-duo.tsx'
 import { ExportBacklinks } from './backlinks-export.tsx'
+import { FullList } from './backlinks-full.tsx'
 import type { ReferrerFetch } from './backlinks-fetch.tsx'
 import { FetchLinks, Pane, paneRows } from './backlinks-pane.tsx'
 import { PackEmpty, PackLine, Quiet, type Packs } from './backlinks-parts.tsx'
@@ -50,6 +51,7 @@ import {
   number,
   pageKey,
   useBacklinks,
+  useLinkSearch,
   useSearchPages,
   type BacklinkTarget,
 } from './backlinks-state.ts'
@@ -66,7 +68,8 @@ import {
 } from './backlinks-strip.tsx'
 import { NoRows, standText, TargetTools, type TargetLinks } from './backlinks-target.tsx'
 import { LoadProblem } from './evidence.tsx'
-import { fileCheck } from './export-backlinks.ts'
+import { disavowText, fileCheck } from './export-backlinks.ts'
+import { downloadText } from './delimited.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { useMarketExport } from './market-export.tsx'
 import { pagerText } from './overview-pager.ts'
@@ -94,7 +97,7 @@ const defaultSort = {
 const narrowing = ['blBand', 'blKind', 'blPlace', 'blOrigin'] as const
 const sizes = [10, 25, 50, 100] as const
 
-const openTable = (search: Search): BacklinkTableName => search.blTable ?? 'domains'
+export const openTable = (search: Search): BacklinkTableName => search.blTable ?? 'domains'
 
 // The list a person chose, its filters, order and page, all from the address.
 function useList(target: BacklinkTarget, table: BacklinkTableName, saved: string) {
@@ -118,7 +121,7 @@ function useList(target: BacklinkTarget, table: BacklinkTableName, saved: string
     ...(part && { target: part }),
   }
   // The own website also knows domains from Search Console and its visitors.
-  const others = own && !part
+  const others = own && !part && !at
   const request = {
     ...base,
     ...{ table, filter, sort, descending, text },
@@ -256,6 +259,7 @@ function ListHead({
   data,
   text,
   setText,
+  invalid,
   amounts,
   foreign,
   active,
@@ -269,6 +273,7 @@ function ListHead({
   data: BacklinkTable | undefined
   text: string
   setText: (text: string) => void
+  invalid: boolean
   amounts: Map<BacklinkTableName, number> | undefined
   // The list of the other supplier stands below, with filters of its own.
   foreign: boolean
@@ -310,7 +315,9 @@ function ListHead({
           placeholder={t('lnSearch')}
           value={text}
           change={setText}
+          invalid={invalid}
         />
+        {invalid && <span role="alert">{t('lnSearchLimit')}</span>}
         {!foreign && (table === 'domains' || table === 'links') && (
           <Button
             icon="filter"
@@ -481,8 +488,35 @@ const storedOf = (amounts: ReturnType<typeof useAmounts>['data'], data: Backlink
   reported: data?.overview?.links ?? null,
 })
 
+function canExtend(
+  target: BacklinkTarget,
+  data: BacklinkTable | undefined,
+  placeholder: boolean,
+): data is BacklinkTable {
+  return (
+    target.own &&
+    !target.part &&
+    !target.at &&
+    !placeholder &&
+    data?.domain === target.domain &&
+    data.partial === true
+  )
+}
+
+// Clicks belong to today's list of the own site.
+const hasClicks = (target: BacklinkTarget, table: BacklinkTableName) =>
+  table === 'pages' && target.own && !target.at
+
+export const listModules = {
+  domains: 'referrers',
+  links: 'links',
+  anchors: 'anchors',
+  pages: 'linkPages',
+} as const
+
 export function LinksTab({
   target,
+  refreshAll,
   links,
   second,
   actions,
@@ -493,6 +527,7 @@ export function LinksTab({
   exported,
 }: {
   target: BacklinkTarget
+  refreshAll: () => void
   // The lists fetched for the chosen part of the domain.
   links: TargetLinks
   second: SecondLinks | undefined
@@ -511,19 +546,13 @@ export function LinksTab({
   const list = useList(target, table, saved)
   const { query, request, base, filter, size, change } = list
   const amounts = useAmounts(base, list.others, saved)
-  const [text, setText] = useState(list.text)
+  const { text, setText, invalid } = useLinkSearch(list.text, change)
   const [chosen, setChosen] = useState<string[]>([])
   const [filtering, setFiltering] = useState(false)
   const [picking, setPicking] = useState(false)
-  useEffect(() => setText(list.text), [list.text])
   const { blOpen } = search
   const scope = JSON.stringify(request) + list.page + size
   useEffect(() => setChosen([]), [scope])
-  useEffect(() => {
-    if (text === list.text) return
-    const timer = window.setTimeout(() => change({ blText: text || undefined }), 300)
-    return () => window.clearTimeout(timer)
-  })
   const foreign = foreignList(second, table)
   const data = query.data?.table === table ? query.data : undefined
   const rows = useMemo(() => (data?.rows ?? []) as AnyRow[], [data])
@@ -534,7 +563,7 @@ export function LinksTab({
   useEffect(() => {
     if (found.missing) close()
   }, [found.missing])
-  const pages = useSearchPages(target.span, table === 'pages' && target.own)
+  const pages = useSearchPages(target.span, hasClicks(target, table))
   const clicks = (url: string) => (pages instanceof Map ? pages.get(pageKey(url) ?? '') : undefined)
   const refresh = () => {
     query.refetch().catch(() => undefined)
@@ -585,7 +614,7 @@ export function LinksTab({
     )
   const head = (
     <ListHead
-      {...{ table, target, links, second, data, text, setText }}
+      {...{ table, target, links, second, data, text, setText, invalid }}
       amounts={amounts.data}
       foreign={!!foreign}
       active={active.length}
@@ -596,7 +625,14 @@ export function LinksTab({
   if (foreign)
     return (
       <section className="panel ln-panel" aria-label={t(tableNames[table])}>
-        <SecondList key={table} {...foreign} text={text} toolbar={head} />
+        <SecondList
+          key={table}
+          {...foreign}
+          text={invalid ? list.text : text}
+          toolbar={head}
+          exporting={exporting}
+          exported={exported}
+        />
       </section>
     )
   const pristine = data && !data.counts.all && !data.total && !active.length && !list.text
@@ -620,6 +656,14 @@ export function LinksTab({
       )}
       <section className="panel ln-panel" aria-label={t(tableNames[table])}>
         {head}
+        {canBuy && canExtend(target, data, query.isPlaceholderData) && (
+          <FullList
+            key={data.workspaceId + table}
+            data={data}
+            module={listModules[table]}
+            refresh={refreshAll}
+          />
+        )}
         {!instead && <Chips look={look} filter={filter} change={change} />}
         {actions.problem}
         {query.isError ? (
@@ -723,7 +767,8 @@ function Picked({
   save: () => void
 }) {
   const { t, locale } = usePage()
-  const copy = useMarketExport([data?.date, rows])
+  const copy = useMarketExport([data?.date, data?.fetched, rows])
+  const [disavow, showDisavow] = useState(false)
   if (!rows.length || !data) return copy.problem ?? null
   const domains = rows.flatMap((row) => ('domain' in row ? [row] : []))
   const links = rows.flatMap((row) =>
@@ -733,6 +778,7 @@ function Picked({
   const taskLabel = t('lnTasks', { count: Math.min(taskLimit, lost.length) })
   const checkable = domains.filter((row) => row.state !== 'lost' && row.saved)
   const names = domains.map(({ domain }) => domain)
+  const text = target.own ? disavowText(rows) : null
   // Addresses alone, one per line. They need the same check as a file.
   const copyAddresses = () => {
     const text = rows
@@ -753,10 +799,42 @@ function Picked({
   return (
     <>
       {copy.problem}
+      {disavow && text && (
+        <Dialog title={t('lnDisavow')} close={() => showDisavow(false)} closeLabel={t('close')}>
+          <p>{t('lnDisavowHint')}</p>
+          <pre>{text}</pre>
+          <Button
+            icon="download"
+            disabled={copy.pending}
+            onClick={() => {
+              showDisavow(false)
+              copy.run({
+                checks: fileCheck(data, target.part),
+                write: () => downloadText('disavow.txt', text),
+              })
+            }}
+          >
+            {t('lnDisavow')}
+          </Button>
+        </Dialog>
+      )}
       <SelectionBar
         label={t('b2Selection')}
         count={t('b2Selected', { count: number(rows.length, locale) })}
         actions={[
+          ...(text
+            ? [
+                {
+                  id: 'disavow',
+                  label: t('lnDisavow'),
+                  short: t('lnDisavow'),
+                  icon: 'download' as const,
+                  priority: 7,
+                  disabled: copy.pending,
+                  run: () => showDisavow(true),
+                },
+              ]
+            : []),
           ...(actions.may && amount
             ? [
                 {

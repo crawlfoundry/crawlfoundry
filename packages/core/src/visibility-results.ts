@@ -1,6 +1,13 @@
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import { DocumentId } from '@crawlfoundry/contracts/documents'
-import { answerPages, evidence, ownNames, Topic } from '@crawlfoundry/contracts/visibility'
+import { DocumentId, visibleAnswer } from '@crawlfoundry/contracts/documents'
+import {
+  answerPages,
+  countableAnswer,
+  evidence,
+  nameMarks,
+  ownNames,
+  Topic,
+} from '@crawlfoundry/contracts/visibility'
 import {
   answerDifferences,
   AnswerChanges,
@@ -76,7 +83,7 @@ async function open(tx: Tx, s: Scope, query: ResultQuery) {
   }
   const { days, waiting } = await results.days(tx, s, selection)
   const head = { workspaceId: s.site, period: reader.period, questions: questions.length, days, waiting }
-  return { head, questions, selection, days }
+  return { head, questions, selection, days, topics }
 }
 
 // The matrix of questions and assistants with the course of both.
@@ -128,20 +135,36 @@ export function readAnswerResults(
 }
 
 // Every cell of the matrix with its question, for a file (visibility-exports.ts).
-export function answerTable(db: Database, actor: Principal, workspace: WorkspaceId, input: ResultQuery) {
+export async function answerTable(
+  db: Database,
+  actor: Principal,
+  workspace: WorkspaceId,
+  input: ResultQuery,
+) {
+  return (await answerMatrix(db, actor, workspace, input)).table
+}
+
+export function answerMatrix(
+  db: Database,
+  actor: Principal,
+  workspace: WorkspaceId,
+  input: ResultQuery,
+) {
   const query = ResultQuery.parse(input)
   const row = z.strictObject({ ...ResultCell.shape, question: z.string(), topic: Topic.nullable() })
-  return moduleQuery('visibility', db, actor, workspace, z.array(row), async (tx, s) => {
-    const { questions, selection, days } = await open(tx, s, query)
-    const topics = await results.topics(tx, s)
+  const matrix = AnswerResults.pick({ days: true, day: true }).extend({ table: z.array(row) })
+  return moduleQuery('visibility', db, actor, workspace, matrix, async (tx, s) => {
+    const { questions, selection, days, topics: selected } = await open(tx, s, query)
+    const topics = selected ?? (await results.topics(tx, s))
     const day = days.find((other) => other === query.day)
     const { rows } = await results.cells(tx, s, selection, day, null)
     const texts = new Map(questions.map(({ id, text }) => [id, text]))
-    return rows.map((cell) => ({
+    const table = rows.map((cell) => ({
       ...cell,
       question: texts.get(cell.prompt)!,
       topic: topics.get(cell.prompt) ?? null,
     }))
+    return { table, days, day: day ?? null }
   })
 }
 
@@ -169,12 +192,14 @@ export function readAnswerDetail(
   return moduleQuery('visibility', db, actor, workspace, AnswerDetail, async (tx, s) => {
     const record = await documents.find(tx, s, 'answer', id)
     const source = await results.source(tx, s, id)
-    if (record?.body.kind !== 'answer' || !source) return undefined
+    if (record?.body.kind !== 'answer' || !source || !visibleAnswer(record.body.response))
+      return undefined
     const body = answerPages(record.body, source.origin)
     const [question] = await visibilityBrand.questions(tx, s, [body.prompt])
     if (!question) return undefined
     const own = ownNames(question.body.brand, await visibilityBrand.spelling(tx, s))
-    const { mentioned, cited } = evidence(body, own, s.domain)
+    const countedBody = countableAnswer(body, source.cut)
+    const { mentioned, cited } = evidence(countedBody, own, s.domain)
     const { origin, provider, localRun, counted, brands, rank } = source
     return {
       workspaceId: s.site,
@@ -185,6 +210,7 @@ export function readAnswerDetail(
       mentioned,
       cited,
       rank: (mentioned && (body.mentionRank ?? rank)) || null,
+      marks: nameMarks(countedBody.response, own, counted ? source.rivals : []),
       brands: counted ? brands : null,
     }
   })

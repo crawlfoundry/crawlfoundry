@@ -9,6 +9,7 @@ import { GivenDay, Id, Instant, SearchTerm, sortBy } from './common.ts'
 
 // Rows the examples below name. tests/capabilities/local.ts creates them.
 export const profileSample = {
+  review: 'bc94d733-afdd-48df-a5ea-f946332a3a22',
   reading: 'a0000000-0000-4000-8000-00000000c241',
   spare: 'a0000000-0000-4000-8000-00000000c242',
   deleted: 'a0000000-0000-4000-8000-00000000c243',
@@ -61,6 +62,18 @@ export const Stars = z.strictObject({ 1: count, 2: count, 3: count, 4: count, 5:
 export const OpeningHours = z.array(
   z.strictObject({ day: weekday, open: text.regex(/^\d\d:\d\d$/), close: text.regex(/^\d\d:\d\d$/) }),
 )
+// Keep the supplied hours intact. Only the part after midnight belongs to the next day.
+export function dailyHours(hours: z.infer<typeof OpeningHours>) {
+  const week = Weekday.options
+  return hours.flatMap(({ day, open, close }) => {
+    if (close > open) return [{ day, open, close }]
+    if (close === open && open !== '00:00') return []
+    const spans = [{ day, open, close: '24:00' }]
+    if (close !== '00:00')
+      spans.push({ day: week[(week.indexOf(day) + 1) % week.length]!, open: '00:00', close })
+    return spans
+  })
+}
 // What a listing said on one day. The name is the one of the listing, not the saved one.
 export const ListingFacts = z.strictObject({
   title: text.max(300),

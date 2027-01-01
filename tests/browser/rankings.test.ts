@@ -9,8 +9,10 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { accessibility, verifyLayout } from './checks.ts'
 import { noOverflow, open, periodOf, sent, shot, theme } from './ranking-fixture.ts'
+import { comparison } from './period.ts'
 import { days } from './ranking-rows.ts'
 import { checkRankingKeywords } from './ranking-keywords.ts'
+import { steady } from './steady.ts'
 
 await test('rankings: tiles, one period, filters, pages, selection, detail and adding', async () => {
   const session = await open()
@@ -21,7 +23,7 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   // Head: one row with areas, device, period, schedule, measuring and adding.
   await page.setViewportSize({ width: 1480, height: 960 })
   await page.goto(base)
-  await main.getByRole('heading', { name: 'Rankings', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Rankings', exact: true }).waitFor()
   const areas = main.getByRole('navigation', { name: 'Bereiche der Rankings' })
   const oneRow = async (selector: string) =>
     page.evaluate((s) => {
@@ -41,7 +43,7 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await page.evaluate(
     () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
   )
-  assert.notEqual(await page.locator('.page-bar').getAttribute('data-fit'), 'wrap')
+  assert.equal(await page.locator('.page-bar').getAttribute('data-fit'), 'row')
   // With six areas the period folds into a compact choice when its buttons do not fit.
   const picker = main.getByRole('group', { name: 'Zeitraum' })
   const periodSelect = picker.getByRole('combobox')
@@ -51,6 +53,7 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
       '1 Monat': '1m',
       '3 Monate': '3m',
       '6 Monate': '6m',
+      '24 Monate': '24m',
     }
     if (await periodSelect.count()) await periodSelect.selectOption(values[name]!)
     else await picker.getByRole('button', { name, exact: true }).click()
@@ -135,6 +138,13 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await periodSelect.waitFor()
 
   // The period controls every card, the table and the detail, and lives in the address.
+  await choose('24 Monate')
+  await page.waitForURL(() => url().searchParams.get('range') === '24m')
+  await sent(ranks.fake.requests, 'timeline', (b) => days(b.period!).length === 731)
+  assert.match(
+    await main.locator('.rk-movers header .rk-num').innerText(),
+    /\d{2}\.\d{2}\.\d{2} → \d{2}\.\d{2}\.\d{2}/,
+  )
   await choose('1 Monat')
   await page.waitForURL(() => url().searchParams.get('range') === '1m')
   const periodPaths = ['summary', 'timeline', 'movers', 'competitors/timeline', 'keywords']
@@ -155,14 +165,23 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await page.waitForURL(() => url().searchParams.get('range') === '7d')
   await main.getByRole('heading', { name: 'Seit der letzten Messung' }).waitFor()
   await sent(ranks.fake.requests, 'keywords', (b) => b.baseline === 'previous')
-  await picker.getByRole('button', { name: 'Mit Vorperiode vergleichen' }).click()
-  await page.waitForURL(() => url().searchParams.get('compare') === '1')
+  // Choosing a comparison moves nothing beside the icon.
+  const compare = comparison(page)
+  const head = steady(page, '.page-bar, .page-actions > *, .period-picker > *')
+  assert.equal(await compare.state(), 'Ohne Vergleich')
+  await head('Zeitraum davor', async () => {
+    await compare.choose('Zeitraum davor')
+    await page.waitForURL(() => url().searchParams.get('compare') === 'previous')
+  })
+  assert.equal(await compare.state(), 'Vergleich: Zeitraum davor')
   await main.locator('.rk-history .compare path').first().waitFor()
   await choose('3 Monate')
   await page.waitForURL(() => url().searchParams.get('range') === null)
-  assert.equal(url().searchParams.get('compare'), '1')
-  await picker.getByRole('button', { name: 'Mit Vorperiode vergleichen' }).click()
-  await page.waitForURL(() => !url().searchParams.has('compare'))
+  assert.equal(url().searchParams.get('compare'), 'previous')
+  await head('Ohne Vergleich', async () => {
+    await compare.choose('Ohne Vergleich')
+    await page.waitForURL(() => !url().searchParams.has('compare'))
+  })
 
   // Device switch right of the period, also in the address.
   await main.getByRole('button', { name: 'Mobil', exact: true }).click()
@@ -224,7 +243,7 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await table.locator('tbody tr').nth(24).waitFor()
   assert.equal(await table.locator('tbody tr').count(), 25)
   await main.getByText('1 bis 25 von 1.240').waitFor()
-  // Title, areas and actions share one row. Areas without room wait behind "Mehr",
+  // Areas and actions share one row. Areas without room wait behind "Mehr",
   // nothing is cut.
   await page.setViewportSize({ width: 1200, height: 960 })
   await page.waitForTimeout(150)
@@ -241,7 +260,7 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
     await page.setViewportSize({ width, height: 960 })
     await page.waitForTimeout(150)
     assert.ok((await oneRow('.page-bar')) <= 4, 'head in one row at ' + width)
-    await main.getByRole('heading', { name: 'Rankings', level: 1 }).waitFor()
+    await page.getByRole('heading', { name: 'Rankings', level: 1 }).waitFor()
     await noOverflow(page, 'head at ' + width)
     assert.ok((await oneRow('.rk .table-filter-row')) <= 4, 'tools in one row at ' + width)
     const clipped = await clippedTools()
@@ -421,7 +440,7 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
 
   // Competitors tab (W1): all in the history, ahead/behind, discovered, matrix.
   await main.locator('.rk-ahead-list').getByText('rosenhof.example').waitFor()
-  await main.getByRole('heading', { name: 'Wettbewerber-Pool' }).waitFor()
+  await main.locator('.cp-pool').getByRole('heading', { name: 'Wettbewerber', exact: true }).waitFor()
   await main.locator('.cp-pool').getByText('rosenhof.example').waitFor()
   const matrix = main.locator('.rk-vs-table table')
   await matrix.locator('tbody tr').nth(4).waitFor()
@@ -468,13 +487,13 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   // Suggestions of the shared competitor pool join with one click.
   const pool = main.locator('.cp-pool')
   await pool.getByRole('button', { name: /^Vorschläge \d+$/ }).click()
-  await pool.getByRole('button', { name: 'pflanzenwelt.example in den Pool aufnehmen' }).click()
+  await pool.getByRole('button', { name: 'pflanzenwelt.example aufnehmen' }).click()
   await main.locator('.rk-ahead-list').getByText('pflanzenwelt.example').waitFor()
   assert.equal(ranks.fake.fixed.at(-1)?.host, 'pflanzenwelt.example')
-  await pool.getByRole('button', { name: 'Wettbewerber hinzufügen' }).click()
-  await dialog.getByRole('textbox', { name: 'Domain' }).fill('www.Neu.example')
-  await dialog.getByRole('button', { name: 'Hinzufügen' }).click()
-  await dialog.waitFor({ state: 'detached' })
+  // A domain of one's own joins right there, without a second window.
+  await pool.getByRole('textbox', { name: 'Domain des Wettbewerbers' }).fill('www.Neu.example')
+  await pool.getByRole('button', { name: 'Aufnehmen', exact: true }).click()
+  await pool.getByText('neu.example ist dabei').waitFor()
   assert.equal(ranks.fake.fixed.at(-1)?.host, 'neu.example')
 
   // Search results tab (F1, lean): features, who appears, changes, feature columns.
@@ -485,7 +504,10 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await main.getByRole('heading', { name: 'SERP-Änderungen' }).waitFor()
   const serpTable = main.locator('.rk-serp-table table')
   await serpTable.locator('tbody tr').nth(4).waitFor()
+  // Low enough that the table starts too far down for its smallest page.
+  await page.setViewportSize({ width: 1480, height: 900 })
   await fitted('.rk-serp-table', 'serp', false)
+  await page.setViewportSize({ width: 1480, height: 1000 })
   for (const column of [
     'Keyword',
     'Suchvolumen, national',
@@ -687,16 +709,17 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await dialog.waitFor({ state: 'detached' })
   await page.goto(reopened)
 
-  // Layout at four widths, light and dark. Beside six areas the period is a select.
+  // Layout at four widths, light and dark. Beside six areas the period is a select until the
+  // row has room for its segments. The title stands in the path above and takes none of it.
   for (const width of [1480, 1100, 375, 1920]) {
     await page.setViewportSize({ width, height: 900 })
     await table.locator('tbody tr').first().waitFor()
     await page.waitForTimeout(150)
     await verifyLayout(page, 'rankings ' + width)
     const folded = await main.locator('.period-picker select').count()
-    assert.equal(folded, 1, 'period at ' + width)
+    assert.equal(folded, width === 1920 ? 0 : 1, 'period at ' + width)
     if (width === 1920)
-      assert.equal(await page.locator('.page-bar').getAttribute('data-fit'), 'full', 'title and labels')
+      assert.equal(await page.locator('.page-bar [data-over]').count(), 0, 'every tab and tool')
     await shot(page, 'rankings-' + width + '-light')
     await theme(page, true)
     await shot(page, 'rankings-' + width + '-dark')
@@ -857,12 +880,13 @@ await test('rankings: 10,000 keywords, measuring states and empty states', async
   for (const label of [/^Top 100 · ca\. 0,01\s€$/, /^Top 10 · ca\. 0,01\s€$/])
     await depth.locator('option', { hasText: label }).waitFor({ state: 'attached' })
   await depth.selectOption('10')
-  // The own access names its maximum in dollars, the rate and the reservation in euro.
+  // The own access is priced in euros. The invoice in dollars and the rate stand in the tip.
   await dialog.getByRole('button', { name: 'Weiter' }).click()
   await dialog.getByText(/· Top 10$/).waitFor()
   const bill = (await dialog.innerText()).replace(/\s+/g, ' ')
-  for (const text of ['Eigener Anbieterzugang', 'Höchstens beim Anbieter', '1 USD = 0,9 EUR'])
-    assert.ok(bill.includes(text), text + ' in ' + bill)
+  assert.match(bill, /Eigener Anbieterzugang/)
+  assert.doesNotMatch(bill, /USD/)
+  await dialog.locator('[aria-description*="1 USD = 0,9 EUR"]').first().waitFor()
   await dialog.getByRole('button', { name: /^Messen · ca\. 0,01\s€$/ }).waitFor()
   await shot(page, 'operator-add-light', false)
   await dialog.getByRole('button', { name: 'Zurück' }).click()
@@ -895,13 +919,14 @@ await test('rankings: 10,000 keywords, measuring states and empty states', async
 
   // Empty: one way in, no period or device controls without keywords.
   terms.fake.enabled = true
-  ranks.fake.mobileOnly = true
+  ranks.fake.only = 'mobile'
   await page.goto(base)
   await page.waitForURL(() => new URL(page.url()).searchParams.get('device') === 'mobile')
   await main.getByRole('button', { name: 'Desktop', exact: true }).click()
-  await main.getByRole('button', { name: 'Zu Mobil wechseln' }).click()
+  await main.getByRole('button', { name: 'Keywords für Desktop beobachten' }).waitFor()
+  await main.getByRole('button', { name: 'Mobil', exact: true }).click()
   await main.getByRole('button', { name: 'Mobil', pressed: true }).waitFor()
-  ranks.fake.mobileOnly = false
+  ranks.fake.only = undefined
   ranks.fake.total = 0
   await page.goto(base)
   await main.getByText('Noch kein Keyword wird beobachtet').waitFor()

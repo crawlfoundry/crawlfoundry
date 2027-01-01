@@ -30,7 +30,7 @@
   top: calc(100% + 8px);
   right: 0;
   z-index: 20;
-  width: min(380px, calc(100vw - 24px));
+  width: min(380px, calc(100cqw - 24px));
   max-height: min(70vh, 520px);
   display: flex;
   flex-direction: column;
@@ -112,17 +112,17 @@
     position: static;
   }
   .nt-pop {
-    top: calc(var(--header) + 4px);
+    top: calc(var(--header) - var(--clear, 0px) + 4px);
     right: 12px;
   }
 }
 
-/* The page head of every area. One 48 px row: title, tabs, context, actions.
-   The title always stays. Without room tabs fold behind "More". Without the side bar
-   the tabs have a row of their own (data-fit, head-fit.ts). Pages never style their head. */
-/* The only place that sets the space between the head line and the first content.
-   A head inside a stack cancels the stack gap, so every area keeps the same 12 px
-   as the dashboard. Areas never add their own space below the head. */
+/* The row of tabs and tools below the top bar, the same on every page. The title is the last
+   member of the path in that bar (trail.css). Left stands what changes the view, right the tools
+   (PageHeader, head-fit.ts). Pages never style their head. */
+/* The only place that sets the space between the bar, the row and the first content. A head
+   inside a stack cancels the stack gap, so every area starts at the same height. Areas never add
+   their own space. */
 .page-head {
   --head-space: 12px;
   min-width: 0;
@@ -133,6 +133,31 @@
 }
 .stack.compact > .page-head {
   margin-bottom: calc(var(--head-space) - 8px);
+}
+/* Nothing to choose and nothing to do: no row. The content starts a little lower. A place kept
+   free for another tab is nothing. */
+.page-head:not(
+  :has(
+    > .page-bar > :is(.tabs, .page-status),
+    :is(.page-left, .head-part) > :not(.head-room[data-on='false'])
+  )
+) {
+  --head-space: 0px;
+  padding-top: calc(20px - var(--main-top, 0px));
+  & > .page-bar {
+    display: none;
+  }
+  & > .page-notes {
+    margin-bottom: 12px;
+  }
+}
+/* A page without the top bar names itself. */
+.page-head > h1 {
+  margin: 0 0 14px;
+  font-size: 19px;
+  line-height: 1.25;
+  font-weight: 640;
+  letter-spacing: -0.01em;
 }
 .page-bar {
   position: relative;
@@ -151,31 +176,13 @@
   height: 0;
   pointer-events: none;
 }
-.page-bar > h1 {
-  flex: none;
-  margin: 0;
-  font-size: 19px;
-  line-height: 1.25;
-  font-weight: 640;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-}
-.page-lead {
+.page-left {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
+  gap: 8px;
   align-items: center;
-  gap: 2px;
-  margin-right: -14px;
+  min-width: 0;
   white-space: nowrap;
-}
-.page-lead .btn.link {
-  font-size: 13.5px;
-  color: var(--sub);
-}
-.page-lead svg {
-  width: 14px;
-  height: 14px;
-  color: var(--sub);
 }
 .page-bar > .tabs {
   position: relative;
@@ -202,12 +209,28 @@
   font-variant-numeric: tabular-nums;
 }
 .page-actions {
+  position: relative;
   display: flex;
   flex: none;
   gap: 8px;
   align-items: center;
   margin-left: auto;
   white-space: nowrap;
+  /* A count in a button changes without moving its neighbours. */
+  font-variant-numeric: tabular-nums;
+  & [data-part='main'] .btn > small {
+    min-width: 2ch;
+    font-size: inherit;
+    text-align: end;
+  }
+}
+.head-part {
+  display: contents;
+}
+/* Nothing gets narrow. What finds no room waits behind "…" (head-fit.ts). */
+.page-actions > .btn,
+.page-actions :is(.head-part, .head-room) > * {
+  flex: none;
 }
 .page-actions .btn,
 .page-actions .select select {
@@ -222,7 +245,7 @@
 .page-actions .btn.primary svg {
   width: 17px;
 }
-.page-actions .select {
+:is(.page-actions, .page-left) .select {
   flex: none;
   /* A long option (a website name) never widens the head: the choice keeps a
      calm width and shortens its text with an ellipsis. */
@@ -236,23 +259,155 @@
 .head-room[data-on='false'] {
   visibility: hidden;
 }
-[data-fit='stack'] .head-room[data-on='false'] > [data-below] {
+[data-fit='stack'] .head-room[data-on='false'] {
   display: none;
+}
+/* Icons without room wait behind "…" and open below it with their names. */
+.page-actions:is(:not([data-more]), [data-whole]) > .page-more,
+.page-actions:not([data-whole]) [data-over] {
+  display: none;
+}
+.page-actions[data-open='true'] {
+  z-index: 6;
+  &::after {
+    content: '';
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    width: 240px;
+    height: calc(var(--places) * 38px + 10px);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    box-shadow:
+      0 12px 32px #14244124,
+      0 2px 6px #1424410f;
+  }
+  & .head-room[data-on='true'] [data-over],
+  & [data-over]:not(.head-room *) {
+    position: absolute;
+    top: calc(100% + 10px + var(--at) * 38px);
+    right: 6px;
+    z-index: 1;
+    display: flex;
+    width: 228px;
+  }
+  & .btn:is([data-over], [data-over] > .btn):is(.icon-only, .noted, .ac-more) {
+    width: 228px;
+    min-height: 36px;
+    padding: 0 10px;
+    justify-content: flex-start;
+    gap: 10px;
+    border-color: transparent;
+    box-shadow: none;
+    &::after {
+      content: attr(aria-label);
+      overflow: hidden;
+      font-weight: 450;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    /* The note stands beside the name already. */
+    &.noted::after {
+      content: attr(data-label);
+    }
+  }
+}
+/* The views of a switch are clear from their icons. The names stay for the tooltip. */
+.page-actions .segment-label {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* The very last to give way: the words of the main button. Its name and its tip stay.
+   The buttons of a window it opens are no part of the row. */
+.page-actions[data-dense]:not([data-whole]) [data-part='main'] .btn:has(> svg):not(dialog *) {
+  width: var(--control-height);
+  padding: 0;
+  gap: 0;
+  justify-content: center;
+  font-size: 0;
+  & > :not(svg) {
+    display: none;
+  }
 }
 .btn.icon-only {
   width: var(--control-height);
   padding: 0;
   justify-content: center;
 }
-/* The tool of the area (PageTool) takes little room, so full rows keep their tabs. */
-.page-actions > .btn.page-tool {
-  width: 24px;
-  margin-inline: -5px;
-  color: var(--sub);
+/* Every icon of a page head has the same size and the same frame, whatever its page asks for.
+   What a button opens is no part of the row. */
+.page-actions .btn:is(.icon-only, .ac-more):not(:is(dialog, [popover], .segment) *) {
+  position: relative;
+  width: var(--control-height);
+  min-height: var(--control-height);
+  padding: 0;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  &:hover:not(:disabled) {
+    background: var(--hover);
+  }
+  &[aria-pressed='true'] {
+    border-color: var(--primary);
+    color: var(--primary);
+  }
 }
-/* At the end of the row it must not stick out, which would fold the whole head. */
-.page-actions > .btn.page-tool:last-child {
-  margin-right: 0;
+.tool-note {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.tool-note > .kl-price {
+  color: inherit;
+  font-size: inherit;
+}
+/* Words with the room of their longest version (HeldText). */
+.held-text {
+  display: inline-grid;
+  justify-items: center;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  & > * {
+    grid-area: 1 / 1;
+  }
+  & > [data-room]::before {
+    content: attr(data-room);
+    font-style: normal;
+    visibility: hidden;
+  }
+  /* Not known yet: a quiet bar, never a turning wheel. */
+  & > span:empty {
+    width: 60%;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--line);
+  }
+}
+/* The answer to a click stands in its button (ToolButton). */
+.btn[data-answer='good'],
+.btn[data-answer='good']:hover:not(:disabled) {
+  border-color: var(--viz-good);
+  color: var(--viz-good-text);
+}
+.btn[data-answer='none'],
+.btn[data-answer='none']:hover:not(:disabled) {
+  border-color: var(--viz-warn);
+  color: var(--viz-warn-text);
+}
+/* A failure that needs a decision, below the row (HeadNote). */
+.page-notes {
+  display: grid;
+  gap: 8px;
+  margin-top: var(--head-space);
+  &:empty {
+    display: none;
+  }
 }
 /* A period in a card head sits at the end of one row and folds into its select
    when the card is too narrow for the segments. */
@@ -323,109 +478,49 @@
 .page-status > * {
   flex: 1;
 }
-.page-bar[data-fit='wrap'] {
-  flex-wrap: wrap;
-}
-.page-bar[data-fit='wrap'] > h1 {
-  flex: 1 1 auto;
-  min-height: 48px;
-  display: flex;
-  align-items: center;
-  white-space: normal;
-}
-.page-bar[data-fit='wrap'] > .page-actions {
-  flex: 1 1 auto;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  min-width: 0;
-  min-height: 48px;
-  padding-block: 7px;
-}
-.page-bar[data-fit='wrap'] > .tabs {
-  order: 3;
-  flex: 1 1 100%;
-  border-top: 1px solid var(--line);
-}
-.page-bar[data-fit='wrap'] > .tabs .btn.ghost {
-  min-height: 42px;
-}
-/* Without the side bar: the title with the tools that fit beside it, then the tabs. Neither
-   moves, whatever a tab or a state brings. What finds no room follows below them. */
+/* Without the side bar: the tabs, then the tools. Neither moves, whatever a tab or a state
+   brings. Without tabs the filter and the tools share one row as long as they fit. */
 .page-bar[data-fit='stack'] {
   flex-wrap: wrap;
-  justify-content: flex-end;
+  min-height: 44px;
   gap: 0 8px;
-  & > h1 {
-    flex: 1 1 auto;
-    min-width: 0;
-    min-height: 48px;
-    align-content: center;
-    white-space: normal;
+  border-bottom: 0;
+  & > .tabs {
+    flex: 1 1 100%;
+    border-bottom: 1px solid var(--line);
+    & .btn.ghost {
+      min-height: 44px;
+    }
   }
-  & > .page-lead {
-    margin-right: 0;
+  & > .page-left {
+    flex: 1 1 auto;
+    min-height: 44px;
   }
   & > .page-actions {
-    display: contents;
+    flex: 0 1 auto;
+    max-width: 100%;
+    min-height: 44px;
+    &:not(:has(> .head-part > :not(.head-room[data-on='false']))) {
+      display: none;
+    }
   }
-  & > .page-actions > .btn.page-tool {
-    margin-inline: 0;
-  }
-  & > .tabs {
-    order: 1;
+  & > .tabs ~ .page-actions {
     flex: 1 1 100%;
-    border-block: 1px solid var(--line);
-    & .btn.ghost {
-      min-height: 42px;
-    }
-  }
-  &:has(> .tabs) {
-    border-bottom: 0;
-  }
-  & [data-below] {
-    order: 2;
-    margin-block: 8px 0;
-  }
-  /* Without tabs an empty line ends the row of the title. */
-  &:not(:has(> .tabs)) {
-    &::after {
-      content: '';
-      order: 1;
-      flex: 1 1 100%;
-    }
-    & [data-below] {
-      margin-block: 0 8px;
+    justify-content: flex-end;
+    /* The choice stays at the left edge, the icons at the right one. The free room between
+       them is nothing the row wants (head-fit.ts). */
+    &:not([data-whole]) > [data-part='values'] {
+      & > :first-child:not(.head-room),
+      & > .head-room[data-on='false']:first-child + *,
+      & > .head-room[data-on='true']:first-child > :first-child {
+        margin-right: auto;
+      }
     }
   }
 }
-/* On a phone icons stand closer, so more of them find room beside the title. What stands below
-   the tabs shares the full width and never runs out of the window. */
 @media (max-width: 760px) {
-  .page-bar > .page-actions {
+  .page-bar > :is(.page-actions, .page-left) {
     gap: 4px;
-    & .btn.icon-only:not(.page-tool) {
-      width: 36px;
-    }
-  }
-  .page-bar[data-fit='stack'] {
-    gap: 0 4px;
-    & [data-below]:is(.btn:not(.link), .select, .period-picker[data-narrow='true']) {
-      flex: 1 1 auto;
-      min-width: 0;
-      max-width: none;
-    }
-    & [data-below].period-picker > .select {
-      flex: 1 1 auto;
-      max-width: none;
-    }
-    /* A button with its price or its tooltip around it. */
-    & [data-below]:not(.segment):has(> .btn:not(.link, .icon-only)) {
-      flex: 1 1 auto;
-      & > .btn {
-        flex: 1 1 auto;
-        width: 100%;
-      }
-    }
   }
 }
 .page-tools {

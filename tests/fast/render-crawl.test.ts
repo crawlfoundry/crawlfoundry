@@ -15,7 +15,7 @@ import type {
   Renderer,
 } from '@crawlfoundry/contracts/render'
 import { collect } from '@crawlfoundry/core/worker'
-import { RenderDenied, renderCrawl } from '../../apps/worker/src/render-crawl.ts'
+import { RenderDenied, renderCrawl, scriptSupply } from '../../apps/worker/src/render-crawl.ts'
 import { localRenderer } from '../../apps/worker/src/render-client.ts'
 import { samples } from '../../apps/worker/src/sample.ts'
 import { AuditJobInput } from '@crawlfoundry/contracts/audit'
@@ -128,7 +128,7 @@ function renderer(options: { busy?: number } = {}) {
           counts: { console: 1, errors: 1, requests: 0 },
         }),
       }
-    return { ok: true, html, diagnostics: diagnostics() }
+    return { ok: true, html, settled: 'quiet', diagnostics: diagnostics() }
   }
   const value: Renderer = {
     ready: () => Promise.resolve(true),
@@ -219,8 +219,78 @@ await test('all renders every page: noindex, canonical, lazy chunks, endless scr
   assert.deepEqual(facts(details, '/blocked')?.render?.blockedPaths, ['/vendor/blocked.js'])
   assert.equal(facts(details, '/blocked')?.render?.failure, undefined)
   assert.ok(rules('/blocked').includes('render_resource_blocked'))
-  // An equal page carries why it was rendered and nothing else.
-  assert.deepEqual(Object.keys(facts(details, '/blog/a0')?.render ?? {}).toSorted(), ['ms', 'why'])
+  // An equal page carries why it was rendered and its size before and after scripts.
+  assert.deepEqual(Object.keys(facts(details, '/blog/a0')?.render ?? {}).toSorted(), [
+    'elements',
+    'ms',
+    'rawElements',
+    'why',
+  ])
+})
+
+await test('only required scripts count as blocked even when a previous page requested them', async () => {
+  const net = gateway()
+  const supply = scriptSupply(origin, 'scripts', net.fetch, AbortSignal.timeout(8000))
+  const path = '/vendor/blocked.js'
+  supply.learn([path])
+  assert.deepEqual((await supply.scripts(home, '/')).blocked, [])
+  assert.deepEqual((await supply.scripts(home, '/', [path])).blocked, [path])
+  const script = '<script src="/vendor/blocked.js"></script>'
+  assert.deepEqual((await supply.scripts(script, '/')).blocked, [path])
+  assert.deepEqual(net.requests, ['script ' + path])
+})
+
+await test('a dynamically requested blocked script remains visible with or without a second render', async () => {
+  for (const retry of [false, true]) {
+    const signal = AbortSignal.timeout(8000)
+    const net = gateway()
+    let calls = 0
+    const render = (input: RenderInput): Promise<RenderResult> => {
+      calls++
+      if (retry && calls === 1)
+        return Promise.resolve({
+          ok: true,
+          html: input.html,
+          diagnostics: diagnostics({
+            wanted: ['/vendor/blocked.js', '/chunk.js?v=1'],
+            counts: { console: 0, errors: 1, requests: 2 },
+          }),
+        })
+      if (retry)
+        return Promise.resolve({
+          ok: false,
+          reason: 'timeout',
+          diagnostics: diagnostics({ counts: { console: 0, errors: 0, requests: 1 } }),
+        })
+      return Promise.resolve({
+        ok: true,
+        html: input.html,
+        settled: 'quiet',
+        diagnostics: diagnostics({ wanted: ['/vendor/blocked.js'] }),
+      })
+    }
+    const rendering = renderCrawl({
+      origin,
+      run: 'dynamic',
+      mode: 'all',
+      pageLimit: 1,
+      renderer: { ready: () => Promise.resolve(true), render },
+      fetch: net.fetch,
+      signal,
+    })
+    const run = await collect(origin, 'dynamic', 1, rendering.page, signal)
+    assert.ok(run.ok)
+    const { details } = await rendering.finish(run.details)
+    const first = details.pages[0]
+    assert.equal(calls, retry ? 2 : 1)
+    assert.deepEqual(first?.facts?.render?.blockedPaths, ['/vendor/blocked.js'])
+    assert.ok(first?.issues.some((issue) => issue.rule === 'render_resource_blocked'))
+    if (retry) {
+      assert.equal(first.facts?.render?.failure, 'timeout')
+      assert.equal(first.facts?.render?.errors, 1)
+      assert.ok(first.issues.some((issue) => issue.rule === 'render_script_error'))
+    }
+  }
 })
 
 await test('a full renderer slows the run instead of failing it', async () => {
@@ -336,4 +406,36 @@ await test('a confirmed site crawl renders by default, off keeps HTML, and other
   )
   assert.ok(!AuditJobInput.safeParse({ mode: 'sample', pageLimit: 5, rendering: 'off' }).success)
   assert.ok(!AuditJobInput.safeParse({ mode: 'http', pageLimit: 5, rendering: 'auto' }).success)
+})
+
+await test('80 delivered elements and 3,000 after scripts need a settled browser', async () => {
+  const tree = (count: number) =>
+    '<html><head></head><body>' + '<div></div>'.repeat(count - 3) + '</body></html>'
+  for (const settled of ['quiet', 'deadline'] as const) {
+    const signal = new AbortController().signal
+    const fetch: FetchPage = (job) => Promise.resolve(ok(job.path, tree(80)))
+    const rendering = renderCrawl({
+      origin,
+      run: 'dom',
+      mode: 'all',
+      pageLimit: 10,
+      fetch,
+      signal,
+      renderer: {
+        ready: () => Promise.resolve(true),
+        render: () =>
+          Promise.resolve({ ok: true as const, html: tree(3000), settled, diagnostics: diagnostics() }),
+      },
+    })
+    const result = await collect(origin, 'dom', 1, rendering.page, signal)
+    assert.ok(result.ok)
+    const { details } = await rendering.finish(result.details)
+    const page = details.pages[0]
+    assert.equal(page?.facts?.render?.rawElements, settled === 'quiet' ? 80 : undefined)
+    assert.equal(page?.facts?.render?.elements, settled === 'quiet' ? 3000 : undefined)
+    assert.equal(
+      page?.issues.some((i) => i.rule === 'dom_large'),
+      settled === 'quiet',
+    )
+  }
 })

@@ -87,6 +87,11 @@ await test('all Labs operations bind every submitted parameter and enforce the r
         binding,
       ).ok
     assert.equal(delivered({}), true, request.product)
+    assert.equal(delivered({}, { total_count: null }), true, request.product)
+    assert.equal(delivered({}, { total_count: 0 }), false, request.product)
+    const empty = { total_count: null, items_count: 0, items: null }
+    assert.equal(delivered({}, empty), true, request.product)
+    assert.equal(delivered({}, { ...empty, items_count: 1 }), false, request.product)
     assert.equal(delivered({}, { items_count: 2, items: [item, item] }), false)
     for (const [k, v] of Object.entries<unknown>(data)) {
       assert.equal(delivered({ [k]: undefined }), false, request.product + '.' + k)
@@ -109,6 +114,14 @@ await test('Discovery separates the actual live statement from missing results, 
   assert.deepEqual(complete.receipt, { provider: 'dataforseo', hash, usd: '0.012' })
   assert.equal(complete.ok && complete.rows[0]?.stats?.volume, 3)
   assert.equal(parse({ result: [{ ...group, items_count: 0, items: null }] }).ok, true)
+  for (const result of [null, [], undefined]) {
+    const empty = { result_count: 0, result }
+    const out = parse(empty)
+    assert.ok(out.ok)
+    assert.deepEqual(out.rows, [])
+    assert.deepEqual(out.receipt, complete.receipt)
+    assert.equal(parse(empty, { tasks_error: 1 }).ok, false)
+  }
   const failed = parse({ result: 'bad' })
   assert.equal(failed.ok, false)
   assert.equal(failed.costUsd, null)
@@ -135,7 +148,7 @@ await test('Discovery separates the actual live statement from missing results, 
     { result: [] },
     { result: null },
     { result: [group, group] },
-    { result_count: 0, result: null },
+    { result_count: 0, result: [group] },
     { status_code: 40102 },
     { status_code: 40106 },
     { data: { tag: randomUUID() } },

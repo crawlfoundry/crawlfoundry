@@ -1,3 +1,4 @@
+import { authorizeTexts } from './text-drafts.ts'
 import type { Query, QueryClient } from '@tanstack/react-query'
 import type { Dashboard } from '@crawlfoundry/contracts/audit'
 import { Signal, type Version } from '@crawlfoundry/contracts/access'
@@ -53,6 +54,7 @@ function narrowed(before: Dashboard, after: Dashboard) {
 
 export function liveDashboard(queries: QueryClient) {
   let state: LiveState = { phase: 'loading', generation: 0 }
+  let signedIn = false
   let stream: EventSource | undefined
   let fallback: number | undefined
   let timeout: number | undefined
@@ -74,7 +76,11 @@ export function liveDashboard(queries: QueryClient) {
   const latest = new Map<string, number>()
   const listeners = new Set<() => void>()
   const emit = (next: LiveState) => {
-    if (next.phase === 'ready') keepAuthorizedDrafts(next.data)
+    if (next.phase === 'ready') {
+      signedIn = true
+      authorizeTexts(next.data.identity.subject, next.data.sites)
+      keepAuthorizedDrafts(next.data)
+    }
     if (next.phase === 'login') keepAuthorizedDrafts()
     state = next
     for (const listener of listeners) listener()
@@ -125,7 +131,7 @@ export function liveDashboard(queries: QueryClient) {
         restart()
         return
       }
-      clear('login')
+      clear('login', signedIn ? error : undefined)
       return
     }
     clear('error', error)
@@ -216,6 +222,7 @@ export function liveDashboard(queries: QueryClient) {
       })
       .catch(() => undefined)
   }
+  let leaving = false
   // A finished measurement shows on the open page without a reload.
   function follow(before: Dashboard['sites'], after: Dashboard['sites']) {
     const known = new Map<unknown, number>(before.map((v) => [v.workspaceId, v.revision]))
@@ -329,6 +336,7 @@ export function liveDashboard(queries: QueryClient) {
       }
       const notice = eventData.data
       if (notice.type === 'revoked') {
+        if (leaving) return
         if (standing()) {
           hangUp()
           return renew()
@@ -437,6 +445,34 @@ export function liveDashboard(queries: QueryClient) {
       }
     }
   }
-  return { getSnapshot: () => state, subscribe, applyAppearance, refresh, hold, own, restart, fail }
+  // After confirmed logout, clear the session without reopening the protected feed.
+  const signedOut = () => {
+    signedIn = false
+    authorizeTexts('', [])
+    clear('login')
+  }
+  // The stream can report the ended session before the answer arrives. Nobody asks again then.
+  function signOut(session: string, done?: () => void) {
+    leaving = true
+    api
+      .logout(session)
+      .then(signedOut)
+      .finally(() => {
+        leaving = false
+        done?.()
+      })
+      .catch(fail)
+  }
+  return {
+    getSnapshot: () => state,
+    subscribe,
+    applyAppearance,
+    refresh,
+    hold,
+    own,
+    restart,
+    signOut,
+    fail,
+  }
 }
 export type Feed = ReturnType<typeof liveDashboard>

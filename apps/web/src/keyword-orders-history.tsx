@@ -7,13 +7,14 @@ import type {
 import { suppliedLasts, supplierNames, type SupplierOrder } from '@crawlfoundry/contracts/data-suppliers'
 import type { Cancellation } from '@crawlfoundry/contracts/cancellation'
 import { useState, type ReactNode } from 'react'
-import { Badge, Button, Dialog, Icon, Pager, Table, type Tone } from '@crawlfoundry/ui'
+import { Badge, Button, Dialog, Icon, Table, type Tone } from '@crawlfoundry/ui'
+import { channelPayer } from './balance-wording.ts'
 import { displayDate, usePage } from './context.ts'
 import type { Label } from './messages.ts'
 import { useFailureLabel } from './failure-reasons.ts'
-import { BudgetAmounts, decimal, euro, usd, usdCeiling } from './order-money.tsx'
-import { detailPagerText } from './keyword-detail-pager.ts'
+import { BudgetAmounts, euro, Price, SupplierAmount } from './order-money.tsx'
 import { CancelOrder } from './order-cancel.tsx'
+import { Paged } from './paged.tsx'
 import { MarketLink } from './provider-link.tsx'
 
 export const kinds = { metrics: 'koMetrics', serp: 'kwSerp', tracking: 'koTracking' } as const
@@ -49,7 +50,7 @@ export function State({ order }: { order: Pick<KeywordOrder, 'state'> }) {
 }
 export function OrderSummary({ order }: { order: KeywordOrder }) {
   const { t, locale } = usePage()
-  const own = order.channel === 'selfhost'
+  const own = !order.simulated && order.channel === 'selfhost'
   const followUp = {
     acceptance_unknown: 'koAwait',
     unresolved: 'koFollowUp',
@@ -74,7 +75,8 @@ export function OrderSummary({ order }: { order: KeywordOrder }) {
         <State order={order} />
       </div>
       <div className="sub">
-        {displayDate(order.createdAt, locale)} · {t(channels[order.channel])}
+        {displayDate(order.createdAt, locale)} ·{' '}
+        {t(channels[order.channel], undefined, channelPayer[order.channel])}
         {order.simulated && (
           <>
             {' '}
@@ -102,33 +104,45 @@ export function OrderSummary({ order }: { order: KeywordOrder }) {
       </div>
       {own && (
         <dl className="confirmation">
-          {order.externalUsd != null && (
+          {!order.budget && order.externalUsd != null && (
             <>
               <dt>{t('odEstimate')}</dt>
-              <dd>{usdCeiling(order.externalUsd, locale)}</dd>
+              <dd>
+                <SupplierAmount value={order.externalUsd} maximum />
+              </dd>
             </>
           )}
-          <dt>{t('odExternal')}</dt>
-          <dd>
-            {order.actualUsd == null
-              ? t(activeOrder(order) ? 'koOpenAmount' : 'odNoAmount')
-              : usd(order.actualUsd, locale)}
-          </dd>
+          {!order.budget && (
+            <>
+              <dt>{t('odExternal')}</dt>
+              <dd>
+                {order.actualUsd == null ? (
+                  t(activeOrder(order) ? 'koOpenAmount' : 'odNoAmount')
+                ) : (
+                  <SupplierAmount value={order.actualUsd} />
+                )}
+              </dd>
+            </>
+          )}
           {order.budget && (
             <BudgetAmounts
               budget={order.budget}
+              usd={order.externalUsd}
+              actualUsd={order.actualUsd}
               missing={t(activeOrder(order) ? 'koOpenAmount' : 'odNoAmount')}
             />
           )}
         </dl>
       )}
-      {own && order.actualUsd == null && <p className="sub">{t('koOwnBilling')}</p>}
+      {own && order.actualUsd == null && (
+        <p className="sub">{t('koOwnBilling', undefined, 'supplier')}</p>
+      )}
       {order.finishedAt !== null && (
         <p className="sub">{t('koFinished', { date: displayDate(order.finishedAt, locale) })}</p>
       )}
       {hint && (
         <p>
-          {t(hint)} <MarketLink issue={order} />
+          {t(hint, undefined, channelPayer[order.channel])} <MarketLink issue={order} />
         </p>
       )}
       {order.nextCheckAt !== null && (
@@ -144,9 +158,8 @@ export function OrderSummary({ order }: { order: KeywordOrder }) {
 }
 
 const kindIcons = { metrics: 'chart', serp: 'search', tracking: 'target' } as const
-const historyPage = 10
 
-// Every request of the website as one compact table, ten rows a page. The
+// Every request of the website as one compact table, a few rows a page. The
 // chosen row shows its amounts and request ID below the table.
 export function HistoryDialog({
   orders,
@@ -163,15 +176,11 @@ export function HistoryDialog({
   busy: boolean
 }) {
   const { t, site, locale } = usePage()
-  const [paging, setPaging] = useState({ page: 1, size: historyPage })
   const all = [
     ...orders.map((order) => ({ order, at: order.createdAt })),
     ...supplied.map((order) => ({ order, at: order.acceptedAt })),
   ].sort((a, b) => b.at - a.at)
   const [chosen, choose] = useState<string | undefined>(all[0]?.order.id)
-  const pages = Math.max(1, Math.ceil(all.length / paging.size))
-  const page = Math.min(paging.page, pages)
-  const shown = all.slice((page - 1) * paging.size, page * paging.size)
   const order = orders.find((o) => o.id === chosen)
   const supply = supplied.find((o) => o.id === chosen)
   return (
@@ -196,67 +205,61 @@ export function HistoryDialog({
           <p className="sub">{t('koNoHistory')}</p>
         ) : (
           <>
-            <Table caption={t('koHistory')}>
-              <thead>
-                <tr>
-                  <th>{t('koColKind')}</th>
-                  <th>{t('koColDate')}</th>
-                  <th>{t('koColScope')}</th>
-                  <th>{t('koColState')}</th>
-                  <th className="num">{t('koColCost')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.map(({ order: o, at }) => (
-                  <tr key={o.id} className={o.id === chosen ? 'on' : undefined}>
-                    <th scope="row">
-                      <Button
-                        variant="ghost"
-                        className="ko-row"
-                        aria-pressed={o.id === chosen}
-                        onClick={() => choose(o.id)}
-                      >
-                        <Icon name={'kind' in o ? kindIcons[o.kind] : 'chart'} />
-                        {'kind' in o ? (
-                          <OrderLabel kind={o.kind} depth={o.depth} />
-                        ) : (
-                          t(o.gaps ? 'kdoGapsDone' : 'koMetrics')
-                        )}
-                      </Button>
-                    </th>
-                    <td>{displayDate(at, locale)}</td>
-                    <td>
-                      {'kind' in o
-                        ? t('koExtent', {
-                            count: o.requested,
-                            fresh: Math.max(0, o.requested - o.cached),
-                          })
-                        : t('koExtent', { count: o.keywords, fresh: o.asked })}
-                    </td>
-                    <td>
-                      <State order={o} />
-                    </td>
-                    <td className="num">
-                      {o.chargedCents === null ? (
-                        <span className="sub">{t('koOpen')}</span>
-                      ) : (
-                        euro(o.chargedCents, locale)
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
-            {all.length > historyPage && (
-              <Pager
-                page={page}
-                pageSize={paging.size}
-                total={all.length}
-                sizes={[historyPage]}
-                change={(next) => setPaging({ page: next.page, size: next.pageSize })}
-                text={detailPagerText(t, locale)}
-              />
-            )}
+            <Paged items={all} most={10}>
+              {(shown) => (
+                <Table caption={t('koHistory')}>
+                  <thead>
+                    <tr>
+                      <th>{t('koColKind')}</th>
+                      <th>{t('koColDate')}</th>
+                      <th>{t('koColScope')}</th>
+                      <th>{t('koColState')}</th>
+                      <th className="num">{t('koColCost')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shown.map(({ order: o, at }) => (
+                      <tr key={o.id} className={o.id === chosen ? 'on' : undefined}>
+                        <th scope="row">
+                          <Button
+                            variant="ghost"
+                            className="ko-row"
+                            aria-pressed={o.id === chosen}
+                            onClick={() => choose(o.id)}
+                          >
+                            <Icon name={'kind' in o ? kindIcons[o.kind] : 'chart'} />
+                            {'kind' in o ? (
+                              <OrderLabel kind={o.kind} depth={o.depth} />
+                            ) : (
+                              t(o.gaps ? 'kdoGapsDone' : 'koMetrics')
+                            )}
+                          </Button>
+                        </th>
+                        <td>{displayDate(at, locale)}</td>
+                        <td>
+                          {'kind' in o
+                            ? t('koExtent', {
+                                count: o.requested,
+                                fresh: Math.max(0, o.requested - o.cached),
+                              })
+                            : t('koExtent', { count: o.keywords, fresh: o.asked })}
+                        </td>
+                        <td>
+                          <State order={o} />
+                        </td>
+                        <td className="num">
+                          {o.chargedCents === null ? (
+                            <span className="sub">{t('koOpen')}</span>
+                          ) : (
+                            euro(o.chargedCents, locale)
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              )}
+            </Paged>
             {order && <OrderFacts order={order} check={check} />}
             {supply && <SupplyFacts order={supply} check={check} />}
           </>
@@ -272,20 +275,39 @@ function OrderFacts({ order, check }: { order: KeywordOrder; check: () => void }
   const { t, locale, client } = usePage()
   const open = t(activeOrder(order) ? 'koOpenAmount' : 'odNoAmount')
   const facts: [string, ReactNode][] = [
-    [t('koChannel'), t(channels[order.channel]) + (order.simulated ? ' · ' + t('koSimulated') : '')],
+    [
+      t('koChannel'),
+      t(channels[order.channel], undefined, channelPayer[order.channel]) +
+        (order.simulated ? ' · ' + t('koSimulated') : ''),
+    ],
     [t('koDeliveredShort'), t('koDelivered', { count: order.delivered })],
     [t('koPrice'), euro(order.maximumCents, locale)],
     [t('koBilled'), order.chargedCents === null ? open : euro(order.chargedCents, locale)],
   ]
-  if (order.externalUsd != null) facts.push([t('odEstimate'), usdCeiling(order.externalUsd, locale)])
-  if (order.channel === 'selfhost')
-    facts.push([t('odExternal'), order.actualUsd == null ? open : usd(order.actualUsd, locale)])
+  if (!order.budget && order.externalUsd != null)
+    facts.push([t('odEstimate'), <SupplierAmount key="estimate" value={order.externalUsd} maximum />])
+  if (!order.budget && !order.simulated && order.channel === 'selfhost')
+    facts.push([
+      t('odExternal'),
+      order.actualUsd == null ? open : <SupplierAmount key="actual" value={order.actualUsd} />,
+    ])
   if (order.budget) {
-    facts.push([t('mlRate'), '1 USD = ' + decimal(order.budget.eurPerUsd, locale) + ' EUR'])
-    facts.push([t('odBudgetHeld'), euro(order.budget.maximumCents, locale)])
+    const { eurPerUsd: rate, maximumCents, usedCents } = order.budget
+    facts.push([
+      t('odBudgetHeld'),
+      <Price key="held" invoice={{ usd: order.externalUsd, rate }}>
+        {euro(maximumCents, locale)}
+      </Price>,
+    ])
     facts.push([
       t('odBudgetUsed'),
-      order.budget.usedCents === null ? open : euro(order.budget.usedCents, locale),
+      usedCents === null ? (
+        open
+      ) : (
+        <Price key="used" invoice={{ usd: order.actualUsd, charged: true, rate }}>
+          {euro(usedCents, locale)}
+        </Price>
+      ),
     ])
   }
   if (order.finishedAt !== null) facts.push([t('koDone'), displayDate(order.finishedAt, locale)])

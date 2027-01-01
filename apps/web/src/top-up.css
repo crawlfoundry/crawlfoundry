@@ -10,6 +10,91 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.pay-breakdown {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  align-items: center;
+  gap: 12px 24px;
+  background: var(--surface);
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.pay-breakdown thead th {
+  border-top: 0;
+  vertical-align: bottom;
+}
+.pay-breakdown th:last-child {
+  width: 34%;
+}
+.pay-breakdown :is(th, td) {
+  padding: 8px 0;
+  height: auto;
+  overflow-wrap: anywhere;
+}
+.pay-breakdown th:first-child {
+  width: 37%;
+}
+.pay-breakdown tbody th {
+  color: var(--fg);
+  font-size: inherit;
+}
+
+.pay-breakdown :is(th:not(:first-child), td) {
+  text-align: right;
+  padding-inline-start: 6px;
+}
+.pay-breakdown td:last-child {
+  font-weight: 650;
+}
+.pay-bonus {
+  display: grid;
+  gap: 5px;
+  padding: 12px 14px;
+  background: var(--inset);
+  border-radius: var(--radius);
+  font-size: 0.94rem;
+}
+.pay-bonus strong {
+  color: var(--primary);
+}
+.pay-bonus p {
+  margin: 0;
+}
+.pay-bonus p {
+  color: var(--sub);
+}
+.pay-bonus-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+}
+@media (max-width: 480px) {
+  .pay-breakdown {
+    padding: 10px;
+    font-size: 0.9rem;
+  }
+}
+dialog:has(.pay-open) {
+  min-height: 88dvh;
+}
+.dialog-page:has(.pay-page) > .dialog-content {
+  padding: 12px 16px;
+}
+.dialog-page .pay-page {
+  --space: 8px;
+  --gap: 8px;
+}
+.dialog-page .pay-page :is(.stack, .pay-go, .pay-sum) {
+  gap: 6px;
+}
+.dialog-page .pay-page .pay-packages label {
+  min-height: 56px;
+}
+.dialog-page .pay-page p {
+  margin: 0;
+}
 .pay-packages {
   border: 0;
   margin: 0;
@@ -32,7 +117,7 @@
   position: relative;
   display: grid;
   place-items: center;
-  min-height: 52px;
+  min-height: 60px;
   border: 1px solid var(--line);
   border-radius: var(--control);
   cursor: pointer;
@@ -132,14 +217,6 @@
 .pay-outcome strong {
   font-size: 1.12rem;
 }
-.pay-outcome p {
-  margin: 0;
-  line-height: 1.55;
-}
-.pay-outcome .actions {
-  margin-top: 8px;
-  justify-content: center;
-}
 .pay-mark {
   width: 44px;
   height: 44px;
@@ -152,28 +229,6 @@
 .pay-mark svg {
   width: 22px;
   height: 22px;
-}
-.pay-mark.good {
-  color: var(--viz-good-text);
-  background: var(--viz-good-soft);
-}
-.pay-mark.info {
-  color: var(--viz-info-text);
-  background: var(--viz-info-soft);
-}
-.pay-mark.warn {
-  color: var(--viz-warn-text);
-  background: var(--viz-warn-soft);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .pay-mark svg.lucide-loader-circle {
-    animation: pay-turn 1s linear infinite;
-  }
-}
-@keyframes pay-turn {
-  to {
-    transform: rotate(1turn);
-  }
 }
 .pay-list :is(th, td) {
   overflow-wrap: normal;
@@ -203,6 +258,20 @@
     grid-column: span 3;
   }
 }
+/* On a low screen the choice closes up, so the window never scrolls. */
+@media (max-height: 740px) {
+  .pay-page {
+    --space: 10px;
+    --gap: 10px;
+  }
+  .pay-page .stack {
+    gap: 10px;
+  }
+  .pay-packages label,
+  .dialog-page .pay-page .pay-packages label {
+    min-height: 46px;
+  }
+}
 @container (max-width: 49.3rem) {
   .pay-list .pay-narrow:not(:empty) {
     display: flex;
@@ -228,4 +297,7 @@
   .pay-list :is(th, td) {
     padding-inline: 10px;
   }
+}
+.pay-page > .btn.link {
+  justify-self: start;
 }

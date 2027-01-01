@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   canBillCustomer,
   BillingRequest,
@@ -8,15 +8,19 @@ import {
 import {
   Button,
   DataTable,
-  Dialog,
   Field,
   Notice,
   Panel,
   Select,
   SiteMark,
+  StepDialog,
   type Column,
 } from '@crawlfoundry/ui'
+import { errorLabel } from './api.ts'
 import { bases, hundredths, services, statementRows } from './billing-report-data.ts'
+import { budgetOf, typed } from './budget-data.ts'
+import { readsBudgets, useBudgets } from './budget-parts.tsx'
+import { announce } from './closure-api.ts'
 import { customerLabels, websites } from './customers-data.ts'
 import { useEditor } from './customers-dialog.tsx'
 import { exportRows } from './delimited.ts'
@@ -24,23 +28,24 @@ import { ResultPanel } from './feature-state.tsx'
 import { orgApi } from './organization-api.ts'
 import { amount } from './order-money.tsx'
 import type { OrganizationPage } from './organization-context.ts'
+import { Paged } from './paged.tsx'
 
-type StatementProps = OrganizationPage & { request: BillingRequest }
 type Line = BillingReport['lines'][number]
 
-function Statement(page: StatementProps) {
+// The statement of the chosen month. Without a request nothing is asked.
+function useStatement(page: OrganizationPage, request: BillingRequest | undefined) {
   const {
-    request,
     view: { organization: o },
     data,
     generation,
     t,
-    locale,
   } = page
   const [changed, setChanged] = useState(false)
   const query = useQuery({
     queryKey: ['billing-report', generation, o.organizationId, o.accessRevision, o.revision, request],
+    enabled: !!request,
     queryFn: async ({ signal }) => {
+      if (!request) throw new Error('No statement was asked for')
       const result = await orgApi(data.identity.session, o).billingReport(request, signal)
       if (
         result.organizationId !== o.organizationId ||
@@ -66,6 +71,14 @@ function Statement(page: StatementProps) {
     setChanged(false)
     exportRows('crawl-foundry-statement-' + previous.month, statementRows(fresh.data, t))
   }
+  return { query, changed, download }
+}
+
+function Statement({
+  statement: { query, changed },
+  t,
+  locale,
+}: OrganizationPage & { statement: ReturnType<typeof useStatement> }) {
   const euro = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' })
   const columns: Column<Line>[] = [
     {
@@ -131,29 +144,19 @@ function Statement(page: StatementProps) {
               />
             )}
             {excluded > 0 && <Notice tone="amber" title={t('brMissing', { count: excluded })} />}
-            <details className="funds-info">
-              <summary>{t('brLines')}</summary>
-              <DataTable
-                caption={t('brLines')}
-                columns={columns}
-                rows={report.lines}
-                identify={(line) => [line.date, line.service, line.basis, line.priceVersion].join('/')}
-                empty={null}
-              />
-            </details>
+            <Paged items={report.lines} most={5}>
+              {(shown) => (
+                <DataTable
+                  caption={t('brLines')}
+                  columns={columns}
+                  rows={[...shown]}
+                  identify={(line) => [line.date, line.service, line.basis, line.priceVersion].join('/')}
+                  empty={null}
+                />
+              )}
+            </Paged>
             <p className="funds-info sub">{t('brRounding')}</p>
             {changed && <Notice alert title={t('brChanged')} />}
-            <div className="toolbar funds-pages">
-              <Button
-                icon="download"
-                disabled={query.isFetching}
-                onClick={() => {
-                  download(report).catch(page.feed.fail)
-                }}
-              >
-                {t('brExport')}
-              </Button>
-            </div>
           </>
         )
       }}
@@ -228,87 +231,173 @@ export function CustomerBilling(page: OrganizationPage & { asOf: number }) {
         })}
       </div>
       {editor.dialog}
-      {open && (
-        <Dialog title={t('brTitle')} close={() => setOpen(false)} closeLabel={t('close')}>
-          <StatementForm {...page} asOf={asOf} />
-        </Dialog>
-      )}
+      {open && <StatementForm {...page} asOf={asOf} close={() => setOpen(false)} />}
     </Panel>
   )
 }
 
-function StatementForm(page: OrganizationPage & { asOf: number }) {
+// The markup of a client is kept for its next statements by a click of its own.
+function useMarkup(page: OrganizationPage, customerId: string) {
+  const {
+    view: { organization: o },
+    data,
+    feed,
+    t,
+  } = page
+  const queries = useQueryClient()
+  const query = useBudgets(o, readsBudgets(o))
+  const budgets = query.data
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>()
+  const kept = customerId ? budgetOf(budgets, 'customer', customerId)?.markupBps : undefined
+  async function keep(markupBps: number | null) {
+    setBusy(true)
+    setError(undefined)
+    try {
+      const api = orgApi(data.identity.session, { ...o, revision: budgets!.revision })
+      await feed.own(() => api.change({ action: 'customerMarkup', customerId, markupBps }))
+      await queries.invalidateQueries({ queryKey: ['budgets'] })
+      announce({ text: t('brMarkupKept') })
+    } catch (failure) {
+      setError(failure)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return {
+    ...{ kept, busy, error: error ?? (budgets ? undefined : (query.error ?? undefined)) },
+    // Until it is known, a statement would leave out the markup without a word.
+    waiting: query.isLoading,
+    clear: () => setError(undefined),
+    keep: (markupBps: number | null) => {
+      keep(markupBps).catch(feed.fail)
+    },
+  }
+}
+
+function StatementForm(page: OrganizationPage & { asOf: number; close: () => void }) {
   const {
     view: { customers },
     t,
+    locale,
     asOf,
   } = page
   const latest = new Date(asOf).toISOString().slice(0, 7)
   const [month, setMonth] = useState(latest)
   const [customerId, setCustomer] = useState(customers.length === 1 ? (customers[0]?.id ?? '') : '')
-  const [markup, setMarkup] = useState('')
+  const [typing, setMarkup] = useState<string>()
   const [request, setRequest] = useState<BillingRequest>()
+  const stored = useMarkup(page, customerId)
+  const markup = typing ?? typed(stored.kept ?? null, locale)
   const markupBps = hundredths(markup || '0')
+  const preference = markup === '' ? null : markupBps
+  const other = stored.kept !== undefined && markupBps !== null && preference !== stored.kept
   const customer = customers.find((c) => c.id === customerId)
   const input = BillingRequest.safeParse({ month, customerId: customer?.id, markupBps })
+  const statement = useStatement(page, request)
+  const report = statement.query.data
   return (
-    <div className="billing-report stack">
-      <form
-        className="stack"
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (input.success && month <= latest) setRequest(input.data)
-        }}
-      >
-        <p className="sub">{t('brHint')}</p>
-        <div className="br-controls">
-          <div className="field">
-            <span aria-hidden="true">{t('brCustomer')}</span>
-            <Select
-              label={t('brCustomer')}
-              value={customer?.id ?? ''}
-              options={[
-                { value: '', label: t('brChoose') },
-                ...customers.map((c) => ({ value: c.id, label: customerLabels(customers)(c) })),
-              ]}
-              change={(value) => {
-                setCustomer(value)
-                setMarkup('')
-                setRequest(undefined)
-              }}
-            />
-          </div>
-          <Field
-            type="month"
-            label={t('brChooseMonth')}
-            value={month}
-            change={(value) => {
-              setMonth(value)
-              setRequest(undefined)
-            }}
-          />
-          <Field
-            type="text"
-            label={t('brMarkup')}
-            placeholder="0"
-            maxLength={11}
-            optional
-            value={markup}
-            change={(value) => {
-              setMarkup(value)
-              setRequest(undefined)
-            }}
-          />
-        </div>
-        {markupBps === null && <Notice alert title={t('brInvalid')} />}
-        {month > latest && <Notice alert title={t('brMonthUnavailable')} />}
-        <div className="actions end">
-          <Button type="submit" variant="primary" disabled={!input.success || month > latest}>
-            {t('brCreate')}
-          </Button>
-        </div>
-      </form>
-      {request && customer?.id === request.customerId && <Statement {...page} request={request} />}
-    </div>
+    <StepDialog
+      title={t('brTitle')}
+      closeLabel={t('close')}
+      close={page.close}
+      wide
+      steps={[
+        {
+          id: 'choice',
+          label: t('evStepChoice'),
+          ready: input.success && month <= latest && !stored.waiting,
+          content: (
+            <div className="billing-report stack">
+              <p className="sub">{t('brHint')}</p>
+              <div className="br-controls">
+                <div className="field">
+                  <span aria-hidden="true">{t('brCustomer')}</span>
+                  <Select
+                    label={t('brCustomer')}
+                    value={customer?.id ?? ''}
+                    options={[
+                      { value: '', label: t('brChoose') },
+                      ...customers.map((c) => ({ value: c.id, label: customerLabels(customers)(c) })),
+                    ]}
+                    change={(value) => {
+                      setCustomer(value)
+                      setMarkup(undefined)
+                      stored.clear()
+                      setRequest(undefined)
+                    }}
+                  />
+                </div>
+                <Field
+                  type="month"
+                  label={t('brChooseMonth')}
+                  value={month}
+                  change={(value) => {
+                    setMonth(value)
+                    setRequest(undefined)
+                  }}
+                />
+                <Field
+                  type="text"
+                  label={t('brMarkup')}
+                  placeholder="0"
+                  maxLength={11}
+                  optional
+                  value={markup}
+                  change={(value) => {
+                    setMarkup(value)
+                    stored.clear()
+                    setRequest(undefined)
+                  }}
+                />
+              </div>
+              {markupBps === null && <Notice alert title={t('brInvalid')} />}
+              {month > latest && <Notice alert title={t('brMonthUnavailable')} />}
+              {stored.error !== undefined && (
+                <Notice alert tone="red" title={t(errorLabel(stored.error))} />
+              )}
+              <div className="actions">
+                {other && (
+                  <Button
+                    variant="ghost"
+                    icon={stored.busy ? 'loading' : 'check'}
+                    title={t('brMarkupKeepNote')}
+                    disabled={stored.busy}
+                    onClick={() => stored.keep(preference)}
+                  >
+                    {t('brMarkupKeep')}
+                  </Button>
+                )}
+              </div>
+            </div>
+          ),
+          next: {
+            label: t('brCreate'),
+            run: (go) => {
+              if (!input.success) return
+              setRequest(input.data)
+              go()
+            },
+          },
+        },
+        {
+          id: 'statement',
+          label: t('brStatement'),
+          content: (
+            <div className="billing-report stack">
+              {request && <Statement {...page} statement={statement} />}
+            </div>
+          ),
+        },
+      ]}
+      finish={{
+        label: t('brExport'),
+        icon: 'download',
+        ready: !!report?.lines.length && !statement.query.isFetching,
+        run: () => {
+          if (report) statement.download(report).catch(page.feed.fail)
+        },
+      }}
+    />
   )
 }

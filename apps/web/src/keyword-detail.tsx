@@ -1,5 +1,15 @@
 import { useEffect, useState } from 'react'
-import { Icon, Button, Dialog, Field, Notice, PageHeader, Segments, Select } from '@crawlfoundry/ui'
+import {
+  Icon,
+  Button,
+  Dialog,
+  Field,
+  Notice,
+  PageHeader,
+  Segments,
+  Select,
+  ToolButton,
+} from '@crawlfoundry/ui'
 import {
   DataSupplier,
   supplierNames,
@@ -7,12 +17,14 @@ import {
 } from '@crawlfoundry/contracts/data-suppliers'
 import {
   KeywordId,
+  keywordIssue,
   type Detail,
   type KeywordChange,
   type KeywordRow,
 } from '@crawlfoundry/contracts/keywords'
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
+import { useCrumb } from './page-path.ts'
 import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
 import { Measure } from './keyword-dialogs.tsx'
 import { OrderWindow, useKeywordOrders } from './keyword-orders.tsx'
@@ -121,7 +133,7 @@ function Compare({
         ]}
       />
     )
-  const offered = site.canStart && orders.figures && comparable
+  const offered = site.canStart && orders.figures && comparable && !keywordIssue(entry.phrase, 'metrics')
   if (!offered || (beside === 'dataforseo' && !orders.data?.enabled)) return null
   return (
     <DataOrder
@@ -130,7 +142,7 @@ function Compare({
       rows={[entry]}
       label={t('kdoCompare')}
       title={t('kdoCompareTitle')}
-      variant="ghost"
+      head="icon"
       icon="compare"
       stays={entry.metrics?.observedAt}
       disabled={disabled}
@@ -163,7 +175,7 @@ function Details({
   saved: boolean
   notice: (value: boolean) => void
 }) {
-  const { t, client, site, openSite, search } = usePage()
+  const { t, client, site, openSite, href, search } = usePage()
   const [resultsOpen, results] = useState(false)
   const { run, problem, pending } = useCommand()
   const [dialog, open] = useState<Dialogs | null>(null)
@@ -180,6 +192,7 @@ function Details({
     back === '/rankings' ? 'rankings' : back === '/keywords' ? 'keywordResearch' : 'keywordLibrary',
   )
   const binned = useBinned()
+  const crumb = useCrumb()
   const change = (next: KeywordChange, after?: () => void) =>
     run(async () => {
       const { trash } = await client.modifyKeywords({
@@ -206,13 +219,17 @@ function Details({
     />
   )
   const refresh =
-    editable && orders.figures && search.origin !== 'tracking' ? (
+    editable &&
+    orders.figures &&
+    search.origin !== 'tracking' &&
+    !keywordIssue(entry.phrase, 'metrics') ? (
       <DataOrder
         status={orders}
         request={requestFor(entry, supplied.source, true)}
         rows={[entry]}
         label={t('kdoRefresh')}
         variant="plain"
+        head="main"
         replaces={supplied.replaced?.observedAt}
         other={orders.allowed ? () => results(true) : undefined}
         disabled={pending || !!dialog}
@@ -220,31 +237,18 @@ function Details({
     ) : (
       order
     )
-  // With the choice of the supplier in the head the other tools shrink to their icon.
-  const tool = (label: string) =>
-    orders.figures ? { className: 'icon-only', 'aria-label': label, title: label } : { children: label }
   return (
     <div className="stack kl kp">
       <PageHeader
-        lead={
-          <Button
-            variant="ghost"
-            icon="left"
-            className="icon-only"
-            aria-label={t('kpBack', { name: backTitle })}
-            title={t('kpBack', { name: backTitle })}
-            onClick={() =>
-              openSite(site, back, {
-                page: search.page,
-                kwFilter: search.kwFilter,
-                kwPreset: search.kwPreset,
-                rnDepth: search.origin === 'tracking' ? search.rnDepth : undefined,
-              })
-            }
-          />
-        }
-        title={<bdi>{entry.phrase}</bdi>}
-        context={
+        trail={[
+          crumb(backTitle, back, {
+            ...{ site: site.workspaceId, page: search.page },
+            ...{ kwFilter: search.kwFilter, kwPreset: search.kwPreset },
+            rnDepth: search.origin === 'tracking' ? search.rnDepth : undefined,
+          }),
+        ]}
+        title={<span dir="auto">{entry.phrase}</span>}
+        filters={
           <span className="kp-context">
             {editable ? (
               <Select
@@ -269,6 +273,16 @@ function Details({
               </span>
             )}
             <Tags row={entry} />
+            {data.question && (
+              <Button
+                variant="link"
+                icon="eye"
+                href={href('/ki/prompts', { site: site.workspaceId, entry: data.question.id })}
+                onClick={() => openSite(site, '/ki/prompts', { entry: data.question?.id })}
+              >
+                {t('kfIsWatched')}
+              </Button>
+            )}
           </span>
         }
         actions={
@@ -285,47 +299,40 @@ function Details({
             <OrderStatus status={orders} />
             {editable && (
               <>
-                <Button
+                <ToolButton
                   icon="trend"
+                  label={t(entry.tracked ? 'kpTracked' : 'kpTrack')}
                   disabled={pending}
                   aria-pressed={entry.tracked}
                   onClick={() => change({ type: 'track', enabled: !entry.tracked })}
-                  {...tool(t(entry.tracked ? 'kpTracked' : 'kpTrack'))}
                 />
-                <Button
+                <ToolButton
                   icon="list"
+                  label={t('kpList')}
                   disabled={pending}
                   onClick={() => open('list')}
-                  {...tool(t('kpList'))}
                 />
-                <Button
+                <ToolButton
                   icon="tag"
+                  label={t('klTags')}
                   disabled={pending}
                   onClick={() => open('tags')}
-                  {...tool(t('klTags'))}
                 />
-                <Button
+                <ToolButton
                   icon="target"
+                  label={t('klGroupPlanning')}
                   disabled={pending}
                   onClick={() => open('plan')}
-                  {...tool(t('klGroupPlanning'))}
                 />
-                {!missing && refresh}
-                <Button
-                  variant="ghost"
+                <ToolButton
                   icon="edit"
-                  className="icon-only"
-                  aria-label={t('klMeasurements')}
-                  title={t('klMeasurements')}
+                  label={t('klMeasurements')}
                   disabled={pending}
                   onClick={() => open('choose')}
                 />
-                <Button
-                  variant="ghost"
+                <ToolButton
                   icon="trash"
-                  className="icon-only"
-                  aria-label={t('kpDelete')}
-                  title={t('kpDelete')}
+                  label={t('kpDelete')}
                   disabled={pending}
                   onClick={() => open('delete')}
                 />
@@ -333,6 +340,7 @@ function Details({
             )}
           </>
         }
+        main={editable && !missing && refresh}
       />
       {dialog !== 'plan' && problem}
       <MetricCards row={row} data={shown} values={values} enrich={missing ? order : undefined} />

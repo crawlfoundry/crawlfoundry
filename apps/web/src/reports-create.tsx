@@ -12,8 +12,8 @@ import {
   Segments,
   StepDialog,
   TextArea,
+  ToolButton,
 } from '@crawlfoundry/ui'
-import { MailAddress } from '@crawlfoundry/contracts/mail'
 import {
   DocumentId,
   DocumentTitle,
@@ -34,7 +34,6 @@ import {
   sourceLabels,
   type ReportSettings,
   type DeliverReport,
-  type ReportDeliveries,
   type ReportSource as SourceKey,
   type ReportTemplate,
   type TemplateContent,
@@ -46,7 +45,20 @@ import { useSiteOptions } from './site-options.ts'
 import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
 import type { Label } from './messages.ts'
 import { mailLabels } from './reports-library-messages.ts'
+import {
+  ConnectRecipients,
+  MailMissing,
+  MailPeople,
+  mailOf,
+  reaches,
+  reportUrl,
+  useMailWay,
+  useRecipientEntry,
+  type Mail,
+  type MailWay,
+} from './reports-mail.tsx'
 import { periodSteps, defaultStep } from './period.ts'
+import { CopyButton } from './program-copy.tsx'
 import { rangeOptions } from './period-range.ts'
 import { ReportPage } from './shared-reports-document.tsx'
 import { publicLinkApi } from './shared-reports-api.ts'
@@ -126,13 +138,7 @@ export function Recipients({
   suggestions: string[]
 }) {
   const { t } = usePage()
-  const [text, setText] = useState('')
-  const add = () => {
-    const address = text.trim().replace(/[,;]$/, '')
-    if (!MailAddress.safeParse(address).success || list.length >= recipientLimit) return
-    if (!list.some((a) => a.toLowerCase() === address.toLowerCase())) change([...list, address])
-    setText('')
-  }
+  const { text, setText, add } = useRecipientEntry(list, change)
   return (
     <ChipInput
       items={list}
@@ -159,7 +165,6 @@ export function Recipients({
   )
 }
 
-type Mail = ReportDeliveries['items'][number]
 export function mailState(mail: Mail) {
   if (mail.state !== 'sent') return mail.state
   if (mail.recipients.some((r) => r.state === 'failed')) return 'failed'
@@ -199,6 +204,24 @@ export function useReportMail() {
   }
 }
 
+export function useReportPdf(initial = false) {
+  const { t, data, site } = usePage()
+  const api = reportApi(data.identity.session, site)
+  const files = useSiteQuery(['report-files'], (signal) => api.formats(signal))
+  const [selected, select] = useState<boolean>()
+  const enabled = files.data?.formats.includes('pdf')
+  const checked = selected ?? initial
+  return {
+    field: enabled && (
+      <div>
+        <Check label={t('rsAttachPdf')} checked={checked} change={select} />
+        <p>{t('rsPdfHint')}</p>
+      </div>
+    ),
+    input: enabled && selected !== undefined ? { pdf: selected } : {},
+  }
+}
+
 // Recipients of the scheduled editions. Each edition goes out with its own link.
 function PlanRecipients({
   report,
@@ -218,27 +241,50 @@ function PlanRecipients({
   const { t, site, data } = usePage()
   const api = deliveryApi(data.identity.session, site)
   const plan = useSiteQuery(['report-plan', report], (signal) => api.plan(report, signal))
+  const pdf = useReportPdf(plan.data?.pdf)
   const [list, setList] = useState<string[]>()
   const [note, setNote] = useState<string>()
-  const { run, pending, problem } = useCommand('report-plan')
+  const { run, pending, problem, error } = useCommand('report-plan')
+  const mail = useMailWay()
+  const { learn, way } = mail
+  useEffect(() => learn(error), [learn, error])
   const current = list ?? (plan.data?.recipients.length ? plan.data.recipients : initial)
   const text = note ?? plan.data?.note ?? ''
+  const connect = way === 'connect'
+  const recipients = connect ? (
+    <ConnectRecipients list={current} change={setList} mail={mail} gets="rxGetsEach" />
+  ) : (
+    <Recipients list={current} change={setList} suggestions={suggestions} />
+  )
   return (
     <Dialog title={t('rsPlanTitle')} closeLabel={t('close')} close={close}>
-      <ResultPanel query={plan}>
-        {({ canManage, mailReady, version }) => (
-          <div className="stack">
+      <ResultPanel query={plan.data && way === undefined ? mail.query : plan}>
+        {({ canManage, version }) => (
+          <div className={connect ? 'stack compact' : 'stack'}>
             <p>{t(canManage ? 'rsPlanText' : 'rsPlanReader')}</p>
             {canManage && (
               <>
-                {mailReady === false && <Notice tone="amber" title={t('rpMailSetup')} />}
-                <Recipients list={current} change={setList} suggestions={suggestions} />
-                <TextArea label={t('rsNote')} rows={2} maxLength={2000} value={text} change={setNote} />
+                {way === null && <MailMissing mail={mail} waits />}
+                {recipients}
+                {way === 'smtp' && (
+                  <>
+                    <TextArea
+                      label={t('rsNote')}
+                      rows={2}
+                      maxLength={2000}
+                      value={text}
+                      change={setNote}
+                    />
+                    {pdf.field}
+                  </>
+                )}
               </>
             )}
             {problem}
             <div className="actions">
-              <Button onClick={next}>{t(skip)}</Button>
+              <Button disabled={pending} onClick={next}>
+                {t(skip)}
+              </Button>
               <Button
                 variant="primary"
                 icon="clock"
@@ -249,7 +295,9 @@ function PlanRecipients({
                       api.savePlan(report, {
                         version,
                         recipients: current,
-                        note: text.trim() || null,
+                        // Connect sends neither, also not what an own mail server took along.
+                        ...(connect ? { pdf: false } : pdf.input),
+                        note: connect ? null : text.trim() || null,
                       }),
                     next,
                   )
@@ -286,6 +334,14 @@ export function PlanButton({
     step !== undefined,
   )
   if (!site.canStart || draft) return children ?? null
+  const close = () => setStep(undefined)
+  // The schedule form takes its initial values on mount.
+  if (step === 'schedule' && (!schedules.data || schedules.isError))
+    return (
+      <Dialog title={t('rpSchedule')} closeLabel={t('close')} close={close} settled>
+        <ResultPanel query={schedules}>{() => null}</ResultPanel>
+      </Dialog>
+    )
   const existing = schedules.data?.items
     .map((item) => item.automationSchedule)
     .find(
@@ -295,7 +351,6 @@ export function PlanButton({
         'reportId' in item.scope &&
         item.scope.reportId === report,
     )
-  const close = () => setStep(undefined)
   return (
     <>
       {children ? (
@@ -303,9 +358,7 @@ export function PlanButton({
           {children}
         </Button>
       ) : (
-        <Button icon="mail" onClick={() => setStep('recipients')}>
-          {t('rsPlanEdit')}
-        </Button>
+        <ToolButton icon="mail" label={t('rsPlanEdit')} onClick={() => setStep('recipients')} />
       )}
       {step === 'recipients' && (
         <PlanRecipients
@@ -369,9 +422,11 @@ function CreateReportForm({ close, manage }: { close: () => void; manage: boolea
   const [recipients, setRecipients] = useState<string[]>([])
   const [saved, setSaved] = useState<Stored>()
   const submitMail = useReportMail()
-  const [result, setResult] = useState<{ url?: string; sent?: number; previous?: Label }>()
+  const mail = useMailWay(manage)
+  const { learn, way } = mail
+  const pdf = useReportPdf()
+  const [result, setResult] = useState<Result>()
   const [planning, setPlanning] = useState<'recipients' | 'schedule'>()
-  const [copied, setCopied] = useState(false)
   const templates = useTemplates()
   const [template, setTemplate] = useState<ReportTemplate>()
   function start(from: ReportTemplate | undefined) {
@@ -392,7 +447,8 @@ function CreateReportForm({ close, manage }: { close: () => void; manage: boolea
     (signal) => delivery.recipients(signal),
     manage,
   )
-  const { run, pending, problem } = useCommand('report-create')
+  const { run, pending, problem, error } = useCommand('report-create')
+  useEffect(() => learn(error), [learn, error])
   const { span, period } = useReportPeriod()
   const builder = reportApi(data.identity.session, site)
   const enabled = states.states.map((s) => s.key)
@@ -413,8 +469,11 @@ function CreateReportForm({ close, manage }: { close: () => void; manage: boolea
       .map((m) => reportText(locale)(chapterLabels[m.chapter]))
       .join(', ')
   const name = DocumentTitle.safeParse(draft.title)
-  const ready = !!saved || (draft.body !== null && name.success && !draft.loading)
   const sending = mode === 'mail'
+  const ready =
+    (!manage || !sending || way !== undefined) &&
+    (!!saved || (draft.body !== null && name.success && !draft.loading))
+  const mailing = sending && reaches(recipients, mail)
   function move(key: SourceKey, by: number) {
     const list = present.slice()
     const at = list.indexOf(key)
@@ -428,7 +487,7 @@ function CreateReportForm({ close, manage }: { close: () => void; manage: boolea
   }
   // Without recipients the report is only created. It opens and can go out from there.
   function deliver(record: Stored) {
-    if (!manage || (sending && !recipients.length)) {
+    if (!manage || (sending && !mailing)) {
       close()
       go('/berichte', { site: site.workspaceId, entry: record.id })
     } else if (sending)
@@ -438,7 +497,8 @@ function CreateReportForm({ close, manage }: { close: () => void; manage: boolea
             record.id,
             {
               recipients,
-              ...(note.trim() && { note: note.trim() }),
+              ...(way === 'smtp' && pdf.input),
+              ...(way === 'smtp' && note.trim() && { note: note.trim() }),
               expiry: '90d',
               confirmed: true,
             },
@@ -449,16 +509,13 @@ function CreateReportForm({ close, manage }: { close: () => void; manage: boolea
             setResult({ previous })
             return
           }
-          setResult({
-            sent: sent.queued,
-            url: new URL('/r/' + sent.link.id + '#' + sent.link.secret, location.origin).href,
-          })
+          setResult({ sent: sent.connect ? mailOf(sent) : sent.queued, url: reportUrl(sent.link) })
         },
       )
     else
       run(
         () => links.create(record.id, { expiry: '90d', confirmed: true }),
-        (link) => setResult({ url: new URL('/r/' + link.id + '#' + link.secret, location.origin).href }),
+        (link) => setResult({ url: reportUrl(link) }),
       )
   }
   function submit() {
@@ -587,8 +644,11 @@ function CreateReportForm({ close, manage }: { close: () => void; manage: boolea
       description={!draft.loading && !deselected && depth === 'full' && t('rsAuditIsEnough')}
     />
   )
-  const mailing = sending && recipients.length > 0
-  const action = mailing ? t('rsCreateSend', { count: recipients.length }) : t('rpCreate')
+  const action = !mailing
+    ? t('rpCreate')
+    : way === 'connect'
+      ? t('rxCreateSend')
+      : t('rsCreateSend', { count: recipients.length })
   if (result && planning === 'recipients' && saved)
     return (
       <PlanRecipients
@@ -612,49 +672,16 @@ function CreateReportForm({ close, manage }: { close: () => void; manage: boolea
     )
   if (result)
     return (
-      <Dialog title={t('rsCreated')} closeLabel={t('close')} close={close} settled>
-        <div className="stack rs-done">
-          <p>
-            {result.previous
-              ? t(result.previous)
-              : result.sent
-                ? t('rsSentTo', { count: result.sent })
-                : t('rsLinkReady')}
-          </p>
-          {result.url && (
-            <div className="feature-row">
-              <ReadonlyField label={t('rsLink')} value={result.url} />
-              <Button
-                icon="copy"
-                onClick={() => {
-                  navigator.clipboard
-                    .writeText(result.url ?? '')
-                    .then(() => setCopied(true))
-                    .catch(() => undefined)
-                }}
-              >
-                {t(copied ? 'rsCopied' : 'rsCopy')}
-              </Button>
-            </div>
-          )}
-          <div className="actions">
-            {saved && (
-              <Button icon="clock" onClick={() => setPlanning('recipients')}>
-                {t('rsSchedule')}
-              </Button>
-            )}
-            <Button
-              variant="primary"
-              onClick={() => {
-                close()
-                if (saved) go('/berichte', { site: site.workspaceId, entry: saved.id })
-              }}
-            >
-              {t('rsOpenReport')}
-            </Button>
-          </div>
-        </div>
-      </Dialog>
+      <Created
+        result={result}
+        known={mail.consent}
+        close={close}
+        plan={() => setPlanning('recipients')}
+        open={() => {
+          close()
+          if (saved) go('/berichte', { site: site.workspaceId, entry: saved.id })
+        }}
+      />
     )
   const content = (
     <div className="rs-create">
@@ -748,10 +775,15 @@ function CreateReportForm({ close, manage }: { close: () => void; manage: boolea
       />
       {sending ? (
         <>
-          <Recipients list={recipients} change={setRecipients} suggestions={suggestions.data ?? []} />
-          <div className="rs-note">
-            <TextArea label={t('rsNote')} rows={3} maxLength={2000} value={note} change={setNote} />
-          </div>
+          <Dispatch
+            mail={mail}
+            list={recipients}
+            change={setRecipients}
+            suggestions={suggestions.data ?? []}
+            note={note}
+            setNote={setNote}
+          />
+          {way === 'smtp' && pdf.field}
         </>
       ) : (
         <p>{t('rsLinkNote')}</p>
@@ -795,5 +827,74 @@ function CreateReportForm({ close, manage }: { close: () => void; manage: boolea
       ]}
       finish={{ label: action, icon: mailing ? 'mail' : 'plus', ready, run: submit }}
     />
+  )
+}
+
+function Dispatch({
+  mail,
+  note,
+  setNote,
+  ...people
+}: {
+  mail: MailWay
+  list: string[]
+  change: (list: string[]) => void
+  suggestions: string[]
+  note: string
+  setNote: (note: string) => void
+}) {
+  const { t } = usePage()
+  if (mail.way === undefined) return <ResultPanel query={mail.query}>{() => null}</ResultPanel>
+  if (mail.way === null) return <MailMissing mail={mail} />
+  if (mail.way === 'connect') return <ConnectRecipients {...people} mail={mail} />
+  return (
+    <>
+      <Recipients {...people} />
+      <div className="rs-note">
+        <TextArea label={t('rsNote')} rows={3} maxLength={2000} value={note} change={setNote} />
+      </div>
+    </>
+  )
+}
+
+type Result = { url?: string; sent?: number | Mail; previous?: Label }
+function Created({
+  result: { url, sent, previous },
+  known,
+  close,
+  plan,
+  open,
+}: {
+  result: Result
+  known: MailWay['consent']
+  close: () => void
+  plan: () => void
+  open: () => void
+}) {
+  const { t } = usePage()
+  return (
+    <Dialog title={t('rsCreated')} closeLabel={t('close')} close={close} settled>
+      <div className="stack rs-done">
+        {typeof sent === 'object' ? (
+          <MailPeople mail={sent} known={known} />
+        ) : (
+          <p>{previous ? t(previous) : sent ? t('rsSentTo', { count: sent }) : t('rsLinkReady')}</p>
+        )}
+        {url && (
+          <div className="feature-row">
+            <ReadonlyField label={t('rsLink')} value={url} />
+            <CopyButton text={url} label="rsCopy" t={t} />
+          </div>
+        )}
+        <div className="actions">
+          <Button icon="clock" onClick={plan}>
+            {t('rsSchedule')}
+          </Button>
+          <Button variant="primary" onClick={open}>
+            {t('rsOpenReport')}
+          </Button>
+        </div>
+      </div>
+    </Dialog>
   )
 }

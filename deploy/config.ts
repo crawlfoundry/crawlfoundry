@@ -52,6 +52,7 @@ export const Instance = z.strictObject({
   // Older ones would pass on whatever a visitor claims, so they stay without it.
   proxyAddress: z.literal(true).optional(),
   agentKeyMode: z.literal('isolated').optional(),
+  agentSlots: z.int().min(1).max(8).optional(),
   cloud: z.literal(true).optional(),
   disconnected: z.enum(['local', 'cloud']).optional(),
   // The one-time code of install --connect. It is worthless after one hour.
@@ -59,6 +60,7 @@ export const Instance = z.strictObject({
   providers: ProviderSet.optional(),
   mapProfile: MapProfile.optional(),
   tracking: Tracking.optional(),
+  lab: RendererImage.or(ImageRef).or(z.literal('auto')).optional(),
   renderer: RendererImage.optional(),
   // A local ID waiting for activation after an update or kept after a failed launch.
   rendererLocal: RendererImage.optional(),
@@ -157,6 +159,7 @@ export function environment(config: z.infer<typeof Instance>) {
       CF_MAP_MAX_USD: config.mapProfile.maximumUsd,
     }),
     CF_EPOCH: config.epoch,
+    ...(config.agentSlots !== undefined && { CF_AGENT_SLOTS: String(config.agentSlots) }),
     ...(mode !== 'selfhost' && { CF_SERVICE_MODE: mode }),
     ...(config.proxyAddress && { CF_PROXY_ADDRESS: '1' }),
     ...(config.disconnected && { CF_CONNECT_DISABLED: '1' }),
@@ -201,7 +204,7 @@ export function checkProviderFiles(
   if (mode !== 'replace' && !crawlTemplate(i, templates, 'check', delivered))
     throw new Error('Review changed service definitions before enabling website crawls')
   const overlays = optionalFiles(i)
-  if (!i.providers && !overlays.length) {
+  if (!i.providers && !i.lab && !overlays.length) {
     const file = join(i.home, '.env')
     if (
       !prepare &&

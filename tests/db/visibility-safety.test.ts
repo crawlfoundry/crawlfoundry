@@ -1,10 +1,11 @@
+import { answerLab, runLabJob } from '@crawlfoundry/core/answer-lab'
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
 import { VisibilityOffer, type ExplorationProviderResult } from '@crawlfoundry/contracts/visibility'
-import { storeDocument } from '@crawlfoundry/core'
-import { providerSettings, visibilityRuns } from '@crawlfoundry/database'
+import { organizationService, storeDocument } from '@crawlfoundry/core'
+import { organizations, providerSettings, visibilityRuns } from '@crawlfoundry/database'
 import { moduleCommand } from '../../packages/core/src/modules.ts'
 import { setup } from '../setup.ts'
 
@@ -48,7 +49,8 @@ function rejected(error: unknown) {
 
 await test('operator visibility admits one purchase and closes only matching receipts', async (suite) => {
   await using t = await setup()
-  const { owner, editor, a, b } = t.fixture
+  const { owner, editor, a, b, org, customerA, customerB } = t.fixture
+  const service = organizationService(t.app, randomBytes(32))
   await suite.test(
     'the sender and the private database settlement agree on a subrequest ID',
     async () => {
@@ -62,6 +64,29 @@ await test('operator visibility admits one purchase and closes only matching rec
       ])
     },
   )
+  await t.admin.query(
+    "UPDATE app.customer SET name=CASE WHEN id=$1 THEN 'Garden' ELSE 'Bikes' END WHERE organization_id=$2",
+    [customerA, org],
+  )
+  await t.admin.query(
+    `INSERT INTO billing.budget(id,kind,subject,unit,period,maximum)
+     VALUES(gen_random_uuid(),'customer',$1,'cents','monthly',100),
+       (gen_random_uuid(),'workspace',$2,'cents','monthly',100)
+     ON CONFLICT(kind,subject,unit,period) DO UPDATE SET maximum=excluded.maximum`,
+    [customerA, a],
+  )
+  const held = async (reserved: number, consumed: number) => {
+    const { rows } = await t.admin.query(
+      `SELECT b.kind,c.reserved,c.consumed FROM billing.counter c JOIN billing.budget b ON b.id=c.budget
+       WHERE b.unit='cents' AND c."window"='monthly'
+       AND (b.kind,b.subject) IN (('organization',$1),('customer',$2),('workspace',$3)) ORDER BY b.kind`,
+      [org, customerA, a],
+    )
+    assert.deepEqual(
+      rows,
+      ['customer', 'organization', 'workspace'].map((kind) => ({ kind, reserved, consumed })),
+    )
+  }
   const grantId = randomUUID()
   await t.admin.query(
     `INSERT INTO app.provider_setting(kind,settings,sealed,grant_id,version,updated_at)
@@ -131,6 +156,12 @@ await test('operator visibility admits one purchase and closes only matching rec
         ).rows
       const unresolved = [{ failure: 'unresolved', charged_cents: null, actual_usd: null }]
       assert.deepEqual(await status(), unresolved)
+      await held(5, 0)
+      await t.admin.query(
+        `UPDATE billing.period_state p SET started_at=started_at-32*86400000::bigint
+         FROM billing.budget b WHERE p.budget=b.id AND b.subject IN ($1,$2,$3)`,
+        [org, customerA, a],
+      )
       assert.equal(await claim(), 'busy')
       assert.equal(
         await moduleCommand('visibility', t.app, owner, a, (tx, s) =>
@@ -172,6 +203,11 @@ await test('operator visibility admits one purchase and closes only matching rec
       assert.equal((await t.admin.query('SELECT FROM data.document WHERE id=$1', [id])).rowCount, 0)
       assert.deepEqual((await Promise.all([recover(), recover()])).sort(), [false, true])
       assert.equal(await usage(id), 2)
+      await held(0, 2)
+      await assert.rejects(
+        t.admin.query('UPDATE app.workspace SET customer_id=$2 WHERE id=$1', [a, customerB]),
+        { code: 'CF403' },
+      )
       assert.deepEqual(await status(), [{ failure: null, charged_cents: 0, actual_usd: '0.02' }])
       assert.equal((await t.admin.query('SELECT FROM data.document WHERE id=$1', [id])).rowCount, 1)
     },
@@ -215,8 +251,35 @@ await test('operator visibility admits one purchase and closes only matching rec
         true,
       )
       assert.equal(await usage(next.id), 0)
+      await held(0, 2)
     },
   )
+
+  // Moving the site invalidates the schedule's authority, so let its last run finish first.
+  await suite.test('the recovered charge stays with the original client after a move', async () => {
+    async function move(customerId: typeof customerA) {
+      const info = await t.app.read(owner, (tx) => organizations.info(tx, org))
+      assert.ok(info)
+      await service.change({ ...owner, expectedAccess: info.accessRevision }, org, {
+        revision: info.revision,
+        change: { action: 'assign', workspaceId: a, customerId },
+      })
+    }
+    await move(customerB)
+    try {
+      const byOrder = await t.admin.query(
+        `SELECT x.client,sum(x.spent)::int AS spent FROM billing.budget b
+         CROSS JOIN LATERAL billing.client_month($1::uuid,b.id,0) x
+         JOIN app.workspace w ON w.id=x.site AND w.customer_id=$3
+         WHERE b.kind='organization' AND b.subject=$1::text AND b.unit='cents' AND b.period='monthly'
+           AND x.site=$2 GROUP BY x.client`,
+        [org, a, customerB],
+      )
+      assert.deepEqual(byOrder.rows, [{ client: customerA, spent: 2 }])
+    } finally {
+      await move(customerA)
+    }
+  })
 
   await suite.test(
     'one pending provider query protects duplicates under other prompt IDs and in the Explorer',
@@ -352,6 +415,7 @@ await test('operator visibility admits one purchase and closes only matching rec
       const starts = await Promise.all(requests.map((request) => start(request)))
       assert.deepEqual(starts.map((s) => s?.status).sort(), ['conflict', 'ok'])
       const i = starts.findIndex((s) => s?.status === 'ok')
+      await held(10, 2)
       const first = starts[i]
       assert.ok(first?.status === 'ok')
       const { id } = first
@@ -427,6 +491,7 @@ await test('operator visibility admits one purchase and closes only matching rec
       assert.equal(await reconcile([closed, failed], true), true)
       assert.equal(await reconcile([closed, failed], true), false)
       assert.equal(await usage(ref), 2)
+      await held(0, 4)
       assert.equal((await start())?.status, 'ok')
     },
   )
@@ -455,4 +520,84 @@ await test('operator visibility admits one purchase and closes only matching rec
       assert.deepEqual((await check()).rows, [{ pending: true, foreign_site: false, exposed: false }])
     },
   )
+
+  await suite.test(
+    'a historical answer with no client never becomes a zero or a new client charge',
+    async () => {
+      const changed = await t.admin.query(
+        `UPDATE data.visibility_run r SET customer_id=NULL WHERE r.workspace_id=$1
+       AND EXISTS(SELECT FROM billing.visibility_hold h WHERE h.run_id=r.id AND h.captured>0)`,
+        [a],
+      )
+      assert.ok(changed.rowCount)
+      const info = await t.app.read(owner, (tx) => organizations.info(tx, org))
+      assert.ok(info)
+      const { items } = await service.budgets({ ...owner, expectedAccess: info.accessRevision }, org)
+      assert.partialDeepStrictEqual(
+        items.find((item) => item.target === customerA),
+        {
+          usageReason: 'missing_customer',
+          usedCents: null,
+          reservedCents: null,
+        },
+      )
+      assert.equal(items.find((item) => item.target === a)?.usedCents, 14)
+    },
+  )
+})
+
+await test('free lab: scoped, idempotent and without supplier calls, stale delivery cannot change a choice', async () => {
+  await using t = await setup()
+  const { owner, reader, a, b, other } = t.fixture
+  const lab = answerLab(t.app)
+  const input = {
+    request: randomUUID(),
+    question: { text: 'Was kostet der Versand?' },
+    own: { kind: 'text' as const, text: 'Der Versand kostet 12 Euro.' },
+  }
+  await assert.rejects(lab(reader, a, 'start', input))
+  const { id } = await lab(owner, a, 'start', input)
+  assert.equal((await lab(owner, a, 'start', input)).id, id)
+  await assert.rejects(lab(owner, a, 'start', { ...input, question: { text: 'Preis?' } }))
+  await assert.rejects(lab(other, a, 'read', { id }))
+  await assert.rejects(lab(owner, b, 'read', { id }))
+  const worker = await t.worker()
+  try {
+    const { rows } = await t.admin.query<{ delivery: Parameters<typeof runLabJob>[1] }>(
+      'SELECT jobs.answer_lab_delivery(j) delivery FROM jobs.answer_lab j WHERE run_id=$1',
+      [id],
+    )
+    const job = rows[0]!.delivery
+    const run = (message = job) =>
+      runLabJob(
+        worker,
+        message,
+        () => assert.fail('Unexpected page read'),
+        AbortSignal.timeout(5000),
+        false,
+      )
+    await run({ ...job, org: randomUUID() })
+    await run({ ...job, site: b })
+    assert.equal((await lab(owner, a, 'read', { id })).state, 'queued')
+    await Promise.all([run(), run()])
+    const view = await lab(owner, a, 'read', { id })
+    assert.equal(view.state, 'ready')
+    assert.ok(view.proof.some((row) => row.own && row.selected))
+    assert.deepEqual(view.trials, [])
+    assert.deepEqual(view.shares, [])
+    assert.equal(view.found.state, 'unmeasured')
+    const { revision } = view
+    await assert.rejects(lab(owner, a, 'pick', { id, revision, passages: ['missing'] }))
+    const picked = await lab(owner, a, 'pick', { id, revision, passages: [] })
+    assert.ok(picked.revision > revision)
+    assert.ok(picked.fit.every((row) => !row.selected))
+    await run()
+    assert.equal((await lab(owner, a, 'read', { id })).revision, picked.revision)
+    await assert.rejects(lab(owner, a, 'pick', { id, revision, passages: [] }))
+    await assert.rejects(lab(reader, a, 'remove', { id }))
+    assert.deepEqual(await lab(owner, a, 'remove', { id }), { removed: true })
+    await assert.rejects(lab(owner, a, 'read', { id }))
+  } finally {
+    await worker.close()
+  }
 })

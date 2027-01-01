@@ -6,21 +6,25 @@ import {
   BriefFactSaved,
   ContentBrief,
   ContentBriefs,
+  ContentComparison,
   ContentDecided,
   LinksQuery,
   LinkSuggestions,
   Opportunities,
   OpportunityInput,
   PageClicks,
+  PageComparison,
   PageScore,
   type BriefFact,
   type BriefId,
   type BriefRequest,
+  type CheckAddress,
+  type CheckText,
   type ContentDecision,
   type PageClicksInput,
   type StepTask,
 } from '@crawlfoundry/contracts/agent/content'
-import { WritingPlan } from '@crawlfoundry/contracts/agent/content-api'
+import { TasksOpened, WritingPlan } from '@crawlfoundry/contracts/agent/content-api'
 import { TaskCreated } from '@crawlfoundry/contracts/task-work'
 import { TrashEntry } from '@crawlfoundry/contracts/trash'
 import type { ContentApi } from '@crawlfoundry/server/content'
@@ -55,8 +59,22 @@ export function contentApi(session: string, { workspaceId, accessRevision }: Sit
         route.links.$post({ param, json: LinksQuery.parse(json) }, { init: { signal } }),
         LinkSuggestions,
       ),
+    // Free, and nothing is stored.
+    checkText: (json: CheckText, signal: AbortSignal) =>
+      read(route['check-text'].$post({ param, json }, { init: { signal } }), ContentComparison),
+    checkPage: (json: CheckAddress, signal: AbortSignal) =>
+      read(route['check-address'].$post({ param, json }, { init: { signal } }), PageComparison),
     decide: (json: ContentDecision) => read(route.decisions.$post({ param, json }), ContentDecided),
     stepTask: (json: StepTask) => read(route['step-tasks'].$post({ param, json }), TaskCreated),
+    async careTask(pageId: UrlId): Promise<TaskCreated> {
+      const { tasks } = await read(
+        route['page-tasks'].$post({ param, json: { pages: [pageId] } }),
+        TasksOpened,
+      )
+      const [task] = tasks
+      if (tasks.length !== 1 || task?.id !== pageId) throw new RequestError('unavailable')
+      return { packageId: task.taskId, status: task.status }
+    },
     plan: (json: BriefRequest, signal: AbortSignal, briefId?: BriefId) =>
       read(route.plan.$post({ param, json: { ...json, briefId } }, { init: { signal } }), WritingPlan),
     briefs: async (signal: AbortSignal) => {

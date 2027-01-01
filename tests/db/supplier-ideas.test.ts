@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { z } from 'zod'
+import { Cents } from '@crawlfoundry/contracts/access'
 import type { DiscoveryQuote } from '@crawlfoundry/contracts/keyword-discovery'
 import { KeywordId } from '@crawlfoundry/contracts/keywords'
 import {
@@ -196,6 +197,11 @@ await test('with one supplier a research buys and shows what it always did', asy
   await w.connect(dataforseo)
   await w.start()
   const quote = await w.discovery.quote(owner, a, 1, related)
+  assert.equal((await w.discovery.preview(owner, a, 1, related)).comparison, undefined)
+  assert.equal(
+    await code(() => w.discovery.preview(owner, a, 1, { ...related, supplier: 'seranking' })),
+    'not_configured',
+  )
   assert.ok(!('supplier' in quote))
   assert.ok(quote.externalUsd && quote.lines.every((l) => l.currency === 'USD'))
   const { id } = await w.confirm(quote)
@@ -212,6 +218,47 @@ await test('with one supplier a research buys and shows what it always did', asy
   assert.ok(row.metrics.cpc && !('supplier' in row.metrics))
   assert.deepEqual(row.sources, ['related'])
   assert.ok(row.provenance.every((p) => !('supplier' in p)))
+})
+
+await test('both connected accounts can be queried separately without changing the leading one', async () => {
+  await using t = await setup()
+  await using w = await world(t)
+  const { owner, a } = t.fixture
+  await w.connect(dataforseo, seranking)
+  await w.start()
+  const original = await w.discovery.preview(owner, a, 1, related)
+  assert.equal(original.comparison?.primary, 'dataforseo')
+  const order = async (supplier: 'dataforseo' | 'seranking') => {
+    const wish = { ...related, supplier }
+    const preview = await w.discovery.preview(owner, a, 1, wish)
+    assert.equal(preview.supplier ?? 'dataforseo', supplier)
+    return w.discovery.quote(owner, a, 1, wish, preview.previewId)
+  }
+  const first = await order('dataforseo')
+  const second = await order('seranking')
+  await w.confirm(first)
+  assert.equal(
+    await code(() => w.confirm({ ...second, maximumCents: Cents.parse(second.maximumCents + 1) })),
+    'conflict',
+  )
+  await w.drain()
+  assert.equal((await w.orders()).find((o) => o.id === first.id)?.state, 'completed')
+  await w.confirm(second)
+  await w.drain()
+  const same = (await w.candidates()).get('kaffeemaschine test')
+  assert.deepEqual(
+    same?.origins?.map((o) => o.supplier),
+    ['dataforseo', 'seranking'],
+  )
+  assert.equal((await w.discovery.preview(owner, a, 1, related)).reused, 1)
+  await w.buy({ ...related, modes: ['ideas'], supplier: 'seranking' })
+  const questions = await w.discovery.preview(owner, a, 1, {
+    ...related,
+    modes: ['questions'],
+    supplier: 'seranking',
+  })
+  assert.deepEqual([questions.reused, questions.purchased], [1, 0])
+  assert.equal(w.stub.askedIdeas().filter(([name]) => name === 'questions').length, 1)
 })
 
 await test('the leading supplier delivers related keywords for the price shown before', async () => {

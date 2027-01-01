@@ -1,6 +1,6 @@
 import type { BillingReport } from '@crawlfoundry/contracts/billing-report'
 import type { Funds } from '@crawlfoundry/contracts/funds'
-import type { Translate } from './messages.ts'
+import type { Label, Translate } from './messages.ts'
 
 export function hundredths(raw: string) {
   const match = /^([0-9]{1,8})(?:[,.]([0-9]{1,2}))?$/.exec(raw.trim())
@@ -25,16 +25,19 @@ export const services = {
   market: 'brMarket',
   visibility: 'brVisibility',
   agent: 'fundsAgent',
+  chat: 'fundsChat',
   discovery: 'fundsDiscovery',
   area: 'fundsArea',
   brief: 'odBrief',
   review_answer: 'odReviewAnswer',
   website_analysis: 'odWebsiteAnalysis',
+  answer_lab: 'odAnswerLab',
+  comparison: 'odContentComparison',
   local_volume: 'odVolume',
   metrics: 'koMetrics',
   serp: 'kwSerp',
   tracking: 'koTracking',
-} as const
+} as const satisfies Record<BillingReport['lines'][number]['service'], Label>
 export const bases = {
   platform: 'brPlatform',
   direct: 'brDirect',

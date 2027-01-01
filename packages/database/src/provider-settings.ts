@@ -1,5 +1,6 @@
 import { AgentModelPrice } from '@crawlfoundry/contracts/agent-model-catalog'
 import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
+import { LocalSetting, type LocalChange } from '@crawlfoundry/contracts/chat'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import {
@@ -107,8 +108,42 @@ export function setupData(db: Database, actor: Principal) {
 }
 export function githubInstallation(db: Database, actor: Principal) {
   return db.read(actor, async (tx) => {
-    const row = (await tx.execute(sql`SELECT app.github_setup() AS value`)).rows[0]
-    return z.strictObject({ at: z.int().positive().nullable() }).nullable().parse(row?.value)
+    const row = (
+      await tx.execute(sql`SELECT app.github_setup() AS value,app.github_hook_setting() AS version`)
+    ).rows[0]
+    return {
+      installed: z.strictObject({ at: z.int().positive().nullable() }).nullable().parse(row?.value),
+      version: z.int().nonnegative().parse(row?.version),
+    }
+  })
+}
+export function setGithubHook(db: Database, actor: Principal, version: number, sealed: string | null) {
+  return db.write(actor, async (tx) => {
+    const row = (await tx.execute(sql`SELECT app.set_github_hook(${version},${sealed}) AS saved`))
+      .rows[0]
+    return row?.saved === true
+  })
+}
+export function githubHookKey(db: Database) {
+  return db.entry(async (tx) => {
+    const row = (await tx.execute(sql`SELECT app.github_hook_key() AS value`)).rows[0]
+    return z.strictObject({ grant: z.uuid(), sealed: z.string() }).nullable().parse(row?.value)
+  })
+}
+export function revokeGithub(
+  db: Database,
+  grant: string,
+  installation: number,
+  delivery: string,
+  hash: string,
+  repositories: number[] | null,
+  reported: number | null,
+) {
+  return db.entry(async (tx) => {
+    const projects = repositories ? JSON.stringify(repositories) : null
+    await tx.execute(sql`SELECT app.revoke_github(${grant}::uuid,${installation}::bigint,${delivery}::uuid,${hash},
+      CASE WHEN ${projects}::jsonb IS NOT NULL THEN ARRAY(SELECT jsonb_array_elements_text(${projects}::jsonb)::bigint) END,
+      ${reported}::bigint)`)
   })
 }
 export type ModelFetch =
@@ -300,6 +335,8 @@ export function recordTest(
 
 export const RuntimeRow = z.strictObject({
   kind: ProviderKind,
+  checkAi: z.boolean().optional(),
+  checkApps: z.boolean().optional(),
   tariffAt: z.int().positive().optional(),
   tariffs: z.record(ModelName, MeasurementTariff).optional(),
   agentReady: z.boolean().optional(),
@@ -526,4 +563,18 @@ export async function bindClient(
   clientId: string,
 ) {
   await tx.execute(sql`SELECT app.oauth_account(${account},${provider},${sealed},${clientId})`)
+}
+
+export function localChat(db: Database, actor: Principal, change?: LocalChange, tokens?: number) {
+  return change
+    ? db.write(actor, async (tx) => {
+        const endpoint = change.endpoint && { endpoint: change.endpoint, contextTokens: tokens }
+        const result = await tx.execute(sql`SELECT app.set_local_chat(${change.version},
+      ${endpoint && JSON.stringify(endpoint)}::jsonb) AS value`)
+        return LocalSetting.nullable().parse(result.rows[0]?.value)
+      })
+    : db.read(actor, async (tx) => {
+        const result = await tx.execute(sql`SELECT app.local_chat() AS value`)
+        return LocalSetting.parse(result.rows[0]?.value)
+      })
 }

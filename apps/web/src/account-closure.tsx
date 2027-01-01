@@ -10,10 +10,11 @@ import { ClosureFrame, Facts, PurgeDialog, RestoreDialog, Typed, type Back } fro
 import { sameText } from './closure-rows.ts'
 import { useSessionPage, type Shell } from './context.ts'
 import type { Feed } from './live.ts'
-import { Appearance } from './appearance.tsx'
+import { EntryLanguage } from './appearance.tsx'
 import { Login } from './login.tsx'
 import type { EntryPlace, EntryProps } from './signup.tsx'
 import type { Label } from './messages.ts'
+import { Paged } from './paged.tsx'
 import { orgApi } from './organization-api.ts'
 
 const accountIssues = { operator: 'arcOperator', owner: 'arcStillOwner' } as const
@@ -152,20 +153,40 @@ function AccountDialog({ email, close }: { email: string; close: () => void }) {
       problem={problem}
       close={close}
       submit={submit}
+      typed={
+        <>
+          <Typed text={t('arcTypeEmail', { name: email })} value={word} change={setWord} />
+          <Field
+            label={t('arcOwnPassword')}
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            change={setPassword}
+          />
+        </>
+      }
     >
       <p>
         {t(own.data?.canPurge ? 'arcAccountIntro' : 'arcAccountKept', {
           date: day(now + period, locale),
         })}
       </p>
-      {owned.map((org) => (
-        <Owned
-          key={org.organizationId}
-          org={org}
-          plan={plans[org.organizationId] ?? ''}
-          change={(plan) => setPlans({ ...plans, [org.organizationId]: plan })}
-        />
-      ))}
+      {owned.length > 0 && (
+        <Paged items={owned}>
+          {(shown) => (
+            <div className="stack compact">
+              {shown.map((org) => (
+                <Owned
+                  key={org.organizationId}
+                  org={org}
+                  plan={plans[org.organizationId] ?? ''}
+                  change={(plan) => setPlans({ ...plans, [org.organizationId]: plan })}
+                />
+              ))}
+            </div>
+          )}
+        </Paged>
+      )}
       <Facts
         title={t(owned.length ? 'arcAlso' : 'arcLost')}
         rows={
@@ -176,14 +197,6 @@ function AccountDialog({ email, close }: { email: string; close: () => void }) {
               ]
             : []
         }
-      />
-      <Typed text={t('arcTypeEmail', { name: email })} value={word} change={setWord} />
-      <Field
-        label={t('arcOwnPassword')}
-        type="password"
-        autoComplete="current-password"
-        value={password}
-        change={setPassword}
       />
     </ClosureFrame>
   )
@@ -304,7 +317,7 @@ function ClosingAccount({
   return (
     <div className="entry">
       <div className="entry-controls">
-        <Appearance {...shell} />
+        <EntryLanguage {...shell} />
       </div>
       <main className="entry-wrap">
         <Brand />
@@ -345,6 +358,11 @@ function ClosingAccount({
 const entered = 'cf.entered'
 // The sign-in. The server refuses the dashboard to an account in its period exactly like
 // to nobody. So only after a sign-in in this tab the page asks whether that is the reason.
+function expiredSession(feed: Feed) {
+  const state = feed.getSnapshot()
+  return state.phase === 'login' && state.error !== undefined
+}
+
 export function SignIn({
   shell,
   feed,
@@ -379,6 +397,7 @@ export function SignIn({
   if (data?.accountClosed) return <ClosingAccount shell={shell} own={data} feed={feed} leave={leave} />
   return (
     <Login
+      expired={expiredSession(feed)}
       shell={shell}
       place={place}
       go={go}

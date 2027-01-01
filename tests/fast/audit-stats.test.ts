@@ -1,13 +1,51 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  AuditRuleChanges,
   AuditStatsQuery,
   comparedFindings,
+  findingDelta,
+  unpairedFindings,
   healthBreak,
   chartBounds,
   RunStats,
   runHealth,
 } from '@crawlfoundry/contracts/audit-stats'
+import { pageAddress } from '@crawlfoundry/contracts/evidence'
+
+await test('comparison addresses preserve older paths and distinguish subdomains', () => {
+  const page = { urlId: '00000000-0000-4000-8000-000000000001', path: '/news' }
+  const row = AuditRuleChanges.shape.rows.element
+  assert.equal(pageAddress(row.parse(page)), '/news')
+  const sub = row.parse({ ...page, host: 'blog.example.org' })
+  assert.equal(pageAddress(sub), 'https://blog.example.org/news')
+  assert.equal(row.safeParse({ ...page, host: 'blog.example.org/news' }).success, false)
+})
+
+await test('only fully explained file counts prove a change of the whole rule', () => {
+  const pages = { asset_broken: { new: 0, fixed: 2, unchanged: 0 } }
+  assert.equal(findingDelta('asset_broken', 3, 0, pages), undefined)
+  assert.equal(findingDelta('asset_broken', 2, 0, pages), -2)
+  assert.equal(findingDelta('asset_large', 0, 1, pages), undefined)
+  assert.equal(findingDelta('asset_large', 2, 0, null), undefined)
+  assert.equal(findingDelta('asset_large', 0, 1, undefined), undefined)
+  const measured = { title_missing: { new: 0, fixed: 1, unchanged: 0 } }
+  assert.equal(findingDelta('title_missing', 1, 0, measured), -1)
+  assert.equal(findingDelta('title_missing', 1, 0, null), undefined)
+})
+
+await test('an unrendered page cannot resolve an earlier script error or create a new one', () => {
+  const unknown = { render_script_error: { new: 0, fixed: 0, unchanged: 0, sampledOut: 1 } }
+  assert.deepEqual(
+    unpairedFindings({ before: { findingCount: 1 }, after: { findingCount: 0 }, pages: unknown }),
+    { before: 1, after: 0 },
+  )
+  assert.equal(findingDelta('render_script_error', 1, 0, unknown), undefined)
+  assert.equal(findingDelta('render_script_error', 0, 1, unknown), undefined)
+  assert.equal(findingDelta('render_script_error', 1, 0, undefined), undefined)
+  const measured = { render_script_error: { new: 0, fixed: 1, unchanged: 0 } }
+  assert.equal(findingDelta('render_script_error', 1, 0, measured), -1)
+})
 
 await test('the health score weighs error pages and pages with any finding, 100 only without findings', () => {
   assert.equal(runHealth(null), null)
@@ -173,6 +211,54 @@ await test('the comparison excludes newly checked rules from changes and sums', 
   assert.equal(pair.keep('title_short'), false)
   assert.deepEqual(pair.after, pair.before)
   assert.equal(pair.after.asFindings, 1)
+})
+
+await test('file checks cannot change the prior score or count as new problems', () => {
+  const before = {
+    ruleVersion: 13,
+    stats: { rules: { device_metadata_delta: 1 } },
+    findingCount: 1,
+    warningCount: 1,
+  }
+  const after = {
+    ruleVersion: 14,
+    stats: { rules: { device_metadata_delta: 1, asset_broken: 3, asset_large: 2 } },
+    findingCount: 6,
+    warningCount: 3,
+  }
+  const pair = comparedFindings(before, after)
+  assert.equal(pair.keep('asset_broken'), false)
+  assert.equal(pair.keep('asset_large'), false)
+  assert.equal(pair.keep('device_metadata_delta'), true)
+  assert.equal(pair.before.asFindings, 1)
+  assert.deepEqual(pair.after, pair.before)
+})
+
+await test('file comparisons require measurements from both version 14 runs', () => {
+  const assets = {
+    checked: 1,
+    unchecked: 0,
+    limit: 0,
+    robots: 0,
+    restricted: 0,
+    unreachable: 0,
+    throttled: 0,
+  }
+  const off = { ruleVersion: 14, stats: { rules: {} }, findingCount: 0, warningCount: 0 }
+  const on = { ...off, stats: { rules: { asset_broken: 1 }, assets }, findingCount: 1 }
+  const unknown = {
+    ...off,
+    stats: { rules: {}, assets: { ...assets, checked: 0, robots: 1, unchecked: 1 } },
+  }
+  for (const other of [off, unknown]) {
+    const pair = comparedFindings(other, on)
+    assert.equal(pair.keep('asset_broken'), false)
+    assert.equal(comparedFindings(on, other).keep('asset_large'), false)
+    assert.deepEqual(pair.before, pair.after)
+    assert.equal(healthBreak(other, on), 6)
+    assert.equal(healthBreak(on, other), 6)
+  }
+  assert.equal(comparedFindings(on, on).keep('asset_broken'), true)
 })
 
 await test('a change of rule set breaks a health trend even without new findings', () => {

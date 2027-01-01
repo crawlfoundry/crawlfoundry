@@ -7,6 +7,7 @@ import {
   platformModels,
   platformPrice,
 } from '../../packages/core/src/providers/agent-models.ts'
+import { ProviderResponse } from '@crawlfoundry/core/providers'
 import { Fault } from '@crawlfoundry/core'
 import {
   connectAgents,
@@ -110,6 +111,7 @@ await test('the real answer becomes a short list of current models', () => {
 })
 
 await test('series ignore versions and dates', () => {
+  assert.equal(seriesOf('example/guide2.1.3-pro'), 'example/guide-pro')
   assert.equal(seriesOf('openai/gpt-6.3-astra'), seriesOf('openai/gpt-6-astra'))
   assert.equal(seriesOf('moonshotai/kimi-k3.1-pro'), 'moonshotai/kimi-k-pro')
   assert.equal(seriesOf('deepseek/deepseek-v4.1-flash-1214'), seriesOf('deepseek/deepseek-v4-flash'))
@@ -551,6 +553,55 @@ await test('the dearest hour of a day-time tariff counts', () => {
   const model = usableModels(data).find((m) => m.model === row.model_id)!
   assert.equal(model.price.inputUsdPer1M, '3')
   assert.equal(model.price.outputUsdPer1M, '9')
+})
+
+await test('a refused cap is compared with live rates once, without resending the order', async () => {
+  const model = 'mistralai/mistral-5-flash'
+  const discounted = sample()
+  for (const row of discounted.endpoints.data)
+    if (row.model_id === model) Object.assign(row.pricing, { discount: 0.5 })
+  const before = build(discounted).catalog
+  const price = before.models.find((m) => m.model === model)!.price
+  assert.equal(price.inputUsdPer1M, '0.105', 'prompt already includes the discount')
+  const change = (prompt: string, completion: string) => {
+    const data = sample()
+    for (const row of data.endpoints.data)
+      if (row.model_id === model) row.pricing = { prompt, completion }
+    return build(data, before, now + 1).catalog
+  }
+  const gone = build(without(sample(), model), before, now + 1).catalog
+  for (const [catalog, expected] of [
+    [change('0.00000021', '0.0000006'), 'model_price'],
+    [change('0.000000105', '0.00000031'), 'model_price'],
+    [change('0.0000001', '0.0000002'), 'model_unavailable'],
+    [build(sample(), before, now + 1).catalog, 'model_unavailable'],
+    [gone, 'model_unavailable'],
+    [null, 'model_unavailable'],
+  ] as const) {
+    let checks = 0
+    const tools = [{ name: 'read', description: 'Reads.', parameters: {} }]
+    const refresh = () => {
+      checks++
+      return catalog ? Promise.resolve(catalog) : Promise.reject(new Error('Offline'))
+    }
+    const bodies: unknown[] = []
+    const client = openRouterChat({ price, apiKey: 'fixture', refresh }, (input) => {
+      bodies.push(JSON.parse(input.body!) as unknown)
+      return Promise.reject(new ProviderResponse(404))
+    })
+    const result = await client.chat(
+      { model, messages: [{ role: 'user', content: 'Hello' }], tools, maxOutputTokens: 10 },
+      () => Promise.resolve(true),
+    )
+    assert.ok(!result.ok && result.confirmedUnbilled)
+    assert.equal(result.reason, expected)
+    assert.equal(checks, 1)
+    assert.equal(bodies.length, 1)
+    assert.deepEqual((bodies[0] as { provider: { max_price: unknown } }).provider.max_price, {
+      prompt: 0.105,
+      completion: 0.3,
+    })
+  }
 })
 
 function memory(saved: AgentModelCatalog | null) {

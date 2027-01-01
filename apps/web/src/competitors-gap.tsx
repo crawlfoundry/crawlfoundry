@@ -1,9 +1,21 @@
-import { useState } from 'react'
-import { Button, CardEmpty, Loading, Notice, Table } from '@crawlfoundry/ui'
+import { useState, type ReactNode } from 'react'
+import {
+  Button,
+  CardEmpty,
+  EmptyState,
+  GhostChart,
+  GhostGrid,
+  GhostKpis,
+  GhostTable,
+  Loading,
+  Notice,
+  Table,
+} from '@crawlfoundry/ui'
 import { platformHosts, poolHost, poolLimit } from '@crawlfoundry/contracts/competitors'
 import { usePage } from './context.ts'
 import { formatDay } from './analytics-labels.ts'
 import { errorLabel } from './api.ts'
+import { useLocked } from './empty-state-owner.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { useHiddenHosts, usePoolMembers } from './competitor-pool.tsx'
 import { CompetitorPool } from './competitor-pool.tsx'
@@ -224,9 +236,51 @@ export function RankingsHint({ compact = false }: { compact?: boolean }) {
   )
 }
 
+// The pool is empty and nothing is suggested yet: the same start as on every other page.
+function FirstRival({ add, suggest }: { add: (() => void) | undefined; suggest: ReactNode }) {
+  const { t } = usePage()
+  const lock = useLocked(!add)
+  const domains = [t('caDomain'), t('caCommon'), t('caKeywordsCol')]
+  return (
+    <EmptyState
+      state={add ? 'start' : 'locked'}
+      backdrop={
+        <>
+          <GhostKpis labels={domains} />
+          <GhostGrid columns="1fr 1fr">
+            <GhostChart label={t('caKeywordsCol')} />
+            <GhostTable label={t('caSuggestTitle')} columns={domains} rows={4} />
+          </GhostGrid>
+        </>
+      }
+      title={t('caStartTitle')}
+      note={add && t('caStartText')}
+      action={
+        add && (
+          <>
+            <Button variant="primary" icon="plus" onClick={add}>
+              {t('caStartAdd')}
+            </Button>
+            {suggest}
+          </>
+        )
+      }
+      ask={lock.ask}
+    />
+  )
+}
+
 // The pool is empty: organic competitors from the market data of the own
 // website as suggestions, beside the pool itself. Nothing needs rankings.
-export function EmptyPool({ shared, changed }: { shared: Shared; changed: () => void }) {
+export function EmptyPool({
+  shared,
+  changed,
+  open,
+}: {
+  shared: Shared
+  changed: () => void
+  open: () => void
+}) {
   const { t } = usePage()
   const own = shared.sides[0]!
   const members = usePoolMembers()
@@ -248,6 +302,19 @@ export function EmptyPool({ shared, changed }: { shared: Shared; changed: () => 
   const rivalsDoc = shared.figures.get(own.host)?.rivals
   const lines: Line[] = rivalsDoc ? [] : [{ domain: own.host, module: 'rivals' }]
   const max = Math.max(1, ...rivals.map((r) => r.intersections ?? 0))
+  if (members.pending) return <Loading label={t('loading')} />
+  // A failed read keeps the cards below, which say so and offer another try.
+  if (hidden.data && !members.failed && members.suggested === 0 && !rivals.length)
+    return (
+      <FirstRival
+        add={members.canManage ? open : undefined}
+        suggest={
+          lines.length > 0 && (
+            <FetchButton shared={shared} lines={lines} domain={own.host} label={t('caSuggestFetch')} />
+          )
+        }
+      />
+    )
   return (
     <div className="stack ca-empty">
       <div className="ca-empty-grid">

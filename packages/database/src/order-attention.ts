@@ -29,6 +29,7 @@ const purchase = z.object({
     maximumCents: z.int(),
     chargedCents: z.int().nullable(),
     actualUsd: z.string().nullish(),
+    budget: z.object({ usedCents: z.int().nullable() }).nullish(),
     bundle: OrderBundle.optional(),
   }),
 })
@@ -40,6 +41,9 @@ const ranking = z.object({
   running: z.boolean(),
   charged: z.int().nullable(),
   external: z.string().nullable(),
+  // How many keywords the order had, and its dollars in euros at the rate of that order.
+  ordered: z.int().nullable(),
+  used: z.int().nullable(),
   items: z.array(
     z.object({ id: KeywordId, version: z.int(), phrase: z.string(), tracked: z.boolean() }),
   ),
@@ -73,8 +77,12 @@ export async function orderAttention(tx: Tx, s: Scope, since: number) {
         WHERE kind IN ('domainSnapshot','marketLinks') AND created_at>=${since}) entries) grouped
     WHERE missed ORDER BY key,created_at DESC,operation_id DESC`)
   const rankings = await tx.execute(sql`
-    SELECT operation_id,accepted_at AS at,kind,depth,running,charged,external,items
-    FROM jobs.ranking_gaps(${s.site}::uuid,${since}) ORDER BY accepted_at DESC,operation_id,running`)
+    WITH gaps AS MATERIALIZED (SELECT * FROM jobs.ranking_gaps(${s.site}::uuid,${since}))
+    SELECT g.operation_id,g.accepted_at AS at,g.kind,g.depth,g.running,g.charged,g.external,g.items,
+      (e.detail->>'requested')::integer AS ordered,(e.detail#>>'{budget,usedCents}')::integer AS used
+    FROM gaps g LEFT JOIN LATERAL jobs.purchase_entries(${s.site}::uuid,g.operation_id,false) e
+      ON e.operation_id=g.operation_id
+    ORDER BY g.accepted_at DESC,g.operation_id,g.running`)
   // The newest crawl decides. While one runs, the one before tells what it replaces.
   const crawls = s.writable
     ? await tx.execute(sql`

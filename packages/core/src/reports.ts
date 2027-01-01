@@ -34,7 +34,7 @@ import { Fault } from './access.ts'
 import { store } from './documents.ts'
 import { keywordView } from './keyword-orders.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
-import { storePlan } from './report-delivery.ts'
+import { requestPdf, storePlan } from './report-delivery.ts'
 import { readSnapshot } from './report-readings.ts'
 import { templateOf } from './report-templates.ts'
 import { lastPeriod, storeSchedule } from './shared-reports.ts'
@@ -228,6 +228,7 @@ export async function scheduleFromTemplate(
   raw: ScheduleFromTemplate,
 ) {
   const input = ScheduleFromTemplate.parse(raw)
+  const pdf = requestPdf(input.pdf)
   const { id: report, template, title, cadence, day, recipients, note } = input
   const first = await preview(db, actor, id, {
     template,
@@ -245,7 +246,7 @@ export async function scheduleFromTemplate(
       cadence,
       day,
     })
-    if (recipients.length) await storePlan(tx, s, origin, report, { version: 0, recipients, note })
+    if (recipients.length) await storePlan(tx, s, origin, report, { version: 0, recipients, note, pdf })
     return schedule
   })
 }

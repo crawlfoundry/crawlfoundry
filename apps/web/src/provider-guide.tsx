@@ -118,19 +118,18 @@ export function ProviderGuide({
     main: { ...look, primary: late },
   })
   return (
-    <>
-      <Guide
-        name={title}
-        steps={(changing) => steps(changing, () => setStopping('remove'))}
-        end={end}
-        overview={overview}
-        settled={!!item && keyed && (!off.rests || on)}
-        first={first}
-        // A stored key that does not count yet shows its reason right away.
-        sheet={sheet ?? (item && !keyed ? 2 : 1)}
-        {...(turn && { turn })}
-        close={close}
-      />
+    <Guide
+      name={title}
+      steps={(changing) => steps(changing, () => setStopping('remove'))}
+      end={end}
+      overview={overview}
+      settled={!!item && keyed && (!off.rests || on)}
+      first={first}
+      // A stored key that does not count yet shows its reason right away.
+      sheet={sheet ?? (item && !keyed ? 2 : 1)}
+      {...(turn && { turn })}
+      close={close}
+    >
       {stopping && (
         <Stop
           access={access}
@@ -141,7 +140,7 @@ export function ProviderGuide({
           gone={close}
         />
       )}
-    </>
+    </Guide>
   )
 }
 

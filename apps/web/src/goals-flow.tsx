@@ -13,6 +13,7 @@ import type { GoalMeasure, GoalReport, GoalValues } from '@crawlfoundry/contract
 import { usePage } from './context.ts'
 import type { GoalPart } from './goals.tsx'
 import { flowHeight, measured, measureNames } from './goals-data.ts'
+import { Paged } from './paged.tsx'
 import { groupName } from './visitor-breakdown.tsx'
 
 // Beside the visits: goals and how many of a hundred reach one, or what was sold.
@@ -109,46 +110,53 @@ function EntryPages({ report, close }: { report: GoalReport; close: () => void }
   ]
   return (
     <Dialog title={t('glEntries')} closeLabel={t('close')} close={close}>
-      <div className="gl-window gl-entries" tabIndex={0} role="group" aria-label={t('glEntries')}>
-        <DataTable
-          caption={t('glEntries')}
-          rows={pages}
-          identify={(row) => row.path ?? ''}
-          empty={<CardEmpty text={t('glNoFlow')} />}
-          columns={[
-            {
-              id: 'path',
-              title: t('glEntry'),
-              mobile: true,
-              sort: (row) => row.path ?? '\uffff',
-              display: ({ path }) =>
-                path === null ? (
-                  t('glOtherPages')
-                ) : path.startsWith('/') ? (
-                  <UrlLink url={'https://' + site.domain + path} />
-                ) : (
-                  <bdi>{path}</bdi>
-                ),
-            },
-            ...columns.map((key) => ({
-              id: key,
-              title: t(key === 'goals' ? 'goals' : key === 'rate' ? 'glRateShort' : measureNames[key]),
-              numeric: true,
-              mobile: key === 'goals',
-              sort: (row: GoalValues) => row[key] ?? -1,
-              display: (row: GoalValues) =>
-                key === 'visits' ? (
-                  <BarValue
-                    value={row.visits}
-                    max={largest(pages, key)}
-                    label={measured(key, row.visits, currency, locale)}
-                  />
-                ) : (
-                  measured(key, row[key], currency, locale)
-                ),
-            })),
-          ]}
-        />
+      <div className="gl-window gl-entries">
+        <Paged items={pages} most={10}>
+          {(_, _first, page) => (
+            <DataTable
+              caption={t('glEntries')}
+              rows={pages}
+              page={page}
+              identify={(row) => row.path ?? ''}
+              empty={<CardEmpty text={t('glNoFlow')} />}
+              columns={[
+                {
+                  id: 'path',
+                  title: t('glEntry'),
+                  mobile: true,
+                  sort: (row) => row.path ?? '\uffff',
+                  display: ({ path }) =>
+                    path === null ? (
+                      t('glOtherPages')
+                    ) : path.startsWith('/') ? (
+                      <UrlLink url={'https://' + site.domain + path} />
+                    ) : (
+                      <bdi>{path}</bdi>
+                    ),
+                },
+                ...columns.map((key) => ({
+                  id: key,
+                  title: t(
+                    key === 'goals' ? 'goals' : key === 'rate' ? 'glRateShort' : measureNames[key],
+                  ),
+                  numeric: true,
+                  mobile: key === 'goals',
+                  sort: (row: GoalValues) => row[key] ?? -1,
+                  display: (row: GoalValues) =>
+                    key === 'visits' ? (
+                      <BarValue
+                        value={row.visits}
+                        max={largest(pages, key)}
+                        label={measured(key, row.visits, currency, locale)}
+                      />
+                    ) : (
+                      measured(key, row[key], currency, locale)
+                    ),
+                })),
+              ]}
+            />
+          )}
+        </Paged>
       </div>
     </Dialog>
   )

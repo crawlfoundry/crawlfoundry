@@ -22,7 +22,7 @@ import { SourceBuild } from '../deploy/source-build.ts'
 import { checkout, replacement } from '../deploy/source-state.ts'
 import { externalAgentPackage } from './external-agent-package.ts'
 import { lean } from './lean-build.mjs'
-import { packagePredecessors } from './release-package.ts'
+import { compatibleWeb, packagePredecessors } from './release-package.ts'
 
 const root = resolve(import.meta.dirname, '..')
 process.chdir(root)
@@ -102,10 +102,11 @@ const components = {
     github: 'apps/server/src/github-broker-main.ts',
     'connect-relay': 'apps/server/src/connect-relay-main.ts',
     'analyze-export': 'packages/core/src/analyze-export.ts',
+    'read-document': 'packages/core/src/read-document.ts',
     operator: 'apps/server/src/operator.ts',
     backup: 'deploy/backup-main.ts',
   },
-  worker: { main: 'apps/worker/src/start.ts' },
+  worker: { main: 'apps/worker/src/start.ts', 'report-page': 'packages/core/src/report-page.ts' },
   browser: { main: 'apps/worker/src/browser.ts', preview: 'apps/worker/src/preview.ts' },
 }
 const release = {
@@ -139,12 +140,7 @@ try {
       splitting: true,
       define: {
         ...database.define,
-        CF_COMPATIBLE_WEB: JSON.stringify(
-          release.predecessors
-            .filter((p) => p.webCompatible)
-            .map((p) => p.version)
-            .join(','),
-        ),
+        CF_COMPATIBLE_WEB: JSON.stringify(compatibleWeb(release.predecessors)),
       },
       plugins: previous ? [fixture, lean, inlineTable] : [lean, inlineTable],
       metafile: true,
@@ -161,12 +157,53 @@ try {
       )
     )
       throw new Error('Fetch service has an unexpected dependency')
+    if (
+      name === 'app' ||
+      Object.values(result.metafile.outputs).some(({ inputs }) =>
+        Object.entries(inputs).some(
+          ([path, entry]) => path.endsWith('/document-reader.ts') && entry.bytesInOutput > 0,
+        ),
+      )
+    ) {
+      const file = join(dir, 'src/read-document.mjs')
+      const output = execFileSync(process.execPath, ['--max-old-space-size=96', file, 'plain'], {
+        env: {},
+        input: 'A short document.',
+        timeout: 5000,
+        killSignal: 'SIGKILL',
+        maxBuffer: 4096,
+        windowsHide: true,
+      })
+      const read = JSON.parse(output.toString('utf8'))
+      if (read.ok !== true || read.text !== 'A short document.')
+        throw new Error('Packaged document reader failed')
+    }
     await copyFile('LICENSE', join(dir, 'LICENSE'))
     if (name === 'app' || name === 'worker') {
       for (const file of ['NOTICE', 'LICENSE-CONTENT'])
         await copyFile(join('packages/knowledge', file), join(dir, file))
     }
     if (name === 'worker') {
+      await cp('apps/web/dist/report', join(dir, 'web/report'), { recursive: true })
+      // Exercise the packaged entry point without the checkout or a web directory override.
+      execFileSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '--eval',
+          `import { reportPage } from './src/report-page.mjs'
+           for (const [language, heading] of [['de', 'SEO-Entwicklung'], ['en', 'SEO progress']]) {
+             const html = await reportPage({
+               language, title: 'Probe', domain: 'example.org', intro: '', sections: [],
+               period: { from: '2026-01-01', to: '2026-01-31' }, theme: 'seo', depth: 'full',
+             })
+             if (!html.includes(heading) || !html.includes('<title>Probe</title>') ||
+                 (html.match(/data:[^,]+;base64,d09GM/g) ?? []).length < 3)
+               throw new Error('Incomplete worker report page')
+           }`,
+        ],
+        { cwd: dir, env: { NODE_ENV: 'production' } },
+      )
       // Invoices are written with these files (apps/worker/src/customer-invoices.ts). pdfkit
       // reads its color profile beside its own code.
       const packages = 'apps/worker/node_modules'
@@ -200,13 +237,17 @@ try {
         join(dir, 'NOTICE'),
         '\n' + (await readFile('docs/licenses/geonames.txt', 'utf8')),
       )
-      // The web app serves these fonts, their license has to travel with them.
+    }
+    if (name === 'app' || name === 'worker') {
+      // The report page embeds the same fonts in both images.
       const { dependencies } = JSON.parse(await readFile('packages/ui/package.json', 'utf8'))
       for (const font of Object.keys(dependencies).filter((id) => id.startsWith('@fontsource')))
         await copyFile(
           join('packages/ui/node_modules', font, 'LICENSE'),
           join(dir, 'LICENSE-FONT-' + font.split('/')[1]),
         )
+    }
+    if (name === 'app') {
       if (!previous) await cp('apps/web/dist', join(dir, 'web'), { recursive: true })
       if (previous) {
         const { buildPredecessor } = await import('../apps/web/vite.config.mjs')
@@ -220,6 +261,10 @@ try {
           ),
         )
       }
+      const { buildStarter } = await import('../apps/external-agent/src/starter/build.mjs')
+      const { fileName, source } = await buildStarter()
+      if (!(await readFile(join(dir, 'web', fileName))).equals(source))
+        throw new Error('Rebuild the web app with the current starter')
       release.web = sourceDigest(join(dir, 'web'))
       await copyFile('deploy/probe.mjs', join(dir, 'src/probe.mjs'))
       await database.copy(dir)
@@ -230,12 +275,20 @@ try {
     }
     release.images[name] = sourceDigest(dir)
   }
-  // Keep the optional amd64 context outside the mandatory source image set.
+  // Optional services and the separate computer package are not source installation images.
   if (!previous) {
+    await import('../apps/external-agent/computer/build.mjs')
+    const computer = join(staging, 'computer')
+    await cp('apps/external-agent/computer/dist', computer, { recursive: true })
+    await writeFile(join(staging, 'computer.sha256'), sourceDigest(computer) + '\n')
     await import('./package-renderer.mjs')
     const renderer = join(staging, 'renderer')
     await cp('apps/renderer/dist', renderer, { recursive: true })
     await writeFile(join(staging, 'renderer.sha256'), sourceDigest(renderer) + '\n')
+    await import('../apps/lab/build.mjs')
+    const lab = join(staging, 'lab')
+    await cp('apps/lab/dist', lab, { recursive: true })
+    await writeFile(join(staging, 'lab.sha256'), sourceDigest(lab) + '\n')
   }
   await writeFile(join(staging, 'release.json'), JSON.stringify(release, null, 2) + '\n')
   const target = join(dist, 'images')

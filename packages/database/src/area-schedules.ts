@@ -50,7 +50,7 @@ export async function start(tx: Tx, points: number, units: number) {
 }
 
 // Whether an installation that buys through Crawl Foundry gets this product there.
-export async function offered(tx: Tx, s: Scope, product: 'areaMaps') {
+export async function offered(tx: Tx, s: Scope, product: 'area' | 'areaMaps') {
   const result = await tx.execute(sql`SELECT jobs.area_product_open(${s.site},${product}) AS ok`)
   return result.rows[0]?.ok === true
 }
@@ -94,6 +94,18 @@ export async function list(tx: Tx, s: Scope, page: number) {
 export async function read(tx: Tx, s: Scope, id: AreaScheduleId) {
   const result = await tx.execute(sql`SELECT jobs.area_schedule_row(${s.site},${id}) AS value`)
   return AnyAreaSchedule.nullable().parse(result.rows[0]?.value) ?? undefined
+}
+
+// Use the original monthly anchor even when the draft shows a later start.
+const Window = z.strictObject({
+  item: AreaSchedule,
+  firstAt: z.int().nullable(),
+  endsAt: z.int(),
+  perPeriod: z.int().positive(),
+})
+export async function series(tx: Tx, s: Scope, id: AreaScheduleId) {
+  const { rows } = await tx.execute(sql`SELECT jobs.area_program_window(${s.site},${id}) AS value`)
+  return Window.nullable().parse(rows[0]?.value)
 }
 
 export async function runs(tx: Tx, s: Scope, id: AreaScheduleId, page: number) {

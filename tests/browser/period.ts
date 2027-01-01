@@ -42,6 +42,24 @@ export function periodPicker(page: Page) {
   }
 }
 
+// What the figures of the page compare with: one icon beside the period with three entries.
+export function comparison(page: Page) {
+  const button = page.getByRole('button', { name: /^(Vergleich: |Ohne Vergleich)/ })
+  const menu = page.getByRole('menu', { name: 'Vergleich', exact: true })
+  const entry = (name: string) => menu.getByRole('menuitemradio', { name: new RegExp('^' + name) })
+  return {
+    button,
+    menu,
+    entry,
+    async choose(name: 'Zeitraum davor' | 'Vorjahr' | 'Ohne Vergleich') {
+      await button.click()
+      await entry(name).click()
+      await menu.waitFor({ state: 'hidden' })
+    },
+    state: () => button.getAttribute('aria-label'),
+  }
+}
+
 // Every report a page loads on its own or on request: which website, which source,
 // which step. Reads of stored reports are not listed.
 export function periodLoads(page: Page) {

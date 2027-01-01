@@ -7,6 +7,7 @@ import { samplePayments } from '../../packages/core/src/checkout.ts'
 import type { Database, Principal } from '@crawlfoundry/database'
 import { InvoiceDetails, InvoiceId, SellerDetails } from '@crawlfoundry/contracts/customer-invoice'
 import * as invoices from '../../packages/database/src/customer-invoice.ts'
+import { agentServer, type Program } from '../agent.ts'
 import { setup, type TestSystem } from '../setup.ts'
 
 const day = 86_400_000
@@ -373,6 +374,35 @@ await test('customer invoices', async (s) => {
       [key],
     )
     assert.equal((await t.app.read(who, (tx) => invoices.file(tx, org, key)))?.content.toString(), 'pdf')
+    await using server = await agentServer(t)
+    for (const channel of ['api', 'mcp'] as const) {
+      const read = (program: Program, invoiceId: string) => {
+        const team = program.connection.organizationId
+        return channel === 'api'
+          ? server.rest(program, 'GET', `/api/v1/organizations/${team}/invoices/${invoiceId}/file`)
+          : server.call(program, 'team_organization_read', { view: 'invoice_file', invoiceId })
+      }
+      const rights = { team: ['read' as const] }
+      const whole = await server.connect(channel, { whole: true, rights })
+      const limited = await server.connect(channel, { rights })
+      const foreign = await server.connect(channel, {
+        whole: true,
+        rights,
+        person: other,
+        organization: foreignOrg,
+      })
+      const file = await read(whole, key)
+      assert.equal(file.status, 200)
+      assert.deepEqual(file.body.data, { bytes: 3, content: 'cGRm', nextOffset: null })
+      for (const reply of [
+        await read(limited, key),
+        await read(foreign, key),
+        await read(whole, randomUUID()),
+      ]) {
+        assert.equal(reply.status, 404)
+        assert.equal(reply.body.error, 'not_found')
+      }
+    }
     assert.equal(
       (await t.app.read(who, (tx) => invoices.year(tx, org, new Date().getFullYear()))).length,
       page.total,

@@ -8,6 +8,7 @@ import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { ConnectionRights } from '@crawlfoundry/contracts/agent/connections'
 import { MarketSelection } from '@crawlfoundry/contracts/market-library'
 import {
+  agentConnections,
   buyMarket,
   dashboard,
   digest,
@@ -20,6 +21,7 @@ import { backlinkService } from '@crawlfoundry/core/backlinks'
 import { domainProfileService } from '@crawlfoundry/core/domain-profile'
 import type { Principal } from '@crawlfoundry/database'
 import { agentServer, origin, type Program, type Reply } from '../agent.ts'
+import { aiCheck } from '../capabilities/ai-visibility.ts'
 import { setup, standard } from '../setup.ts'
 import { market, marketSupplier } from './market-channel-fixture.ts'
 import { order as buyDomain, orderKeyword } from './market-dispatch-fixture.ts'
@@ -141,6 +143,192 @@ await test('research refused by the account of the supplier says so to the opera
     })
 })
 
+await test('both check projections require run in the area of the check', async () => {
+  await using t = await setup()
+  await using server = await agentServer(t)
+  const { a, customerA, org, owner } = t.fixture
+  await aiCheck(
+    { admin: t.admin, owner, site: a, org, customer: customerA },
+    { number: 77, state: 'running' },
+  )
+  const { rows } = await t.admin.query<{ id: string }>(
+    `UPDATE jobs.check_order o SET state='accepted',settled_at=NULL,charged_cents=NULL
+     FROM data.domain_check c WHERE c.purchase_id=o.id AND c.organization_id=$1 AND c.number=77
+     RETURNING o.id`,
+    [org],
+  )
+  const id = rows[0]?.id ?? assert.fail()
+  for (const kind of ['api', 'mcp'] as const) {
+    for (const run of [false, true]) {
+      const program = await server.connect(kind, {
+        rights: {
+          ai_visibility: run ? ['read', 'run'] : ['read', 'write'],
+          audit: ['read', 'run'],
+        },
+      })
+      const signed = {
+        kind,
+        digest: digest(program.token),
+        client: '',
+        area: 'any',
+        right: 'read',
+        resource: new URL(program.address, origin).href,
+      } satisfies Principal
+      const result = await t.app.read(signed, (tx) =>
+        tx.execute(sql`
+          SELECT detail->'cancellable' AS allowed FROM jobs.check_entries(${org},${a})
+          WHERE operation_id=${id}
+          UNION ALL
+          SELECT detail->'cancellable'
+          FROM jobs.check_entries(${org},${a},NULL,NULL,0,NULL,false,false)
+          WHERE operation_id=${id}`),
+      )
+      assert.deepEqual(result.rows, [{ allowed: run }, { allowed: run }])
+      const reply =
+        kind === 'api'
+          ? await server.rest(program, 'GET', `/api/v1/sites/${a}/runs/${id}`)
+          : await server.call(program, 'runs_get', { site: a, view: 'one', runId: id })
+      assert.equal(data(reply).cancellable, run)
+      if (!run) {
+        for (const statement of [
+          sql`SELECT jobs.stop_check(${org},77)`,
+          sql`SELECT jobs.stop_check_run(${org},77,${id})`,
+        ]) {
+          await assert.rejects(
+            t.app.write({ ...signed, area: 'ai_visibility', right: 'write' }, (tx) =>
+              tx.execute(statement),
+            ),
+            { code: 'forbidden' },
+          )
+        }
+        const refused =
+          kind === 'api'
+            ? await server.rest(program, 'POST', `/api/v1/sites/${a}/runs/${id}/cancel`, {})
+            : await server.call(program, 'runs_cancel', { site: a, runId: id })
+        assert.deepEqual(refusal(refused), [403, 'forbidden'])
+      }
+    }
+  }
+})
+
+await test('only the visible connection ID selects runs, including customer grants', async () => {
+  await using t = await setup()
+  await using server = await agentServer(t)
+  const { a, c, owner, org, other, foreignOrg, customerC } = t.fixture
+  const foreign = await server.connect('api', {
+    organization: foreignOrg,
+    person: other,
+    customer: customerC,
+    sites: [c],
+  })
+  const rights = { sites: ['read'], audit: ['read'] } satisfies ConnectionRights
+  const api = await server.connect('api', { rights, whole: true })
+  const mcp = await server.connect('mcp', { rights })
+  const base = `/api/v1/sites/${a}/runs`
+  const team = `/api/v1/organizations/${org}/runs?site=${a}`
+  const record = async ({ connection }: Program) => {
+    const { operationId } = await startAudit(t.app, owner, a, randomUUID(), standard)
+    const result = await t.admin.query(
+      `UPDATE jobs.operation j SET grant_id=g.id,grant_client='same-name',grant_kind=g.kind
+       FROM app.access_grant g JOIN app.grant_site s ON s.grant_id=g.id
+       WHERE coalesce(g.parent_id,g.id)=$1 AND s.workspace_id=j.workspace_id AND j.id=$2`,
+      [connection.id, operationId],
+    )
+    assert.equal(result.rowCount, 1)
+    return operationId
+  }
+  const one = await record(api)
+  const two = await record(mcp)
+  const list = (from: Program, connectionId: string) =>
+    from.channel === 'api'
+      ? server.rest(from, 'GET', base + '?connectionId=' + connectionId)
+      : server.call(from, 'runs_get', { site: a, view: 'list', connectionId })
+  for (const [from, own, sibling] of [
+    [api, one, mcp],
+    [mcp, two, api],
+  ] as const) {
+    const result = await list(from, from.connection.id)
+    assert.deepEqual(ids(result), [own])
+    assert.partialDeepStrictEqual(result.body.data, { items: [{ id: own, chargedCents: null }] })
+    for (const id of [sibling.connection.id, foreign.connection.id, randomUUID()])
+      assert.deepEqual(refusal(await list(from, id)), [404, 'not_found'])
+  }
+  assert.deepEqual(ids(await server.rest(api, 'GET', team + '&connectionId=' + api.connection.id)), [
+    one,
+  ])
+  assert.deepEqual(refusal(await server.rest(api, 'GET', team + '&connectionId=' + mcp.connection.id)), [
+    404,
+    'not_found',
+  ])
+  const hidden = await server.connect('mcp', { rights: { audit: ['read'] } })
+  assert.deepEqual(refusal(await list(hidden, hidden.connection.id)), [404, 'not_found'])
+  const input = { site: a, view: 'list', limit: 1 }
+  const first = await server.call(mcp, 'runs_get', input)
+  const cursor = (first.body.page as { next: string }).next
+  assert.ok(cursor)
+  const next = await server.call(mcp, 'runs_get', { ...input, cursor })
+  assert.deepEqual([...ids(first), ...ids(next)].sort(), [one, two].sort())
+  const sibling = await server.connect('mcp', { rights })
+  assert.deepEqual(refusal(await server.call(sibling, 'runs_get', { ...input, cursor })), [
+    400,
+    'invalid_request',
+  ])
+  await server.end(mcp)
+  assert.equal((await list(mcp, mcp.connection.id)).status, 401)
+})
+
+await test('run cursors expire when rights, websites or the connection change', async () => {
+  await using t = await setup()
+  await using server = await agentServer(t)
+  const { owner, org, a, customerA, foreignOrg } = t.fixture
+  const second = randomUUID() as WorkspaceId
+  await t.admin.query(
+    'INSERT INTO app.workspace(id,organization_id,customer_id,domain) VALUES($1,$2,$3,$4)',
+    [second, org, customerA, 'laden.example'],
+  )
+  const rights: ConnectionRights = { sites: ['read'], audit: ['read', 'run'] }
+  const options = { sites: [a, second], rights }
+  const program = await server.connect('api', options)
+  const sibling = await server.connect('api', options)
+  const change = (input: Parameters<typeof agentConnections.changeConnection>[4]) =>
+    agentConnections.changeConnection(t.app, owner, org, program.connection.id, input)
+  await change({ label: sibling.connection.label })
+  const one = await startAudit(t.app, owner, a, randomUUID(), standard)
+  const two = await startAudit(t.app, owner, a, randomUUID(), standard)
+  const site = `/api/v1/sites/${a}/runs?limit=1`
+  const team = `/api/v1/organizations/${org}/runs?limit=1`
+  const page = (path: string, cursor?: string, who = program) =>
+    server.rest(who, 'GET', path + (cursor ? '&cursor=' + cursor : ''))
+  const mark = async (path: string) => {
+    const first = await page(path)
+    const cursor = (first.body.page as { next: string }).next
+    assert.ok(cursor)
+    const next = await page(path, cursor)
+    assert.deepEqual([...ids(first), ...ids(next)].sort(), [one.operationId, two.operationId].sort())
+    return cursor
+  }
+  const stale = async (pending: Promise<Reply>) => {
+    const reply = await pending
+    assert.deepEqual(refusal(reply), [400, 'invalid_request'])
+    assert.partialDeepStrictEqual(reply.body.fields, [{ path: 'cursor', issue: 'invalid_value' }])
+  }
+  const siteMark = await mark(site)
+  const teamMark = await mark(team)
+  await stale(page(team, teamMark, sibling))
+  assert.deepEqual(refusal(await page(team.replace(org, foreignOrg), teamMark)), [404, 'not_found'])
+  await change({ rights: { sites: ['read'], audit: ['read'] } })
+  await stale(page(site, siteMark))
+  await stale(page(team, teamMark))
+  const before = await mark(team)
+  await change({ sites: [a] })
+  await stale(page(team, before))
+  const last = await mark(team)
+  const current = await mark(site)
+  await server.end(program)
+  assert.equal((await page(site, current)).status, 401)
+  assert.equal((await page(team, last)).status, 401)
+})
+
 await test('programs follow and stop the runs of their areas', async (suite) => {
   await using t = await setup()
   await using server = await agentServer(t)
@@ -170,6 +358,10 @@ await test('programs follow and stop the runs of their areas', async (suite) => 
 
   await suite.test('the list and one run show only areas with the right to read', async () => {
     assert.deepEqual(ids(await list(look)), [mine])
+    assert.deepEqual(ids(await list(look, { origin: 'manual', mine: true })), [mine])
+    assert.deepEqual(ids(await list(look, { origin: 'schedule' })), [])
+    assert.deepEqual(ids(await list(look, { mine: false })), [])
+    assert.deepEqual(ids(await list(look, { agentId: randomUUID() })), [])
     assert.ok(!ids(await list(look, { kinds: ['discovery'] })).length)
     assert.deepEqual(refusal(await one(look, order)), [404, 'not_found'])
     assert.ok(ids(await list(crawler)).includes(order))
@@ -203,6 +395,13 @@ await test('programs follow and stop the runs of their areas', async (suite) => 
     const program = await server.connect('api', { sites: [a, sibling], rights: { audit: ['read'] } })
     const base = `/api/v1/organizations/${org}/runs`
     assert.deepEqual(ids(await server.rest(program, 'GET', base)), [next, mine])
+    assert.deepEqual(ids(await server.rest(program, 'GET', base + '?origin=manual&mine=true')), [
+      next,
+      mine,
+    ])
+    assert.deepEqual(ids(await server.rest(program, 'GET', base + '?origin=schedule')), [])
+    assert.deepEqual(ids(await server.rest(program, 'GET', base + '?mine=false')), [])
+    assert.deepEqual(ids(await server.rest(program, 'GET', base + '?agentId=' + randomUUID())), [])
     const only = await server.rest(program, 'GET', `${base}?siteIds[]=${b}`)
     assert.ok(only.status !== 200 || !ids(only).length, only.text)
     assert.equal((await server.rest(program, 'GET', `${base}/${foreign}`)).status, 404)

@@ -114,6 +114,11 @@ await test('the plan keeps a package once, follows the latest recheck and never 
   for (const status of ['acceptance_unknown', 'unresolved', 'blocked'] as const) {
     assert.equal(workPlan([], [run(status)]).review.length, 1)
   }
+  // Newest first: a later crawl settles an older failure, an earlier one does not.
+  assert.deepEqual(workPlan([], [audit, run('failed')]).review, [])
+  assert.equal(workPlan([], [run('failed'), audit]).review.length, 1)
+  const elsewhere = Operation.parse({ ...run('failed'), workspaceId: randomUUID() })
+  assert.equal(workPlan([], [audit, elsewhere]).review.length, 1)
 })
 
 await test('the earliest expiry hides evidence and removes the verified result, even without a new revision', () => {

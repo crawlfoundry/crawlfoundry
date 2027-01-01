@@ -1,9 +1,10 @@
+import { StudyId } from '@crawlfoundry/contracts/competitor-study'
+import { studyDetailOf } from './competitor-study.ts'
 import { z } from 'zod'
 import {
   AgentArea,
   choosePeriod,
   GivenDay,
-  instant,
   type MissingReason,
 } from '@crawlfoundry/contracts/agent/common'
 import {
@@ -13,7 +14,6 @@ import {
   FileReady,
 } from '@crawlfoundry/contracts/agent/items'
 import { Timezone } from '@crawlfoundry/contracts/automation'
-import type { ExportFile } from '@crawlfoundry/contracts/exports'
 import { Period, RankingFilter } from '@crawlfoundry/contracts/rankings'
 import {
   addresses,
@@ -25,11 +25,13 @@ import {
   purchasedData,
   type ExportSource,
 } from '../index.ts'
+import { runExports } from '../run-exports.ts'
 import { closest, fieldIssues } from './field-issues.ts'
 import { wrong } from './execute.ts'
+import { fileReady } from './items.ts'
 import { periodOf, reach } from './paging.ts'
 import { against, ids } from './ranking-query.ts'
-import { area, bases, capability, tool, type Call, type Reach } from './registry.ts'
+import { area, bases, capability, isConnection, tool, type Call, type Reach } from './registry.ts'
 import { jsonSchema } from './schemas.ts'
 
 // Files of every list an area offers (packages/core/src/export-sources.ts). Reading in the area
@@ -55,9 +57,6 @@ export const filePaths = {
 }
 const fill = (path: string, values: Record<string, string>) =>
   path.replaceAll(/\{(\w+)\}/g, (_, name: string) => values[name] ?? '')
-const ready = ({ id, name, format, rows, bytes, expiresAt }: ExportFile, url: string) => ({
-  data: { id, name, format, rows, bytes, url, expiresAt: instant(expiresAt) },
-})
 const organizationOf = ({ connection }: Pick<Call<Reach>, 'connection'>) => connection.organizationId
 
 type Input = z.output<typeof CreateExport>
@@ -187,12 +186,16 @@ function narrowed({ filter: schema }: ExportSource, filter: Record<string, unkno
   return filter
 }
 async function team(call: Call<Reach>, found: ExportSource, input: Input, site?: string) {
-  if (call.actor.kind === 'own_agent') throw new Fault('forbidden')
+  if (!isConnection(call.actor)) throw new Fault('forbidden')
   const { kind, format, language } = input
   const filter = await chosen(call, found, input)
   const org = organizationOf(call)
-  const file = await exportService(call.db, exportSources(call.db)).organization.create(
-    call.within(areaOfSource(kind)),
+  const actor = call.within(areaOfSource(kind))
+  // Keep the automation grant check. Runs span all areas the connection may read.
+  const runs = kind === 'automation.runs'
+  const sources = runs ? runExports(call.db, (area) => !!call.as(area, 'buy')) : [found]
+  const file = await exportService(call.db, sources).organization.create(
+    runs ? call.reader : actor,
     org,
     {
       kind,
@@ -205,7 +208,7 @@ async function team(call: Call<Reach>, found: ExportSource, input: Input, site?:
   const url = new URL(addresses.appUrl(call.origin, path))
   // A connection for several customers opens the file with the grant that wrote it.
   if (call.actor.targetSite) url.searchParams.set('site', call.actor.targetSite)
-  return ready(file, url.href)
+  return { data: fileReady(file, url.href) }
 }
 
 // A filter can hide every row of a measured list.
@@ -229,8 +232,8 @@ const file = capability({
   right: 'read',
   title: { de: 'Liste als Datei', en: 'List as a file' },
   text: {
-    de: 'Schreibt eine ganze Liste als CSV, Excel oder JSON und nennt die Adresse der Datei. Sie öffnet sich 24 Stunden für die Person hinter der Verbindung im Browser und bei der REST-API mit demselben Schlüssel.',
-    en: 'writes a whole list as csv, xlsx or json and answers with url. It opens for 24 hours in the browser of the person behind this connection, over the REST API also with the same key, and for nobody else.',
+    de: 'Schreibt eine Liste als CSV, Excel oder JSON oder den Audit-Bericht als Markdown und nennt die Adresse der Datei. Sie öffnet sich 24 Stunden für die Person hinter der Verbindung im Browser und bei der REST-API mit demselben Schlüssel.',
+    en: 'Writes a list as CSV, Excel or JSON or the audit report as Markdown and returns its URL. It opens for 24 hours in the browser of the person behind this connection, over the REST API also with the same key, and for nobody else.',
   },
   input: CreateExport,
   output: FileReady,
@@ -246,6 +249,8 @@ const file = capability({
       reason = why
     }
     const filter = await chosen(call, found, input, missing)
+    if (kind === 'competitors.study')
+      await studyDetailOf({ ...call, actor: within('competitors') }, StudyId.parse(filter))
     const service = exportService(db, exportSources(db), missing)
     const file = await service.create(within(areaOfSource(kind)), site.id, {
       kind,
@@ -254,7 +259,7 @@ const file = capability({
       ...(language && { locale: language }),
     })
     const path = fill(filePaths.site, { siteId: site.id, id: file.id })
-    const answer = ready(file, addresses.appUrl(origin, path))
+    const answer = { data: fileReady(file, addresses.appUrl(origin, path)) }
     if (file.rows) return answer
     if (!reason && (await unmeasured(call, kind))) reason = 'not_measured'
     if (!reason) return answer
@@ -322,8 +327,8 @@ export const exports = area(
           name: 'exports_create',
           title: file.title,
           text: {
-            de: 'Schreibt eine ganze Liste als Datei, zum Beispiel Keywords, Rankings, Befunde oder Läufe. Bei rankings.keywords nutze filter.tracked oder filter.filter.tracked.',
-            en: 'Writes a whole list as a file, such as keywords.list, rankings.keywords, audit.findings or automation.runs. Free. Use it when the user wants a file or a list is too long to read here, not to look at a few rows. Give url to the user, who opens it in the browser, signed in to the app. These tools cannot open it. For rankings.keywords use filter.tracked or filter.filter.tracked.',
+            de: 'Schreibt eine ganze Liste als Datei, zum Beispiel Keywords, Rankings, Befunde oder Läufe. Für den Audit-Bericht wähle audit.findings und markdown. Für den Content-Vergleich wähle content.comparison mit filter.id und csv oder json. Bei rankings.keywords nutze filter.tracked oder filter.filter.tracked.',
+            en: 'Writes a whole list as a file, such as keywords.list, rankings.keywords, audit.findings or automation.runs. For the audit report use audit.findings and markdown. Free. Use it when the user wants a file or a list is too long to read here, not to look at a few rows. Give url to the user, who opens it in the browser, signed in to the app. These tools cannot open it. For a content comparison use content.comparison with filter.id and csv or json. For rankings.keywords use filter.tracked or filter.filter.tracked.',
           },
         },
         { view: { file, kinds } },

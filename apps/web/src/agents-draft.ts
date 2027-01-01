@@ -1,3 +1,4 @@
+import { recoverable } from './text-drafts.ts'
 import { useSyncExternalStore } from 'react'
 import type { AgentModelsView, ModelSelection } from '@crawlfoundry/contracts/agent-model-catalog'
 import {
@@ -193,10 +194,19 @@ try {
 if (typeof window !== 'undefined')
   window.addEventListener('pagehide', () => {
     try {
-      if (drafts.size)
+      const safe = Array.from(drafts).filter(([, draft]) =>
+        [
+          draft.brief?.text,
+          draft.goals.text,
+          ...draft.files.map((file) => file.content),
+          ...draft.added.map((agent) => agent.instructions),
+          ...Object.values(draft.changes).map((edit) => edit.instructions),
+        ].every((text) => !text || recoverable(text)),
+      )
+      if (safe.length)
         sessionStorage.setItem(
           storageKey,
-          JSON.stringify({ until: Date.now() + 30 * 60_000, drafts: Array.from(drafts) }),
+          JSON.stringify({ until: Date.now() + 30 * 60_000, drafts: safe }),
         )
     } catch {
       /* Without room in the browser storage the setup starts again. */

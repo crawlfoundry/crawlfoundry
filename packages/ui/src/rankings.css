@@ -56,11 +56,6 @@
   color: var(--tone);
   white-space: nowrap;
 }
-/* Head: device switch and measuring button sit next to the period choice. */
-.rk-device .btn[aria-pressed='true'] {
-  background: var(--teal-bg);
-  color: var(--teal);
-}
 .btn.rk-price-button b {
   margin-inline-start: 6px;
   font-variant-numeric: tabular-nums;
@@ -363,13 +358,56 @@
   border-top: 0;
 }
 
-/* Detail (E2): one column, no tabs. */
+/* Detail (E2): the course beside the top ten, no tabs. Without a second place they are two pages. */
 dialog:has(.rk-detail) {
-  width: min(760px, calc(100vw - 28px));
+  width: min(1080px, calc(100vw - 28px));
 }
-.rk-detail {
+.rk-detail,
+.rk-detail-course {
   display: grid;
+  align-content: start;
   gap: 16px;
+}
+.rk-detail-course,
+.rk-serp {
+  min-width: 0;
+}
+.rk-serp > .rk-facts {
+  margin-top: 12px;
+}
+@media (max-width: 899px), (max-height: 859px) {
+  .rk-detail,
+  .rk-detail-course {
+    gap: 10px;
+  }
+}
+/* Two pages, the course and the top ten: their number says enough. */
+.rk-detail > .paged > .pager > .pager-range {
+  visibility: hidden;
+}
+/* Both pages are equally high, whatever they hold. */
+@media (max-width: 899px) {
+  dialog[open]:has(.rk-detail) {
+    display: flex;
+    flex-direction: column;
+    height: min(88dvh, 88%);
+  }
+  dialog:has(.rk-detail) > .dialog-content,
+  .rk-detail {
+    display: grid;
+    flex: 1;
+    grid-template-rows: 1fr;
+  }
+  .rk-detail {
+    grid-template-rows: 1fr auto;
+  }
+}
+@media (min-width: 900px) {
+  .rk-detail-parts:has(> :nth-child(2):not(:empty)) {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    gap: 28px;
+  }
 }
 .rk-detail-head {
   display: grid;
@@ -404,6 +442,27 @@ dialog:has(.rk-detail) {
   justify-content: space-between;
   gap: 6px 12px;
   margin-bottom: 6px;
+}
+/* The competitors stand in even columns, so long names take no further lines. */
+.rk-detail-history > .rk-detail-bar {
+  display: grid;
+  justify-content: stretch;
+}
+.rk-detail-history .rk-chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+}
+.rk-detail-history .btn.rk-chip {
+  justify-content: flex-start;
+  min-width: 0;
+}
+.rk-detail-history .btn.rk-chip bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rk-detail-history .btn.rk-chip i {
+  flex: none;
 }
 .btn.rk-chip {
   min-height: 26px;
@@ -454,6 +513,10 @@ dialog:has(.rk-detail) {
 }
 .rk-band .url-none {
   fill: var(--line);
+}
+.rk-detail-history .rk-band-keys {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
 }
 .rk-band-keys {
   grid-column: 2;

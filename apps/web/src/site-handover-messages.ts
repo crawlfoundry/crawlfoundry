@@ -74,6 +74,12 @@ export const siteHandoverMessages = {
     'Schick den Code der Person, die die Website bekommt.',
     'Send the code to the person who will get the website.',
   ],
+  hoMailPending: ['Einladung zur Übergabe wird verschickt.', 'Sending the handover invitation.'],
+  hoSent: ['Einladung zur Übergabe verschickt.', 'Handover invitation sent.'],
+  hoFailed: [
+    'Versand fehlgeschlagen. Erstelle einen neuen Link und kopiere ihn.',
+    'Delivery failed. Create a new link and copy it.',
+  ],
   hoMailed: [
     'Der Link geht an {email}. Du kannst ihn auch selbst weitergeben.',
     'The link goes to {email}. You can also pass it on yourself.',

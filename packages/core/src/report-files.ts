@@ -21,7 +21,6 @@ import {
 } from './exports.ts'
 import { moduleQuery } from './modules.ts'
 import { reportPage } from './report-page.ts'
-import { directory } from './report-templates.ts'
 
 // A finished report as a file: the page itself (html, pdf) or its content (json, csv, xlsx). All
 // of them hold what the client gets with a link, never the internal names of the sources.
@@ -222,9 +221,23 @@ const list = (db: Database): ExportSource =>
           ...{ key: 'updated', label: { de: 'Geändert', en: 'Changed' }, kind: 'date' },
           value: (row) => new Date(row.updatedAt).toISOString(),
         },
+        {
+          key: 'answers',
+          label: { de: 'Antworten', en: 'Responses' },
+          kind: 'text',
+          width: 50,
+          value: (row) => (row.answers?.length ? JSON.stringify(row.answers) : null),
+        },
       ],
       pages: cursorPages((cursor) =>
-        directory(db, actor, organizationOf(owner), { ...filter, limit: 200, cursor }),
+        db.read(actor, (tx) =>
+          reportLibrary.directory(
+            tx,
+            organizationOf(owner),
+            ReportDirectoryQuery.parse({ ...filter, limit: 200, cursor }),
+            true,
+          ),
+        ),
       ),
     }),
   })

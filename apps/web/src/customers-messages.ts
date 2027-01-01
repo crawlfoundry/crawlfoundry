@@ -1,4 +1,7 @@
 export const customerMessages = {
+  cuStepChoice: ['Auswahl', 'Selection'],
+  cuStepEffects: ['Folgen', 'Effects'],
+  cuStepAccess: ['Zugriff', 'Access'],
   cuAccess: ['Zugriff nach der Änderung', 'Access after this change'],
   cuChecking: ['Der Teamzugriff wird geprüft …', 'Checking team access…'],
   cuNoPreview: [
@@ -22,12 +25,10 @@ export const customerMessages = {
 
   cuStable: ['Stabil', 'Stable'],
   cuEvery: ['Alle', 'All'],
-  cuNative: ['Gespeicherter Zeitraum', 'Saved period'],
   cuUp: ['Wächst', 'Growing'],
   cuDown: ['Rückgang', 'Declining'],
   cuDetail: ['Details für {domain}', 'Details for {domain}'],
   cuNoPeriod: ['Keine Messwerte für diesen Zeitraum.', 'No measurements for this period.'],
-  cuCustomers: ['Kunden', 'Clients'],
   cuUnassigned: ['Ohne Kunde', 'No client'],
   cuNoCustomers: ['Noch keine Kunden angelegt', 'No clients yet'],
   cuNoAccess: [
@@ -87,8 +88,6 @@ export const customerMessages = {
   cuList: ['Liste', 'List'],
   cuCards: ['Karten', 'Cards'],
   cuPeriod: ['Zeitraum für Aufträge', 'Job date range'],
-  cuDays: ['Letzte {n} Tage', 'Last {n} days'],
-  cuAllTime: ['Gesamter Zeitraum', 'All time'],
   cuDates: [
     'Der Zeitraum bezieht sich auf den Start des Auftrags (UTC).',
     'Dates refer to when each job started (UTC).',

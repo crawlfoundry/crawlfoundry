@@ -333,6 +333,87 @@
 .sw-panel .sp-mails svg {
   flex: none;
 }
+.sl {
+  align-self: center;
+  justify-self: center;
+  display: grid;
+  width: min(27em, 100%);
+}
+.sl-page {
+  position: relative;
+  z-index: 1;
+  grid-area: 1 / 1;
+  display: grid;
+  gap: 0.7em;
+  padding: 1.5em 1.6em;
+  border: 1px solid var(--edge);
+  border-radius: 1.1em;
+  background: var(--surface);
+  box-shadow: 0 18px 46px #0003;
+}
+.sl-page.back {
+  z-index: 0;
+  transform: translate(1.1em, 1.1em) rotate(2.4deg);
+  opacity: 0.55;
+}
+.sl-page header {
+  display: flex;
+  align-items: center;
+  gap: 0.8em;
+}
+.sl-page header > div {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.35;
+}
+.sl-page header strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sl-page :is(small, time, p, footer) {
+  color: var(--sub);
+}
+.sl-page :is(small, time, footer) {
+  font-size: 0.86em;
+}
+.sl-from {
+  display: grid;
+  place-items: center;
+  width: 2.6em;
+  height: 2.6em;
+  border-radius: 0.75em;
+  background: var(--inset);
+}
+.sl-page h3 {
+  margin: 0.5em 0 0;
+  font-size: 1.5em;
+  font-weight: 640;
+  letter-spacing: -0.02em;
+}
+.sl-page p {
+  margin: 0;
+  line-height: 1.5;
+}
+.sl-code {
+  padding: 0.45em;
+  border-radius: 0.5em;
+  background: var(--teal-bg);
+  font-size: 2.1em;
+  font-weight: 640;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+.sl-page footer {
+  padding-top: 0.4em;
+}
+@media (max-width: 690px) {
+  .sl {
+    align-self: start;
+  }
+}
 .sw-ok {
   display: grid;
   place-items: center;

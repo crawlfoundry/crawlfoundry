@@ -18,6 +18,7 @@ import {
   extractBrands,
   invalidAnswer,
   normalizeAnswer,
+  openRouterOrigin,
   safePromptInstruction,
   type ProviderOutcome,
 } from './visibility-normalize.ts'
@@ -36,11 +37,10 @@ export const OpenRouterVisibilityConfig = z.strictObject({
 })
 export type OpenRouterVisibilityConfig = z.infer<typeof OpenRouterVisibilityConfig>
 
-const DEFAULT_ORIGIN = 'https://openrouter.ai'
 // Public ceiling also used by fanout. Visibility pins a stricter per-model price.
 export const openRouterPriceCap = { prompt: 5, completion: 20 } as const
 const searchResults = 5
-const GenerationId = z.string().regex(/^gen-[A-Za-z0-9_-]{1,156}$/)
+export const GenerationId = z.string().regex(/^gen-[A-Za-z0-9_-]{1,156}$/)
 
 const Citation = z.object({
   type: z.string(),
@@ -180,7 +180,7 @@ export async function askOpenRouterVisibility(
   const stored = currentTariff(config.tariffs?.[model])
   const tariff = openRouterTariff(model, stored)
   const estimatedUsd = tariff?.estimatedUsd ?? spec.estimatedUsd
-  const origin = (config.origin ?? DEFAULT_ORIGIN).replace(/\/+$/, '')
+  const origin = (config.origin ?? openRouterOrigin).replace(/\/+$/, '')
 
   if (config.simulated) {
     const response = cleanResponseText(
@@ -201,7 +201,7 @@ export async function askOpenRouterVisibility(
   }
 
   const maximumUsd = openRouterMaximumUsd(model, outputTokens, webSearch, stored)
-  if (!tariff || !maximumUsd || (origin !== DEFAULT_ORIGIN && origin !== 'https://eu.openrouter.ai'))
+  if (!tariff || !maximumUsd || (origin !== openRouterOrigin && origin !== 'https://eu.openrouter.ai'))
     return { kind: 'failed', issue: 'invalid', confirmedUnbilled: true }
   const route = { origin, tariff, maximumUsd, model, outputTokens, webSearch }
   const headers = { authorization: `Bearer ${config.apiKey}`, 'x-title': 'Crawl Foundry' }

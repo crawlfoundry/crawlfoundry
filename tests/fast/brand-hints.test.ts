@@ -8,6 +8,11 @@ const url = 'https://www.garten.de/'
 const page = (head: string, body = '') => `<!doctype html><head>${head}</head><body>${body}</body>`
 const png = Buffer.concat([Buffer.from([0x89]), Buffer.from('PNG\r\n\x1a\n'), Buffer.alloc(40)])
 
+await test('the same logo in two sizes keeps its first place', () => {
+  const html = '<img src="/logo.png" width="100"><img src="/logo.png" width="200">'
+  assert.deepEqual(brandHints(html, url).logos, [{ path: '/logo.png', dark: false }])
+})
+
 await test('declared brand colors win over the most used ones', () => {
   const hints = brandHints(
     page(

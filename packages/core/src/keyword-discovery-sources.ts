@@ -1,16 +1,36 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { Phrase, Statistics } from '@crawlfoundry/contracts/keywords'
-import type { DiscoveryLanguage } from '@crawlfoundry/contracts/keyword-discovery'
+import type { DiscoveryLanguage, Rejections } from '@crawlfoundry/contracts/keyword-discovery'
 import { type AutocompleteConfig, autocomplete } from './providers/autocomplete.ts'
 import { providerHttp, result, type Transport } from './providers/provider-http.ts'
 import { ProviderError } from './fault.ts'
-import { fold, stem, tokens } from './keyword-discovery-text.ts'
+import {
+  clean,
+  fold,
+  questionOf,
+  relatesToSeed,
+  stem,
+  tokens,
+  type Expansion,
+} from './keyword-discovery-text.ts'
 import type { Found } from './keyword-discovery-text.ts'
 
 // Free autocomplete lookups of keyword discovery. The cache key binds the
 // source configuration, never a tenant.
 export const cacheDays = 7
+
+const count = z.int().nonnegative()
+const bucket = z.object({ done: count, total: count, found: count, failed: count })
+const collected = z.object({ autocomplete: bucket, questions: bucket })
+export function collectedSources(previous: unknown, items: Expansion[]) {
+  if (previous !== undefined) return collected.parse(previous)
+  const empty = { done: 0, total: 0, found: 0, failed: 0 }
+  const state = { autocomplete: { ...empty }, questions: { ...empty } }
+  for (const item of items) state[item.group === 'questions' ? 'questions' : 'autocomplete'].total++
+  return state
+}
+
 export function cacheKey(config: AutocompleteConfig, phrase: string, language: string, market: string) {
   const source =
     'direct' in config ? config.direct : createHash('sha256').update(config.address).digest('hex')
@@ -38,6 +58,7 @@ export async function lookupSuggestions(
   language: DiscoveryLanguage,
   market: string,
   send?: Transport,
+  rejected?: Rejections,
 ) {
   const transport =
     send ??
@@ -59,7 +80,13 @@ export async function lookupSuggestions(
     const [echo, list] = await result(transport, { url: url.href, method: 'GET' }, webResponse)
     if (fold(echo) !== fold(phrase) || list.some((value) => value.includes('�')))
       throw new ProviderError('invalid')
-    return list.flatMap((value) => Phrase.safeParse(value).data ?? [])
+    return list.flatMap((value) => {
+      const phrase = Phrase.safeParse(value).data
+      if (phrase) return [phrase]
+      const reason = value.trim().length > 180 ? 'length' : 'empty'
+      if (rejected) rejected[reason] = (rejected[reason] ?? 0) + 1
+      return []
+    })
   }
   if (language !== 'de' && language !== 'en') throw new ProviderError('setup')
   const reply = await autocomplete(config, transport).suggest({
@@ -69,6 +96,34 @@ export async function lookupSuggestions(
     vertical: 'web',
   })
   return reply.suggestions
+}
+
+export function suggestionsFor(
+  list: string[],
+  item: Expansion,
+  language: DiscoveryLanguage,
+  rejected: Rejections,
+) {
+  const source = item.group === 'questions' ? 'questions' : 'autocomplete'
+  return list.flatMap((phrase): Found[] => {
+    const candidate = clean(phrase, language)
+    const question = questionOf(phrase, language)
+    const reason =
+      'rejected' in candidate
+        ? candidate.rejected
+        : question
+          ? null
+          : source === 'questions'
+            ? 'not_question'
+            : relatesToSeed(phrase, item.seed, language)
+              ? null
+              : 'unrelated'
+    if (reason) {
+      rejected[reason] = (rejected[reason] ?? 0) + 1
+      return []
+    }
+    return [{ phrase, provenance: { source, seed: item.seed, group: item.group, prompt: item.phrase } }]
+  })
 }
 
 // A Search Console query belongs to a seed when every seed token occurs in it

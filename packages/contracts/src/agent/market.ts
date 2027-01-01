@@ -31,6 +31,7 @@ export const Format = ExportFormat.optional().describe('csv if left out.')
 export const partOf = {
   ranked: 'keywords',
   paid: 'paid_keywords',
+  lostKeywords: 'lost_keywords',
   totals: 'figures',
   history: 'history',
   pages: 'pages',

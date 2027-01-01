@@ -16,6 +16,7 @@ export const setupWords = {
     'bing',
     'github',
     'mail',
+    'local-chat',
   ],
   // What a website connects. visitors: whoever counts them is still to be chosen.
   website: ['google', 'bing', 'visitors', 'cloudflare', 'umami', 'plausible', 'matomo'],

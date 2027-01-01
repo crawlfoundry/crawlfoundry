@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { lstat, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Readable, Writable } from 'node:stream'
@@ -68,7 +68,9 @@ function pipe(write: Writable, read: Readable): Cdp {
       }
     }
   })
+  let closed = false
   const fail = () => {
+    closed = true
     for (const pending of waiting.values()) pending.reject(new Error('Lab browser closed'))
     waiting.clear()
   }
@@ -76,6 +78,7 @@ function pipe(write: Writable, read: Readable): Cdp {
   write.once('error', fail)
   return {
     send(method, params = {}, session) {
+      if (closed) return Promise.reject(new Error('Lab browser closed'))
       const id = ++next
       return new Promise((resolve, reject) => {
         waiting.set(id, { resolve, reject })
@@ -624,9 +627,27 @@ type BrowserSession = {
   productVersion: string
   child: ChildProcess
   cdp: Cdp
-  profile: string
   exited: Promise<void>
   pages: number
+}
+
+const activeProfiles = new Set<string>()
+
+async function removeProfile(profile: string) {
+  await rm(profile, { recursive: true, force: true, maxRetries: 4 }).catch(() => undefined)
+  activeProfiles.delete(profile)
+}
+
+export async function cleanLabProfiles(root = tmpdir(), now = Date.now()) {
+  const entries = await readdir(root, { withFileTypes: true }).catch(() => [])
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !/^cf-lab-[A-Za-z0-9]{6}$/.test(entry.name)) continue
+    const path = join(root, entry.name)
+    if (activeProfiles.has(path)) continue
+    const info = await lstat(path).catch(() => undefined)
+    if (!info?.isDirectory() || (process.getuid && info.uid !== process.getuid())) continue
+    if (now - info.mtimeMs > labTimeoutBounds.max) await removeProfile(path)
+  }
 }
 
 async function openBrowser(
@@ -637,12 +658,22 @@ async function openBrowser(
   key = '',
 ): Promise<BrowserSession> {
   const profile = await mkdtemp(join(tmpdir(), 'cf-lab-'))
-  const child = spawn(executable, browserLaunchArgs(profile, hostname, address), {
-    stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
-    env: sanitizeBrowserEnv(),
-    windowsHide: true,
-  })
-  const exited = new Promise<void>((resolve) => child.once('exit', () => resolve()))
+  activeProfiles.add(profile)
+  let child: ChildProcess
+  try {
+    child = spawn(executable, browserLaunchArgs(profile, hostname, address), {
+      stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
+      env: sanitizeBrowserEnv(),
+      windowsHide: true,
+    })
+  } catch (error) {
+    await removeProfile(profile)
+    throw error
+  }
+  // Also runs after a crash or a failed launch, even when the runner dropped the session.
+  const exited = new Promise<void>((resolve) => child.once('close', () => resolve())).then(() =>
+    removeProfile(profile),
+  )
   child.once('error', () => undefined)
   try {
     const cdp = pipe(child.stdio[3] as Writable, child.stdio[4] as Readable)
@@ -658,14 +689,12 @@ async function openBrowser(
       productVersion: version.product.split('/')[1] ?? '0',
       child,
       cdp,
-      profile,
       exited,
       pages: 0,
     }
   } catch (error) {
     if (child.exitCode === null) child.kill()
     await Promise.race([exited, delay(5000)])
-    await rm(profile, { recursive: true, force: true, maxRetries: 4 }).catch(() => undefined)
     throw error
   }
 }
@@ -677,7 +706,6 @@ async function closeBrowser(session: BrowserSession | undefined) {
   } finally {
     if (session.child.exitCode === null) session.child.kill()
     await Promise.race([session.exited, delay(5000)])
-    await rm(session.profile, { recursive: true, force: true, maxRetries: 4 }).catch(() => undefined)
   }
 }
 
@@ -784,6 +812,15 @@ export class LabBrowserRunner {
   }
 
   async run(input: LabMeasureInput, signal: AbortSignal): Promise<LabMeasureOutput> {
+    try {
+      return await this.#measure(input, signal)
+    } finally {
+      this.#armIdle()
+      await cleanLabProfiles()
+    }
+  }
+
+  async #measure(input: LabMeasureInput, signal: AbortSignal): Promise<LabMeasureOutput> {
     this.#clearIdle()
     const fail = (reason: LabFailure, browser: string | null = null): LabMeasureOutput => ({
       browser,
@@ -840,8 +877,9 @@ export class LabBrowserRunner {
       desktop,
     )
     session.pages++
-    if (session.child.exitCode !== null || session.pages >= this.#recycleAfter) await this.retire()
-    else this.#armIdle()
+    if (session.child.exitCode !== null || session.child.signalCode !== null)
+      await Promise.race([session.exited, delay(5000, undefined, { ref: false })])
+    else if (session.pages >= this.#recycleAfter) await this.retire()
     return { browser: session.browser, result }
   }
 }

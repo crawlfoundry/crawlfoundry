@@ -33,11 +33,13 @@ export function SelectedWebsite({ site, children }: { site: WorkspaceOverview; c
 
 export function Destination({
   feature,
+  sites,
   title,
   close,
   children,
 }: {
   feature: Feature
+  sites?: WorkspaceOverview[]
   title: string
   close: () => void
   children: (site: WorkspaceOverview, action: ReturnType<typeof useCommand>) => ReactNode
@@ -45,7 +47,15 @@ export function Destination({
   const { data, t } = usePage()
   const action = useCommand()
   const [chosen, setChosen] = useState('')
-  const available = data.sites.filter((site) => site.canStart && site.modules?.includes(feature))
+  const available = data.sites.filter(
+    (site) =>
+      site.canStart &&
+      site.modules?.includes(feature) &&
+      (!sites ||
+        sites.some(
+          (row) => row.workspaceId === site.workspaceId && row.accessRevision === site.accessRevision,
+        )),
+  )
   const target = available.find((s) => s.workspaceId === chosen)
   return (
     <Dialog

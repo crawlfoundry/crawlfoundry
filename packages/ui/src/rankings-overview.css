@@ -312,7 +312,7 @@ svg .heat-none {
   font-size: 15px;
 }
 
-@media (max-width: 1180px) {
+@container page (max-width: 1165px) {
   .rk-ov-row {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
@@ -395,42 +395,6 @@ svg .heat-none {
   width: 6rem;
 }
 
-/* A tight head keeps one row: measuring and adding show their icons,
-   the device switch shows the chosen device and switches to the other. The head
-   itself decides, so an open or folded side bar makes no difference. */
-.rk .page-head {
-  container: rankings-head / inline-size;
-}
-@container rankings-head (max-width: 1235px) {
-  .rk .page-actions .btn {
-    position: relative;
-  }
-  .rk .page-actions .rk-head-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-  .rk .page-actions .btn:has(> .rk-head-label) {
-    gap: 0;
-  }
-}
-@container rankings-head (max-width: 1150px) {
-  .rk .rk-device .btn[aria-pressed='false'] {
-    display: none;
-  }
-}
-/* The fullest head of all: a little less room between its tools keeps the tabs beside them. */
-.rk .page-actions {
-  gap: 6px;
-}
-@media (max-width: 1400px) {
-  .rk .page-actions {
-    gap: 4px;
-  }
-}
 /* The folded period names "12 W", so the select needs no fixed width. */
 .rk .period-picker .select {
   min-width: 0;
@@ -589,6 +553,20 @@ svg .heat-none {
   padding: 3px 8px;
   border-top: 1px solid var(--line);
 }
+/* Exactly the head, four keywords and the pages. */
+.rk-device-add .rk-add-list {
+  min-height: 213px;
+}
+/* Also on a phone nothing else says how many are chosen. */
+.rk-add.rk-device-add .rk-add-facts {
+  display: grid;
+}
+/* What narrows the list: a sentence, a choice or a search, always one line high. */
+.rk-device-by {
+  display: grid;
+  align-items: center;
+  min-height: var(--control-height);
+}
 .rk-add-side {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -621,6 +599,11 @@ svg .heat-none {
 .rk-add-facts dt .sub {
   display: block;
 }
+.rk-add-facts dt .pp-hint {
+  text-decoration: underline dotted var(--strong) 1.5px;
+  text-underline-offset: 4px;
+  cursor: help;
+}
 .rk-add-facts dd {
   margin: 0;
   font-weight: 560;
@@ -634,9 +617,6 @@ svg .heat-none {
 }
 
 /* Measurements: the history button of the head with its dot, runs and their keywords. */
-.btn.rk-runs-button {
-  position: relative;
-}
 .rk-runs-dot {
   position: absolute;
   top: 5px;
@@ -653,19 +633,18 @@ svg .heat-none {
 .rk-runs-dot.red {
   --tone: var(--viz-bad);
 }
-dialog:has(.rk-runs) {
+dialog:has(> .dialog-content .rk-runs) {
   width: min(1000px, calc(100vw - 28px));
 }
 .rk-runs-columns {
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-  height: min(24rem, 56dvh);
+  height: min(540px, calc(88dvh - 166px));
   border: 1px solid var(--line);
   border-radius: 9px;
   overflow: hidden;
 }
 .rk-runs-list {
-  overflow-y: auto;
   border-inline-end: 1px solid var(--line);
 }
 .rk-runs .rk-table :is(th, td):nth-child(2) {
@@ -714,11 +693,49 @@ dialog:has(.rk-runs) {
   flex: none;
   white-space: nowrap;
 }
-.rk-run-keywords .rk-order-list {
-  overflow-y: auto;
+
+.rk-runs .rk-table {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
 }
+.rk-runs .rk-table :is(th, td) {
+  height: 29px;
+  padding-block: 2px;
+}
+/* Twelve keywords and the arrows below them also fit on a low screen. */
+@media (max-height: 760px) {
+  .rk-runs .rk-order-list :is(th, td) {
+    height: 27px;
+  }
+}
+.rk-runs .pager {
+  margin-block-start: auto;
+}
+.rk-run-keywords .rk-order-list table {
+  table-layout: fixed;
+}
+.rk-runs .rk-run-keywords .rk-order-list :is(th, td):nth-child(2) {
+  width: 65%;
+}
+.rk-runs .rk-order-list :is(.rk-truncate, .rk-run-result .sub) {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.rk-runs .rk-run-result {
+  max-width: 100%;
+  vertical-align: middle;
+}
+.rk-runs .rk-order-list .rk-run-result .sub {
+  min-width: 0;
+}
+
 .rk-run-keywords .rk-order-list :is(th, td):first-child {
-  width: 100%;
+  width: 35%;
   white-space: normal;
 }
 .rk-runs-foot {
@@ -727,16 +744,21 @@ dialog:has(.rk-runs) {
   justify-content: space-between;
   gap: 12px;
 }
-@media (max-width: 720px) {
-  .rk-runs-columns {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
-    height: 70dvh;
-  }
-  .rk-runs-list {
-    border-inline-end: 0;
-    border-bottom: 1px solid var(--line);
-  }
+
+.rk-runs[data-small] .rk-runs-columns {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 36% minmax(0, 1fr);
+}
+.rk-runs[data-small] .rk-runs-list {
+  border-inline-end: 0;
+  border-bottom: 1px solid var(--line);
+}
+.rk-runs[data-small] .wide-cell {
+  display: none;
+}
+.rk-runs[data-small] .rk-run-keywords > header {
+  flex-wrap: wrap;
+  gap: 4px;
 }
 /* The choice of the top keywords keeps one row. On a phone it scrolls sideways
    instead of breaking inside. */

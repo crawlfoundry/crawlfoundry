@@ -24,13 +24,17 @@ import { capability, type Call } from './registry.ts'
 // exports_create. An answer whose receipt is missing is settled by the worker itself
 // (core/visibility-batches.ts), so nobody has to ask for it.
 
-const runRow = (run: Run): AiRun => ({
-  ...{ id: run.id, source: run.origin === 'schedule' ? 'schedule' : 'manual', state: run.state },
-  ...{ startedAt: instant(run.createdAt), finishedAt: time(run.finishedAt) },
-  ...{ expected: run.parts?.total ?? null, delivered: run.parts?.done ?? null },
-  ...{ maximumCents: run.cost.maximumCents, chargedCents: run.cost.chargedCents },
-  ...{ reason: run.reason, cancellable: run.cancellable },
-})
+function runRow(call: Call, run: Run): AiRun {
+  const payer = call.as('ai_visibility', 'buy')
+  return {
+    ...{ id: run.id, source: run.origin === 'schedule' ? 'schedule' : 'manual', state: run.state },
+    ...{ startedAt: instant(run.createdAt), finishedAt: time(run.finishedAt) },
+    ...{ expected: run.parts?.total ?? null, delivered: run.parts?.done ?? null },
+    maximumCents: payer ? run.cost.maximumCents : null,
+    chargedCents: payer ? run.cost.chargedCents : null,
+    ...{ reason: run.reason, cancellable: run.cancellable },
+  }
+}
 async function runOf({ db, actor, site }: Call, id: string) {
   const run = await runService(db).get(actor, site.id, id)
   if (run.kind !== 'visibility') throw new Fault('not_found')
@@ -49,13 +53,15 @@ const list = capability({
   output: AiRuns,
   rest: { method: 'GET', path: '/ai/runs' },
   example: { states: ['completed'] },
-  async run({ db, actor, site, page }, { source, states }) {
+  async run(call, { source, states }) {
+    const { db, actor, site, page } = call
     const found = await runService(db).list(actor, site.id, {
       ...{ kinds: ['visibility'], limit: Math.min(page.limit, 200) },
       ...{ ...(source && { origin: source }), ...(states && { states }) },
       ...(page.after && { cursor: page.after }),
     })
-    return { data: { items: found.items.map(runRow) }, next: found.nextCursor, link }
+    const items = found.items.map((run) => runRow(call, run))
+    return { data: { items }, next: found.nextCursor, link }
   },
 })
 const one = capability({
@@ -69,14 +75,14 @@ const one = capability({
   input: RunOnly,
   output: AiRunResult,
   rest: { method: 'GET', path: '/ai/runs/{runId}' },
-  untrusted: ['missing.question'],
+  untrusted: ['assistants.model', 'missing.question'],
   example: { runId: sample.run },
   async run(call, { runId }) {
     const run = await runOf(call, runId)
     const { run: detail, missing } = await readVisibilityRun(call.db, call.actor, call.site.id, runId)
     return {
       data: {
-        ...runRow(run),
+        ...runRow(call, run),
         assistants: detail.lines.map((line) => ({
           ...{ provider: line.provider, model: line.model, asked: line.asked },
           ...{ delivered: line.delivered, missing: line.missing, unresolved: line.unresolved },
@@ -106,7 +112,8 @@ const cancel = capability({
   example: { runId: sample.openRun },
   async run(call, { runId }) {
     await runOf(call, runId)
-    return { data: runRow(await runService(call.db).cancel(call.actor, call.site.id, runId)), link }
+    const run = await runService(call.db).cancel(call.actor, call.site.id, runId)
+    return { data: runRow(call, run), link }
   },
 })
 

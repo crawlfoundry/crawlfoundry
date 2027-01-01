@@ -217,51 +217,51 @@ dialog:has(> .dialog-content > .na) {
 .ac-plan .ln-duo.open {
   grid-template-columns: minmax(320px, 0.72fr) minmax(0, 1fr);
 }
-.ac-board {
+.ac-list {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.ac-board > section + section {
+.ac-list > section + section {
   border-top: 1px solid var(--line);
 }
-.ac-board > section:focus {
+.ac-list > section:focus {
   outline: 2px solid var(--teal);
   outline-offset: -2px;
 }
-.ac-board header {
+:is(.ac-list, .ac-board) header {
   display: flex;
   align-items: center;
   gap: 9px;
   min-height: 44px;
   padding: 0 var(--pad);
 }
-.ac-board header::before {
+:is(.ac-list, .ac-board) header::before {
   content: '';
   width: 9px;
   height: 9px;
   border-radius: 50%;
   background: var(--viz-warn);
 }
-.ac-board section[data-lane='planned'] header::before {
+:is(.ac-list, .ac-board) section[data-lane='planned'] header::before {
   background: var(--viz-neutral);
 }
-.ac-board section[data-lane='working'] header::before {
+:is(.ac-list, .ac-board) section[data-lane='working'] header::before {
   background: var(--viz-info);
 }
-.ac-board section[data-lane='live'] header::before {
+:is(.ac-list, .ac-board) section[data-lane='live'] header::before {
   background: var(--viz-source-search-clicks);
 }
-.ac-board section[data-lane='done'] header::before {
+:is(.ac-list, .ac-board) section[data-lane='done'] header::before {
   background: var(--viz-good);
 }
-.ac-board h2 {
+:is(.ac-list, .ac-board) h2 {
   margin: 0;
   font-size: 0.95rem;
 }
-.ac-board header .sub {
+:is(.ac-list, .ac-board) header .sub {
   font-variant-numeric: tabular-nums;
 }
-.ac-board header .btn {
+:is(.ac-list, .ac-board) header .btn {
   margin-inline-start: auto;
 }
 .ac-lane-empty {
@@ -271,35 +271,35 @@ dialog:has(> .dialog-content > .na) {
 .ac-card.task-card {
   position: relative;
   display: grid;
+  text-align: start;
+}
+.ac-card .btn.ac-next {
+  /* Above the button that covers the whole card. */
+  position: relative;
+  z-index: 1;
+}
+.ac-list .ac-card.task-card {
   grid-template-columns: minmax(0, 1fr) 176px 212px 176px 30px;
   align-items: center;
   gap: 4px 16px;
   min-height: 58px;
   padding: 9px var(--pad);
-  border: 0;
   border-top: 1px solid var(--line);
-  border-radius: 0;
-  background: none;
-  box-shadow: none;
-  text-align: start;
 }
-.ac-card > * {
+.ac-list .ac-card > * {
   grid-row: 1;
 }
-.ac-card > .ac-by {
+.ac-list .ac-card > .ac-by {
   grid-column: 2;
 }
-.ac-card > .ac-state {
+.ac-list .ac-card > .ac-state {
   grid-column: 3;
 }
-.ac-card .btn.ac-next {
-  /* Above the button that covers the whole row. */
-  position: relative;
-  z-index: 1;
+.ac-list .ac-card > .btn.ac-next {
   grid-column: 4;
   justify-self: end;
 }
-.ac-card > .ac-more {
+.ac-list .ac-card > .ac-more {
   grid-column: 5;
 }
 .ac-card .ac-open,
@@ -523,6 +523,12 @@ ul.ac-ticks li {
 .ac-models {
   grid-template-columns: minmax(0, 1fr);
 }
+/* One or two lines, the cards of every page are equally high. */
+@media (max-width: 760px) {
+  dialog .ac-catalog .choice-card .sub {
+    min-height: 2lh;
+  }
+}
 .ac-catalog legend {
   margin-bottom: 8px;
   font-weight: 600;
@@ -586,6 +592,9 @@ ul.ac-ticks li {
   display: flex;
   gap: 8px;
   margin: 0;
+}
+.ac-why {
+  white-space: pre-line;
 }
 .ac-why svg,
 .ac-note svg {
@@ -706,6 +715,8 @@ ul.ac-ticks li {
   min-height: 0;
 }
 .ac-quote {
+  /* One line for each passage, as it was written. */
+  white-space: pre-line;
   margin: 0;
   padding: 8px 11px;
   border-inline-start: 3px solid var(--viz-info);
@@ -760,6 +771,10 @@ ul.ac-ticks li {
   margin: 0;
   overflow-wrap: anywhere;
   white-space: pre-line;
+}
+.ac-what > .btn.link {
+  min-height: 0;
+  padding: 0;
 }
 .ac-out {
   color: var(--teal);

@@ -15,7 +15,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 34px;
+  min-height: var(--control-height);
   padding: 0 9px 0 12px;
   border: 1px solid var(--line);
   border-radius: 7px;
@@ -42,6 +42,14 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--sub);
+}
+/* The mark of the score has its place before the score is known. */
+.run-face .run-score::before {
+  display: inline-block;
+  width: 13px;
+}
+.run-score:not(.teal, .amber, .red)::before {
+  content: '';
 }
 .run-score.teal {
   color: var(--viz-good-text);
@@ -144,22 +152,6 @@
   display: none;
 }
 
-/* Finding detail: facts in one row, What, Why and Fix side by side, the
-   affected URLs in full width below. No column stays empty. */
-.audit-rule > .audit-explanation {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-}
-.audit-rule > .audit-explanation > * {
-  grid-column: 1 / -1;
-}
-.audit-rule > .audit-explanation > .audit-explain-core {
-  grid-column: auto;
-  border-top: 1px solid var(--line);
-}
-.audit-rule > .audit-explanation > .audit-explain-core + .audit-explain-core {
-  border-left: 1px solid var(--line);
-}
 .audit-rule-facts {
   display: flex;
   flex-wrap: wrap;
@@ -176,14 +168,6 @@
   font-size: 14px;
   font-weight: 560;
   font-variant-numeric: tabular-nums;
-}
-@container audit (max-width: 760px) {
-  .audit-rule > .audit-explanation {
-    grid-template-columns: 1fr;
-  }
-  .audit-rule > .audit-explanation > .audit-explain-core + .audit-explain-core {
-    border-left: 0;
-  }
 }
 
 /* Export dialog: one choice of what, one of the format. */

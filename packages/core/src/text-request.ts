@@ -1,4 +1,5 @@
 import type { ChatRequest } from './providers/agent-models.ts'
+import { foldWhitespace } from '@crawlfoundry/contracts/whitespace'
 
 // The whole request, so its highest price is known before anything is read.
 export type TextSize = { chars: number; tokens: number; groups?: number }
@@ -10,9 +11,4 @@ export function fitting(request: (room: number) => ChatRequest, chars: number) {
   while (requestSize(request(room)) > chars) room -= 500
   return request(room)
 }
-// One visible line. Invisible characters could hide words from the person.
-export const plain = (value: string) =>
-  value
-    .replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ')
-    .replace(/[\p{Cf}\p{Cs}]/gu, '')
-    .trim()
+export const plain = (value: string) => foldWhitespace(value, 'line').trim()

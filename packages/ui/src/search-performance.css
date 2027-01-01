@@ -124,12 +124,6 @@ dialog:has(.gp-history) {
   width: min(760px, calc(100vw - 28px));
   scroll-padding-top: 68px;
 }
-dialog:has(.gp-history) > .dialog-heading {
-  position: sticky;
-  top: 0;
-  background: var(--surface);
-  z-index: 2;
-}
 .gp-history {
   container-type: inline-size;
   min-width: 0;

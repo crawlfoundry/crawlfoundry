@@ -85,17 +85,26 @@ export function useSourceTips() {
 export function OriginFigure({
   field,
   source,
+  original,
   children,
 }: {
   field: 'volume' | 'cpc'
   source: FigureSource | undefined
+  original?: string | undefined
   children: string
 }) {
   const { t } = usePage()
   const { line } = useSourceTips()
-  if (!source) return <>{children}</>
+  if (!source && !original) return <>{children}</>
   return (
-    <SourcedValue tip={{ title: t(titles[field]), rows: [line(source, children)] }}>
+    <SourcedValue
+      mark={!!original}
+      tip={{
+        title: t(titles[field]),
+        rows: source ? [line(source, original ?? children)] : [],
+        note: source ? undefined : original,
+      }}
+    >
       {children}
     </SourcedValue>
   )
@@ -140,7 +149,13 @@ export function SourcedFigure({
       </SourcedValue>
     )
   }
-  if (!suppliers) return <SourcedValue tip={tipOf(field, [used])}>{children}</SourcedValue>
+  const dollars = field === 'cpc' && used.value.cpc?.currency === 'USD'
+  if (!suppliers)
+    return (
+      <SourcedValue mark={dollars} tip={tipOf(field, [used])}>
+        {children}
+      </SourcedValue>
+    )
   const other = row.suppliers?.other
   const filled =
     !suppliers.picked && suppliers.leading === 'dataforseo' && isSecond(used) && !other?.value.volume
@@ -158,7 +173,8 @@ export function SourcedFigure({
     <SourcedValue
       tip={tip}
       mark={
-        !suppliers.picked && supplierOf(used) !== suppliers.leading && supplierOf(used) !== undefined
+        dollars ||
+        (!suppliers.picked && supplierOf(used) !== suppliers.leading && supplierOf(used) !== undefined)
       }
     >
       {children}

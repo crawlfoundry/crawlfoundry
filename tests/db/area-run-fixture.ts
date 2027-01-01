@@ -71,7 +71,7 @@ const status = (status_code: keyof typeof messages) => ({
 })
 
 // The supplier accepts, holds back or loses what it is sent.
-function supplier() {
+export function supplier() {
   type Row = { data: Record<string, unknown>; place: number; posted: string; maps: boolean }
   const rows = new Map<string, Row>()
   // Of each batch, the first `found` points have results.

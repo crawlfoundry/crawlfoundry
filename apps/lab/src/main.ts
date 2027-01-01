@@ -1,7 +1,9 @@
 import type { Server } from 'node:http'
+import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import { labPort, labSecretPattern } from '@crawlfoundry/contracts/lab'
 import {
+  cleanLabProfiles,
   hasUnsafeEnvironment,
   labBrowser,
   LabBrowserRunner,
@@ -10,7 +12,19 @@ import {
 } from './measure.ts'
 import { LabPool, poolOptions } from './pool.ts'
 import { serve } from './service.ts'
-import { fixedResolver, parseOwnIps } from './targets.ts'
+import { checkFirewall, firewallResolver, fixedResolver, parseOwnIps } from './targets.ts'
+
+// Docker restarts containers without waiting for Compose health checks.
+async function waitForFirewall() {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await checkFirewall()
+    } catch (error) {
+      if (attempt >= 9) throw error
+      await delay(1000)
+    }
+  }
+}
 
 async function start() {
   if (process.env.CF_LAB_ISOLATED === '1' && hasUnsafeEnvironment())
@@ -30,12 +44,15 @@ async function start() {
   const executable = labBrowser(process.env.CF_LAB_BROWSER || '1')
   if (!executable) throw new Error('No Chromium executable available for the lab service')
 
+  const guarded = process.env.CF_LAB_FIREWALL === '1'
+  if (guarded) await waitForFirewall()
+  await cleanLabProfiles()
   await verifyLabBrowser(executable)
 
   const options = poolOptions()
   const runner = new LabBrowserRunner({
     executable,
-    resolve: fixedResolver(process.env.CF_LAB_DNS || undefined),
+    resolve: guarded ? firewallResolver() : fixedResolver(process.env.CF_LAB_DNS || undefined),
     own: parseOwnIps(),
     defaultTimeoutMs: labTimeout(),
     recycleAfter: options.recycleAfter,
@@ -50,7 +67,12 @@ async function start() {
     process.exitCode = status
     server?.close()
     server?.closeAllConnections()
-    pool.close().catch(() => undefined)
+    pool
+      .close()
+      .then(() => {
+        if (guarded) process.exit(status)
+      })
+      .catch(() => undefined)
     setTimeout(() => process.exit(status), 5000).unref()
   }
 
@@ -58,6 +80,10 @@ async function start() {
     await pool.close()
     throw error
   })
+  if (guarded)
+    setInterval(() => {
+      void checkFirewall().catch(() => stop(1))
+    }, 3000).unref()
   process.once('SIGINT', () => stop(0))
   process.once('SIGTERM', () => stop(0))
   // Started by tools/developer.ts with an IPC channel: its end (stop or a crashed

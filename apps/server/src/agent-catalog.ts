@@ -1,9 +1,20 @@
 import { createHash } from 'node:crypto'
 import { addresses, Fault } from '@crawlfoundry/core'
-import { CatalogRequest, listenCatalog, type CatalogChannel } from '@crawlfoundry/core/agent-catalog'
+import {
+  CatalogRequest,
+  listenCatalog,
+  type CatalogChannel,
+  type ChatChannel,
+} from '@crawlfoundry/core/agent-catalog'
 import { capabilities } from '@crawlfoundry/core/capabilities'
-import { authorizeRun, execute, type RunCaller } from '@crawlfoundry/core/capabilities/execute'
+import {
+  authorizeRun,
+  execute,
+  executeChat,
+  type RunCaller,
+} from '@crawlfoundry/core/capabilities/execute'
 import { ownForm, ownForms, ownTools } from '@crawlfoundry/core/capabilities/own'
+import { runProject } from '@crawlfoundry/core/repository-change'
 import { logError, type LogFields } from '@crawlfoundry/core/log'
 import { errorRules } from '@crawlfoundry/contracts/errors'
 import { agents, StorageError, type Database } from '@crawlfoundry/database'
@@ -122,13 +133,21 @@ export function agentCatalog(db: Database, origin: string): CatalogChannel {
     try {
       const parsed = CatalogRequest.safeParse(message)
       if (!parsed.success) throw new Fault('forbidden')
-      const { proof, callId, capability, input } = parsed.data
+      const { proof, callId, capability, input, project } = parsed.data
       call = { requestId: callId, tool: byId.has(capability) ? capability : 'catalog' }
       const data = await turn(async () => {
         if (signal?.aborted) throw new Fault('rate_limited')
+        const count = (agent: string) => {
+          spend('run:' + proof.runId, 241, 600000)
+          spend('agent:' + agent, 300, 60000)
+        }
+        if (project) {
+          const { token, ...lease } = proof
+          const hash = createHash('sha256').update(token).digest('hex')
+          return runProject(db, { ...project, ...lease, proof: hash }, capability, input, count, signal)
+        }
         const caller = await openRun(db, origin, proof)
-        spend('run:' + proof.runId, 241, 600000)
-        spend('agent:' + caller.scope.agent_id, 300, 60000)
+        count(caller.scope.agent_id)
         return answer(caller, capability, input)
       })
       return { ok: true, data }
@@ -143,9 +162,25 @@ export function agentCatalog(db: Database, origin: string): CatalogChannel {
   }
 }
 
+export function chatCatalog(db: Database, origin: string): ChatChannel {
+  const turn = turns(4)
+  const spend = budget()
+  return async ({ chat, capability, input }, signal) => {
+    try {
+      const entry = byId.get(capability)
+      if (!entry || signal?.aborted) throw new Fault('forbidden')
+      spend(chat.turnId, 32, 90_000)
+      const data = await turn(() => executeChat(db, knowledge, origin, chat, entry, input))
+      return { ok: true, data }
+    } catch (error) {
+      return { ok: false, error: codeFor(error) }
+    }
+  }
+}
+
 // Agents also work without these reads, so a socket that does not open never stops the app.
 export const serveCatalog = (db: Database, origin: string, endpoint?: string) =>
-  listenCatalog(agentCatalog(db, origin), endpoint).catch((error: unknown) => {
+  listenCatalog(agentCatalog(db, origin), endpoint, chatCatalog(db, origin)).catch((error: unknown) => {
     logError('agent_catalog.unavailable', error)
     return undefined
   })

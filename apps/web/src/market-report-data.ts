@@ -1,5 +1,11 @@
 import { ownerOf, sameMarket, type DocumentInfo, type Stored } from '@crawlfoundry/contracts/documents'
-import type { DomainReport, DomainSegment } from '@crawlfoundry/contracts/domain-report'
+import {
+  segmentKeys,
+  strictSum,
+  type DomainReport,
+  type DomainSegment,
+  type SegmentKey,
+} from '@crawlfoundry/contracts/domain-report'
 import { isFresh } from '@crawlfoundry/contracts/domain-profile'
 import { rivalLimit, type Market } from '@crawlfoundry/contracts/keywords'
 import {
@@ -43,6 +49,7 @@ export const reportNames = {
   rivals: 'mrRivals',
   gap: 'mrGap',
   paid: 'mrPaid',
+  lostKeywords: 'mrLostKeywords',
   linkTotals: 'mrLinkTotals',
   linkHistory: 'mrLinkHistory',
   anchors: 'mrAnchors',
@@ -63,6 +70,7 @@ export const reportHints = {
   rivals: 'mrRivalsHint',
   gap: 'mrGapHint',
   paid: 'mrPaidHint',
+  lostKeywords: 'mrLostKeywordsHint',
   linkTotals: 'mrLinkTotalsHint',
   linkHistory: 'mrLinkHistoryHint',
   anchors: 'mrAnchorsHint',
@@ -160,30 +168,9 @@ export function monthly<T>(rows: readonly T[], day: (row: T) => string) {
   return series
 }
 
-const segmentKeys = [
-  'pos1',
-  'pos2_3',
-  'pos4_10',
-  'pos11_20',
-  'pos21_30',
-  'pos31_40',
-  'pos41_50',
-  'pos51_100',
-] as const
 export function segmentGroups(segment: DomainSegment | undefined) {
   return rankGroups.map((group, i) => ({ ...group, count: segment?.[segmentKeys[i] ?? 'pos1'] }))
 }
-
-function strictSum(segment: DomainSegment | undefined, keys: readonly SegmentKey[]) {
-  let total = 0
-  for (const key of keys) {
-    const value = segment?.[key]
-    if (value === undefined) return undefined
-    total += value
-  }
-  return total
-}
-type SegmentKey = (typeof segmentKeys)[number]
 
 // A top 10 count needs all three underlying groups. A partial sum would understate it.
 export const topTen = (segment: DomainSegment | undefined) =>

@@ -1,6 +1,14 @@
 # Displays and guides in the chat
 
-A connected program answers with text. Some programs can also show the answer as a display: a small page inside the chat with charts, tables and buttons. The same connection brings guides, so that an agent knows the way through a whole job. You do not have to set up either of them.
+Some connected programs can show charts, tables and buttons alongside a text answer. The same connection provides guides for agents. Both work without extra setup.
+
+## Compact displays in the app
+
+The [website chat](chat.md#check-a-figure) uses compact versions of the twelve displays with a chart and up to five rows. Only connected programs show the paid schedule display. Check the date and source below the chart. If it is empty, check the period, filters and access.
+
+On keyword and search result cards, a dash means the value is unknown. Screen readers announce “unknown”.
+
+On a rankings card, **Show in table** applies the suggested filter to the open rankings view of the same website. Other filters stay in place. The card cannot open links, change data or make a purchase. The actions below apply to connected programs.
 
 ## Displays
 
@@ -22,7 +30,7 @@ A connected program answers with text. Some programs can also show the answer as
 
 ### Where they work
 
-Displays follow the open standard MCP Apps. According to their makers, Claude on the web and the desktop, ChatGPT, VS Code with GitHub Copilot, Microsoft 365 Copilot, Goose and Cursor support it. Claude Code in the terminal does not show displays. A program without displays gets the same answer as text and nothing is missing.
+You can interact with displays if your program supports MCP Apps. Otherwise, you receive the same information as text.
 
 ### What a display may do
 
@@ -54,7 +62,7 @@ Ask for the job in your own words, such as "Prepare the monthly report for Novem
 
 ### Three ways to a guide
 
-1. **With the connection.** Programs that read skills from a connection have the guides at once, for example Claude Code from version 2.1.331 on. They are always those of your installation.
+1. **With the connection.** Programs that can read skills from a connection get the guides from your installation automatically.
 2. **From the knowledge.** Every program can read them with the tool `seo_knowledge`, view `skill`. Ask the agent for the guide by its name.
 3. **As a plugin**, for programs that only know installed skills. It contains the guides, the connection stays a step of its own.
 

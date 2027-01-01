@@ -23,7 +23,10 @@ import {
   type BrowserStatus,
 } from '@crawlfoundry/contracts/fetch'
 import { localRenderer } from './render-client.ts'
+import { startStudies, maintainStudies } from './competitor-study.ts'
 import { localFetch } from './fetch-client.ts'
+import { comparisonWorker, maintainComparisons } from './content-comparison.ts'
+import { comparisonOrders, type ComparisonOrders } from '@crawlfoundry/core/content-comparison'
 import { readIndexList } from './index-lists.ts'
 import { labsIdle, storePerformance } from './lab-metrics.ts'
 import { readKnowledgePages } from '@crawlfoundry/core/website-knowledge'
@@ -44,6 +47,7 @@ import {
   noticeVisibility,
   noticeWebmasters,
   warnAgreements,
+  sendOperatorReport,
   warnSupply,
   fillLinkMetrics,
   processAudit,
@@ -577,6 +581,7 @@ export async function runWorker(
   onError: (error: unknown) => void,
   checkBrowser: () => Promise<BrowserStatus> = () => Promise.resolve('offline'),
   orders?: KeywordSource,
+  comparisons: ComparisonOrders = comparisonOrders(db),
 ) {
   const startedAt = performance.now()
   let publicProfile: PublicHttpsProfile | undefined
@@ -660,6 +665,8 @@ export async function runWorker(
       [
         () => work.cleanup(db),
         () => db.process(agents.expireStarts),
+        () => db.process(agents.reviewActions),
+        () => sendOperatorReport(db),
         () => noticeOperator(db, 'agents'),
         () => noticeOperator(db, { kind: 'backup', uptimeMs: performance.now() - startedAt }),
         // Stores the link metrics of a few older runs per minute.
@@ -669,6 +676,8 @@ export async function runWorker(
         () => suggestions.expire(db),
         () => daily.dispatch(db),
         () => sharedReports.issueEditions(db),
+        () => maintainStudies(db),
+        () => maintainComparisons(db, comparisons),
         () => company.closeBriefs(db),
         () => maintainChecks(db),
         () => emptyTrash(db),
@@ -711,6 +720,8 @@ export async function runWorker(
   )
   // Pages people named for the text about their company. A slow one holds up no other.
   const fetchPage = localFetch()
+  await comparisonWorker(db, fetchPage, shutdown.signal, comparisons)
+  await startStudies(db, fetchPage, shutdown.signal)
   const readPages = async () => {
     while (await readCompanyPage(db, fetchPage, shutdown.signal));
   }

@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
+import { personalAi } from '@crawlfoundry/core/ai-payer'
+import { planFixture } from './chat-access-fixture.ts'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
 import type { FetchPage } from '@crawlfoundry/contracts/fetch'
 import { OrderQuery } from '@crawlfoundry/contracts/orders'
@@ -237,6 +239,27 @@ await test('the search terms of the profile reach the text of a www website', as
   assert.match(sent[0]!, /teakholzliege/u)
 })
 
+await test('self-hosting can spend its whole account limit without a Cloud payment', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const { briefs, sent } = await installation(t, false)
+  await audit(t, a)
+  const { offer } = await briefs.read(owner, a, { selection: auto })
+  assert.ok(offer)
+  await t.admin.query(
+    `UPDATE app.provider_setting SET settings=settings||jsonb_build_object('monthlyLimitCents',$1::int)
+     WHERE kind='openrouter'`,
+    [offer.maximumCents],
+  )
+  const request = order({ automatic: false, maximumCents: offer.maximumCents })
+  assert.equal((await briefs.write(owner, a, request)).status, 'ready')
+  assert.equal(sent.length, 1)
+  const trial = await t.admin.query<{ cents: number }>(
+    'SELECT billing.trial_ai_spent(billing.now_ms())::int AS cents',
+  )
+  assert.equal(trial.rows[0]?.cents, 0)
+})
+
 await test('without the switch only a click pays, and never more than the shown price', async () => {
   await using t = await setup()
   const { a, owner } = t.fixture
@@ -461,4 +484,145 @@ await test('starting the team confirms exactly the text on screen and loses noth
   await assert.rejects(briefs.write(owner, a, order()), { code: 'conflict' })
   await assert.rejects(briefs.confirm(other, b, next))
   assert.equal((await companyOverview(t.app, owner, b)).profile, null)
+})
+
+await test('a personal plan requires a click, binds the offer and never reserves supplier funds', async () => {
+  await using t = await setup()
+  const { owner, a } = t.fixture
+  const { options, sent } = await installation(t)
+  const { link, requests, connect } = await planFixture(t)
+  await connect()
+  const service = companyBriefs(t.app, { ...options, plan: link.service, automatic: true })
+  const { offer } = await service.read(owner, a, { selection: auto })
+  assert.ok(offer?.way === 'chatgpt_plan' && offer.planStamp)
+  assert.equal(offer.maximumCents, 0)
+  assert.equal(offer.automatic, false)
+  await assert.rejects(service.write(owner, a, order()))
+  const input = order({
+    automatic: false,
+    way: offer.way,
+    maximumCents: 0,
+    planStamp: offer.planStamp,
+    source: { kind: 'document', text: 'Holzmöbel. '.repeat(40) },
+  })
+  await assert.rejects(service.write(owner, a, { ...input, planStamp: '0'.repeat(64) }))
+  requests.stream = () => [
+    {
+      type: 'response.output_item.done',
+      item: {
+        type: 'function_call',
+        call_id: 'brief',
+        name: 'describe_company',
+        arguments: JSON.stringify(useful),
+      },
+    },
+    { type: 'response.completed', response: { status: 'completed' } },
+  ]
+  assert.equal((await service.write(owner, a, input)).status, 'ready')
+  assert.equal(requests.sends, 1)
+  assert.deepEqual(sent, [])
+  assert.deepEqual(await usage(t.admin), [])
+  assert.equal((await t.admin.query('SELECT FROM jobs.company_brief')).rowCount, 0)
+})
+
+await test('a partial text cannot be saved or continued on the operator account', async () => {
+  await using t = await setup()
+  const { owner, a } = t.fixture
+  const { options, sent } = await installation(t)
+  const { link, requests, connect } = await planFixture(t)
+  await connect()
+  const service = companyBriefs(t.app, { ...options, plan: link.service, automatic: true })
+  const { offer } = await service.read(owner, a, { selection: auto })
+  assert.ok(offer?.planStamp)
+  requests.stream = () => [
+    { type: 'response.output_text.delta', delta: 'Partial' },
+    { type: 'error', code: 'subscription_sharing_usage_limit_exceeded' },
+  ]
+  const input = order({
+    automatic: false,
+    way: offer.way,
+    maximumCents: 0,
+    planStamp: offer.planStamp,
+    source: { kind: 'document', text: 'Holzmöbel. '.repeat(40) },
+  })
+  assert.equal((await service.write(owner, a, input)).status, 'failed')
+  const after = await service.read(owner, a, { selection: auto })
+  assert.equal(after.text, null)
+  assert.equal(after.offer, null)
+  await assert.rejects(service.write(owner, a, order()))
+  assert.equal((await link.status(owner)).reason, 'quota')
+  await link.disconnect(owner)
+  await assert.rejects(service.write(owner, a, { ...input, request: randomUUID() }))
+  assert.equal(requests.sends, 1)
+  assert.deepEqual(sent, [])
+  assert.deepEqual(await usage(t.admin), [])
+})
+
+await test('Gemini text requires the same personal invoice, link and model at admission', async () => {
+  await using t = await setup()
+  const { owner, a } = t.fixture
+  const { options, key, sent } = await installation(t)
+  const model = 'gemini-2.5-flash-lite'
+  let calls = 0
+  let echo = false
+  let secret = randomUUID()
+  const ai = personalAi(t.app, 'https://garden.example', key, {
+    send: (url, init) => {
+      assert.ok(typeof url === 'string')
+      if (url.includes('models?')) {
+        const models = [{ name: 'models/' + model, supportedGenerationMethods: ['generateContent'] }]
+        return Promise.resolve(Response.json({ models }))
+      }
+      calls++
+      assert.equal(new Headers(init?.headers).get('authorization') === 'Bearer ' + secret, true)
+      const delta = echo
+        ? { content: secret }
+        : {
+            tool_calls: [
+              {
+                index: 0,
+                id: 'one',
+                type: 'function',
+                function: { name: 'describe_company', arguments: JSON.stringify(useful) },
+              },
+            ],
+          }
+      const frame = { choices: [{ index: 0, delta, finish_reason: echo ? 'stop' : 'tool_calls' }] }
+      return Promise.resolve(new Response('data: ' + JSON.stringify(frame) + '\n\ndata: [DONE]\n\n'))
+    },
+  })
+  const service = companyBriefs(t.app, { ...options, plan: ai.service, automatic: true })
+  await ai.link(owner, { key: secret, model })
+  const input = async () => {
+    const { offer } = await service.read(owner, a, { selection: auto })
+    assert.ok(offer?.way === 'gemini_key' && offer.planStamp && offer.google)
+    assert.equal(offer.automatic, false)
+    assert.equal(offer.google.model, model)
+    assert.ok(Number(offer.google.maximum) > 0)
+    return order({
+      automatic: false,
+      maximumCents: 0,
+      way: offer.way,
+      planStamp: offer.planStamp,
+      source: { kind: 'document', text: 'Holzmöbel. '.repeat(40) },
+    })
+  }
+  const stale = await input()
+  await ai.unlink(owner)
+  secret = randomUUID()
+  await ai.link(owner, { key: secret })
+  await assert.rejects(service.write(owner, a, stale))
+  const valid = await input()
+  await assert.rejects(service.write(owner, a, { ...valid, maximumCents: 1 }))
+  await assert.rejects(service.write(owner, a, { ...valid, way: 'claude_computer' }))
+  assert.equal(calls, 0)
+  echo = true
+  const failed = await service.write(owner, a, valid)
+  assert.equal(failed.status, 'failed')
+  assert.equal(JSON.stringify(failed).includes(secret), false)
+  echo = false
+  assert.equal((await service.write(owner, a, await input())).status, 'ready')
+  assert.equal(calls, 2)
+  assert.deepEqual(sent, [])
+  assert.deepEqual(await usage(t.admin), [])
 })

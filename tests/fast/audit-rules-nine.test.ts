@@ -11,7 +11,7 @@ import {
   type Rule,
 } from '@crawlfoundry/contracts/evidence'
 import { ruleText } from '@crawlfoundry/contracts/audit-export'
-import { analyze, check } from '../../packages/core/src/rules.ts'
+import { analyze, check, type AnalyzeOptions } from '../../packages/core/src/rules.ts'
 
 // Rule set 9 ends where rule set 10 begins (audit-rules-ten.test.ts).
 const nine = Rules.options.slice(
@@ -78,7 +78,14 @@ await test('HSTS and the other security headers come from the stored header mask
 })
 
 await test('the first byte sets one of two answer time rules', () => {
-  const at = (ttfb: number) => edit((f) => void (f.technical!.response!.ttfb = ttfb))
+  const at = (ttfb: number, previous = ttfb) =>
+    edit((f) => {
+      f.technical!.response!.ttfb = ttfb
+      f.technical!.previousTtfb = previous
+    })
+  only(edit((f) => void (f.technical!.response!.ttfb = slowResponseMs.error + 1)))
+  only(at(slowResponseMs.error + 1, slowResponseMs.warning))
+  only(at(slowResponseMs.error + 1, slowResponseMs.warning + 1), 'response_slow')
   only(at(slowResponseMs.warning))
   only(at(slowResponseMs.warning + 1), 'response_slow')
   only(at(slowResponseMs.error), 'response_slow')
@@ -121,8 +128,8 @@ await test('a dead end needs the complete link list of an unscoped run', () => {
     words(400) +
     links +
     '</main></html>'
-  const facts = (links: string, scope?: Parameters<typeof analyze>[4]) => {
-    const value = analyze(html(links), 'https://studio.example', '/end', undefined, scope).facts
+  const facts = (links: string, scope?: AnalyzeOptions['scope']) => {
+    const value = analyze(html(links), 'https://studio.example', '/end', scope && { scope }).facts
     value.technical!.headers = 31
     return value
   }

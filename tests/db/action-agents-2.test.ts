@@ -269,7 +269,24 @@ await test('action center agents, second step', async (suite) => {
         until: null,
         packageId: id,
       })
+      const repeat = (subject: string) =>
+        work((tx) =>
+          agents.createTask(
+            tx,
+            lease,
+            {
+              fingerprint: 'watch::' + 'a'.repeat(64),
+              origin: 'watcher',
+              title: subject,
+              brief: {},
+              prior: { legacy: 'watch:links-1', subject },
+            },
+            Date.now(),
+          ),
+        )
+      assert.equal((await repeat('Fix the broken links')).status, 'dismissed')
       for (let n = 2; n <= 10; n++) assert.equal((await create('watch:links-' + n)).status, 'created')
+      assert.equal((await repeat('Another subject')).status, 'limit')
       assert.equal((await create('watch:links-11')).status, 'limit')
       const maker = await claim(lead, b)
       assert.equal(

@@ -1,9 +1,11 @@
-import { instant } from '@crawlfoundry/contracts/agent/common'
+import * as records from './team-records.ts'
+import { instant, type AgentArea } from '@crawlfoundry/contracts/agent/common'
 import { FileReady } from '@crawlfoundry/contracts/agent/items'
 import {
   ActivityExportInput,
   Balance,
   BalanceInput,
+  CustomerMonth,
   Days,
   DaysInput,
   InvoiceList,
@@ -23,10 +25,13 @@ import {
   type Sum,
 } from '@crawlfoundry/contracts/agent/team'
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
+import { BillingRequest } from '@crawlfoundry/contracts/billing-report'
 import type { Trigger } from '@crawlfoundry/contracts/activity'
 import type { ExportFormat } from '@crawlfoundry/contracts/exports'
+import type { SpendSum, SpendTool } from '@crawlfoundry/contracts/spending-report'
 import {
   addresses,
+  Fault,
   exportService,
   exportSources,
   organizationForPrograms,
@@ -91,8 +96,8 @@ const limits = capability({
   paged: true,
   title: { de: 'Grenzen', en: 'Limits' },
   text: {
-    de: 'Grenzen der Websites mit Verbrauch, dazu die der Organisation, wenn die Verbindung kaufen darf.',
-    en: 'Limits of the websites with their use, and those of the organization when the connection may buy.',
+    de: 'Grenzen und Verbrauch für Websites und vollständig freigegebene Kunden. Geldbeträge und Grenzen der Organisation siehst du nur mit Kaufrecht.',
+    en: 'Limits and usage for websites and fully covered clients. Amounts and organization limits require purchase rights.',
   },
   input: LimitsInput,
   output: Limits,
@@ -102,19 +107,25 @@ const limits = capability({
     const { items, ...rest } = slice(call.page, await team(call).limits())
     return {
       ...rest,
-      data: { items: items.map(({ domain, ...limit }) => ({ website: domain, ...limit })) },
-      // Those of the organization are left out.
-      ...(!buys(call) && { missing: [{ fields: ['items'], reason: 'no_right' as const }] }),
+      data: {
+        items: items
+          .filter((item) => 'domain' in item)
+          .map(({ domain, ...limit }) => ({ website: domain, ...limit })),
+        customers: items.filter((item) => 'customer' in item),
+      },
+      ...(!buys(call) && {
+        missing: [{ fields: ['items', 'customers'], reason: 'no_right' as const }],
+      }),
       asOf: Date.now(),
       source: 'calculated',
       link: '/funds',
     }
   },
 })
-const sum = (value: { jobs: number; cents: number; usd: string }): Sum => ({
+const sum = (value: SpendSum): Sum => ({
   jobs: value.jobs,
-  charged: euro(value.cents),
-  providerUsd: Number(value.usd) || null,
+  charged: value.hidden ? null : euro(value.cents),
+  providerUsd: value.hidden ? null : Number(value.usd) || null,
 })
 const spending = capability({
   id: 'team.spending',
@@ -122,8 +133,8 @@ const spending = capability({
   reach: 'organization',
   title: { de: 'Ausgaben', en: 'Spending' },
   text: {
-    de: 'Ausgaben der Websites dieser Verbindung nach Werkzeug, Website oder Ergebnis, auf Wunsch im Verlauf. Dazu ihr Restbudget.',
-    en: 'Spending of the websites of this connection by tool, website or result, over time on request. budget is what this connection may still spend without asking.',
+    de: 'Ausgaben der Websites dieser Verbindung nach Werkzeug, Website, heutiger Kundenzuordnung oder Ergebnis, auf Wunsch im Verlauf. Dazu ihr Restbudget.',
+    en: 'Spending of the websites of this connection by tool, website, current client or result, over time on request. budget is what this connection may still spend without asking.',
   },
   input: SpendingInput,
   output: Spending,
@@ -166,6 +177,28 @@ const spending = capability({
     }
   },
 })
+// Same areas as jobs.run_area. Chat and Connect have no separate purchase right.
+const purchaseAreas = {
+  audit: 'audit',
+  metrics: 'keywords',
+  serp: 'keywords',
+  localVolume: 'keywords',
+  tracking: 'rankings',
+  domainSnapshot: 'domains',
+  marketLinks: 'backlinks',
+  visibility: 'ai_visibility',
+  answerLab: 'ai_visibility',
+  studyWording: 'competitors',
+  contentComparison: 'content',
+  companyBrief: 'knowledge',
+  websiteAnalysis: 'knowledge',
+  reviewAnswer: 'local',
+  area: 'local',
+  discovery: 'research',
+  agent: 'actions',
+  chat: null,
+  connect: null,
+} satisfies Record<SpendTool, AgentArea | null>
 const purchases = capability({
   id: 'team.purchases',
   right: 'read',
@@ -213,21 +246,54 @@ const purchases = capability({
     return {
       ...rest,
       data: {
-        items: items.map((job) => ({
-          id: job.operationId,
-          tool: job.tool,
-          website: job.domain,
-          startedAt: instant(job.startedAt),
-          endedAt: job.endedAt === null ? null : instant(job.endedAt),
-          result: job.result,
-          size: job.size,
-          by: job.trigger && starter(job.trigger),
-          charged: job.cents === null ? null : euro(job.cents),
-          reserved: job.heldCents === null ? null : euro(job.heldCents),
-          providerUsd: job.usd === null ? null : Number(job.usd),
-        })),
+        items: items.map((job) => {
+          const area = job.tool && purchaseAreas[job.tool]
+          const payer = area ? call.as(area, 'buy') : job.tool && buys(call)
+          return {
+            id: job.operationId,
+            tool: job.tool,
+            website: job.domain,
+            startedAt: instant(job.startedAt),
+            endedAt: job.endedAt === null ? null : instant(job.endedAt),
+            result: job.result,
+            size: job.size,
+            by: job.trigger && starter(job.trigger),
+            charged: payer && job.cents !== null ? euro(job.cents) : null,
+            reserved: payer && job.heldCents !== null ? euro(job.heldCents) : null,
+            providerUsd: payer && job.usd !== null ? Number(job.usd) : null,
+          }
+        }),
       },
       period: span,
+      source: 'calculated',
+      link: '/funds',
+    }
+  },
+})
+const billing = capability({
+  id: 'team.billing_report',
+  right: 'read',
+  reach: 'organization',
+  paged: true,
+  title: { de: 'Monatsabrechnung', en: 'Monthly client bill' },
+  text: {
+    de: 'Monatskosten je damaligem Kunden. Du brauchst Zugriff auf die ganze Organisation und Kaufrechte. Ohne Angabe gilt der gespeicherte Aufschlag. 100 entspricht 1 %.',
+    en: 'Costs by client at the time of each order. Requires the whole organization and purchase rights. Omit markupBps for the saved markup. 100 means 1%.',
+  },
+  input: BillingRequest,
+  output: CustomerMonth,
+  rest: { method: 'GET', path: '/spending/billing-report' },
+  untrusted: ['customer.name'],
+  example: { customerId: '00000000-0000-4000-8000-000000000001', month: '2024-02' },
+  async run(call, input) {
+    if (!buys(call)) throw new Fault('forbidden')
+    const { db, actor, connection } = call
+    const { lines, customer, month, markupBps, baseCents, totalCents, undeliveredCents } =
+      await organizationReader(db).billingReport(actor, connection.organizationId, input)
+    const { items, ...page } = slice(call.page, lines)
+    return {
+      ...page,
+      data: { customer, month, markupBps, baseCents, totalCents, undeliveredCents, items },
       source: 'calculated',
       link: '/funds',
     }
@@ -242,21 +308,14 @@ const invoices = capability({
   paged: true,
   title: { de: 'Rechnungen', en: 'Invoices' },
   text: {
-    de: 'Rechnungen über gekauftes Guthaben, Beträge in Cent. Das PDF öffnet ein Mensch in der App. Nur für Verbindungen, die kaufen dürfen.',
-    en: 'Invoices for purchased balance, amounts in cents. A person opens the PDF in the app. Only for connections that may buy.',
+    de: 'Rechnungen über gekauftes Guthaben, Beträge in Cent. Nur für die ganze Organisation.',
+    en: 'Invoices for purchased balance, amounts in cents. Requires the whole organization.',
   },
   input: InvoiceListInput,
   output: InvoiceList,
   rest: { method: 'GET', path: '/invoices' },
   example: {},
   async run(call) {
-    if (!buys(call))
-      return {
-        data: { items: [] },
-        total: null,
-        missing: [{ fields: ['items'], reason: 'no_right' }],
-        link: '/invoices',
-      }
     const { items, ...rest } = await pages(
       call.page,
       invoicesPerPage,
@@ -492,11 +551,11 @@ export const organizationTeam = area(
           name: 'team_spending',
           title: { de: 'Ausgaben ansehen', en: 'See spending' },
           text: {
-            de: 'Was die Websites gekostet haben, was noch da ist und welche Grenzen gelten. Kostenlos. Beträge in Cent.',
-            en: 'What the websites have cost, what is left and which limits apply. Free of charge. Amounts are in cents. Raising a limit or adding balance is up to a person in the app.',
+            de: 'Ausgaben, Guthaben und Grenzen. Mit billing siehst du die Monatsabrechnung je Kunde mit Aufschlag. Kostenlos. Beträge in Cent, costEur in Euro.',
+            en: 'Spending, balance and limits. Use billing for a monthly client bill with markup. Free of charge. Amounts in cents except costEur in euros. Only a person in the app can raise limits or add funds.',
           },
         },
-        { view: { spending, purchases, balance, limits, invoices } },
+        { view: { spending, purchases, balance, limits, invoices, billing } },
       ),
       tool(
         {
@@ -510,6 +569,14 @@ export const organizationTeam = area(
         { view: { days, timeline, members } },
       ),
     ],
-    rest: [spendingFile, activityFile],
+    rest: [
+      spendingFile,
+      activityFile,
+      records.file,
+      records.members,
+      records.modules,
+      records.installations,
+      records.closures,
+    ],
   },
 )

@@ -1,3 +1,5 @@
+import { isQuestion } from '@crawlfoundry/contracts/question-text'
+import { exportEuro } from './order-money-data.ts'
 import { keywordChecks } from './market-export-data.ts'
 import {
   intentKey,
@@ -54,7 +56,7 @@ const stateKey = {
 
 // town: the chosen place, whose values follow the national ones.
 // compare: both suppliers measured keywords here, so every row names its own and the other value.
-function columnsOf(t: Translate, town?: string, compare = false): ExportColumn<Entry>[] {
+function columnsOf(t: Translate, town?: string, compare = false, rate?: string): ExportColumn<Entry>[] {
   const column = (
     key: string,
     label: string,
@@ -69,6 +71,14 @@ function columnsOf(t: Translate, town?: string, compare = false): ExportColumn<E
       (row.saved ? read(row.saved) : null) ?? null
   return [
     column('keyword', t('exkKeyword'), 'text', 34, (row) => row.phrase),
+    column(
+      'question',
+      t('klQuestion'),
+      'text',
+      12,
+      saved((s) => (isQuestion(s.phrase, s.language) ? 'yes' : 'no')),
+      saved((s) => t(isQuestion(s.phrase, s.language) ? 'klQuestionYes' : 'klQuestionNo')),
+    ),
     column(
       'source',
       t('krOrigin'),
@@ -231,11 +241,25 @@ function columnsOf(t: Translate, town?: string, compare = false): ExportColumn<E
             saved((s) => s.local && t(stateKey[s.local.state])),
           ),
           column(
+            'local_cpc_eur',
+            t('lvCpc') + ' (EUR)',
+            'number',
+            20,
+            saved((s) => {
+              const price = s.local?.cpc
+              if (!price) return null
+              if (price.currency === 'EUR') return price.minor / 100
+              if (price.currency !== 'USD') return null
+              const eur = exportEuro((price.minor / 100).toFixed(2), rate)
+              return eur === null ? null : Number(eur)
+            }),
+          ),
+          column(
             'local_cpc_usd',
             t('lvCpc') + ' (USD)',
             'number',
             20,
-            saved((s) => (s.local?.cpc ? s.local.cpc.minor / 100 : null)),
+            saved((s) => (s.local?.cpc?.currency === 'USD' ? s.local.cpc.minor / 100 : null)),
           ),
           column(
             'local_at',
@@ -327,12 +351,14 @@ export function keywordArea({
   locale,
   domain,
   town,
+  eurPerUsd,
   suppliers,
 }: {
   t: Translate
   locale: Locale
   domain: string
   town?: string | undefined
+  eurPerUsd?: string | undefined
   // Set while both suppliers measured keywords of the website.
   suppliers?: Suppliers | undefined
 }): ExportArea<Entry> {
@@ -525,7 +551,7 @@ export function keywordArea({
     ]
   }
 
-  const columns = columnsOf(t, town, !!suppliers)
+  const columns = columnsOf(t, town, !!suppliers, eurPerUsd)
   return {
     title: t('keywordLibrary'),
     file: 'keywords',

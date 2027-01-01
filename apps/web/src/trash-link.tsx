@@ -1,6 +1,6 @@
 import { useContext, type ReactNode } from 'react'
 import { canInvite } from '@crawlfoundry/contracts/organization'
-import { Button, PageTool } from '@crawlfoundry/ui'
+import { PageTool, ToolButton } from '@crawlfoundry/ui'
 import { PageContext, useSessionPage, type Route } from './context.ts'
 import { binPage } from './trash-undo.tsx'
 import type { BinArea } from './trash-kinds.ts'
@@ -22,13 +22,20 @@ const areas: Partial<Record<Route, BinArea>> = {
   '/keywords': 'research',
   '/ki/prompts': 'ai_visibility',
   '/ki/tracking': 'ai_visibility',
+  '/ki/zitate': 'ai_visibility',
   '/rankings': 'rankings',
   '/wissen': 'knowledge',
 }
 
-// The one way into the trash: a quiet icon in the head of every such area, opened on that area.
+// The one way into the trash: the last icon in the head of every such area, opened on that area.
 export function BinHead({ children }: { children: ReactNode }) {
-  return <PageTool tool={useBinLink()}>{children}</PageTool>
+  // Schedules have a page below their area and a trash of their own.
+  const schedules = useSessionPage().search.ansicht === 'automation'
+  return (
+    <PageTool tool={useBinLink()} own={schedules}>
+      {children}
+    </PageTool>
+  )
 }
 function useBinLink() {
   const { t, path, search, data, go, href } = useSessionPage()
@@ -52,15 +59,7 @@ function useBinLink() {
   const place = target()
   return (
     place && (
-      <Button
-        variant="ghost"
-        icon="trash"
-        className="icon-only page-tool"
-        aria-label={t('tbTitle')}
-        title={t('tbTitle')}
-        href={href(...place)}
-        onClick={() => go(...place)}
-      />
+      <ToolButton icon="trash" label={t('tbTitle')} href={href(...place)} onClick={() => go(...place)} />
     )
   )
 }

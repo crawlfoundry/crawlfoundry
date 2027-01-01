@@ -132,6 +132,5 @@ export const overviewMessages = {
   mvTechnology: ['Technik', 'Technology'],
   mvRegion: ['Region', 'Region'],
   mvPartial: ['Teilauszug', 'Partial'],
-  mvShare: ['Anteil je Tag', 'Share by day'],
   mvOpenDetail: ['Details', 'Details'],
 } as const

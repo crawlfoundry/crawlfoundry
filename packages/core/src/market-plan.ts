@@ -15,6 +15,7 @@ import {
 } from '@crawlfoundry/contracts/market-reports'
 import { fetchable, targetKey } from '@crawlfoundry/contracts/market-target'
 import { hasTarget } from '@crawlfoundry/contracts/target-report'
+import { isLinkLogin } from './connect-relay/account.ts'
 import { Fault } from './fault.ts'
 import { digest } from './digest.ts'
 import { marketPrice } from './providers/dataforseo-config.ts'
@@ -138,6 +139,23 @@ const passed = ({ order, filters, mode }: Passed) => ({
   ...(filters && { filters }),
   ...(mode && { mode }),
 })
+// Linked installations use the relay account without a local wallet.
+export const lossesUnavailable = (c: MarketSupplier | undefined) =>
+  c?.wallet?.channel === 'connect' || (!!c?.dataforseo && isLinkLogin(c.dataforseo.login))
+
+function validateOptions(
+  { selection, report, position, lost, linkScope }: Pick<Terms, 'selection' | 'report'> & Part,
+  c: MarketSupplier,
+) {
+  if (report?.type === 'lostKeywords' && lossesUnavailable(c))
+    throw new Fault('not_configured', { fields: [{ path: 'report.type', issue: 'lost_keywords' }] })
+  if (!reportFits(selection.kind, report)) throw new Fault('invalid_request')
+  if ((report || position || lost || linkScope) && !canVary(c)) throw new Fault('unavailable')
+  if (lost && (selection.kind !== 'marketLinks' || report)) throw new Fault('invalid_request')
+  if (position && (!continues(selection, report) || (position.token && report)))
+    throw new Fault('invalid_request')
+}
+
 export function terms(
   { selection, refresh, rows: requested, report, position, lost, linkScope, ...rest }: Terms,
   c: MarketSupplier,
@@ -146,11 +164,7 @@ export function terms(
 ) {
   const rate = c[selection.kind]
   if (!rate) throw new Fault('unavailable')
-  if (!reportFits(selection.kind, report)) throw new Fault('invalid_request')
-  if ((report || position || lost || linkScope) && !canVary(c)) throw new Fault('unavailable')
-  if (lost && (selection.kind !== 'marketLinks' || report)) throw new Fault('invalid_request')
-  if (position && (!continues(selection, report) || (position.token && report)))
-    throw new Fault('invalid_request')
+  validateOptions({ selection, report, position, lost, linkScope }, c)
   const limit = report ? reportRowLimit(report.type, rate.rows, day) : rate.rows
   if (limit < 1) throw new Fault('unavailable')
   // A fixed gateway offer always orders its configured rows.

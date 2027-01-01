@@ -1,6 +1,6 @@
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { Answer, DocumentId, Prompt } from '@crawlfoundry/contracts/documents'
+import { DocumentId, Prompt, RecordedAnswer, visibleAnswer } from '@crawlfoundry/contracts/documents'
 import { answerExportPage, AnswerExportRow } from '@crawlfoundry/contracts/visibility-export'
 import type { VisibilityProvider } from '@crawlfoundry/contracts/visibility'
 import type { Scope } from './access.ts'
@@ -45,7 +45,12 @@ export async function texts(tx: Tx, s: Scope, ids: DocumentId[]) {
     .select({ id: d.id, body: d.body })
     .from(d)
     .where(and(eq(d.workspaceId, s.site), eq(d.kind, 'answer'), inArray(d.id, ids)))
-  return new Map(rows.map((row) => [DocumentId.parse(row.id), Answer.parse(row.body).response]))
+  const texts = new Map<DocumentId, string>()
+  for (const row of rows) {
+    const { response } = RecordedAnswer.parse(row.body)
+    if (visibleAnswer(response)) texts.set(DocumentId.parse(row.id), response)
+  }
+  return texts
 }
 
 const Evidence = z.object({
@@ -64,7 +69,7 @@ export async function evidence(tx: Tx, s: Scope, ids: DocumentId[]) {
         AND c.kind='read' ORDER BY c.place) AS read,
       ARRAY(SELECT m.domain FROM data.visibility_mention m WHERE m.workspace_id=a.workspace_id AND m.answer=a.answer
         AND m.named ORDER BY m.own DESC,m.domain) AS brands
-    FROM data.visibility_answer a WHERE a.workspace_id=${s.site} AND a.counted_at IS NOT NULL
+    FROM data.visibility_answer a WHERE a.workspace_id=${s.site} AND a.counted_at IS NOT NULL AND a.mentioned IS NOT NULL
       AND a.answer IN (SELECT value::uuid FROM jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb))`)
   return new Map(
     z

@@ -17,7 +17,8 @@ import { historyPreview, pagesPreview } from './serp-lookups.ts'
 // Which inputs belong to which data. Everything else is refused instead of ignored.
 const uses: Record<ResearchData, readonly (keyof ResearchPreview)[]> = {
   metrics: ['phrases', 'filter', 'fresh'],
-  related: ['phrases', 'filter', 'methods', 'rows'],
+  questions: ['phrases', 'filter', 'rows', 'supplier'],
+  related: ['phrases', 'filter', 'methods', 'rows', 'supplier'],
   competitor: ['domain', 'gap', 'rows'],
   ai_searches: ['phrases', 'filter', 'questions', 'thorough'],
   local_volume: ['phrases', 'filter', 'place', 'fresh'],
@@ -60,10 +61,17 @@ async function wishOf(call: Call, input: ResearchPreview): Promise<ResearchDataO
     if (!keys.length) throw new Fault('not_found')
     return { kind: 'metrics', keys, fresh: false }
   }
-  if (data === 'related') {
+  if (data === 'related' || data === 'questions') {
     const keys = await some(runLimits.selection)
-    const modes = methods ?? ['related', 'suggestions']
-    return { kind: 'related', modes, ...(keys && { keys }), ...(rows && { limit: rows }) }
+    const modes =
+      data === 'questions' ? (['questions'] as const) : (methods ?? ['related', 'suggestions'])
+    return {
+      kind: 'related',
+      modes: [...modes],
+      ...(input.supplier && { supplier: input.supplier }),
+      ...(keys && { keys }),
+      ...(rows && { limit: rows }),
+    }
   }
   if (data === 'competitor') {
     if (!domain) throw wrong('domain', 'required')

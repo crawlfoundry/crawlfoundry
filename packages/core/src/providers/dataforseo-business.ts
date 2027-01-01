@@ -204,7 +204,11 @@ const reviews = group.extend({
   reviews_count: count.nullish(),
 })
 
-const other = (found: z.infer<typeof group>, where: { location_code: number; language_code: string }) =>
+const invalid = (
+  found: z.infer<typeof group>,
+  where: { location_code: number; language_code: string },
+) =>
+  found.items_count !== (found.items?.length ?? 0) ||
   (found.location_code != null && found.location_code !== where.location_code) ||
   (found.language_code != null && found.language_code !== where.language_code)
 // The answer has to name the listing that was asked for, as far as it names one.
@@ -234,7 +238,7 @@ export function businessCall(request: BusinessRequest): Call {
         const none = { kind: 'listing' as const, facts: null, stars: null, rating: null, votes: null }
         if (result === null) return none
         const found = group.safeParse(result).data
-        if (!found || other(found, where)) return
+        if (!found || invalid(found, where)) return
         if (!found.items?.length) return none
         const item = listing.safeParse(found.items[0]).data
         if (!item || !same(place, item)) return
@@ -265,7 +269,7 @@ export function businessCall(request: BusinessRequest): Call {
     read(result, where) {
       if (result === null) return { kind: 'reviews', received: 0, rows: [], rating: null, votes: null }
       const found = reviews.safeParse(result).data
-      if (!found || other(found, where) || !same(place, found)) return
+      if (!found || invalid(found, where) || !same(place, found)) return
       const rows = new Map<string, Review>()
       for (const raw of found.items ?? []) {
         const item = review.safeParse(raw).data

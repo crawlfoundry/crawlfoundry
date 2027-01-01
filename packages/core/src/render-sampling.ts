@@ -7,6 +7,7 @@ import type {
   RenderWhy,
 } from '@crawlfoundry/contracts/evidence'
 import { renderGroupLimit } from '@crawlfoundry/contracts/evidence'
+import { comparableText } from '@crawlfoundry/contracts/whitespace'
 import { pathOnly } from '@crawlfoundry/contracts/fetch'
 
 // Rule set 11. Which pages of a site crawl need a browser. Pages are grouped by
@@ -30,6 +31,8 @@ export const linkDelta = { targets: 3, share: 0.1 } as const
 // Few words that scripts must fill. A framework marker with less text needs a browser.
 export const shellWords = { empty: 30, framework: 80 } as const
 
+// Longest path kept as the example of a template (RenderGroup).
+const exampleLength = 200
 const hashes = 24
 const scanBytes = 256 * 1024
 // FNV-1a, 32 bit, with a seed per MinHash slot.
@@ -73,12 +76,51 @@ function className(value: string) {
     .replace(/[0-9]+/g, '')
     .slice(0, 40)
 }
-const shellIds =
-  /<(?:div|main|body)\b[^>]*\bid\s*=\s*["']?(?:root|app|__next|__nuxt|___gatsby|svelte)["']?[^>]*>\s*<\/(?:div|main)>/i
-const noscriptHint =
-  /<noscript\b[^>]*>[\s\S]{0,600}?(?:enable javascript|javascript (?:is )?(?:required|disabled)|requires javascript|turn on javascript|javascript (?:aktivieren|einschalten)|aktivieren sie javascript|javascript ist deaktiviert)[\s\S]{0,600}?<\/noscript>/i
+const shellId = /\bid\s*=\s*["']?(?:root|app|__next|__nuxt|___gatsby|svelte)/i
 const frameworkMarker =
   /__NEXT_DATA__|\/_next\/static\/|data-reactroot|\bng-version=|data-server-rendered|window\.__NUXT__|id=["']?__nuxt|data-v-app|__sveltekit|id=["']?___gatsby/i
+
+function hints(head: string) {
+  const empty = /\s*<\/(?:div|main)>/iy
+  const reminder =
+    /[\s\S]{0,600}?(?:enable javascript|javascript (?:is )?(?:required|disabled)|requires javascript|turn on javascript|javascript (?:aktivieren|einschalten)|aktivieren sie javascript|javascript ist deaktiviert)[\s\S]{0,600}?<\/noscript>/iy
+  let scripts = 0
+  let shell = false
+  let noscript = false
+  for (const [tag] of head.matchAll(/<script\b[^>]*(?:>|$)/gi)) if (/\bsrc\s*=/i.test(tag)) scripts++
+  for (const tag of head.matchAll(/<(?:div|main|body)\b[^>]*(?:>|$)/gi)) {
+    empty.lastIndex = tag.index + tag[0].length
+    shell ||= shellId.test(tag[0]) && empty.test(head)
+  }
+  for (const tag of head.matchAll(/<noscript\b[^>]*(?:>|$)/gi)) {
+    reminder.lastIndex = tag.index + tag[0].length
+    noscript ||= reminder.test(head)
+  }
+  return { scripts, shell, noscript }
+}
+
+function visibleMarkup(head: string) {
+  const opening = /<(script|style|template)\b[^>]*(?:>|$)/gi
+  const ends = { script: /<\/script\s*>/gi, style: /<\/style\s*>/gi, template: /<\/template\s*>/gi }
+  const unclosed = new Set<string>()
+  let start = 0
+  let markup = ''
+  for (let tag = opening.exec(head); tag; tag = opening.exec(head)) {
+    const name = tag[1]!.toLowerCase() as keyof typeof ends
+    if (unclosed.has(name)) continue
+    const end = ends[name]
+    end.lastIndex = opening.lastIndex
+    if (!end.test(head)) {
+      unclosed.add(name)
+      continue
+    }
+    markup += head.slice(start, tag.index)
+    if (name === 'script' && /\bsrc\s*=/i.test(head.slice(tag.index, end.lastIndex)))
+      markup += '<script src>'
+    start = opening.lastIndex = end.lastIndex
+  }
+  return markup + head.slice(start)
+}
 
 // What the raw HTML of one page shows before any script runs.
 export type RawSignals = {
@@ -92,9 +134,7 @@ export type RawSignals = {
 }
 export function rawSignals(html: string): RawSignals {
   const head = html.length > scanBytes ? html.slice(0, scanBytes) : html
-  const markup = head.replace(/<(script|style|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, (m, tag) =>
-    String(tag).toLowerCase() === 'script' && /\bsrc\s*=/i.test(m) ? '<script src>' : '',
-  )
+  const markup = visibleMarkup(head)
   const tokens = new Set<string>()
   for (const match of markup.matchAll(/<([a-zA-Z][a-zA-Z0-9-]{0,30})\b([^>]{0,600})>/g)) {
     const tag = (match[1] ?? '').toLowerCase()
@@ -111,16 +151,14 @@ export function rawSignals(html: string): RawSignals {
   const skeleton = Array.from({ length: hashes }, () => 0xffffffff)
   for (const token of tokens)
     for (let k = 0; k < hashes; k++) skeleton[k] = Math.min(skeleton[k] ?? 0, fnv(token, k * 0x9e3779b1))
-  const text = markup.replace(/<[^>]*>/g, ' ')
+  const text = markup.replace(/<[^>]*(?:>|$)/g, (tag) => (tag.endsWith('>') ? ' ' : tag))
   const word = /[\p{L}\p{N}]{2,}/gu
   let words = 0
   while (words < 100_000 && word.exec(text)) words++
   return {
     skeleton: tokens.size ? skeleton : [],
     words,
-    scripts: (head.match(/<script\b[^>]*\bsrc\s*=/gi) ?? []).length,
-    shell: shellIds.test(head),
-    noscript: noscriptHint.test(head),
+    ...hints(head),
     framework: frameworkMarker.test(head),
   }
 }
@@ -163,20 +201,76 @@ export function pathPattern(path: string) {
 }
 
 // The parts of a parsed page the comparison reads (see analyze in rules.ts).
-export type PageView = { facts: Observations; links: readonly string[] }
-const folded = (text: string | null | undefined) =>
-  text?.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim() ?? ''
+export type PageView = {
+  facts: Observations
+  links: readonly string[]
+  elements?: number
+  limited?: boolean
+  title?: string | undefined
+  description?: string | undefined
+  canonical?: string
+  terms?: Map<string, number>
+  important?: Set<string>
+  layout?: readonly string[]
+}
+
+function compareLinks(
+  raw: PageView,
+  rendered: PageView,
+  facts: Partial<RenderFacts>,
+  reasons: Set<RenderReason>,
+  complete: boolean,
+) {
+  if (raw.limited || rendered.limited) {
+    facts.linksLimited = true
+    return []
+  }
+  const before = new Set(raw.links)
+  const after = new Set(rendered.links)
+  const added = [...after].filter((path) => !before.has(path))
+  const removed = complete ? before.size - after.size + added.length : 0
+  if (removed || added.length) facts.links = Math.min(after.size, 1000)
+  if (added.length) facts.added = Math.min(added.length, 1000)
+  const unchanged = raw.layout?.filter((path) => after.has(path)).length ?? 0
+  if (removed >= linkDelta.targets && removed >= linkDelta.share * (before.size - unchanged)) {
+    facts.removed = Math.min(removed, 1000)
+    reasons.add('links')
+  }
+  if (added.length >= linkDelta.targets && added.length >= linkDelta.share * after.size)
+    reasons.add('links')
+  return added
+}
+
+function compareStructured(
+  a: Observations,
+  b: Observations,
+  facts: Partial<RenderFacts>,
+  reasons: Set<RenderReason>,
+) {
+  const first = a.structured
+  const second = b.structured
+  if (first?.skipped || second?.skipped || first?.malformed || second?.malformed) {
+    facts.structuredLimited = true
+    return
+  }
+  if ((first?.entities ?? 0) !== (second?.entities ?? 0)) {
+    facts.structured = Math.min(second?.entities ?? 0, 8192)
+    reasons.add('structured')
+  }
+}
 const words = (f: Observations) => f.content?.words ?? 0
 // Raw HTML against the rendered DOM of one page: the rendered values that differ and
 // the reasons that make the difference matter. Rendered values are only kept where
 // they differ, so an equal page stores nothing beyond why it was rendered.
-export function compareRender(raw: PageView, rendered: PageView) {
+export function compareRender(raw: PageView, rendered: PageView, complete = true) {
   const a = raw.facts
   const b = rendered.facts
   const facts: Partial<RenderFacts> = {}
   const reasons = new Set<RenderReason>()
-  if (folded(a.title) !== folded(b.title) || a.titles !== b.titles) {
-    if (folded(a.title) !== folded(b.title)) facts.title = b.title
+  const titleChanged =
+    raw.title !== rendered.title || comparableText(a.title ?? '') !== comparableText(b.title ?? '')
+  if (titleChanged || a.titles !== b.titles) {
+    if (titleChanged) facts.title = b.title
     if (a.titles !== b.titles) facts.titles = b.titles
     reasons.add('title')
   }
@@ -186,19 +280,24 @@ export function compareRender(raw: PageView, rendered: PageView) {
   }
   const ca = a.technical?.canonical
   const cb = b.technical?.canonical
-  if (cb !== undefined && (ca !== cb || a.technical?.canonicalPath !== b.technical?.canonicalPath)) {
-    if (ca !== cb) facts.canonical = cb
+  if (
+    cb !== undefined &&
+    (ca !== cb ||
+      raw.canonical !== rendered.canonical ||
+      a.technical?.canonicalPath !== b.technical?.canonicalPath)
+  ) {
+    if (ca !== cb || raw.canonical !== rendered.canonical) facts.canonical = cb
     if (a.technical?.canonicalPath !== b.technical?.canonicalPath)
       facts.canonicalPath = b.technical?.canonicalPath ?? null
     reasons.add('canonical')
   }
-  if (a.headings !== b.headings) {
+  if (a.headings !== b.headings && (complete || b.headings > a.headings)) {
     facts.headings = b.headings
     reasons.add('heading')
   }
   const wa = words(a)
   const wb = words(b)
-  if (wa !== wb) {
+  if (wa !== wb && (complete || wb > wa)) {
     facts.words = wb
     if (
       Math.abs(wb - wa) >= contentDelta.words &&
@@ -206,21 +305,8 @@ export function compareRender(raw: PageView, rendered: PageView) {
     )
       reasons.add('content')
   }
-  const before = new Set(raw.links)
-  const after = new Set(rendered.links)
-  const added = [...after].filter((path) => !before.has(path))
-  if (after.size !== before.size || added.length) facts.links = Math.min(after.size, 1000)
-  if (added.length) {
-    facts.added = Math.min(added.length, 1000)
-    if (added.length >= linkDelta.targets && added.length >= linkDelta.share * Math.max(before.size, 1))
-      reasons.add('links')
-  }
-  const sa = a.structured?.entities ?? 0
-  const sb = b.structured?.entities ?? 0
-  if (sa !== sb) {
-    facts.structured = Math.min(sb, 8192)
-    reasons.add('structured')
-  }
+  const added = compareLinks(raw, rendered, facts, reasons, complete)
+  compareStructured(a, b, facts, reasons)
   return { facts, reasons: [...reasons], added }
 }
 
@@ -238,6 +324,8 @@ type Group = {
   failed: number
   // Pages whose outcome named a difference.
   differing: number
+  // The first page, then the first one that differs.
+  example: string
 }
 // late: a control page chosen by finish(), because its template closed after it was crawled.
 type Page = { group: number; why?: RenderWhy; done?: boolean; quick?: RenderReason[]; late?: true }
@@ -286,6 +374,7 @@ export class RenderPlanner {
         rendered: 0,
         failed: 0,
         differing: 0,
+        example: path,
       })
       this.#byPattern.set(pattern, [...candidates, index])
     }
@@ -335,7 +424,7 @@ export class RenderPlanner {
     page.done = true
     if (outcome.failed) group.failed++
     else group.rendered++
-    if (!outcome.failed && outcome.reasons.length) group.differing++
+    if (!outcome.failed && outcome.reasons.length && !group.differing++) group.example = path
     // A quick rule renders its template only when the page really changed.
     if (page.why === 'quick' && !outcome.failed && outcome.reasons.length) {
       group.decision = 'render'
@@ -478,9 +567,21 @@ export class RenderPlanner {
         failed: group.failed,
         decision: group.decision ?? 'open',
         reasons: [...new Set(reasons)],
+        ...(group.decision !== 'html' &&
+          this.#options.mode === 'auto' &&
+          group.example.length <= exampleLength && { example: group.example }),
       })
     }
-    list.sort((a, b) => b.pages - a.pages || (a.pattern < b.pattern ? -1 : 1))
+    const larger = (a: RenderGroup, b: RenderGroup) =>
+      b.pages - a.pages || (a.pattern < b.pattern ? -1 : 1)
+    const enough = (group: RenderGroup) => Number(group.decision === 'html')
+    const kept = list
+      .sort((a, b) => enough(a) - enough(b) || larger(a, b))
+      .slice(0, renderGroupLimit)
+      .sort(larger)
+    // The stored summary has 16 KB. The examples give way, the decisions never.
+    if (new TextEncoder().encode(JSON.stringify(kept)).length > 15_000)
+      for (const group of kept) delete group.example
     return {
       mode: this.#options.mode,
       state: stop ? 'partial' : 'complete',
@@ -493,7 +594,7 @@ export class RenderPlanner {
       control: this.#control,
       controlHits: this.#controlHits,
       ms: Math.min(Math.round(ms), 86_400_000),
-      list: list.slice(0, renderGroupLimit),
+      list: kept,
     }
   }
 }

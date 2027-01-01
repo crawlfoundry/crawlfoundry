@@ -9,6 +9,7 @@ import { test } from 'node:test'
 import { brotliDecompressSync, gunzipSync } from 'node:zlib'
 import { z } from 'zod'
 import { Fault } from '@crawlfoundry/core'
+import { starterPath } from '@crawlfoundry/contracts/computer'
 import { Problem } from '@crawlfoundry/contracts/access'
 import type { Database } from '@crawlfoundry/database'
 import { createApp } from '../../apps/server/src/app.ts'
@@ -92,6 +93,24 @@ await test('the shell, bundled files and API answers keep their cache, compressi
         assert.equal((await get(path)).status, 200)
       },
     )
+    await suite.test('missing and noncanonical starter downloads never open the app', async () => {
+      await json404(await get(starterPath))
+      writeFileSync(join(dir, starterPath.slice(1)), 'starter')
+      writeFileSync(join(dir, 'starter-999.0.0.tgz'), 'wrong version')
+      for (const path of [
+        '/starter-999.0.0.tgz',
+        '/starter-..%2findex.html',
+        '/starter-../index.html',
+        '/starter-..tgz',
+        starterPath + '/',
+        '/other' + starterPath,
+      ])
+        await json404(await get(path), path)
+      const download = await get(starterPath)
+      assert.equal(download.status, 200)
+      assert.equal(await download.text(), 'starter')
+      secured(download)
+    })
     await suite.test('every app address gets the shell with no-cache and an ETag', async () => {
       let etag: string | null = null
       for (const path of [

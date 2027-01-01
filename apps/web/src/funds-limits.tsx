@@ -4,7 +4,8 @@ import { canAdminister } from '@crawlfoundry/contracts/organization'
 import { Button, Dialog, Field, Notice, Panel, Share } from '@crawlfoundry/ui'
 import { RequestError, errorLabel } from './api.ts'
 import { dailyLimit, hundredths } from './billing-report-data.ts'
-import { limits, type Limit } from './funds-data.ts'
+import { Paged } from './paged.tsx'
+import { limits, type Limit } from './spending-limits.ts'
 import type { Label } from './messages.ts'
 import type { OrganizationPage } from './organization-context.ts'
 import { euro } from './order-money.tsx'
@@ -43,7 +44,7 @@ export function Limits(props: Props & { bar: boolean }) {
   const { monthly, daily, parallel, others } = limits(funds)
   const changeMonth = canAdminister(o)
   const changeDay = o.role === 'owner'
-  if (!funds.limits.length && !changeMonth) return null
+  if (!funds.limits.length && !funds.customerLimits?.length && !changeMonth) return null
   const money = (cents: number) => euro(cents, locale)
   const taken = (limit: Limit) => limit.consumed + limit.reserved
   const left = (limit: Limit) => {
@@ -138,25 +139,29 @@ export function Limits(props: Props & { bar: boolean }) {
           closeLabel={t('close')}
           dismissible
         >
-          <dl className="fd-facts">
-            {others.map((limit) => {
-              const { domain, unit, period, maximum } = limit
-              const format = (n: number) => (unit === 'cents' ? money(n) : n.toLocaleString(locale))
-              return (
-                <div key={[domain, unit, period].join('/')}>
-                  <dt>
-                    {domain ?? t('organization')}
-                    <span className="sub">
-                      {t(units[unit])}, {t(periods[period])}
-                    </span>
-                  </dt>
-                  <dd>
-                    {t('fundsTakenOf', { amount: format(taken(limit)), maximum: format(maximum) })}
-                  </dd>
-                </div>
-              )
-            })}
-          </dl>
+          <Paged items={others} most={8}>
+            {(shown) => (
+              <dl className="fd-facts">
+                {shown.map((limit) => {
+                  const { domain, unit, period, maximum } = limit
+                  const format = (n: number) => (unit === 'cents' ? money(n) : n.toLocaleString(locale))
+                  return (
+                    <div key={['customer' in limit ? limit.customer : domain, unit, period].join('/')}>
+                      <dt>
+                        {'name' in limit ? limit.name : (domain ?? t('organization'))}
+                        <span className="sub">
+                          {t(units[unit])}, {t(periods[period])}
+                        </span>
+                      </dt>
+                      <dd>
+                        {t('fundsTakenOf', { amount: format(taken(limit)), maximum: format(maximum) })}
+                      </dd>
+                    </div>
+                  )
+                })}
+              </dl>
+            )}
+          </Paged>
         </Dialog>
       )}
     </Panel>

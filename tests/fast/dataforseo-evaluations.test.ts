@@ -25,6 +25,12 @@ const ask = (request: MarketRequest) => {
   return { order, sent }
 }
 
+function unknownTotal(raw: string) {
+  const data = JSON.parse(raw) as { tasks: [{ result: [Record<string, unknown>] }] }
+  data.tasks[0].result[0].total_count = null
+  return JSON.stringify(data)
+}
+
 await test('figures belong to the targets as they were asked for', () => {
   const targets = ['a.example', 'www2.b.example', 'https://www.c.example/seite/']
   for (const [product, figure, first] of [
@@ -42,6 +48,10 @@ await test('figures belong to the targets as they were asked for', () => {
     const found = read(text, order)
     assert.ok(found.ok && found.bought?.kind === 'figures', product)
     assert.equal(found.bought.figure, figure)
+    assert.deepEqual(read(unknownTotal(text), order), found)
+    const none = read(unknownTotal(bulkFigures(sent, () => 0, targets)), order)
+    assert.ok(none.ok && none.bought?.kind === 'figures')
+    assert.ok(none.bought.rows.every((row) => row.value === null))
     assert.deepEqual(
       found.bought.rows.map(({ target, value }) => [target, value]),
       [
@@ -60,6 +70,13 @@ await test('a course is read oldest first, and an unknown phrase is empty', () =
   const text = searchCourses(sent, (phrase) => (phrase === 'Gartenhaus' ? yearly((m) => m * 10) : null))
   const found = read(text, order)
   assert.ok(found.ok && found.bought?.kind === 'courses')
+  assert.deepEqual(read(unknownTotal(text), order), found)
+  const none = read(unknownTotal(searchCourses(sent, () => null)), order)
+  assert.ok(none.ok && none.bought?.kind === 'courses')
+  assert.deepEqual(
+    none.bought.rows.map((row) => row.months),
+    [[], []],
+  )
   const [first, second] = found.bought.rows
   assert.equal(first?.months.length, 48)
   assert.ok(first.months[0]!.month < first.months[47]!.month)
@@ -69,7 +86,9 @@ await test('a course is read oldest first, and an unknown phrase is empty', () =
 const cid = '12368344280360434539'
 await test('a listing keeps its facts and never its raw form', () => {
   const { order, sent } = ask({ product: 'businessProfile', place: { cid } })
-  const found = read(businessListing(sent), order)
+  const listing = businessListing(sent)
+  const found = read(listing, order)
+  assert.deepEqual(read(unknownTotal(listing), order), found)
   assert.ok(found.ok && found.bought?.kind === 'listing')
   const { facts, stars, rating, votes } = found.bought
   assert.deepEqual([rating, votes, stars?.[5]], [4.4, 87, 56])
@@ -88,7 +107,11 @@ await test('a listing keeps its facts and never its raw form', () => {
   // Another listing is no answer, and none at all is one.
   const other = read(businessListing(sent, { cid: '99' }), order)
   assert.ok(!other.ok || !other.bought)
-  const none = read(businessListing(sent, null), order)
+  const incomplete = businessListing(sent, null).replace('"items_count":0', '"items_count":1')
+  assert.equal(read(incomplete, order).ok, false)
+  const empty = businessListing(sent, null)
+  const none = read(empty, order)
+  assert.deepEqual(read(unknownTotal(empty), order), none)
   assert.ok(none.ok && none.bought?.kind === 'listing' && none.bought.facts === null)
 })
 await test('reviews arrive later and carry nobody', () => {
@@ -104,7 +127,21 @@ await test('reviews arrive later and carry nobody', () => {
   const get: ProviderRequest = { method: 'GET', url, headers: {} }
   assert.equal(readLater(desk.reply(get), order, ticket), 'waiting')
   const raw = desk.reply(get)
+  const incomplete = raw.replace('"items_count":1', '"items_count":2')
+  assert.equal(readLater(incomplete, order, ticket), undefined)
   const found = readLater(raw, order, ticket)
+  assert.deepEqual(readLater(unknownTotal(raw), order, ticket), found)
+  const reply = JSON.parse(raw) as { tasks: [{ result_count: number; result: unknown }] }
+  const task = reply.tasks[0]
+  task.result = [{ items: null, items_count: 0, total_count: null }]
+  const empty = readLater(JSON.stringify(reply), order, ticket)
+  assert.ok(empty && empty !== 'waiting' && empty.kind === 'reviews')
+  assert.deepEqual(empty.rows, [])
+  task.result_count = 0
+  for (const result of [null, [], undefined]) {
+    task.result = result
+    assert.deepEqual(readLater(JSON.stringify(reply), order, ticket), empty)
+  }
   assert.ok(found && found !== 'waiting' && found.kind === 'reviews')
   assert.deepEqual([found.rating, found.votes, found.rows.length], [4.4, 87, 1])
   assert.deepEqual(
@@ -116,6 +153,7 @@ await test('reviews arrive later and carry nobody', () => {
   assert.equal(readLater(raw, order, 'anderer'), 'waiting')
 })
 await test('names leave the texts without tearing words apart', () => {
+  assert.equal(withoutName('Hello Jean-Luc!', 'Jean-Luc Dupont', 'answer'), 'Hello […]!')
   assert.equal(withoutName('Danke Max!', 'Max Moritz', 'answer'), 'Danke […]!')
   assert.equal(withoutName('Maximal gut', 'Max Moritz', 'answer'), 'Maximal gut')
   assert.equal(withoutName('Der Rosen wegen', 'Rosen', 'review'), 'Der […] wegen')

@@ -133,7 +133,7 @@
 }
 .bl-results {
   container-type: inline-size;
-  scroll-margin-top: calc(var(--header) + 10px);
+  scroll-margin-top: calc(var(--header) - var(--clear, 0px) + 10px);
 }
 .bl-counts > .btn.row {
   padding: var(--pad);
@@ -296,7 +296,7 @@
   margin-inline-end: auto;
 }
 .bl-detail {
-  scroll-margin-block: calc(var(--header) + 12px) 80px;
+  scroll-margin-block: calc(var(--header) - var(--clear, 0px) + 12px) 80px;
   padding: var(--pad);
   text-align: start;
   background: var(--inset);

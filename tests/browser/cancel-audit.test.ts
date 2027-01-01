@@ -5,6 +5,7 @@ import { policy } from '@crawlfoundry/core'
 import { complete, prepare } from '@crawlfoundry/core/worker'
 import { openDatabase, work } from '@crawlfoundry/database'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 await test('cancel explicitly, keep the old run in history and start a different audit in either language', async () => {
   await using p = await product()
@@ -32,7 +33,7 @@ await test('cancel explicitly, keep the old run in history and start a different
   await visible('Abgebrochen')
   await page.reload()
   await visible('Abgebrochen')
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await visible('Cancelled')
   await click('Audit sample')
   const next = page.waitForResponse(root + '/audits')

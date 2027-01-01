@@ -1,3 +1,4 @@
+import type { Compact } from '../display/compact.ts'
 import { bars, lines } from '../display/charts.ts'
 import { h, type Child } from '../display/dom.ts'
 import { measurer, measureWords } from '../display/measure.ts'
@@ -8,11 +9,13 @@ import {
   choice,
   figures,
   known,
+  movement,
   notice,
   pathOf,
   plainCard,
   prose,
   section,
+  spanOf,
   table,
   toned,
   type Column,
@@ -33,10 +36,7 @@ const words = {
   linked: ['Verlinkt', 'Linked'],
   leading: ['Anteil an Nennungen', 'Share of voice'],
   answers: ['Antworten', 'Answers'],
-  ofAnswers: [
-    'in {hits, number} von {count, number} Antworten',
-    'in {hits, number} of {count, number} answers',
-  ],
+  ofAnswers: ['in {hits} von {count} Antworten', 'in {hits} of {count} answers'],
   origin: ['Wo die Antworten stehen', 'Where people read the answers'],
   app: ['Apps', 'Apps'],
   search: ['Google', 'Google'],
@@ -58,26 +58,25 @@ const words = {
   questions: ['Fragen', 'Questions'],
   askedOn: ['Antworten vom {date}', 'Answers of {date}'],
   cellPlace: ['Genannt an Stelle {place}', 'Named in place {place}'],
-  cellNamed: ['Genannt', 'Named'],
   cellLinked: ['Genannt und verlinkt', 'Named and linked'],
   cellOnlyLinked: ['Nur verlinkt', 'Only linked'],
   cellMissing: ['Nicht genannt', 'Not named'],
   cellNone: ['Nicht gefragt', 'Not asked'],
   legend: ['Zahl: Stelle unter den genannten Namen', 'Number: place among the names'],
-  openAnswer: ['Antwort von {assistant} lesen: {state}', 'Read the answer of {assistant}: {state}'],
+  openAnswer: ['Antwort von {assistant} lesen: {state}', 'Read {assistant}’s answer: {state}'],
   gapGoal: [
     'Bei der Frage „{question}“ von KI-Assistenten genannt werden',
     'Be named by AI assistants for the question “{question}”',
   ],
   gapReason: [
-    'Am {date} nannte keiner von {count, number} gefragten Assistenten die Marke.',
-    'On {date} none of {count, number} assistants that were asked named the brand.',
+    'Am {date} nannte keiner der {count} befragten Assistenten die Marke.',
+    'On {date} none of the {count} assistants asked named the brand.',
   ],
-  nothing: ['Hier sind noch keine Antworten gespeichert.', 'No answers are stored here yet.'],
+  nothing: ['Noch keine Antworten gespeichert.', 'No saved answers yet.'],
   voice: ['Anteil an allen Nennungen', 'Share of all mentions'],
   voiceNone: [
-    'Für den Vergleich fehlen Fragen, in deren Antworten Marken genannt werden.',
-    'The comparison needs questions whose answers name brands.',
+    'Zum Vergleich fehlen Antworten mit Markennamen.',
+    'Comparison needs answers naming brands.',
   ],
   moved: ['Gewonnen und verloren', 'Won and lost'],
   between: ['{before} gegen {now}', '{before} against {now}'],
@@ -88,7 +87,7 @@ const words = {
   wonLink: ['Neu verlinkt', 'Newly linked'],
   lostLink: ['Nicht mehr verlinkt', 'No longer linked'],
   rankMoved: ['Stelle {before} auf {now}', 'place {before} to {now}'],
-  noMoves: ['Zwischen beiden Tagen hat sich nichts geändert.', 'Nothing changed between the two days.'],
+  noMoves: ['Keine Änderung zwischen beiden Tagen.', 'No change between the two days.'],
   topics: ['Themen', 'Topics'],
   answersOf: ['Antworten von {assistant}', 'Answers of {assistant}'],
   answerOf: ['Antwort von {assistant}', 'Answer of {assistant}'],
@@ -96,9 +95,9 @@ const words = {
   others: ['Auch genannt', 'Also named'],
   pages: ['Verlinkte Seiten', 'Linked pages'],
   followUps: ['Anschlussfragen', 'Follow-up questions'],
-  whole: ['Ganze Antwort zeigen', 'Show the whole answer'],
+  whole: ['Ganze Antwort zeigen', 'Show full answer'],
   less: ['Weniger zeigen', 'Show less'],
-  cut: ['Gekürzt. Der Rest steht in Crawl Foundry.', 'Shortened. The rest is in Crawl Foundry.'],
+  cut: ['Gekürzt. Den Rest findest du in Crawl Foundry.', 'Shortened. See the rest in Crawl Foundry.'],
   brandAt: ['{brand} je Modell', '{brand} by model'],
 } as const satisfies Words
 // What the preview holds back beside the answers.
@@ -193,21 +192,18 @@ type Detail = Assistant & {
 
 const nameOf = ({ provider, model }: Assistant) => (provider ? providerName(provider) : model)
 const keyOf = ({ provider, model }: Assistant) => `${provider ?? ''} ${model}`
-const spanOf = ({ f }: V, { site, period }: Answer) => [site?.domain, period && f.span(period)]
-const moved = ({ f }: V, value: number | null | undefined) =>
-  value ? toned(value > 0 ? 'good' : 'bad', value > 0 ? '▲ ' : '▼ ', f.number(Math.abs(value))) : null
 const tallies = (view: V, tally: Tally, change?: Summary['change']) => {
   const { t, f } = view
   return [
     {
       label: t('named'),
       value: known(view, tally.mentionedPercent, f.percent),
-      more: moved(view, change?.mentioned),
+      more: movement(view, change?.mentioned, 'more'),
     },
     {
       label: t('linked'),
       value: known(view, tally.citedPercent, f.percent),
-      more: moved(view, change?.cited),
+      more: movement(view, change?.cited, 'more'),
     },
     { label: t('answers'), value: f.number(tally.answers) },
   ]
@@ -293,7 +289,7 @@ function summary(view: V, answer: Answer<Summary>, go: Go): Paint {
                     {
                       label: t('leading'),
                       value: known(view, own.sharePercent, f.percent),
-                      more: moved(view, shareOfVoice.changePoints),
+                      more: movement(view, shareOfVoice.changePoints, 'more'),
                     },
                   ]
                 : []),
@@ -357,20 +353,20 @@ function summary(view: V, answer: Answer<Summary>, go: Go): Paint {
 
 // ------------------------------------------------------------ questions against assistants
 
-type State = 'cellLinked' | 'cellNamed' | 'cellOnlyLinked' | 'cellMissing' | 'cellNone'
+type State = 'cellLinked' | 'named' | 'cellOnlyLinked' | 'cellMissing' | 'cellNone'
 const stateOf = (cell: Pick<Cell, 'mentioned' | 'cited'> | undefined): State =>
   !cell
     ? 'cellNone'
     : cell.mentioned
       ? cell.cited
         ? 'cellLinked'
-        : 'cellNamed'
+        : 'named'
       : cell.cited
         ? 'cellOnlyLinked'
         : 'cellMissing'
 const looks: Record<State, { class: string; sign: string }> = {
   cellLinked: { class: 'said-1', sign: '✓' },
-  cellNamed: { class: 'said-2', sign: '✓' },
+  named: { class: 'said-2', sign: '✓' },
   cellOnlyLinked: { class: 'said-3', sign: '↗' },
   cellMissing: { class: 'said-4', sign: '×' },
   cellNone: { class: 'said-0', sign: '' },
@@ -473,7 +469,7 @@ function matrix(view: V, first: Answer<Results>, go: Go): Paint {
             h(
               'ul',
               { class: 'key' },
-              (['cellLinked', 'cellNamed', 'cellOnlyLinked', 'cellMissing', 'cellNone'] as const)
+              (['cellLinked', 'named', 'cellOnlyLinked', 'cellMissing', 'cellNone'] as const)
                 .filter((state) =>
                   rows.some((row) =>
                     [...asked.keys()].some((key) => stateOf(cellOf(row, key)) === state),
@@ -526,7 +522,7 @@ function matrix(view: V, first: Answer<Results>, go: Go): Paint {
                   }),
                 ],
                 rows,
-                { label: t('matrix'), id: ({ promptId }) => promptId },
+                { label: t('matrix') },
               ),
             ),
             gap &&
@@ -665,7 +661,7 @@ function changes(view: V, first: Answer<Changes>, go: Go): Paint {
               },
             ],
             rows,
-            { label: t('moved'), id: ({ answerId }) => answerId },
+            { label: t('moved') },
           )
         : notice(t('noMoves')),
     )
@@ -716,7 +712,7 @@ function topics(view: V, answer: Answer<Topics>, go: Go): Paint {
               },
             ],
             items,
-            { label: t('topics'), id: ({ topic }) => topic ?? '' },
+            { label: t('topics') },
           )
         : notice(t('nothing')),
     )
@@ -757,7 +753,7 @@ function report(view: V, answer: Answer<Report>, go: Go): Paint {
               },
             ],
             models,
-            { label: t('brandAt', { brand }), id: ({ model }) => model },
+            { label: t('brandAt', { brand }) },
           )
         : notice(t('nothing')),
     )
@@ -875,7 +871,7 @@ function detail(view: V, answer: Answer<Detail>, go: Go): Paint {
 }
 
 // What AI assistants say about the brand, from the overview down to one answer.
-export default display({
+export default /* @__PURE__ */ display({
   shows: ['ai_visibility_get', 'ai_answers'],
   calls: ['ai_visibility_get', 'ai_answers', 'ai_preview', 'purchases_confirm', taskTool],
   words,
@@ -899,3 +895,38 @@ export default display({
         : () => plainCard(view, answer)
     }),
 })
+
+export const compact: Compact = (answer, { t, f }) => {
+  const data = typed<Summary | Report | Results | Topics | Detail | { items: Row[] }>(answer).data
+  const title = t('ai')
+  const metric = t('mentions')
+  if ('assistants' in data || 'models' in data) {
+    const models = 'models' in data ? data.models : data.assistants
+    return {
+      title,
+      label: t('model'),
+      metric,
+      percent: true,
+      rows: models.map((row) => [row.model, row.mentionedPercent]),
+      ...('points' in data && {
+        trend: data.points.map((point) => [f.dayMonth(point.day), point.mentionedPercent] as const),
+      }),
+    }
+  }
+  if ('question' in data)
+    return {
+      title,
+      label: t('question'),
+      metric,
+      rows: [[data.question, Number(data.mentioned)]],
+    }
+  return {
+    title,
+    label: t('question'),
+    metric,
+    rows: (data.items ?? []).map((row) => [
+      'question' in row ? row.question : (row.topic ?? t('unknown')),
+      typeof row.mentioned === 'boolean' ? Number(row.mentioned) : row.mentioned,
+    ]),
+  }
+}

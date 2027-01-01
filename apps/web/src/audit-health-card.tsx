@@ -7,14 +7,15 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from 'react'
-import { Badge, Button, Icon, Panel, type Tone } from '@crawlfoundry/ui'
+import { Badge, Panel, type Tone } from '@crawlfoundry/ui'
 
 export type HealthTone = Tone
 
 export type HealthBreakdownRow = {
   key: string
   label: string
-  percent: number
+  // Null: not measured.
+  percent: number | null
   count?: number | undefined
   countLabel?: string | undefined
   tone?: HealthTone | undefined
@@ -28,17 +29,10 @@ export type HealthHistoryPoint = {
   affectedPages?: number | undefined
 }
 
-export type HealthFixFirst = {
-  label: string
-  count: number
-  countLabel?: string | undefined
-  tone?: HealthTone | undefined
-  onClick?: (() => void) | undefined
-}
-
 export type HealthCardFacts = {
   crawled: number
-  httpErrors: number
+  // Null: not measured.
+  httpErrors: number | null
   errorPages: number
 }
 
@@ -70,21 +64,24 @@ export type HealthCardLabels = {
     httpErrors: string
     errorPages: string
   }
-  fixFirstKicker: string
-  fixFirstAction: string
 }
 
 export type HealthCardProps = {
   score: number
   statusLabel: string
   statusTone: HealthTone
+  // Why there is no change since the last run, and the longer reason as its tip.
   note?: string | undefined
+  noteHint?: string | undefined
   previousScore?: number | null | undefined
   delta?: number | null | undefined
+  // What a given delta counts.
+  deltaHint?: string | undefined
   facts: HealthCardFacts
+  // Why a figure was not measured.
+  unmeasured?: string | undefined
   breakdown: HealthBreakdownRow[]
   history: HealthHistoryPoint[]
-  fixFirst?: HealthFixFirst | undefined
   labels: HealthCardLabels
   locale?: string | undefined
 }
@@ -152,11 +149,13 @@ export function HealthCard({
   statusTone,
   previousScore,
   note,
+  noteHint,
   delta: explicitDelta,
+  deltaHint,
   facts,
+  unmeasured,
   breakdown,
   history,
-  fixFirst,
   labels,
   locale,
 }: HealthCardProps) {
@@ -314,9 +313,17 @@ export function HealthCard({
       title={labels.title}
       tools={
         <span className="ahc-title-tools">
-          {note && <span className="sub">{note}</span>}
+          {note && (
+            <span className="sub" title={noteHint}>
+              <span className="sr">{note}</span>
+              <span aria-hidden="true">–</span>
+            </span>
+          )}
           {priorDelta !== null && (
-            <span className={`ahc-delta-text ${deltaTone(priorDelta)}`}>
+            <span
+              className={`ahc-delta-text ${deltaTone(priorDelta)}`}
+              title={previousScore == null ? deltaHint : undefined}
+            >
               {formatDeltaWithArrow(priorDelta, locale)} {labels.vsPrevious}
             </span>
           )}
@@ -382,7 +389,7 @@ export function HealthCard({
             <div className="ahc-trend-wrap">
               <div className="ahc-trend-meta">
                 <span>{labels.trendHeading(sortedHistory.length)}</span>
-                {totalDelta !== null && firstPoint && (
+                {totalDelta !== null && firstPoint && !note && (
                   <b className={`ahc-trend-delta ${deltaTone(totalDelta)}`}>
                     {labels.trendDelta(formatSigned(totalDelta, locale), firstPoint.runNumber)}
                   </b>
@@ -545,7 +552,9 @@ export function HealthCard({
               </div>
               <div className="ahc-kpi">
                 <span title={labels.kpis.httpErrors}>{labels.kpis.httpErrors}</span>
-                <strong>{facts.httpErrors.toLocaleString(locale)}</strong>
+                <strong title={facts.httpErrors === null ? unmeasured : undefined}>
+                  {facts.httpErrors?.toLocaleString(locale) ?? '–'}
+                </strong>
               </div>
               <div className="ahc-kpi">
                 <span title={labels.kpis.errorPages}>{labels.kpis.errorPages}</span>
@@ -555,13 +564,17 @@ export function HealthCard({
 
             <ul className={`ahc-parts${hasCounts ? ' has-counts' : ''}`}>
               {breakdown.map((row) => {
-                const pct = clampScore(row.percent)
+                const pct = clampScore(row.percent ?? 0)
                 const tone = row.tone ?? defaultRowTone(pct)
                 const countText =
                   row.countLabel ??
                   (row.count !== undefined ? row.count.toLocaleString(locale) : undefined)
                 return (
-                  <li key={row.key} className="ahc-part">
+                  <li
+                    key={row.key}
+                    className="ahc-part"
+                    title={row.percent === null ? unmeasured : undefined}
+                  >
                     <span className="ahc-part-name" title={row.label}>
                       {row.label}
                     </span>
@@ -576,7 +589,9 @@ export function HealthCard({
                         <rect className="ahc-meter-fill" width={Math.max(pct, 2)} height="6" rx="3" />
                       )}
                     </svg>
-                    <span className="ahc-part-val">{formatPercent(pct, locale)}</span>
+                    <span className="ahc-part-val">
+                      {row.percent === null ? '–' : formatPercent(pct, locale)}
+                    </span>
                     {hasCounts && (
                       <span className="ahc-part-cnt" title={countText}>
                         {countText ?? ''}
@@ -589,39 +604,6 @@ export function HealthCard({
           </div>
         </div>
       </div>
-
-      {fixFirst &&
-        (fixFirst.onClick ? (
-          <Button variant="row" className="ahc-foot" onClick={fixFirst.onClick}>
-            <span className={`ahc-foot-mark ${fixFirst.tone ?? 'amber'}`}>
-              <i aria-hidden="true" />
-              <span>{labels.fixFirstKicker}</span>
-            </span>
-            <span className="ahc-foot-issue" title={fixFirst.label}>
-              {fixFirst.label}
-            </span>
-            <span className="ahc-foot-pages">
-              · {fixFirst.countLabel ?? labels.pagesCount(fixFirst.count)}
-            </span>
-            <span className="ahc-foot-go">
-              <span>{labels.fixFirstAction}</span>
-              <Icon name="next" />
-            </span>
-          </Button>
-        ) : (
-          <div className="ahc-foot">
-            <span className={`ahc-foot-mark ${fixFirst.tone ?? 'amber'}`}>
-              <i aria-hidden="true" />
-              <span>{labels.fixFirstKicker}</span>
-            </span>
-            <span className="ahc-foot-issue" title={fixFirst.label}>
-              {fixFirst.label}
-            </span>
-            <span className="ahc-foot-pages">
-              · {fixFirst.countLabel ?? labels.pagesCount(fixFirst.count)}
-            </span>
-          </div>
-        ))}
     </Panel>
   )
 }

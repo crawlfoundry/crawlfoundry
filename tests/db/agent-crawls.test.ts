@@ -12,7 +12,7 @@ import { work, type Principal } from '@crawlfoundry/database'
 import { samples } from '@crawlfoundry/worker/sample'
 import type { z } from 'zod'
 import { without, type Program, type Reply } from '../agent.ts'
-import { buying, hosted } from '../purchases.ts'
+import { buying, hosted, samePendingOrder } from '../purchases.ts'
 import { articlePage } from './article-page.ts'
 
 const domain = 'garten.auditfixture'
@@ -37,12 +37,29 @@ await test('a crawl with a price is bought, never started in silence', async (su
   const crawls = async () =>
     (await t.admin.query('SELECT id FROM jobs.operation WHERE workspace_id=$1', [a])).rowCount
   const job = (id: string) => getOperation(t.app, owner, a, id as OperationId)
+  const delivery = { type: 'html', cache: false, ttfb: 801 } as const
   const crawl = (id: string, onPage: () => Promise<unknown> = () => Promise.resolve()) =>
     processAudit(
       t.worker,
-      samples(undefined, async ({ path }) => {
+      samples(undefined, async ({ path, resource }) => {
         await onPage()
-        return articlePage(path, 49, 'plain')
+        if (resource === 'asset' && path === '/hidden.css') return { ok: false, reason: 'robots' }
+        if (resource === 'asset')
+          return {
+            ok: true,
+            path,
+            status: path === '/missing.png' ? 404 : 200,
+            redirects: 0,
+            asset: true,
+            html: '',
+            ...(path === '/big.js' && { assetBytes: 1000001, delivery }),
+            ...(path === '/empty.png' && { assetBytes: 0 }),
+          }
+        const reply = await articlePage(path, 49, 'plain')
+        if (path === '/' && reply.ok)
+          reply.html +=
+            '<img src="/missing.png" alt="Logo"><img src="/empty.png" alt="Icon"><script src="/big.js"></script><link rel="stylesheet" href="/hidden.css">'
+        return reply
       }),
       id as OperationId,
     )
@@ -98,7 +115,7 @@ await test('a crawl with a price is bought, never started in silence', async (su
     assert.equal(purchase.budget?.periodLeftCents, 1997)
     assert.deepEqual(await t.wallet(), { balance: 1000, reserved: 3 })
     // The answer got lost and the program confirms again.
-    assert.deepEqual(await t.confirm(program, id), purchase)
+    samePendingOrder(purchase, await t.confirm(program, id))
     assert.equal(await crawls(), 1)
 
     const [run] = purchase.runs
@@ -115,6 +132,47 @@ await test('a crawl with a price is bought, never started in silence', async (su
 
     await crawl(run)
     assert.equal((await job(run)).status, 'completed')
+    const findings = await t.server.call(program, 'audit_findings', { view: 'list' })
+    assert.equal(findings.status, 200)
+    const assets = {
+      checked: 3,
+      unchecked: 1,
+      robots: 1,
+      limit: 0,
+      throttled: 0,
+      restricted: 0,
+      unreachable: 0,
+    }
+    assert.partialDeepStrictEqual(findings.body.data, { assetRequestLimit: 500, run: { assets } })
+    const details = await t.server.call(program, 'page_details', { url: '/', sections: ['resources'] })
+    assert.equal(details.status, 200)
+    assert.partialDeepStrictEqual(details.body.data, {
+      sections: { resources: { assets: [{ path: '/big.js', delivery }] } },
+    })
+    for (const [rule, severity] of [
+      ['asset_broken', 'error'],
+      ['asset_large', 'warning'],
+      ['asset_empty', 'warning'],
+      ['asset_type', 'warning'],
+      ['asset_cache', 'warning'],
+      ['asset_slow', 'warning'],
+    ] as const) {
+      const byRule = await t.server.call(program, 'audit_findings', { view: 'rule', rule })
+      assert.equal(byRule.status, 200)
+      assert.partialDeepStrictEqual(byRule.body.data, { items: [{ path: '/', count: 1 }] })
+      const result = await t.server.rest(
+        second,
+        'GET',
+        `/api/v1/sites/${a}/audits/latest/findings/${rule}`,
+      )
+      assert.equal(result.status, 200)
+      assert.partialDeepStrictEqual(result.body.data, {
+        assetRequestLimit: 500,
+        run: { assets },
+        rule: { rule, severity },
+        items: [{ path: '/', count: 1 }],
+      })
+    }
     // 50 pages cost one cent, the rest is free again.
     const done = await t.confirm(program, id)
     assert.partialDeepStrictEqual(done, { chargedCents: 1, budget: { periodLeftCents: 1999 } })
@@ -133,6 +191,17 @@ await test('a crawl with a price is bought, never started in silence', async (su
     assert.deepEqual(rows[0]?.urls, ['/artikel/1', '/artikel/2'])
     await crawl(run)
     assert.equal((await job(run)).status, 'completed')
+  })
+
+  await suite.test('skipping the file check omits its coverage and limit', async () => {
+    const run = await bought(program, { pageLimit: 30, assets: false })
+    await crawl(run)
+    assert.equal((await job(run)).status, 'completed')
+    const result = await t.server.call(program, 'audit_findings', { view: 'list' })
+    assert.equal(result.status, 200)
+    const data = result.body.data as { run: object }
+    assert.ok(!('assetRequestLimit' in data))
+    assert.ok(!('assets' in data.run))
   })
 
   await suite.test('a connection that may not buy sends the person to the app', async () => {

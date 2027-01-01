@@ -7,6 +7,85 @@ import { openDatabase } from '@crawlfoundry/database'
 import { setup } from '../setup.ts'
 import { preparePayments } from './payment-setup.ts'
 
+await test('only an observed outcome ends an unpaid checkout, and late money still posts', async () => {
+  await using t = await setup({}, { own: true })
+  await using x = await preparePayments(t)
+  const sim = polarSimulator()
+  const providers = sim.providers()
+  const key = randomBytes(32)
+  const service = paymentService(t.app, { origin: 'https://app.example', key, providers })
+  const accountId = randomUUID()
+  const saved = await service.save(x.other, {
+    id: accountId,
+    version: 0,
+    mode: 'test',
+    provider: 'polar',
+    product: sim.product,
+    key: sim.key,
+    hookSecret: sim.hookSecret,
+  })
+  const account = saved.board.accounts[0]!
+  const enabled = await service.command(x.other, {
+    action: 'enable',
+    id: accountId,
+    version: account.version,
+  })
+  assert.equal(enabled.result, 'ok')
+  const buyer = await x.signed(x.owner)
+  const foreign = await x.order(accountId, 1000, false, x.other, x.foreignOrg)
+  for (const id of [foreign, randomUUID()])
+    await assert.rejects(service.status(buyer, x.org, id, true, true), { code: 'not_found' })
+  await assert.rejects(x.run(t.app, buyer, 'note_payment_state', randomUUID(), 1, foreign, 'expired'), {
+    code: 'forbidden',
+  })
+  for (const state of ['failed', 'expired', 'review'] as const) {
+    const made = await service.start(buyer, x.org, {
+      requestId: randomUUID(),
+      accountId,
+      netCents: 500,
+      grossCents: null,
+      business: false,
+      locale: 'de',
+      returnPath: '/o/unknown/w/no-site/keywords',
+    })
+    assert.ok(made.ok)
+    const session = made.url.split('/').at(-1)!
+    await t.admin.query(
+      'UPDATE billing.checkout SET created_at=created_at-172800000,expires_at=expires_at-172800000 WHERE id=$1',
+      [made.id],
+    )
+    const remote = sim.checkout(session)!
+    const metadata = remote.metadata
+    if (state === 'review') remote.metadata = {}
+    else remote.status = state
+    assert.equal((await service.status(buyer, x.org, made.id, true)).state, 'checking')
+    await runPayments(x.worker, key, providers)
+    const outcome = await service.status(buyer, x.org, made.id, false, true)
+    assert.partialDeepStrictEqual(outcome, {
+      state,
+      paidCents: null,
+      creditedCents: 0,
+      celebrate: false,
+      returnPath: null,
+    })
+    assert.ok(!('notCharged' in outcome))
+    remote.metadata = metadata
+    const id = sim.pay(session)
+    const message = sim.message(sim.hookSecret, 'order.paid', { id, checkout_id: session })
+    await service.receive(account.hook, new Headers(message.headers), message.body)
+    await runPayments(x.worker, key, providers)
+    assert.equal((await service.status(buyer, x.org, made.id, false)).state, 'paid')
+    // A previous row has no historical readings. The amount still comes from the ledger.
+    await t.admin.query('UPDATE billing.checkout SET credit_snapshot=NULL WHERE id=$1', [made.id])
+    assert.partialDeepStrictEqual(await service.status(buyer, x.org, made.id, false), {
+      creditedCents: 500,
+      before: null,
+      after: null,
+      celebrate: false,
+    })
+  }
+})
+
 await test('payment sales', async (s) => {
   await using t = await setup({}, { own: true })
   await using x = await preparePayments(t)
@@ -323,6 +402,11 @@ await test('payment sales', async (s) => {
         assert.equal(await p.dispute('dispute', 'dp_closed'), 'applied')
         assert.equal(await free(), start)
         assert.equal(await p.dispute('lose', 'dp_closed'), 'applied')
+        assert.partialDeepStrictEqual(await x.run(t.app, mine, 'payment_status', x.org, id), {
+          dispute: 'lost',
+          refundedNetCents: 1000,
+          after: { availableCents: 0 },
+        })
         assert.equal(await p.dispute('win', 'dp_closed'), 'applied')
         assert.equal(await free(), start + 1000)
         assert.equal(await p.refund(1190), 'applied')
@@ -416,9 +500,26 @@ await test('payment sales', async (s) => {
       const small = (await buy()) as { id: string }
       assert.ok(small.id)
       assert.equal(await x.run(app, mine, 'bind_session', team, small.id, 'cs_' + small.id), true)
+      const service = paymentService(app, {
+        key: randomBytes(32),
+        origin: 'https://app.example',
+        providers: {},
+      })
+      const status = (id: string) => service.status(mine, team, id, true, true)
       const privatePayment = x.purchase(polar, small.id, { net: 500, tax: 95 })
+      assert.equal((await status(small.id)).celebrate, false)
       assert.equal(await privatePayment.pay(), 'applied')
       assert.equal(await privatePayment.pay(), 'applied')
+      const receipts = await Promise.all([status(small.id), status(small.id)])
+      assert.equal(receipts.filter((r) => r.celebrate).length, 1)
+      assert.partialDeepStrictEqual(await status(small.id), {
+        state: 'paid',
+        paidCents: 595,
+        creditedCents: 500,
+        before: { availableCents: 0, balanceCents: 0 },
+        after: { availableCents: 500, balanceCents: 500 },
+        celebrate: false,
+      })
       // Repeating the original order still works after Polar has filled in the tax.
       assert.partialDeepStrictEqual(await buy(), {
         id: small.id,
@@ -438,6 +539,7 @@ await test('payment sales', async (s) => {
       assert.equal(await x.run(app, mine, 'request_refund', team, id, 1, 1250), 'ok')
       assert.deepEqual(await ways(), all('3750'))
       assert.equal(await reserve(3751), 'balance')
+      assert.partialDeepStrictEqual(await status(id), { pendingCents: 1250, celebrate: false })
       // The approved refund on its way to Polar changes nothing for the rest.
       assert.equal(await x.run(app, x.other, 'decide_refund', id, 2, 'true', 'Kulanz'), 'ok')
       assert.deepEqual(await ways(), all('3750'))
@@ -448,6 +550,12 @@ await test('payment sales', async (s) => {
       assert.equal(await p.refund(1488, 1250, rows[0]!.hold), 'applied')
       assert.deepEqual(await ways(), all('3750'))
       assert.equal(await p.dispute('dispute', 'dp_cloud'), 'applied')
+      assert.partialDeepStrictEqual(await status(id), {
+        dispute: 'open',
+        refundedNetCents: 1250,
+        after: { balanceCents: 5000, availableCents: 5000 },
+        celebrate: false,
+      })
       assert.equal((await ways())[0], '0')
       assert.equal(await reserve(1), 'balance')
       // The refund comes back meanwhile. Its amount stays frozen with the rest until the case is won.

@@ -3,7 +3,9 @@ import { globSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { z } from 'zod'
 import { AgentRight } from '@crawlfoundry/contracts/agent/common'
+import { ConflictReason, errorRules } from '@crawlfoundry/contracts/errors'
 import { capabilities } from '@crawlfoundry/core/capabilities'
+import { openApi } from '@crawlfoundry/core/capabilities/openapi'
 import { agentTools, instructions } from '@crawlfoundry/core/capabilities/tools'
 
 // A program calls what a text names, so every tool in a description, a hint or a page of the
@@ -36,6 +38,7 @@ for (const { id, input, output } of capabilities.capabilities) {
   for (const word of id.split('.')) words.add(word)
 }
 for (const { uses } of capabilities.tools) for (const way of uses.keys()) words.add(way)
+for (const code of [...Object.keys(errorRules), ...ConflictReason.options]) words.add(code)
 
 const part = (word: string, index: number) => word.split('_').at(index)
 const [areas, verbs] = [0, -1].map((index) => new Set([...names].map((name) => part(name, index))))
@@ -52,6 +55,47 @@ const found = (texts: [place: string, text: string][], verb?: boolean) =>
   texts.flatMap(([place, text]) => unknown(text, verb).map((word) => `${place}: ${word}`))
 const files = (pattern: string) =>
   globSync(pattern).map((file): [string, string] => [file, readFileSync(file, 'utf8')])
+
+await test('REST describes paths in both languages and translates common parameters', () => {
+  type Operation = {
+    operationId: string
+    description: string
+    parameters: { name: string; description?: string }[]
+  }
+  for (const language of ['de', 'en'] as const) {
+    const { paths } = JSON.parse(openApi(capabilities, language, 'https://app.example')) as {
+      paths: Record<string, Record<string, Operation>>
+    }
+    const operations = Object.values(paths).flatMap((path) => Object.values(path))
+    const tag = operations.find(({ operationId }) => operationId === 'keywords.tag_add')
+    assert.ok(tag?.description.includes('POST /api/v1/sites/{siteId}/keywords/bulk'))
+    for (const op of operations)
+      assert.doesNotMatch(op.description, /keywords_save|purchases_confirm|backlinks_list/)
+    const list = operations.find(({ operationId }) => operationId === 'keywords.list')
+    const limit = list?.parameters.find(({ name }) => name === 'limit')
+    assert.match(limit?.description ?? '', language === 'de' ? /Zeilen je Seite/ : /Rows per page/)
+  }
+})
+
+await test('both OpenAPI languages expose the same ten comparison operations as MCP', () => {
+  const ops = capabilities.capabilities.filter(({ id }) => id.startsWith('content.comparison'))
+  assert.equal(ops.length, 10)
+  for (const language of ['de', 'en'] as const) {
+    const { paths } = JSON.parse(openApi(capabilities, language, 'https://app.example')) as {
+      paths: Record<string, Record<string, { operationId: string; summary: string }>>
+    }
+    const root = '/api/v1/sites/{siteId}'
+    assert.ok(!Object.keys(paths).some((path) => path.startsWith(root + '/ai/lab')))
+    for (const entry of ops) {
+      const op = paths[root + entry.rest.path]?.[entry.rest.method.toLowerCase()]
+      assert.equal(op?.operationId, entry.id)
+      assert.equal(op?.summary, entry.title[language])
+      const tools = capabilities.tools.filter(({ uses }) => [...uses.values()].includes(entry))
+      assert.equal(tools.length, 1)
+      assert.equal(tools[0]?.right, entry.right)
+    }
+  }
+})
 
 await test('descriptions name only tools that exist', () => {
   const texts = [

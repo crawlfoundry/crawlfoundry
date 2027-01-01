@@ -3,10 +3,11 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { test } from 'node:test'
 import { sql } from 'drizzle-orm'
-import { organizationService } from '@crawlfoundry/core'
-import { organizations, type Principal } from '@crawlfoundry/database'
+import { SignupRequests } from '@crawlfoundry/contracts/signup'
+import { organizationService, signupService } from '@crawlfoundry/core'
+import { organizations, signup, type Principal } from '@crawlfoundry/database'
 import { setup, type TestSystem } from '../setup.ts'
-import { as, denied, inCloud, people, sha, sweep, visit } from './signup-fixture.ts'
+import { as, delivered, denied, inCloud, people, sha, sweep, visit } from './signup-fixture.ts'
 
 const secret = 'p'.repeat(100)
 const mailServer = (t: TestSystem) =>
@@ -26,6 +27,136 @@ const start = async (t: TestSystem, email: string, code = '123456') => {
   const state = () => visit(t, sql`SELECT app.signup_state(${ticket}) AS v`)
   return { ticket, answer, confirm, state }
 }
+
+await test('upgrading open registration without email preserves approval', async () => {
+  await using t = await setup()
+  const { operator } = await people(t)
+  assert.equal(await open(t, operator), 'approval')
+  assert.equal(await visit(t, sql`SELECT app.registration() AS v`), 'approval')
+  await mailServer(t)
+  assert.equal(await visit(t, sql`SELECT app.registration() AS v`), 'code')
+  await t.admin.query("UPDATE app.installation SET registration_mode='approval'")
+  assert.equal(await visit(t, sql`SELECT app.registration() AS v`), 'approval')
+  await t.admin.query("UPDATE app.installation SET registration_mode='code'")
+  assert.equal(await visit(t, sql`SELECT app.registration() AS v`), 'code')
+})
+
+await test('password codes are private, single use and keep the second factor', async () => {
+  await using t = await setup({ passwordHash: secret })
+  const { reader } = await people(t)
+  await mailServer(t)
+  const key = randomBytes(32)
+  const service = signupService(t.app, key, 'https://seo.example', true)
+  const visitor = '127.0.0.1'
+  const hash = () => Promise.resolve('r'.repeat(100))
+  const email = 'reader@demo.example'
+  const other = await service.forgot('unknown@demo.example', visitor)
+  const legacy = sha(randomBytes(32).toString('hex'))
+  await t.admin.query(
+    `INSERT INTO app.password_reset(user_id,token_hash,epoch,created_at,expires_at)
+     VALUES($1,$2,$3,1,9999999999999)`,
+    [reader.subject, legacy, t.epoch],
+  )
+  const request = await service.forgot(email, visitor)
+  assert.equal(await visit(t, sql`SELECT app.password_reset_open(${legacy}) AS v`), true)
+  assert.deepEqual(Object.keys(request), Object.keys(other))
+  assert.equal(request.accepted, true)
+  assert.equal(other.accepted, true)
+  assert.deepEqual(await service.resetState(request.ticket), await service.resetState(other.ticket))
+  const pending = async () => {
+    const { rows } = await t.admin.query<{ id: string; subject: string; text_body: string }>(
+      "SELECT id,subject,text_body FROM app.mail_outbox WHERE state='pending'",
+    )
+    assert.equal(rows.length, 1)
+    assert.match(rows[0]!.text_body, /^cf-handover-v1:/)
+    const text = await delivered(t, key, rows[0]!.id)
+    const code =
+      /\b([23456789ABCDEFGHJKMNPQRTUVWXYZ]{4}(?: [23456789ABCDEFGHJKMNPQRTUVWXYZ]{4}){2})\b/.exec(
+        text,
+      )?.[1]
+    assert.ok(code)
+    assert.ok(!rows[0]!.subject.includes(code))
+    return code
+  }
+  const code = await pending()
+  const reset = (value: string, from = visitor, address = email) =>
+    service.reset({ email: address, code: value, password: 'a long new password' }, from, hash)
+  const wrong = { result: 'wrong' }
+  assert.deepEqual(await reset(code, visitor, 'unknown@demo.example'), wrong)
+  assert.equal(await visit(t, sql`SELECT app.password_reset_open(${sha(request.ticket)}) AS v`), false)
+  const stored = await t.admin.query<{ lifetime: string }>(
+    'SELECT expires_at-created_at AS lifetime,row_to_json(r) AS row FROM app.password_reset r',
+  )
+  assert.equal(Number(stored.rows[0]?.lifetime), 86400000)
+  assert.ok(!JSON.stringify(stored.rows).includes(code.replaceAll(' ', '')))
+  const guess = code.startsWith('A') ? 'BBBBBBBBBBBB' : 'AAAAAAAAAAAA'
+  for (let i = 0; i < 3; i++) assert.deepEqual(await reset(guess), wrong)
+  await assert.rejects(reset(code), { code: 'rate_limited' })
+  const renew = async (from: string) => {
+    await t.admin.query("DELETE FROM app.attempt_limit WHERE kind='mail_minute'")
+    await t.admin.query('UPDATE app.password_reset SET created_at=created_at-61000')
+    return service.forgot(email, from)
+  }
+  const codes = [code]
+  for (let i = 1; i < 10; i++) {
+    if (i === 3) await assert.rejects(renew(visitor), { code: 'rate_limited' })
+    const from = i < 3 ? visitor : '192.0.2.' + Math.floor(i / 3)
+    const next = await renew(from)
+    assert.notEqual(next.ticket, request.ticket)
+    codes.push(await pending())
+  }
+  await assert.rejects(renew('192.0.2.6'), { code: 'rate_limited' })
+  const person = '192.0.2.7'
+  assert.deepEqual(await reset(codes[6]!, person), wrong)
+  await t.admin.query('UPDATE auth."user" SET "twoFactorEnabled"=true WHERE id=$1', [reader.subject])
+  assert.deepEqual(await reset(codes[7]!.toLowerCase().replace(' ', '-'), person), { result: 'done' })
+  assert.equal(await visit(t, sql`SELECT app.password_reset_open(${legacy}) AS v`), false)
+  assert.deepEqual(await reset(codes[7]!, person), wrong)
+  assert.deepEqual(await reset(codes[9]!, '192.0.2.8'), wrong)
+  await t.admin.query("DELETE FROM app.attempt_limit WHERE kind='code_day'")
+  await renew('192.0.2.9')
+  const expired = await pending()
+  await t.admin.query('UPDATE app.password_reset SET created_at=1,expires_at=2')
+  assert.deepEqual(await reset(expired, '192.0.2.9'), wrong)
+  assert.equal(
+    (await t.admin.query('SELECT FROM auth.session WHERE "userId"=$1', [reader.subject])).rowCount,
+    0,
+  )
+  const { rows: factors } = await t.admin.query(
+    'SELECT "twoFactorEnabled" FROM auth."user" WHERE id=$1',
+    [reader.subject],
+  )
+  assert.deepEqual(factors, [{ twoFactorEnabled: true }])
+})
+
+await test('a shared network keeps the address cap and separate reset requests', async () => {
+  await using t = await setup({ passwordHash: secret })
+  const { operator } = await people(t)
+  await mailServer(t)
+  await open(t, operator)
+  const service = signupService(t.app, randomBytes(32), 'https://seo.example', false)
+  const address = 'absent@example.org'
+  const visitor = '192.0.2.15'
+  const request = () => service.forgot(address, visitor)
+  for (let n = 0; n < 10; n++) {
+    await t.admin.query("DELETE FROM app.attempt_limit WHERE kind='mail_minute'")
+    assert.equal((await request()).accepted, true)
+  }
+  await assert.rejects(
+    request(),
+    (error: unknown) =>
+      !!error &&
+      typeof error === 'object' &&
+      'details' in error &&
+      Number((error.details as { retryAfter?: number }).retryAfter) > 3600,
+  )
+  const started = await service.start(
+    { email: address, password: 'p'.repeat(16), proof: 'ok' },
+    visitor,
+    () => Promise.resolve(secret),
+  )
+  assert.equal(started.step, 'code')
+})
 
 await test('registration and second factor', async (s) => {
   await using t = await setup({ passwordHash: secret })
@@ -54,6 +185,16 @@ await test('registration and second factor', async (s) => {
         id: string
         email: string
       }[]
+    const third = await start(t, 'expires@example.org')
+    const requests = SignupRequests.parse(await as(t, operator, sql`SELECT app.signup_requests() AS v`))
+    const last = requests.requests.find((r) => r.email === 'expires@example.org')
+    assert.ok(last && last.expiresAt > last.createdAt && !last.known)
+    await t.admin.query('UPDATE app.signup_request SET created_at=1,expires_at=2 WHERE id=$1', [last.id])
+    assert.equal(await third.state(), null)
+    assert.deepEqual(await as(t, operator, sql`SELECT app.decide_signup(${last.id},true) AS v`), {
+      error: 'not_found',
+    })
+    assert.equal((await list()).length, 2)
     const [a, b] = await list()
     assert.deepEqual([a!.email, b!.email], ['anna@example.org', 'weg@example.org'])
     assert.equal(await as(t, reader, sql`SELECT app.signup_requests() AS v`), null as never)
@@ -71,7 +212,7 @@ await test('registration and second factor', async (s) => {
     assert.deepEqual(rows, [{ v: false }])
   })
 
-  await s.test('registration by code: one account, five attempts, no hint about accounts', async () => {
+  await s.test('registration by code: one account, three attempts, no hint about accounts', async () => {
     await open(t, operator, false)
     assert.deepEqual((await start(t, 'neu@example.org')).answer, { error: 'not_found' })
     await mailServer(t)
@@ -93,7 +234,7 @@ await test('registration and second factor', async (s) => {
     const known = await start(t, 'neu@example.org')
     assert.equal(known.answer.known, true)
     const fresh = await start(t, 'zwei@example.org')
-    for (const expected of ['wrong', 'wrong', 'wrong', 'wrong', 'spent', 'spent']) {
+    for (const expected of ['wrong', 'wrong', 'spent', 'spent', 'spent', 'spent']) {
       assert.deepEqual(await known.confirm('999999'), { result: expected })
       assert.deepEqual(await fresh.confirm('999999'), { result: expected })
     }
@@ -169,6 +310,14 @@ await test('registration and second factor', async (s) => {
   await s.test('limits, reset for everybody and cleanup', async () => {
     const count = async (area: string, key: string) =>
       Number(await visit(t, sql`SELECT app.count_attempt(${area},${sha(key)}) AS v`))
+    for (let n = 0; n < 30; n++) assert.equal(await count('origin_ip', 'a'), 0)
+    assert.ok((await count('origin_ip', 'a')) > 0)
+    assert.equal(await count('origin_ip', 'b'), 0)
+    for (let n = 0; n <= 10; n++) {
+      await t.admin.query("DELETE FROM app.attempt_limit WHERE kind='mail_minute'")
+      const retry = await visit(t, sql`SELECT app.code_request(${sha('test')},${sha(String(n))}) AS v`)
+      assert.equal(Number(retry) === 0, n < 10)
+    }
     for (let n = 0; n < 5; n++) assert.equal(await count('signup_ip', 'a'), 0)
     assert.ok((await count('signup_ip', 'a')) > 3500)
     assert.equal(await count('signup_ip', 'b'), 0)
@@ -289,6 +438,39 @@ await test('registration and second factor', async (s) => {
       ])
       assert.deepEqual(await confirm('123456'), { result: 'gone' })
       assert.deepEqual(await guest.ask(hosted, sha('t3')), { error: 'not_found' })
+      assert.equal((await t.admin.query('SELECT FROM app.mail_outbox')).rowCount, 0)
     },
   )
+})
+
+await test('one private operator notice per new Cloud account confirmed by code', async () => {
+  await using t = await setup({ passwordHash: secret })
+  const { operator } = await people(t)
+  await mailServer(t)
+  await t.admin.query('UPDATE auth."user" SET "twoFactorEnabled"=true WHERE id=$1', [operator.subject])
+  await using cloud = await inCloud(t)
+  const hosted = cloud.system
+  assert.equal(await open(hosted, operator), 'code')
+  const email = 'new-customer@example.org'
+  const { ticket } = await start(hosted, email)
+  const { app } = hosted
+  const confirm = (code: string) =>
+    app.entry((tx) => signup.confirm(tx, app.queue, ticket, sha(ticket + code)))
+  const notices = async () =>
+    (
+      await t.admin.query<{ operator: boolean; queued: boolean; subject: string; text_body: string }>(
+        `SELECT m.recipient=u.email AS operator, m.subject, m.text_body, j.id IS NOT NULL AS queued
+         FROM app.mail_outbox m CROSS JOIN app.installation i JOIN auth."user" u ON i.operator_id=u.id
+         LEFT JOIN pgboss.job j ON j.id=m.id AND j.name='mail-v1'`,
+      )
+    ).rows
+  assert.deepEqual(await confirm('000000'), { result: 'wrong' })
+  assert.deepEqual(await notices(), [])
+  assert.deepEqual(await confirm('123456'), { result: 'done', email })
+  assert.deepEqual(await confirm('123456'), { result: 'gone' })
+  const found = await notices()
+  assert.equal(found.length, 1)
+  assert.equal(found[0]?.operator, true)
+  assert.equal(found[0]?.queued, true)
+  assert.doesNotMatch(JSON.stringify(found), /new-customer|123456/)
 })

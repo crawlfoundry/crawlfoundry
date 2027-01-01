@@ -86,6 +86,10 @@ export const chances = capability({
       ...(wanted && { reasons: wanted }),
       ...(sort && { sort }),
     })
+    const missing = await reasons(call, found.missing, {
+      metrics: ['items.volume', 'items.difficulty'],
+      serp: ['items.position'],
+    })
     return {
       data: {
         reasons: found.reasons,
@@ -114,9 +118,12 @@ export const chances = capability({
       asOf: found.asOf,
       source: found.source,
       coverage: found.coverage,
-      missing: await reasons(call, found.missing, {
-        metrics: ['items.volume', 'items.difficulty'],
-        serp: ['items.position'],
+      // Coverage includes keywords outside the results. Only positive volumes qualify.
+      missing: missing.flatMap((gap) => {
+        if (gap.reason !== 'not_measured' || !gap.fields.includes('items.volume')) return [gap]
+        return found.rows.some((row) => row.difficulty === null)
+          ? [{ ...gap, fields: ['items.difficulty'] }]
+          : []
       }),
       link,
     }

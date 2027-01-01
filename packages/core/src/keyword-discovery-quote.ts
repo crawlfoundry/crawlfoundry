@@ -18,6 +18,7 @@ import {
   dataSuppliers,
   keywordDiscovery as store,
   settings,
+  spendLimits,
   type Database,
   type Principal,
   type Scope,
@@ -28,13 +29,15 @@ import { requireMarketService } from './market-service.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { ceilingCents, quotePrice, type PriceInput } from './pricing.ts'
 import { decimal, units } from './amount.ts'
+import { isLinkLogin } from './connect-relay/account.ts'
+import { keywordIssue } from '@crawlfoundry/contracts/keywords'
 import { products } from './providers/dataforseo-products.ts'
 import { discoveryStats, maximumUsd, type DiscoveryRequest } from './providers/dataforseo-discovery.ts'
-import { fanoutModels } from './keyword-discovery-fanout.ts'
+import { questionOffer } from './discovery-questions.ts'
 import { fanoutPrompts, fold } from './keyword-discovery-text.ts'
 import { candidateFilter } from './keyword-discovery-enrich.ts'
 import { storeDiscoveryRows, type DiscoveryRow } from './keyword-discovery-rows.ts'
-import { competitorReuse, relatedPurchase } from './keyword-discovery-related.ts'
+import { competitorReuse, relatedComparison, relatedPurchase } from './keyword-discovery-related.ts'
 import { secondUnconfirmed } from './purchases/consent.ts'
 import { ideasOffer, suppliesIdeas } from './supplier-ideas.ts'
 import {
@@ -64,8 +67,7 @@ async function metricSelection(
   request: Extract<ReturnType<typeof QuoteDiscovery.parse>, { kind: 'metrics' }>,
 ) {
   if (request.keys && request.filter) throw new Fault('invalid_request')
-  if (request.filter) return store.candidateList(tx, s.site, run, candidateFilter(request.filter))
-  if (!request.keys) return store.candidateKeys(tx, s.site, run.id)
+  if (!request.keys) return store.candidateList(tx, s.site, run, candidateFilter(request.filter ?? {}))
   const wanted = new Set(request.keys)
   const selected = await store.candidatesByKey(tx, s.site, run, [...wanted])
   if (selected.length !== wanted.size) throw new Fault('not_found')
@@ -97,15 +99,19 @@ async function metricsOrder(
   }
   const needed = selected.filter((r) => request.fresh || status(r.key) !== 'current')
   const wanted = needed.filter((r) => !pending.has(r.key))
-  const buy = wanted.slice(0, runLimits.metricsPerOrder)
+  const eligible = ({ phrase }: { phrase: string }) => !keywordIssue(phrase, 'metrics')
+  const long = wanted.filter((row) => !eligible(row))
+  const short = wanted.filter(eligible)
+  const buy = short.slice(0, runLimits.metricsPerOrder)
   const metrics = { missing: 0, outdated: 0, current: 0 }
   for (const row of buy) metrics[status(row.key)]++
-  const rest = wanted.slice(buy.length)
+  const rest = [...long, ...short.slice(buy.length)]
   const omitted = rest.length
     ? {
         count: rest.length,
         phrases: rest.slice(0, runLimits.selection).map((r) => r.phrase),
-        reason: 'purchase' as const,
+        reason: long.length ? ('length' as const) : ('purchase' as const),
+        ...(long.length && { lengthCount: long.length }),
       }
     : null
   return {
@@ -138,11 +144,26 @@ async function wantedOf(
   if (!wanted.length) throw new Fault('invalid_request')
   return wanted
 }
+function selectedModels(
+  request: Purchase<'fanout'>,
+  available: Awaited<ReturnType<typeof questionOffer>>['models'],
+) {
+  const models = request.models.map((m) => {
+    const found = available.find((x) => x.provider === m.provider && x.model === m.model)
+    if (!found) throw new Fault('invalid_request')
+    return found
+  })
+  if (new Set(models.map((m) => m.provider + '\n' + m.model)).size !== models.length)
+    throw new Fault('invalid_request')
+  if (request.prompts && request.keys) throw new Fault('invalid_request')
+  return models
+}
+
 // Own questions, or the generated ones for as many keywords as one purchase takes.
 function questionsOf(request: Purchase<'fanout'>, wanted: string[], run: store.RunRow) {
   if (request.prompts)
     return {
-      prompts: request.prompts.map((text) => ({ text, seed: run.seeds[0]! })),
+      prompts: [...new Set(request.prompts)].map((text) => ({ text, seed: run.seeds[0]! })),
       subjects: [],
       omitted: null,
     }
@@ -174,14 +195,13 @@ export function discoveryPrice(input: PriceInput) {
 }
 
 // The tightest rest of the registered money limits, null without one.
+export async function purchaseRoom(tx: Tx, s: Scope, cents: number) {
+  const { limit, limits, blocked } = await spendLimits.purchase(tx, s, cents, 'keywords')
+  const budget = DiscoveryBudget.parse({ remainingCents: limit?.remainingCents ?? null, limits })
+  return { limit, budget, blocked }
+}
 export async function budgetOf(tx: Tx, s: Scope): Promise<DiscoveryBudget> {
-  const limits = (await store.limits(tx, s)).map((l) => ({
-    ...l,
-    maximumCents: Math.min(l.maximumCents, 2147483647),
-    usedCents: Math.min(l.usedCents, 2147483647),
-  }))
-  const rests = limits.map((l) => Math.max(0, l.maximumCents - l.usedCents))
-  return DiscoveryBudget.parse({ remainingCents: rests.length ? Math.min(...rests) : null, limits })
+  return (await purchaseRoom(tx, s, 0)).budget
 }
 // The limit that stops a purchase of maximumCents: the one with the smallest
 // rest among those the maximum exceeds.
@@ -232,26 +252,32 @@ export async function applyRows(
   return result.merged
 }
 
-export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
+export function discoveryQuotes(
+  db: Database,
+  deps: DiscoveryDeps,
+  supportsVolume?: (actor: Principal, site: WorkspaceId) => Promise<boolean>,
+) {
   const now = () => Date.now()
   const channelOf = (s: Scope): RateCard['channel'] =>
     deps.channel?.({ org: s.org, site: s.site, customer: s.customer }) ?? 'selfhost'
 
   // Current tariff of a purchase kind. A changed account, rate or model list
   // starts a new version and invalidates older quotes.
-  function tariff(kind: 'dataforseo' | 'ai', s: Scope) {
+  function tariff(s: Scope) {
     if (channelOf(s) === 'cloud')
-      return kind === 'dataforseo'
-        ? hostedBinding(deps.hosted?.({ org: s.org, site: s.site, customer: s.customer }))
-        : null
-    const profile = deps.profile()
-    if (kind === 'dataforseo') {
-      const account = profile.dataforseo
-      if (!account || account.validUntil <= now() || !account.settings.keywords) return null
-      return discoveryBinding(account)
-    }
-    const versions = Object.values(profile.ai).map((entry) => entry.version)
-    return versions.length ? { priceVersion: Math.max(...versions), eurPerUsd: null } : null
+      return hostedBinding(deps.hosted?.({ org: s.org, site: s.site, customer: s.customer }))
+    const account = deps.profile().dataforseo
+    if (!account || account.validUntil <= now() || !account.settings.keywords) return null
+    return discoveryBinding(account)
+  }
+
+  async function bothAvailable(tx: Tx, s: Scope) {
+    const own = deps.profile().dataforseo
+    if (channelOf(s) !== 'selfhost' || !own || isLinkLogin(own.settings.login)) return false
+    const terms = tariff(s)
+    if (!terms?.eurPerUsd || !(await store.discoveryEpoch(tx, terms, 0))) return false
+    const offer = await dataSuppliers.offer(tx, s)
+    return !!offer && !offer.binding.sale
   }
 
   async function roomFor(tx: Tx, s: Scope, run: store.RunRow) {
@@ -286,18 +312,41 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
     return [...lines.entries()].map(([id, l]) => ({ id, ...l }))
   }
 
-  function calculate(actor: Principal, number: number, raw: unknown) {
+  async function calculate(
+    actor: Principal,
+    site: WorkspaceId,
+    number: number,
+    raw: unknown,
+    comparing = false,
+  ) {
     const request = QuoteDiscovery.parse(raw)
+    const googleQuestions = request.kind === 'related' && request.modes.includes('questions')
+    const profile = googleQuestions ? deps.profile().dataforseo : undefined
+    const linked = profile && isLinkLogin(profile.settings.login)
+    const volumeFilter = googleQuestions && linked && (await supportsVolume?.(actor, site))
+    const ai = request.kind === 'fanout' ? await questionOffer(db, deps, actor, site) : null
+    const payment = async (tx: Tx, s: Scope) => {
+      const source = ai?.channel ?? channelOf(s)
+      // The signed installation rate already includes the Connect fee.
+      if (googleQuestions && source !== 'cloud' && profile !== deps.profile().dataforseo)
+        throw new Fault('conflict')
+      const relay = linked && source !== 'cloud'
+      const connect =
+        relay && profile ? await store.googleQuestionTerms(tx, s, profile.grantId) : ai?.connect
+      if ((source === 'connect' || relay) && !connect) throw new Fault('not_configured')
+      const channel: RateCard['channel'] = relay ? 'selfhost' : source
+      const wallet = channel !== 'selfhost' || !!relay
+      return { relay, channel, connect, wallet }
+    }
     return async (tx: Tx, s: Scope) => {
       const run = await store.runByNumber(tx, s.site, number)
       if (!run) throw new Fault('not_found')
-      // Connect buys through its own service, which offers no research yet.
-      const channel = channelOf(s)
-      if (channel === 'connect') throw new Fault('not_configured')
-      const wallet = channel === 'cloud'
+      const { relay, channel, connect, wallet } = await payment(tx, s)
       const at = now()
-      const budget = await budgetOf(tx, s)
       const empty = { lines: [] as DiscoveryQuote['lines'], externalUsd: null, eurPerUsd: null }
+      let inProgress: number | undefined
+      let availableRows: number | undefined
+      let comparison: DiscoveryPreview['comparison']
       const result = async (
         fields: {
           reused: number
@@ -305,6 +354,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
           metrics?: DiscoveryPreview['metrics']
           subjects?: string[]
           omitted?: DiscoveryPreview['omitted']
+          emptyCents?: number
           estimatedCents?: number | null
           lines: DiscoveryQuote['lines']
           maximumCents: number
@@ -316,45 +366,57 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
         plan?: object,
         apply?: () => Promise<number>,
         blocked?: 'unavailable' | 'pending',
-      ) => ({
-        run: run.id,
-        plan,
-        apply,
-        preview: DiscoveryPreview.parse({
-          previewId: digest(
-            JSON.stringify([
-              s.site,
-              s.org,
-              s.customer,
-              s.binding,
-              s.stamp,
-              run.id,
-              request,
-              fields,
-              plan,
-            ]),
-          ),
-          run: run.number,
-          kind: request.kind,
-          ...fields,
-          subjects: fields.subjects ?? [],
-          omitted: fields.omitted ?? null,
-          estimatedCents: fields.estimatedCents ?? null,
-          payer: wallet ? 'wallet' : 'operator',
-          walletCents: wallet ? fields.maximumCents : 0,
-          createdAt: at,
-          expiresAt: at + quoteMinutes * 60000,
-          budget,
-          blocked:
-            blocked ??
-            (budget.remainingCents !== null && fields.maximumCents > budget.remainingCents
-              ? 'budget'
-              : wallet && fields.maximumCents && !(await store.affordable(tx, s, fields.maximumCents))
-                ? 'balance'
-                : null),
-          blocking: blockingOf(budget, fields.maximumCents),
-        }),
-      })
+      ) => {
+        const { budget, limit, blocked: full } = await purchaseRoom(tx, s, fields.maximumCents)
+        return {
+          run: run.id,
+          plan,
+          apply,
+          preview: DiscoveryPreview.parse({
+            ...(inProgress && { inProgress }),
+            ...(availableRows !== undefined && { availableRows }),
+            ...(comparison && { comparison }),
+            previewId: digest(
+              JSON.stringify([
+                s.site,
+                s.org,
+                s.customer,
+                s.binding,
+                s.stamp,
+                run.id,
+                request,
+                fields,
+                plan,
+              ]),
+            ),
+            run: run.number,
+            kind: request.kind,
+            ...fields,
+            subjects: fields.subjects ?? [],
+            omitted: fields.omitted ?? null,
+            estimatedCents: fields.estimatedCents ?? null,
+            ...(connect && { connect }),
+            payer: wallet ? 'wallet' : 'operator',
+            walletCents: wallet ? fields.maximumCents : 0,
+            createdAt: at,
+            expiresAt: Math.min(at + quoteMinutes * 60000, ai?.expiresAt ?? Infinity),
+            budget,
+            limit,
+            blocked:
+              blocked ??
+              (full
+                ? 'budget'
+                : wallet &&
+                    fields.maximumCents &&
+                    (connect
+                      ? fields.maximumCents > connect.availableCents
+                      : !(await store.affordable(tx, s, fields.maximumCents)))
+                  ? 'balance'
+                  : null),
+            blocking: limit?.remainingCents == null ? null : blockingOf(budget, fields.maximumCents),
+          }),
+        }
+      }
       const free = (reused: number, apply?: () => Promise<number>, blocked?: 'pending') =>
         result(
           { reused, purchased: 0, ...empty, maximumCents: 0, priceVersion: 1 },
@@ -384,7 +446,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
           if (open.some(({ plan }) => expansionNames(plan).some((name) => names.has(name))))
             return free(reused, undefined, 'pending')
         }
-        const t = tariff('dataforseo', s)
+        const t = tariff(s)
         if (!t?.eurPerUsd) throw new Fault('not_configured')
         const domainRows = requests.reduce(
           (n, r) => (r.product === 'domainSnapshot' || r.product === 'gap' ? Math.max(n, r.limit) : n),
@@ -400,9 +462,19 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
           eurPerUnit: t.eurPerUsd,
           lines,
         })
+        const emptyPrice = googleQuestions
+          ? discoveryPrice({
+              priceVersion: t.priceVersion,
+              channel,
+              currency: 'USD',
+              eurPerUnit: t.eurPerUsd,
+              lines: lines.filter(({ id }) => id.endsWith(':request')),
+            })
+          : null
         const own = channel === 'cloud' ? null : deps.profile().dataforseo
         const plan = {
           ...selection,
+          ...(googleQuestions && { googleQuestions, subjects }),
           meter: 'dataforseo',
           channel,
           epoch,
@@ -420,6 +492,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
             subjects,
             omitted,
             ...(metrics && { metrics }),
+            ...(emptyPrice && { emptyCents: emptyPrice.maximumCents }),
             purchased: requests.reduce(
               (n, r) => n + (r.product === 'metrics' ? r.keywords.length : r.limit),
               0,
@@ -435,10 +508,94 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
         )
       }
 
+      const related = async (choice: Purchase<'related'>) => {
+        const wanted = await wantedOf(tx, s, run, choice, selected)
+        // One purchase has one supplier. A program needs the consent for it, and nobody silently
+        // takes its place.
+        if (choice.rowCap && !choice.supplier) throw new Fault('invalid_request')
+        const explicit = choice.supplier
+        if (explicit && !(await bothAvailable(tx, s))) throw new Fault('not_configured')
+        const second = explicit
+          ? explicit === 'seranking'
+          : channel === 'selfhost' && !relay && (await suppliesIdeas(tx, s))
+        if (
+          second &&
+          actor.kind !== 'session' &&
+          !(await dataSuppliers.shared(tx, s, 'keywordDiscovery'))
+        )
+          throw secondUnconfirmed()
+        const since = at - metricAge
+        const kind = second ? 'supplier_ideas' : 'related'
+        const history = (source: 'related' | 'supplier_ideas') =>
+          store.researchOrders(tx, s.site, source, since, { run: run.id })
+        const orders = await history(kind)
+        const room = await roomFor(tx, s, run)
+        if (comparing && choice.rowCap) availableRows = Math.max(0, room)
+        if (comparing && !explicit && actor.kind === 'session' && (await bothAvailable(tx, s))) {
+          const other = await history(second ? 'related' : 'supplier_ideas')
+          comparison = relatedComparison(
+            choice,
+            wanted,
+            [...orders, ...other],
+            room,
+            since,
+            second ? 'seranking' : 'dataforseo',
+          )
+        }
+        const {
+          requests,
+          subjects,
+          reused,
+          omitted,
+          inProgress: running,
+        } = relatedPurchase(
+          choice,
+          wanted,
+          orders,
+          room,
+          since,
+          second,
+          channel === 'cloud' || !linked || volumeFilter === true,
+        )
+        if (comparing) inProgress = running
+        if (!requests.length) {
+          // Nothing left to buy, or the run holds as many keywords as it can.
+          if (omitted) throw new Fault('limit_reached')
+          return free(reused)
+        }
+        if (second) {
+          const offer = await ideasOffer(tx, s, run, requests)
+          if (!offer)
+            throw new Fault((await settings.preferences(tx, s)).canBuy ? 'not_configured' : 'forbidden')
+          const { plan, ...price } = offer
+          return result(
+            {
+              ...(googleQuestions && { emptyCents: 0 }),
+              ...{ reused, subjects, omitted, ...price, supplier: 'seranking' },
+              ...{ externalUsd: null, eurPerUsd: null },
+              purchased: price.lines.reduce((sum, { quantity }) => sum + quantity, 0),
+            },
+            googleQuestions ? { ...plan, googleQuestions, subjects } : plan,
+          )
+        }
+        return dataforseo(
+          requests,
+          { market: run.market, language: run.language },
+          reused,
+          subjects,
+          omitted,
+        )
+      }
       switch (request.kind) {
         case 'metrics': {
           const { buy, metrics, reused, omitted, pending } = await metricsOrder(tx, s, run, request, at)
-          if (!buy.length) return free(reused, undefined, pending ? 'pending' : undefined)
+          if (!buy.length)
+            return result(
+              { reused, purchased: 0, ...empty, omitted, metrics, maximumCents: 0, priceVersion: 1 },
+              undefined,
+              undefined,
+              pending ? 'pending' : undefined,
+            )
           return dataforseo(
             [{ product: 'metrics', keywords: buy.map((r) => r.phrase) }],
             { keys: buy.map((r) => r.key), market: run.market, language: run.language },
@@ -448,56 +605,8 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
             metrics,
           )
         }
-        case 'related': {
-          const wanted = await wantedOf(tx, s, run, request, selected)
-          // One purchase has one supplier. A program needs the consent for it, and nobody silently
-          // takes its place.
-          const second = channel === 'selfhost' && (await suppliesIdeas(tx, s))
-          if (
-            second &&
-            actor.kind !== 'session' &&
-            !(await dataSuppliers.shared(tx, s, 'keywordDiscovery'))
-          )
-            throw secondUnconfirmed()
-          const since = at - metricAge
-          const kind = second ? 'supplier_ideas' : 'related'
-          const { requests, subjects, reused, omitted } = relatedPurchase(
-            request,
-            wanted,
-            await store.researchOrders(tx, s.site, kind, since, { run: run.id }),
-            await roomFor(tx, s, run),
-            since,
-            second,
-          )
-          if (!requests.length) {
-            // Nothing left to buy, or the run holds as many keywords as it can.
-            if (omitted) throw new Fault('limit_reached')
-            return free(reused)
-          }
-          if (second) {
-            const offer = await ideasOffer(tx, s, run, requests)
-            if (!offer)
-              throw new Fault(
-                (await settings.preferences(tx, s)).canBuy ? 'not_configured' : 'forbidden',
-              )
-            const { plan, ...price } = offer
-            return result(
-              {
-                ...{ reused, subjects, omitted, ...price, supplier: 'seranking' },
-                ...{ externalUsd: null, eurPerUsd: null },
-                purchased: price.lines.reduce((sum, { quantity }) => sum + quantity, 0),
-              },
-              plan,
-            )
-          }
-          return dataforseo(
-            requests,
-            { market: run.market, language: run.language },
-            reused,
-            subjects,
-            omitted,
-          )
-        }
+        case 'related':
+          return related(request)
         case 'competitor': {
           // The address is a domain name for the supplier. It is never fetched here.
           const { domain } = request
@@ -530,7 +639,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
             request,
           )
           if (reused !== undefined) return free(reused)
-          const t = tariff('dataforseo', s)
+          const t = tariff(s)
           if (!t) throw new Fault('not_configured')
           const limit = rowLimit(request.limit, s, await roomFor(tx, s, run))
           if (limit === null)
@@ -551,17 +660,9 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
           )
         }
         case 'fanout': {
-          const t = tariff('ai', s)
-          if (!t) throw new Fault('not_configured')
-          const available = fanoutModels(deps.profile())
-          const models = request.models.map((m) => {
-            const found = available.find((x) => x.provider === m.provider && x.model === m.model)
-            if (!found) throw new Fault('invalid_request')
-            return found
-          })
-          if (new Set(models.map((m) => m.provider + '\n' + m.model)).size !== models.length)
-            throw new Fault('invalid_request')
-          if (request.prompts && request.keys) throw new Fault('invalid_request')
+          if (!ai?.binding || !ai.models.length) throw new Fault('not_configured')
+          const t = ai.binding
+          const models = selectedModels(request, ai.models)
           const { prompts, subjects, omitted } = questionsOf(
             request,
             request.keys ? await selected(request.keys) : run.seeds,
@@ -572,16 +673,20 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
             quantity: prompts.length,
             unitPrice: decimal(BigInt(m.maximumCents), 100n),
           }))
-          const { maximumCents } = discoveryPrice({
-            priceVersion: t.priceVersion,
-            channel,
-            currency: 'EUR',
-            eurPerUnit: '1',
-            lines,
-          })
+          const maximumCents =
+            channel === 'connect'
+              ? models[0]!.maximumCents * prompts.length
+              : discoveryPrice({
+                  priceVersion: t.priceVersion,
+                  channel,
+                  currency: 'EUR',
+                  eurPerUnit: '1',
+                  lines,
+                }).maximumCents
           if (maximumCents > 100000000) throw new Fault('limit_reached')
           const plan = {
             meter: 'ai',
+            binding: t,
             channel,
             priceVersion: t.priceVersion,
             models,
@@ -595,9 +700,9 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
               reused: 0,
               subjects,
               omitted,
-              estimatedCents: usualCents(models, prompts.length, maximumCents),
+              estimatedCents: wallet ? null : usualCents(models, prompts.length, maximumCents),
               purchased: prompts.length * models.length,
-              lines: lines.map((l) => ({ ...l, currency: 'EUR' as const })),
+              lines: wallet ? [] : lines.map((l) => ({ ...l, currency: 'EUR' as const })),
               maximumCents,
               externalUsd: null,
               eurPerUsd: null,
@@ -612,16 +717,22 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
 
   // Preparing a price reads the same selection and limits as a quote, but it
   // never spends an offer slot, stores an order or adds available rows.
-  function preview(actor: Principal, site: WorkspaceId, number: number, raw: unknown) {
-    const load = calculate(actor, number, raw)
+  async function preview(actor: Principal, site: WorkspaceId, number: number, raw: unknown) {
+    const load = await calculate(actor, site, number, raw, true)
     return moduleQuery('keywords', db, actor, site, DiscoveryPreview, async (tx, s) => {
       if (!s.writable) throw new Fault('forbidden')
       return (await load(tx, s)).preview
     })
   }
 
-  function quote(actor: Principal, site: WorkspaceId, number: number, raw: unknown, expected?: string) {
-    const load = calculate(actor, number, raw)
+  async function quote(
+    actor: Principal,
+    site: WorkspaceId,
+    number: number,
+    raw: unknown,
+    expected?: string,
+  ) {
+    const load = await calculate(actor, site, number, raw)
     return moduleCommand('keywords', db, actor, site, async (tx, s) => {
       if (!(await store.takeUsage(tx, s, quotesPerMinute, 'quote')))
         throw new Fault('rate_limited', { retryAfter: 60 })
@@ -629,7 +740,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
       const { previewId, ...value } = preview
       if (value.blocked === 'unavailable') throw new Fault('not_configured')
       if (value.blocked === 'pending') throw new Fault('conflict')
-      if (plan) await requireMarketService(db, tx)
+      if (plan && value.kind !== 'fanout') await requireMarketService(db, tx)
       const id = randomUUID()
       if (plan) {
         if (expected !== undefined && (previewId !== expected || value.blocked))
@@ -654,11 +765,10 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
       const channel = channelOf(s)
       if (channel === 'connect') throw new Fault('not_configured')
       const wallet = channel === 'cloud'
-      const t = tariff('dataforseo', s)
+      const t = tariff(s)
       const limit = rowLimit(request.limit, s, await roomFor(tx, s, run))
       if (!t?.eurPerUsd || !(await store.discoveryEpoch(tx, t, limit ?? 0)))
         throw new Fault('not_configured')
-      const budget = await budgetOf(tx, s)
       if (limit === null)
         return {
           kind: 'competitor' as const,
@@ -667,7 +777,8 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
           externalUsd: '0',
           eurPerUsd: t.eurPerUsd,
           priceVersion: t.priceVersion,
-          budget,
+          budget: await budgetOf(tx, s),
+          limit: null,
           blocked: 'unavailable' as const,
           blocking: null,
         }
@@ -684,21 +795,22 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
         eurPerUnit: t.eurPerUsd,
         lines,
       })
+      const { budget, limit: cap, blocked } = await purchaseRoom(tx, s, maximumCents)
       return {
         kind: 'competitor' as const,
         maximumCents,
+        limit: cap,
         lines: wallet ? [] : lines.map((l) => ({ ...l, currency: 'USD' as const })),
         externalUsd: wallet ? null : offer.purchase.total,
         eurPerUsd: wallet ? null : t.eurPerUsd,
         priceVersion: t.priceVersion,
         budget,
-        blocked:
-          budget.remainingCents !== null && maximumCents > budget.remainingCents
-            ? ('budget' as const)
-            : wallet && !(await store.affordable(tx, s, maximumCents))
-              ? ('balance' as const)
-              : null,
-        blocking: blockingOf(budget, maximumCents),
+        blocked: blocked
+          ? ('budget' as const)
+          : wallet && !(await store.affordable(tx, s, maximumCents))
+            ? ('balance' as const)
+            : null,
+        blocking: cap?.remainingCents == null ? null : blockingOf(budget, maximumCents),
       }
     })
   }

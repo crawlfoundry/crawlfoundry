@@ -5,10 +5,11 @@ import type { TaskBrief, TaskList } from '@crawlfoundry/contracts/agent/actions'
 import { AgentSchedule, RunsView } from '@crawlfoundry/contracts/agents'
 import { AgentStartReason } from '@crawlfoundry/contracts/reasons'
 import { digest, exportService, exportSources, runService, updateService } from '@crawlfoundry/core'
-import { listTasks } from '@crawlfoundry/core/task-work'
+import { createTask, listTasks } from '@crawlfoundry/core/task-work'
 import { agents, listScopes, organizations } from '@crawlfoundry/database'
 import type { z } from 'zod'
 import { agentServer, everyRight, without } from '../agent.ts'
+import { agreedCloud } from '../cloud-purchase.ts'
 import { setup } from '../setup.ts'
 import { agent, task } from './action-agent-fixture.ts'
 
@@ -40,6 +41,36 @@ await test('only an operator session reads the original failures in runs', async
   await using server = await agentServer(t)
   const api = await server.connect('api')
   const mcp = await server.connect('mcp')
+  const limited = await server.connect('api', { rights: without('actions', 'buy') })
+  const path = `/api/v1/sites/${a}/agent-runs`
+  const exported = await server.rest(limited, 'POST', `/api/v1/sites/${a}/exports`, {
+    kind: 'automation.runs',
+    format: 'json',
+    filter: { kinds: ['agent'] },
+  })
+  assert.partialDeepStrictEqual(exported.body.data, { rows: reasons.length })
+  const file = await server.request(new URL((exported.body.data as { url: string }).url).pathname, {
+    headers: { authorization: 'Bearer ' + limited.token },
+  })
+  assert.equal(file.status, 200)
+  const contents = await file.text()
+  assert.match(contents, /"agent"/)
+  assert.doesNotMatch(contents, /provider_access/)
+  const orders = JSON.parse(contents) as { cost: unknown }[]
+  assert.equal(orders.length, reasons.length)
+  for (const row of orders)
+    assert.deepEqual(row.cost, {
+      maximumCents: null,
+      chargedCents: null,
+      reservedCents: null,
+      supplierUsd: null,
+    })
+  const hidden = { maximum: null, charged: null }
+  const list = await server.rest(limited, 'GET', path)
+  assert.partialDeepStrictEqual(list.body.data, { items: [hidden] })
+  const { items } = list.body.data as { items: { id: string }[] }
+  const detail = await server.rest(limited, 'GET', `${path}/${items[0]!.id}`)
+  assert.partialDeepStrictEqual(detail.body.data, { run: hidden })
   assert.ok(owner.kind === 'session')
   for (const operator of [reader, owner]) {
     await t.admin.query('UPDATE app.installation SET operator_id=$1', [operator.subject])
@@ -215,26 +246,74 @@ await test('a finding from bought data stays in the app until its agreement cove
   assert.ok(!file.text.includes(phrase), 'nor in a file')
 })
 
+await test('an impact file keeps an actual zero only with permission to buy for actions', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const { id } = await task(t, a)
+  await t.admin.query(
+    `UPDATE data.work_package SET decision='applied',decided_at=$2,decided_by=$3
+     WHERE workspace_id=$1 AND id=$4`,
+    [a, Date.now() - day, owner.subject, id],
+  )
+  await using server = await agentServer(t)
+  for (const buy of [false, true]) {
+    const api = await server.connect('api', { rights: buy ? everyRight : without('actions', 'buy') })
+    const path = `/api/v1/sites/${a}/impact/export?format=json`
+    const file = await server.rest(api, 'GET', path)
+    assert.equal(file.status, 200, file.text)
+    const data = file.body.data as { url: string; rows: number }
+    assert.equal(data.rows, 1)
+    const download = await server.rest(api, 'GET', new URL(data.url).pathname)
+    assert.equal(download.status, 200, download.text)
+    assert.partialDeepStrictEqual(download.body, [{ packageId: id, chargedCents: buy ? 0 : null }])
+  }
+})
+
 await test('a connection sets up agents of its websites and never raises what they may spend', async () => {
   await using t = await setup()
-  const { b, org, customerB } = t.fixture
+  const { a, b, org, customerB } = t.fixture
   await using server = await agentServer(t)
   const me = await server.connect('mcp', { rights: without('actions', 'buy') })
   const save = (args: object, program = me) => server.call(program, 'agents_save', args)
   const website = 'garten.example'
-  const made = await save({ action: 'create', type: 'content_maker', website, pace: 'weekly' })
+  const made = await save({ action: 'create', type: 'content_maker', website, pace: 'daily' })
   assert.equal(made.status, 200, made.text)
-  const { agent } = made.body.data as { agent: { id: string; state: string; budget: { cents: number } } }
-  assert.deepEqual([agent.state, agent.budget.cents], ['paused', 0])
+  const { agent } = made.body.data as { agent: { id: string; state: string } }
+  assert.partialDeepStrictEqual(agent, { state: 'paused', budget: null, used: null })
   assert.partialDeepStrictEqual(agent, { pausedBy: 'user', budgetPauseUntil: null })
   const change = (more: object, program = me) =>
     save({ action: 'update', agentId: agent.id, ...more }, program)
-  assert.equal((await change({ pace: 'daily', instructions: 'Kurz schreiben.' })).status, 200)
+  const full = await server.connect('mcp')
+  const initial = await server.call(full, 'agents_list', { view: 'agent', agentId: agent.id })
+  assert.partialDeepStrictEqual(initial.body.data, {
+    agent: { id: agent.id, state: 'paused', budget: { cents: 0 } },
+  })
+  const writer = await server.connect('mcp', { rights: without('actions', 'run') })
+  assert.equal((await change({ pace: 'weekly' }, writer)).status, 403)
+  const slower = await change({ pace: 'every_2_days', instructions: 'Kurz schreiben.' })
+  assert.equal(slower.status, 200, slower.text)
+  assert.partialDeepStrictEqual(slower.body.data, { agent: { pace: 'every_2_days' } })
+  assert.equal((await change({ pace: 'daily' })).status, 403)
   assert.equal((await change({ budgetCents: 100 })).status, 400)
   assert.equal((await change({ state: 'active' })).status, 403)
-  // Not even with every right and past the checks of the server.
+  // Even with all rights a program can only lower the budget.
   await t.admin.query('UPDATE app.agent SET budget_cents=500 WHERE id=$1', [agent.id])
+  const hidden = { budget: null, used: null }
+  assert.partialDeepStrictEqual((await server.call(me, 'agents_list', {})).body.data, {
+    items: [hidden],
+  })
+  assert.partialDeepStrictEqual((await change({ instructions: 'Kurz schreiben.' })).body.data, {
+    agent: hidden,
+  })
+  const one = { view: 'agent', agentId: agent.id }
+  assert.partialDeepStrictEqual((await server.call(full, 'agents_list', one)).body.data, {
+    agent: { budget: { cents: 500 }, used: { cents: 0 } },
+  })
+  assert.partialDeepStrictEqual((await server.call(me, 'agents_list', one)).body.data, {
+    agent: hidden,
+  })
   assert.equal((await change({ budgetCents: 600 })).status, 400)
+  assert.equal((await change({ budgetCents: 600 }, full)).status, 400)
   assert.equal((await change({ budgetCents: 300 })).status, 200)
 
   const { rows } = await t.admin.query<{ domain: string }>(
@@ -257,14 +336,23 @@ await test('a connection sets up agents of its websites and never raises what th
     "UPDATE app.agent SET paused_by='budget',budget_pause_until=$2 WHERE id=$1 AND organization_id=$3",
     [agent.id, until, org],
   )
-  await change({ pace: 'weekly' })
+  const weekly = await change({ pace: 'weekly' }, full)
+  assert.equal(weekly.status, 200, weekly.text)
+  assert.partialDeepStrictEqual(weekly.body.data, { agent: { pace: 'weekly' } })
+  for (const program of [me, full]) {
+    const faster = await change({ pace: 'daily', instructions: 'Länger schreiben.' }, program)
+    assert.equal(faster.status, 403)
+  }
+  const settings = `/api/v1/sites/${a}/agents/${agent.id}/settings`
+  assert.equal((await server.rest(api, 'PATCH', settings, { pace: 'daily' })).status, 403)
   for (const response of [
     await server.rest(api, 'GET', path),
     await server.call(me, 'agents_list', { view: 'agent', agentId: agent.id }),
   ]) {
     assert.equal(response.status, 200, response.text)
     assert.partialDeepStrictEqual(response.body.data, {
-      agent: { pausedBy: 'budget', budgetPauseUntil: new Date(until).toISOString() },
+      agent: { pace: 'weekly', pausedBy: 'budget', budgetPauseUntil: new Date(until).toISOString() },
+      instructions: 'Kurz schreiben.',
     })
   }
   assert.partialDeepStrictEqual((await change({ state: 'paused' })).body.data, {
@@ -273,4 +361,47 @@ await test('a connection sets up agents of its websites and never raises what th
   assert.equal((await server.rest(api, 'DELETE', path)).status, 200)
   const list = await server.call(me, 'agents_list', {})
   assert.ok(!(list.body.data as { items: { id: string }[] }).items.some(({ id }) => id === agent.id))
+})
+
+await test('Cloud connections see the payer but cannot order a run from the balance', async () => {
+  await using stack = new AsyncDisposableStack()
+  const cloud = await agreedCloud(stack)
+  const { app, owner, a, org, origin, rates } = cloud
+  const maker = agent('content_maker', 1000, a)
+  await app.write(owner, (tx) => agents.configureAgent(tx, org, maker))
+  const { packageId } = await createTask(app, owner, a, {
+    from: 'free',
+    task: {
+      subject: 'page:kompost',
+      goal: 'Explain composting',
+      rationale: 'Readers asked for instructions.',
+      pages: ['https://garten.example/kompost/'],
+      acceptance: ['List the steps.'],
+    },
+  })
+  await using server = await agentServer(cloud, { origin, cloudCard: rates })
+  const mcp = await server.connect('mcp')
+  const api = await server.connect('api')
+  const before = await cloud.wallet()
+  for (const response of [
+    await server.call(mcp, 'agents_list', {}),
+    await server.call(mcp, 'agents_list', { view: 'readiness' }),
+    await server.rest(api, 'GET', `/api/v1/organizations/${org}/agents/readiness`),
+  ]) {
+    assert.equal(response.status, 200, response.text)
+    assert.partialDeepStrictEqual(response.body.data, {
+      payer: 'wallet',
+      ready: false,
+      reason: 'start_forbidden',
+    })
+    assert.doesNotMatch(response.text, /modelRate|accountId|grantId/)
+  }
+  for (const response of [
+    await server.call(mcp, 'actions_site_buy', { site: a, taskId: packageId }),
+    await server.rest(api, 'POST', `/api/v1/sites/${a}/tasks/${packageId}/start/preview`, {}),
+  ]) {
+    assert.equal(response.status, 403, response.text)
+    assert.equal(response.body.reason, 'start_forbidden')
+  }
+  assert.deepEqual(await cloud.wallet(), before)
 })

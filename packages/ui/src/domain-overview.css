@@ -342,6 +342,10 @@
 .mr-report .panel-title {
   flex-wrap: wrap;
 }
+/* With the price on screen the consent below it says the same. */
+.mr-order:has(.confirmation) > .mr-free {
+  display: none;
+}
 .mr-meta,
 .mr-report td {
   overflow-wrap: anywhere;

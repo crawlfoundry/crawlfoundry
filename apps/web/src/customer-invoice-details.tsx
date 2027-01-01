@@ -176,26 +176,28 @@ export function InvoiceDetailsForm({
           optional
         />
       </div>
-      <Field
-        type="email"
-        label={t('ciEmail')}
-        placeholder={t('ciEmailHint')}
-        value={details.email}
-        change={(email) => set({ email })}
-        autoComplete="email"
-        disabled={busy}
-        optional
-      />
-      <Field
-        type="text"
-        label={t('ciReference')}
-        value={details.reference}
-        change={(reference) => set({ reference })}
-        maxLength={100}
-        autoComplete="off"
-        disabled={busy}
-        optional
-      />
+      <div className="ci-pair ci-extra">
+        <Field
+          type="email"
+          label={t('ciEmail')}
+          placeholder={t('ciEmailHint')}
+          value={details.email}
+          change={(email) => set({ email })}
+          autoComplete="email"
+          disabled={busy}
+          optional
+        />
+        <Field
+          type="text"
+          label={t('ciReference')}
+          value={details.reference}
+          change={(reference) => set({ reference })}
+          maxLength={100}
+          autoComplete="off"
+          disabled={busy}
+          optional
+        />
+      </div>
       {/* The first time it is the language of the page. */}
       {profile && (
         <div className="field text">

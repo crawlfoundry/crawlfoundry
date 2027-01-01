@@ -11,6 +11,7 @@ import { googleFixture } from '../google.ts'
 import { product } from './product.ts'
 import { periodLoads, periodPicker, periodsSettled } from './period.ts'
 import { verifyLayout } from './checks.ts'
+import { back } from './shell.ts'
 
 await test('personal dashboard keeps the owned registry visible and starts with the first real step', async () => {
   await using p = await product()
@@ -56,22 +57,83 @@ await test('personal dashboard keeps the owned registry visible and starts with 
   const audit = await startAudit(db, fixture.owner, fixture.a, randomUUID(), standard)
   await visible('1 Auftrag')
   await page.getByRole('link', { name: 'Dashboard', exact: true }).first().click()
+  await registry.locator('.db-tag-link').click()
+  await visible('1 Auftrag')
+  assert.equal(await select('Dienst').inputValue(), 'audit')
+  assert.equal(await select('Status').inputValue(), 'queued')
+  assert.equal(await select('Website filtern').inputValue(), fixture.a)
+  await page.getByRole('link', { name: 'Dashboard', exact: true }).first().click()
   await totals.getByRole('button', { name: /Aufträge 1 von 2 Websites/ }).click()
   assert.doesNotMatch(await main.innerText(), /Beispieldaten|Agenten|291\.329/)
   await registry.getByRole('button', { name: 'garten.example · Wartet · 1' }).click()
   await visible('1 Auftrag')
   assert.equal(await select('Status').inputValue(), 'queued')
   assert.equal(await select('Website filtern').inputValue(), fixture.a)
+  assert.equal(await select('Dienst').inputValue(), 'audit')
   await click('Lauf öffnen')
   // The run names itself by number and date, never by its internal ID.
-  await click('Zurück zu den Aufträgen')
+  await back(page, 'Alle Aufträge')
   assert.doesNotMatch(await main.innerText(), new RegExp(audit.operationId))
   assert.equal(await select('Status').inputValue(), 'queued')
   await page.getByRole('link', { name: 'Dashboard', exact: true }).first().click()
   await click('Dienste')
-  await registry.getByRole('button', { name: 'Wartet', exact: true }).click()
+  await registry.getByRole('button', { name: 'wartet', exact: true }).click()
+  await visible('1 Auftrag')
+  const filters = new URL(page.url()).searchParams
+  assert.equal(filters.get('family'), 'audit')
+  assert.equal(filters.get('state'), 'queued')
+  assert.ok(Number(filters.get('since')) > 0)
+  await main.locator('tbody input[type=checkbox]').first().check()
+  await main
+    .locator('.auto-bulk-bar button')
+    .filter({ hasText: /abbrechen|stoppen/i })
+    .click()
+  await page
+    .getByRole('dialog')
+    .getByText(/Bereits versendete Anfragen/)
+    .waitFor()
+  await page.keyboard.press('Escape')
   await visible('1 Auftrag')
   assert.equal(await select('Website filtern').inputValue(), fixture.a)
+  let attempts = 0
+  await page.route('**/runs/*/cancel', (route) => {
+    attempts++
+    return route.abort()
+  })
+  await main.locator('.auto-bulk-bar').getByRole('button', { name: 'Ausgewählte abbrechen' }).click()
+  const cancel = page.getByRole('dialog')
+  await cancel.getByRole('button', { name: 'Ausgewählte abbrechen' }).click()
+  await cancel.getByRole('alert').waitFor()
+  assert.equal(attempts, 1)
+  await page.keyboard.press('Escape')
+  await visible('1 Auftrag')
+  p.clean()
+})
+
+await test('planned jobs use the website from the header, also after reloading', async () => {
+  await using p = await product()
+  const { page, site } = p
+  const main = page.getByRole('main')
+  const filter = main.getByRole('combobox', { name: 'Website filtern', exact: true })
+  const calendar = (id: string) =>
+    page.waitForResponse((response) => {
+      const url = new URL(response.url())
+      return url.pathname === '/api/v1/automation/calendar' && url.searchParams.get('site') === id
+    })
+  await page.goto(site.origin + '/jobs/schedules')
+  await main.locator('.auto-cal-bar').waitFor()
+  assert.equal(await main.locator('.auto-cal-bar select').count(), 1)
+  const chosen = calendar(site.fixture.b)
+  await filter.selectOption(site.fixture.b)
+  assert.ok((await chosen).ok())
+  const restored = calendar(site.fixture.b)
+  await page.reload()
+  assert.ok((await restored).ok())
+  assert.equal(await filter.inputValue(), site.fixture.b)
+  await page.route('**/automation/calendar?*', (route) => route.abort())
+  await filter.selectOption(site.fixture.a)
+  await main.getByRole('alert').waitFor()
+  assert.equal(await main.locator('.auto-list-panel').count(), 0)
   p.clean()
 })
 
@@ -118,7 +180,13 @@ await test('dashboard reads stored totals without provider requests and loads a 
   // The stored month needs no request at all.
   assert.equal(loads.length, 0)
   assert.deepEqual([tracking.calls.length, google.calls.length], calls)
+  const weekly = page.waitForRequest('**/api/v1/dashboard/states?*')
   await period.choose(7)
+  const query = new URL((await weekly).url()).searchParams
+  const since = Number(query.get('from'))
+  const day = 86_400_000
+  assert.equal(since, (Math.floor(Date.now() / day) - 6) * day)
+  assert.equal(query.get('currentAgents'), 'yes')
   await page.waitForURL(/(?:zeit|period)=(?:%22)?7(?:%22)?(?:&|$)/)
   assert.equal(await period.selected(), 7)
   // No week is stored: the dashboard loads it itself, once per connected free source
@@ -147,6 +215,21 @@ await test('dashboard reads stored totals without provider requests and loads a 
   assert.equal(await registry.locator('.db-site').count(), 1)
   await registry.getByText('Nicht verbunden').waitFor()
   assert.deepEqual([tracking.calls.length, google.calls.length], calls)
+  const agents = main.getByRole('region', { name: 'Agenten', exact: true })
+  await agents.getByRole('button', { name: /Erledigt.*0/ }).click()
+  await page.waitForURL((url) => url.searchParams.get('agents') === 'completed')
+  assert.equal(new URL(page.url()).searchParams.get('since'), String(since))
+  assert.equal(
+    await main.getByRole('combobox', { name: 'Website filtern' }).inputValue(),
+    site.fixture.b,
+  )
+  const status = main.getByRole('combobox', { name: 'Status', exact: true })
+  await status.selectOption('')
+  await page.waitForURL((url) => url.searchParams.get('family') === 'agents')
+  assert.equal(new URL(page.url()).searchParams.has('agents'), false)
+  assert.equal(new URL(page.url()).searchParams.get('since'), String(since))
+  const service = main.getByRole('combobox', { name: 'Dienst', exact: true })
+  assert.equal(await service.locator('option:checked').innerText(), 'Agenten')
   await page.goto(site.origin + '/#/uebersicht?site=' + site.fixture.a + '&zeit=30')
   // Both sources share one row of charts on the page, nothing folds open.
   const trend = (name: string) => main.locator('.ov-trends').getByRole('region', { name, exact: true })

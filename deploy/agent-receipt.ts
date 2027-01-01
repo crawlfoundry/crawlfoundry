@@ -57,5 +57,7 @@ export function matchAgentReceipt(
   const call = calls[0]
   if (calls.length !== 1 || !call || call.accountId !== accountId || call.model !== model) return null
   const run = z.uuid().safeParse(call.runId)
-  return run.success ? { runId: run.data, ref, externalId, outcome, amountUsd, evidenceSha256 } : null
+  if (!run.success) return null
+  const receipt = { runId: run.data, ref, externalId, outcome, amountUsd, evidenceSha256 }
+  return call.walletSale === true ? { ...receipt, accountId, model } : receipt
 }

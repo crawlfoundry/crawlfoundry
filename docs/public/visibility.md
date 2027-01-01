@@ -1,15 +1,54 @@
 # AI visibility
 
+[Google questions in keyword research](keyword-discovery.md#find-questions) show searches on Google. AI searches are queries a model uses when answering.
+
 AI visibility shows whether ChatGPT, Gemini, Google and other assistants mention your brand and link to your website. You enter the questions of your customers once and measure them whenever you want or on a schedule. All assistants count together, and one click shows a single one. Questions, answers recorded by hand and reports work without a provider.
 
+## Google AI answers
+
+In **AI visibility → Overview**, connect Google Search Console for this website. The card shows the clicks and impressions Google attributes to generative AI in web search. Both are already included in Search Console totals. Google supplies neither a position nor a separate figure for each AI feature.
+
+The trend covers the latest 28 final days, usually ending three days ago in Pacific time. Changes compare the preceding 28 days. The first import reaches back to May 18, 2026, within the history Google still provides. A successful empty result counts as zero. A gap in the trend means a daily value is missing. A dash means a measurement or comparison is missing. Some properties do not yet have these figures.
+
+Pages are ordered by impressions among the rows Google returned. The list may be incomplete. You can also see these figures on page details in Site Audit and Content. For completed changes, Action Center compares the selected pages before and after the change when both periods are available. This cannot establish what caused a change.
+
+## Find questions
+
+Under **AI visibility → Questions → Find** you look for questions people ask about your topic.
+
+1. Enter a topic. Free questions appear at once: suggestions from Google and what you collected already.
+2. Choose what to add. Every tile names its maximum price. **Google questions** brings questions with searches per month, **Search numbers** adds the numbers of the others, **AI searches** shows what AI assistants search for, and **AI answers** brings questions Google and ChatGPT have already answered. Nothing is bought before you confirm in the window.
+3. Questions with demand come first. Almost identical questions stand together, **+3 similar** unfolds them. Each keeps its own number. **No figures yet**, **Few searches** and **Probably unrelated** stand folded below.
+4. Select questions and choose **Watch**, **Save to list**, **Plan content** or **Copy**. A check mark shows what you watch or saved already.
+
+Monthly searches count searches on Google. Once you add AI answers, **AI requests** shows how often people are estimated to ask an AI the question. On a phone, both figures appear side by side below the question. A dash (–) means the figure is missing. Open the details to see whether an answer cites your website. Searches, AI requests and citations are never added together.
+
+If there is no access to AI data or your country is not covered, the **AI answers** tile names the reason and the next step. If another search is already fetching the same questions, you buy nothing and can open that check.
+
+If a schedule measures your watched questions, **Watch** shows what a run then costs at most. If its limit does not cover everything you selected, none of them is added. You see how many still fit and can open the schedule.
+
+Every search keeps its number and stands under **Earlier searches**. Opening it again is free. It is the same run as in [keyword research](keyword-discovery.md). If a search finds nothing, you see where it looked, what it cost and a broader term to continue with.
+
+## Questions and keywords
+
+A question is a keyword too. In the **Watched** list, **Save to list** puts selected questions into your keyword database for free. In the keyword database the **Questions** filter shows questions only, and **Watch in AI visibility** takes up to 200 at once. This starts no measurement. Afterwards you see which schedule includes them in its next run and what a run costs at most. What was left out stands there with its reason.
+
+The same works through [MCP and the API for keywords](mcp-keywords.md) and for [AI visibility](mcp-ai-visibility.md). Questions longer than 180 characters stay in AI visibility. Searches, estimated AI requests and citations remain separate.
+
+With read access to both areas, the details identify the matching record. Text, country and language must match. Capitalization and trailing question marks are ignored.
+
 ## Measure a question
+
+Autocomplete offers free ideas without search volume. A topic check can deliver up to 100 questions with the platform, estimated monthly searches and sources. Check the maximum price before confirming. You can reopen saved checks without buying again.
+
+You can also [track several questions from the AI checker](tools.md) at once. In the Prompt Explorer, saving a question keeps its answers open. If a paid schedule cannot cover another question, adjust its limit or pause a tracked question first.
 
 1. Open **AI visibility**. Without questions it shows a field to type into. Enter what your customers ask an AI, one question per line. Brand, market and language are filled in, **Change** adjusts them.
 2. The assistants are already chosen. One click adds or removes one. The choice also applies to the next measurements.
 3. **Measure** names the maximum price on the button. Hover over it to see the price per assistant, who pays and the amount available. This one click saves the questions and measures them. You never pay more than this amount, and only for what arrives.
 4. The answers appear on the same page as soon as they are there. You can stop the measurement.
 
-Add more questions with the plus sign, also without measuring them right away. **Measure now** asks all tracked questions. In the list you measure single ones or a selection. A website holds up to 200 tracked questions. A paused question is not measured and keeps its answers.
+Add more questions with the plus sign, also without measuring them right away. **Measure now** opens a window for all tracked questions. There you choose which AI answers and see the usual price of each. Only the button with the maximum price starts the measurement. If one AI can cost far more than the others, the maximum without it stands beside the button. In the list you measure single ones or a selection. A website holds up to 200 tracked questions. A paused question is not measured and keeps its answers.
 
 If a measurement does not start, for example because the balance is too low or the price has risen, the reason stands there with the next step. Nothing was ordered then.
 
@@ -19,7 +58,7 @@ Answers through the interface of a provider can differ from those in its app.
 
 The timeline marks changes to questions, assistants and models. Related questions on Google appear with the answer and do not count as searches by an assistant.
 
-- **Overview**: In how many answers you are mentioned and linked, your best rank, the trend against your competitors, wins and losses, topics and sources. The choice at the top or a click on an assistant shows everything for this one only.
+- **Overview**: In how many answers you are mentioned and linked, your best rank, the trend against your competitors, wins and losses, topics and sources. Select an assistant to see only its results.
 - **Questions**: Every question with its result per assistant. A click opens the answer beside it in its own words, with brands highlighted, sources, searches and history. The list stays, and after closing it has its whole width again.
 - **Topics** and **Sources**: see below.
 
@@ -35,7 +74,11 @@ Where an answer is missing, the reason stands there. **Try again** asks only for
 4. The result shows who is named, in which order and which websites the answers rely on.
 5. **Add to AI visibility** takes over the question with brand, market and language, so you can measure it again.
 
-The prompt explorer uses the same [checks](tools.md) as the other tools and needs the access to SEO data. It does not ask models you connected yourself, a local model or data bought through Crawl Foundry with your own installation. For those, measure the question under **AI visibility**. Questions from the previous explorer stay readable below the form.
+The prompt explorer uses the same [checks](tools.md) as the other tools and needs the access to SEO data.
+
+**Your models** next to **Assistants** asks the models this website reaches by itself: through your balance at Crawl Foundry, an own provider account or a [local model](#api-and-local-model). They belong to a website, so choose one first. Models that cost nothing are chosen in advance, otherwise the cheapest one. Above the tiles you see who pays, on the button the maximum price. A paid question is only sent after you confirm it, a free one right away. Both are separate purchases and never mixed. If a model does not answer, **Ask again** sends the question only to that one. The answers stay below the form as **Questions to single models**, together with those from the previous explorer.
+
+If you open a question while models are answering, the answers appear automatically even if newer questions arrive. You can track the same question for different brands.
 
 ## Measure all questions on a schedule
 
@@ -43,7 +86,7 @@ Changing the time preserves all selected weekdays or the saved day of the month.
 
 One schedule per website covers all tracked questions and all chosen assistants. Only people who manage the website can create, change or pause it. Measuring by hand also works with the right to edit.
 
-1. Open **Measurements and schedule** at the top of **AI visibility**, then **Schedule** and **Set up schedule**.
+1. In **AI visibility**, open **Measurements and schedule**, then **Schedule** and **Set up schedule**.
 2. Choose questions, assistants and a daily, weekly or monthly date in three short steps. The measurement starts within one hour after the chosen time.
 3. Choose when the schedule ends. Twelve months are suggested.
 4. Confirm the maximum per measurement, per month and in total until the end. That is the only approval. It never costs more. Delivered answers are charged, and with the apps also an ordered answer without a text.
@@ -69,7 +112,7 @@ You can also ask the apps of ChatGPT and Gemini. You then see what people read t
 - The Gemini app is not confirmed for German yet and cannot be chosen while a tracked question is in German.
 - If another account would order the answers, they rest until you confirm the schedule again. The other providers go on.
 
-The apps are not available in the prompt explorer and for data bought through Crawl Foundry with your own installation.
+On your own installation, you can also buy app answers through [Connect](connect.md) if enabled for your connection. The apps are unavailable in Prompt Explorer.
 
 ## Pages AI cites
 
@@ -86,7 +129,7 @@ When Google identifies only the website, it counts as a source with an unknown p
 
 ## Compare topics
 
-**AI visibility → Topics** groups questions about the same subject. For each topic you see the share of answers that mention you, its change, its trend and who is in the lead there. A click on a topic shows the comparison with your competitors at the top, over time and now.
+**AI visibility → Topics** groups questions about the same subject. For each topic you see the share of answers that mention you, its change, its trend and who is in the lead there. Select a topic to compare your results with competitors now and over time.
 
 **Monthly searches** adds up the search volumes of the keywords in your keyword database that carry the same topic or read exactly like a question. Without such a keyword it says "not known". This view buys nothing.
 
@@ -99,6 +142,8 @@ Rename a topic right in the table. Select several to merge them or to remove the
 ## Export
 
 **Export** saves pages and websites on the tab Sources and answers on the tab Questions as CSV, answers also as JSON. A request without an answer stands there with its reason and never counts as "not mentioned". Some providers do not allow their answers to be passed on, for example Google and the apps. If the selection contains one, no file is created. Choose another assistant then.
+
+Choose **This page** to export answers only for the questions on the current page. The filters in the question list apply to this selection.
 
 ## In the overview
 
@@ -140,10 +185,9 @@ The maximum can be far above the estimate, because it covers every search and ev
 
 If a provider refuses a request, the reason stands in place of the answer. Nothing is charged for it.
 
-- **Credit used up**: The operator tops up the account at the provider.
-- **Credit or limit used up**: The provider does not say which of the two is missing, or the cost limit of the account is reached. The operator checks both.
-- **Access refused**: The operator checks the key and the billing.
-- **Provider refused**: The provider names no reason. Often there were too many requests at once, sometimes credit is missing or a limit is reached. Check both or ask again later.
+- If the provider account is out of credit, ask the operator to top it up. If the cause is unclear, check the spending limit too.
+- If access is denied, ask the operator to check the key and billing.
+- If the provider declines without a reason, check credit and limits before trying again later.
 
 For the first three reasons the operator gets at most one email per provider, reason and day. This needs [email delivery](installation.md#email-delivery).
 
@@ -169,6 +213,8 @@ A measurement is a run of the schedule, or a run of your own that asks everythin
 
 In each measurement one answer counts for every question and assistant, whatever its origin. A request without an answer is a gap and never a missing mention. You see how many answers there are for how many requests. For each brand we divide the answers that mention it and the answers that link to it by all answers of the measurement. Without answers there is no percentage.
 
+The answer highlights the spellings that count. Web addresses and words cut short at the end do not count as mentions. Exclusions also apply to the question, even when they overlap. Answers without visible text do not affect your share.
+
 The rank is the order in which an answer names the stored brands. If you entered the rank of an answer yourself, that one counts. As long as no competitor with a name is stored, there is no rank.
 
 Changes, wins and losses refer to one single earlier measurement, the latest one that shares at least 90 percent of the questions and assistants. Only these shared questions are compared. A question with a new wording is a new question. Without such a measurement no change is shown. A new mention, a better rank or a new link is a win, the reverse a loss. Each answer counts once, the mention before the rank and the rank before the link.
@@ -178,3 +224,11 @@ Sources show the pages and websites behind the answers of the last measurement. 
 Topics show the share of answers that name your brand, its change and the brand named most often.
 
 During a measurement every answer appears as soon as it is there, even while others are missing. Every open request says whether it waits, is on its way or why it brought no answer. The shares only change once the measurement is finished. Only in the very first one do they grow with every answer.
+
+## Questions about a topic
+
+A topic check can add questions from stored AI answers to a [research run](keyword-discovery.md). Sources give the domain and its position. Deleting the check removes its figures and citations. Keywords you saved remain available.
+
+**AI requests, estimated** uses similar questions on Google to estimate demand for ChatGPT. It does not count ChatGPT requests. The month dates the estimate. A missing value stays unknown. A measured zero appears as 0.
+
+Use **Compare a question** on a question to open the [content comparison](content.md#compare-a-question). It shows who answers it and what is missing on your page.

@@ -55,7 +55,7 @@ const entry = z.object({
 const item = z.object({ domain_intersection: z.record(z.string(), entry.nullish()) })
 const list = z.object({
   items_count: count,
-  total_count: count.optional(),
+  total_count: count.nullish(),
   items: z.array(z.unknown()).max(1000).nullable(),
 })
 
@@ -75,8 +75,7 @@ export function readLinkGap(
   if (
     items.length !== data.items_count ||
     items.length > limit ||
-    data.total_count === undefined ||
-    data.total_count < items.length
+    (data.total_count != null && data.total_count < items.length)
   )
     throw new Error('Invalid row count')
   let partial = false
@@ -112,5 +111,7 @@ export function readLinkGap(
   })
   const report = LinkGapReport.parse({ type: 'linkGap', rival, rows })
   if (!linkGapScope(report, domain, day)) throw new Error('Invalid link gap data')
-  return { report, total: data.total_count, partial: partial || rows.length < data.total_count }
+  const total = data.total_count
+  if (total == null) return { report, partial: partial || items.length > 0 }
+  return { report, total, partial: partial || rows.length < total }
 }

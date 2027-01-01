@@ -21,6 +21,7 @@ import { setPurchaseChannel } from '../../packages/database/src/purchase-channel
 import { storeBusiness } from '../business-rows.ts'
 import { agreedCloud } from '../cloud-purchase.ts'
 import { setup } from '../setup.ts'
+import { planFixture } from './chat-access-fixture.ts'
 import { briefSystem, usage } from './company-brief-fixture.ts'
 
 const command =
@@ -84,8 +85,15 @@ async function shop({ app, worker, admin, owner }: System, site: WorkspaceId) {
 }
 const orders = async (app: Database, actor: Principal) => {
   const { view } = await dashboard(app, actor)
-  const page = await ordersPage(app, actor, OrderQuery.parse({ view, kind: 'reviewAnswer' }))
-  return page.rows.map(({ status, detail }) => {
+  const query = OrderQuery.parse({ view, kind: 'reviewAnswer' })
+  const first = await ordersPage(app, actor, query)
+  const rows = [...first.rows]
+  for (let cursor = first.next; cursor;) {
+    const page = await ordersPage(app, actor, { ...query, cursor })
+    rows.push(...page.rows)
+    cursor = page.next
+  }
+  return rows.map(({ status, detail }) => {
     assert.equal(detail.channel, 'brief')
     return [status, detail.source, detail.maximumCents, detail.chargedCents]
   })
@@ -185,6 +193,7 @@ await test('a suggested answer costs one call and keeps to what the company conf
       'Zum Dank gibt es einen Rabatt.',
       'Wir ersetzen das Brett.',
       'Ab 90 € liefern wir kostenlos.',
+      'Schreiben Sie an post@service.example für 12,50 €.',
       'Frau Muster ruft Sie an.',
       'Schreiben Sie an hilfe@garten.example.',
       'Rufen Sie an: 040 123 456 78.',
@@ -390,4 +399,34 @@ await test('in the Cloud the balance pays, and only for a usable text', async ()
     (await orders(app, owner)).map((row) => row[3]),
     [0, 0, 0, charged],
   )
+})
+
+await test('an exhausted personal plan blocks a review even with an operator key', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const worker = await t.worker()
+  try {
+    const { bad, options, sent } = await shop({ app: t.app, admin: t.admin, worker, owner }, a)
+    const { link, connect, requests } = await planFixture(t)
+    await connect()
+    const answers = reviewAnswers(t.app, { ...options, plan: link.service })
+    const { offer } = await answers.read(owner, a, bad)
+    assert.ok(offer?.way === 'chatgpt_plan' && offer.planStamp)
+    await t.admin.query('UPDATE app.chatgpt_link SET requests=100,day=billing.now_ms()/86400000')
+    assert.equal((await link.status(owner)).reason, 'daily_limit')
+    assert.equal((await answers.read(owner, a, bad)).offer, null)
+    await assert.rejects(
+      answers.write(owner, a, bad, {
+        request: randomUUID(),
+        maximumCents: 0,
+        way: offer.way,
+        planStamp: offer.planStamp,
+      }),
+    )
+    assert.equal(requests.sends, 0)
+    assert.deepEqual(sent, [])
+    assert.deepEqual(await usage(t.admin), [])
+  } finally {
+    await worker.close()
+  }
 })

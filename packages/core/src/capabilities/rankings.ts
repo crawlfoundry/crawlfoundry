@@ -38,6 +38,7 @@ import {
   type RankRow,
 } from '@crawlfoundry/contracts/agent/rankings'
 import {
+  googleUpdateCoverage,
   lastOf,
   rankingPageLimit,
   weightedByVolume,
@@ -82,7 +83,7 @@ async function heldVolumes({ db, actor, site }: Call, fields: string[]) {
   return (await rankingService(db).volumesHeld(actor, site.id)) ? { volume: fields } : {}
 }
 // One sentence with the direction and the numbers behind it.
-function verdict({ current, previous, comparison, sinceStart, keywords }: RankingSummary) {
+function verdict({ current, previous, comparison, sinceStart, firstRanked, keywords }: RankingSummary) {
   if (!keywords) return 'No keyword is watched for this selection.'
   const gap = keywords - current.measured
   const missing = `${gap} keyword${gap === 1 ? ' was' : 's were'} not measured in this period.`
@@ -96,7 +97,8 @@ function verdict({ current, previous, comparison, sinceStart, keywords }: Rankin
     return `${now} Nothing was measured before this period, timeline shows the course within it.`
   // A keyword measured for the first time neither improved nor moved the visibility.
   const joined = measured - comparison.keywords
-  const improved = sinceStart.up + sinceStart.new - (joined - sinceStart.first)
+  if (firstRanked === undefined) throw new Error('Missing first ranking count')
+  const improved = sinceStart.up + sinceStart.new - firstRanked
   const moved = `${improved} keywords improved and ${sinceStart.down + sinceStart.lost} declined.`
   const then = comparison.now.visibility
   const change = Math.round((then - previous.visibility) * 100) / 100
@@ -204,7 +206,7 @@ const timeline = capability({
   example: { period: '3m', interval: 'week' },
   async run(call, { filter, ...period }) {
     const { interval, ...span } = rankSpan(call, period, '1m')
-    const { points } = await rankingService(call.db).timeline(call.actor, call.site.id, {
+    const { points, googleUpdates } = await rankingService(call.db).timeline(call.actor, call.site.id, {
       ...query(span.period, filter),
       ...{ interval, measured: true },
     })
@@ -214,7 +216,7 @@ const timeline = capability({
     })
     return {
       data: {
-        interval,
+        ...{ interval, googleUpdates: googleUpdates ?? [], googleUpdateCoverage },
         points: points.map(({ day, groups, ...point }) => {
           const top3 = groups.pos1 + groups.pos2_3
           const top10 = top3 + groups.pos4_10
@@ -419,12 +421,9 @@ const history = capability({
     const points = lastOf(found.points, interval)
     return {
       data: {
-        ...{
-          interval,
-          keyword: omit(found.keyword, 'topic'),
-          urlChanges: found.urlChanges,
-          urls: found.urls,
-        },
+        ...{ interval, googleUpdates: found.googleUpdates ?? [], googleUpdateCoverage },
+        keyword: omit(found.keyword, 'topic'),
+        ...{ urlChanges: found.urlChanges, urls: found.urls },
         points: points.map(({ day, position, depth, url, readingId }) => ({
           ...{ day, position: place(position, depth), url },
           ...(readingId && { readingId }),
@@ -768,7 +767,7 @@ const rivalCourse = capability({
     const days = [...new Set(rows.flatMap(({ points }) => points.map(({ day }) => day)))].sort()
     return {
       data: {
-        ...{ interval, days },
+        ...{ interval, days, googleUpdates: found.googleUpdates ?? [], googleUpdateCoverage },
         websites: rows.map(({ host, fixed, own, points }) => {
           const known = new Map(points.map((point) => [point.day, point]))
           const values = (name: 'visibility' | 'top10' | 'averagePosition') =>

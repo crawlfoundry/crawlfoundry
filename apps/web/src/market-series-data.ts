@@ -48,6 +48,7 @@ export function validSeries(plan: MarketSeries, workspaceId: string) {
         order.kind === plan.selection.kind &&
         order.domain === plan.selection.domain &&
         order.simulated === plan.simulated &&
+        (plan.payer === undefined || order.payer === plan.payer) &&
         order.maximumCents === maximumCents &&
         order.externalUsd === pricing?.externalUsd,
     )

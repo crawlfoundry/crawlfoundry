@@ -28,11 +28,23 @@ import { apiRoot, locationCodes, products } from './dataforseo-products.ts'
 import { Unbought } from '../fault.ts'
 import { dataAccount } from './dataforseo-client.ts'
 import { findReceipts } from './dataforseo-lookup.ts'
-import { readMarketValues, readTargetKeywords, readTargetLinks } from './dataforseo-market-values.ts'
+import {
+  readMarketValues,
+  readTargetKeywords,
+  readTargetLinks,
+  type LinkCounts,
+} from './dataforseo-market-values.ts'
 import { WithheldRows, withoutPrivateUrls } from './keyword-data-values.ts'
 import { units } from '../amount.ts'
 import { DecimalAmount as cost } from '@crawlfoundry/contracts/order-money'
-import { invoiceJson, taskId, unbilledFault } from './dataforseo-protocol.ts'
+import {
+  emptyList,
+  emptyResult,
+  invoiceJson,
+  taskId,
+  unbilledFault,
+  withMarket,
+} from './dataforseo-protocol.ts'
 import type { MarketSupplier } from './market-supplier.ts'
 import { asJson, type Transport } from './provider-http.ts'
 
@@ -43,7 +55,7 @@ const task = z.object({
   status_code: z.int(),
   data: z.record(z.string(), z.unknown()),
   result_count: z.int(),
-  result: z.unknown(),
+  result: z.unknown().optional(),
 })
 const envelope = z.object({
   status_code: z.literal(20000),
@@ -65,7 +77,7 @@ export type { MarketFailure }
 // A paid answer we could not read. It is read again later instead of bought again.
 export type KeptAnswer = { day: string; answer: unknown }
 // How much of a list this answer holds and where the next one starts. Internal.
-export type ListState = { received: number; total: number; token?: string }
+export type ListState = { received: number; total?: number; token?: string }
 type Outcome =
   | { state: 'pending' }
   | { state: 'failed'; reason: MarketFailure }
@@ -129,7 +141,7 @@ function continued({ position }: MarketPlan): Fields {
 }
 const listed = z.object({
   items_count: z.int().nonnegative(),
-  total_count: z.int().nonnegative(),
+  total_count: z.int().nonnegative().nullish(),
   search_after_token: z.string().min(1).max(4096).nullish().catch(null),
 })
 function listState(plan: MarketPlan, raw: unknown): ListState | undefined {
@@ -138,7 +150,7 @@ function listState(plan: MarketPlan, raw: unknown): ListState | undefined {
   if (!value) return undefined
   return {
     received: value.items_count,
-    total: value.total_count,
+    ...(value.total_count != null && { total: value.total_count }),
     ...(value.search_after_token && { token: value.search_after_token }),
   }
 }
@@ -196,33 +208,6 @@ function request(plan: MarketPlan, tag: string, day: string) {
   return { path, body, matches: compare(metadata, body, defaults, optional) }
 }
 
-// These Labs endpoints return two explicit nulls instead of a locale for no
-// observations. Only the authenticated task echo can supply that missing scope.
-const noData = z.looseObject({
-  total_count: z.literal(0).nullable(),
-  items_count: z.literal(0),
-  items: z.tuple([]).nullable(),
-})
-function scopedResult(plan: MarketPlan, item: z.infer<typeof task>, result: unknown) {
-  const kind = plan.report?.type ?? plan.selection.kind
-  const target = hasTarget(kind)
-  if (kind !== 'pages' && kind !== 'paid' && kind !== 'domainSnapshot' && !target) return result
-  const empty = noData.safeParse(result)
-  if (!empty.success) return result
-  if (!plan.pricing || units(item.cost) > units(plan.pricing.baseUsd))
-    throw new Error('Empty market result with row charges')
-  // A filter without a match can leave the total empty as well.
-  if (target) empty.data.total_count ??= 0
-  if (
-    empty.data.total_count === null ||
-    empty.data.location_code !== null ||
-    empty.data.language_code !== null
-  )
-    return target ? empty.data : result
-  const { location_code, language_code } = item.data
-  return { ...empty.data, location_code, language_code }
-}
-
 // Lists of one folder, page or host name. The filter of the supplier may bring too many
 // rows, so each address is checked again. A row outside leaves an excerpt. The total is
 // not stated, nobody confirmed yet that it follows the filter.
@@ -232,7 +217,7 @@ function readTarget(
   target: MarketTarget,
   result: unknown,
   day: string,
-  onLinks: (rows: BacklinkRows) => void,
+  onLinks: (rows: LinkCounts) => void,
 ): MarketReportDelivery {
   const { domain, market } = selection
   const info = { domain, market, date: day, source: reportSource[type] }
@@ -252,10 +237,11 @@ function readTarget(
 }
 
 function read(
+  operationId: string,
   plan: MarketPlan,
   result: unknown,
   day: string,
-  onLinks: (rows: BacklinkRows) => void,
+  onLinks: (rows: LinkCounts) => void,
 ): DomainSnapshot | MarketLinks | MarketReportDelivery {
   const { selection, rows, report } = plan
   if (!report) {
@@ -298,6 +284,7 @@ function read(
   }
   if (!isDomainReport(report.type)) throw new Error('Invalid module')
   const value = readDomainReport(report.type, selection, result, day, rows, report.rival, report.domains)
+  if (value.skipped) logEvent('warn', 'market.omitted_keywords', { operationId, count: value.skipped })
   return DomainReportDelivery.parse({
     kind: 'domainReport',
     ...info,
@@ -353,6 +340,13 @@ function deliveryCode(issue: z.core.$ZodIssue | undefined, raw: unknown) {
   return 'invalid_type_' + field + '_' + shape
 }
 
+function delivered(plan: MarketPlan, item: z.infer<typeof task>, errors: number) {
+  const ok = item.status_code === 20000 && errors === 0
+  // Only a verified echo can supply the scope of a missing group. A summary needs figures.
+  if (emptyResult(item)) return plan.report?.type !== 'linkTotals' && (ok || item.status_code === 40102)
+  return ok && item.result_count === 1 && Array.isArray(item.result) && item.result.length === 1
+}
+
 function readAnswer(
   id: string,
   plan: MarketPlan,
@@ -360,19 +354,25 @@ function readAnswer(
   day: string,
   proof: Evidence,
 ): Outcome {
-  const kept = () => ({ day, answer: { ...item, result: withoutPrivateUrls(item.result) } })
+  const kept = () => ({ day, answer: { ...item, result: withoutPrivateUrls(item.result ?? null) } })
   const page: Pick<Evidence, 'backlinkRows'> = {}
   // The receipt counts links only for lists of a whole domain (backlink_rows.sql).
-  let counted: BacklinkRows | undefined
+  let counted: LinkCounts | undefined
   const kind = plan.report?.type ?? plan.selection.kind
-  const [raw] = item.result as [unknown]
+  const raw =
+    item.result_count === 0
+      ? { ...item.data, items: null, items_count: 0, total_count: null }
+      : (item.result as [unknown])[0]
   try {
-    const scoped = scopedResult(plan, item, raw)
-    const result = read(plan, scoped, day, (rows) => {
+    const scoped = plan.selection.kind === 'domainSnapshot' ? withMarket(raw, item.data) : raw
+    const result = read(id, plan, scoped, day, (rows) => {
       counted = rows
-      if (!plan.report) page.backlinkRows = rows
+      if (!plan.report && rows.index !== undefined) page.backlinkRows = { ...rows, index: rows.index }
     })
-    if (counted?.received === 0 && units(item.cost) > units(plan.pricing?.baseUsd ?? '0'))
+    if (
+      (counted?.received === 0 || emptyList.safeParse(raw).success) &&
+      (!plan.pricing || units(item.cost) > units(plan.pricing.baseUsd))
+    )
       throw new Error('Empty market result with row charges')
     if (Buffer.byteLength(JSON.stringify({ ...result, delivery: 'purchase' })) > 2 * 1024 * 1024)
       // Valid rows are known even if the whole document exceeds the publication limit.
@@ -413,7 +413,8 @@ function readAnswer(
 export function rereadMarket(id: string, plan: MarketPlan, day: string, answer: unknown) {
   const item = task.safeParse(answer).data
   const proof = item && evidence(plan, item.id, item.cost)
-  if (!proof || !Array.isArray(item.result) || item.result.length !== 1) return null
+  if (!proof || item.result_count !== 1 || !Array.isArray(item.result) || item.result.length !== 1)
+    return null
   const outcome = readAnswer(id, plan, item, day, proof)
   return outcome.state === 'complete' ? outcome : null
 }
@@ -485,13 +486,7 @@ export async function nativeMarket(
     if ([20100, 40601, 40602].includes(item.status_code)) return pending
     const proof = evidence(plan, item.id, item.cost)
     if (!proof) return pending
-    if (
-      data.tasks_error !== 0 ||
-      item.status_code !== 20000 ||
-      item.result_count !== 1 ||
-      !Array.isArray(item.result) ||
-      item.result.length !== 1
-    )
+    if (!delivered(plan, item, data.tasks_error))
       return { state: 'failed', reason: 'rejected', ...proof }
     return readAnswer(id, plan, item, day, proof)
   } catch (error) {

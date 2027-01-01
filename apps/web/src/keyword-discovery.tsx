@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import {
+  ActionMenu,
   Button,
   Icon,
   Loading,
@@ -9,21 +9,18 @@ import {
   Panel,
   Select,
   State,
+  Check,
   CardEmpty,
   SuggestField,
+  type MenuAction,
 } from '@crawlfoundry/ui'
-import {
-  liveMinimum,
-  type DiscoveryLanguage,
-  type RunSummary,
-} from '@crawlfoundry/contracts/keyword-discovery'
-import { orderTopics, readSeeds, regionOptions } from '@crawlfoundry/contracts/research'
-import { Preferences } from '@crawlfoundry/contracts/settings'
+import type { CandidateQuery, FanoutModels, RunSummary } from '@crawlfoundry/contracts/keyword-discovery'
+import { orderTopics } from '@crawlfoundry/contracts/research'
 import { errorLabel, missingSource, RequestError } from './api.ts'
 import { managesSite } from './automation-api.ts'
 import { usePage } from './context.ts'
+import { useCrumb } from './page-path.ts'
 import { LoadProblem } from './evidence.tsx'
-import { useSiteOptions } from './site-options.ts'
 import {
   isCollecting,
   useCandidates,
@@ -34,7 +31,6 @@ import {
   useRefresh,
   useRun,
   useRuns,
-  useStarts,
   useTopics,
   withoutModels,
   type Discovery,
@@ -42,6 +38,7 @@ import {
 import {
   defaultModels,
   relatedRequest,
+  questionsRequest,
   ToastLine,
   usePurchases,
   type Purchases,
@@ -61,26 +58,48 @@ import {
   candidateQuery,
   clearFilters,
   filtered,
+  filterOf,
+  lookOf,
   onlyQuick,
   quickOf,
+  topicFilterKeys,
+  topicScope,
   type Row,
 } from './keyword-discovery-view.ts'
 import { euro } from './order-money.tsx'
 import { ActionBar, withExceptions } from './keyword-discovery-actions.tsx'
+import { useSeedSearch } from './keyword-discovery-search.ts'
 import { useResearchTown } from './keyword-discovery-local.tsx'
 import { KeywordDatabaseLink } from './keyword-database-link.tsx'
+import { LookSwitch, TopicsView } from './keyword-topics.tsx'
+import { TopicDialog, type TopicTask } from './keyword-topics-dialog.tsx'
 import { useResearchTabs } from './research-tabs.ts'
+import { RunTitle } from './run-title.tsx'
 import { SearchTrends } from './search-trends.tsx'
 
 // Keyword research: free sources right after a search, paid expansions one by one,
 // every run addressed by its number (…/keywords/r/<n>).
 export function KeywordDiscovery() {
-  const { search } = usePage()
-  return search.kwView === 'trends' ? <SearchTrends /> : <Research />
+  const { search, site } = usePage()
+  return search.kwView === 'trends' ? (
+    <SearchTrends />
+  ) : (
+    <Research key={JSON.stringify([site.accessRevision, search.kwRun])} />
+  )
 }
 
-type Region = { market: Preferences['market']; language: DiscoveryLanguage }
-const regionValue = (r: Region) => r.market + ':' + r.language
+// A run is a page below the start page, which holds the list of the earlier ones.
+function usePlace(number: number | undefined, run: RunSummary | undefined) {
+  const { t, site } = usePage()
+  const crumb = useCrumb()
+  const area = t('keywordResearch')
+  if (number === undefined) return { title: area }
+  return {
+    title: run ? <RunTitle run={run} /> : t('kdRunOf', { number }),
+    trail: [crumb(area, '/keywords', { site: site.workspaceId })],
+  }
+}
+
 function Research() {
   const page = usePage()
   const { t, search, go, path, href, site } = page
@@ -90,13 +109,15 @@ function Research() {
   const runs = useRuns(discovery)
   const run = useRun(discovery, number)
   const current = run.data
-  const base = candidateQuery(search)
+  const place = usePlace(number, current)
+  const look = lookOf(search)
+  // The keywords wait behind the topics, so changing the view shows them at once.
+  const base = candidateQuery(look === 'topics' ? { ...search, page: undefined } : search)
   const candidates = useCandidates(discovery, current, base)
   const topics = useTopics(discovery, current)
-  const topicList = orderTopics(topics.data?.topics ?? []).slice(0, 60)
-  const topicNames = new Map((topics.data?.topics ?? []).map((topic) => [topic.id, topic.name]))
-  // Phrases chosen on the start page start the free research as its seeds.
-  const [basis, setBasis] = useState<string[]>()
+  const allTopics = topics.data?.topics ?? []
+  const topicList = orderTopics(allTopics).slice(0, 60)
+  const topicNames = new Map(allTopics.map((topic) => [topic.id, topic.name]))
   const purchases = usePurchases(discovery, current)
   const refresh = useRefresh(discovery)
   const [selection, select] = useState<Selection>(noSelection)
@@ -105,17 +126,22 @@ function Research() {
     row?: Row | undefined
     index?: number | undefined
   }>()
+  // Chosen topics stand for all their keywords.
+  const [picked, pick] = useState<ReadonlySet<string>>(new Set())
+  const [task, setTask] = useState<TopicTask>()
   const [saving, setSaving] = useState<SaveRequest>()
   const [notice, setNotice] = useState<string>()
   const [exporting, setExporting] = useState(false)
-  const scopeKey = JSON.stringify([number, { ...base, page: undefined }])
+  const scopeKey = JSON.stringify([
+    ...[number, look, topicFilterKeys.map((key) => search[key])],
+    { ...base, page: undefined },
+  ])
   useEffect(() => {
     select(noSelection)
+    pick(new Set())
+    setSaving(undefined)
+    setTask(undefined)
   }, [scopeKey])
-  useEffect(() => {
-    setDetail(undefined)
-    known.current.clear()
-  }, [number])
   const collecting = isCollecting(current)
   const models = useModels(discovery, site.canStart && !!current)
   const rows = candidates.data?.rows ?? []
@@ -124,9 +150,9 @@ function Research() {
       ? Math.ceil(candidates.data.total / candidates.data.pageSize)
       : undefined
   useEffect(() => {
-    if (last && last < (search.page ?? 1))
+    if (look === 'keywords' && last && last < (search.page ?? 1))
       go(path, { ...search, page: last === 1 ? undefined : last }, true)
-  }, [go, last, path, search])
+  }, [go, last, look, path, search])
   // Rows seen on any page of this run, so a selection across pages can be copied.
   const known = useRef(new Map<string, Row>())
   for (const row of rows) known.current.set(row.key, row)
@@ -137,11 +163,12 @@ function Research() {
     setNotice(text)
   })
   const progress = collecting || purchases.running
-  async function exportCsv() {
+  async function exportCsv(base: CandidateQuery) {
     if (!current) return
     setExporting(true)
     try {
-      const text = await discovery.api.exportCsv(current.number, { ...base, page: 1 })
+      const { text, omitted } = await discovery.api.exportCsv(current.number, { ...base, page: 1 })
+      setNotice(omitted ? t('kdExportOmitted', { count: omitted }) : undefined)
       const link = document.createElement('a')
       link.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }))
       link.download = 'keywords-' + current.number + '.csv'
@@ -167,11 +194,38 @@ function Research() {
       })
       .catch((error: unknown) => setNotice(t(errorLabel(error))))
   }
+  const lookSwitch = current && <LookSwitch look={look} run={current} topics={topics.data?.topics} />
   const open = (index: number) => {
     const row = rows[index]
     if (row) setDetail({ key: row.key, row, index })
   }
   function renderResults() {
+    if (current && look === 'topics')
+      return (
+        <TopicsView
+          discovery={discovery}
+          run={current}
+          query={topics}
+          collecting={collecting}
+          purchases={purchases}
+          town={town}
+          look={lookSwitch}
+          picked={picked}
+          pick={pick}
+          exporting={exporting}
+          exportCsv={(query) => {
+            exportCsv(query).catch(() => undefined)
+          }}
+          notify={setNotice}
+          changed={() => {
+            pick(new Set())
+            refresh()
+          }}
+          save={(tracked, count) => setSaving({ keys: 'all', count, tracked })}
+          edit={setTask}
+          openKeyword={(row) => setDetail({ key: row.key, row })}
+        />
+      )
     return (
       current && (
         <Panel className="kd-results">
@@ -180,12 +234,23 @@ function Research() {
             counts={candidates.data?.counts}
             hidden={current.hidden}
             topics={topicList}
+            unassigned={topics.data?.unassigned ?? 0}
+            look={lookSwitch}
             place={town.choice}
             exportCsv={() => {
-              exportCsv().catch(() => undefined)
+              exportCsv(base).catch(() => undefined)
             }}
             exporting={exporting}
           />
+          {base.tab === 'fanout' && (
+            <Check
+              label={t('kdSharedSearches')}
+              checked={!!base.multipleModels}
+              change={(on) =>
+                go(path, { ...search, kwShow: on ? 'shared' : 'ai', kwList: undefined, page: undefined })
+              }
+            />
+          )}
           {(selection.all || selection.keys.length > 0) && (
             <ActionBar
               discovery={discovery}
@@ -197,6 +262,15 @@ function Research() {
               select={select}
               purchases={purchases}
               town={town}
+              topic={() =>
+                setTask({
+                  kind: 'chosen',
+                  target: selection.all
+                    ? { filter: filterOf(withExceptions(base, selection)) }
+                    : { keys: selection.keys },
+                  count: chosenCount(selection, candidates.data?.total ?? 0),
+                })
+              }
               notify={setNotice}
               changed={() => {
                 select(noSelection)
@@ -222,7 +296,7 @@ function Research() {
               <CardEmpty
                 height={320}
                 text={t('kdAiEmpty')}
-                note={t(withoutModels(models.data) ? 'kdAiOffText' : 'kdAiEmptyHint')}
+                note={t(withoutModels(models.data) ? aiUnavailable(models.data) : 'kdAiEmptyHint')}
                 action={
                   site.canStart &&
                   !withoutModels(models.data) && (
@@ -283,22 +357,8 @@ function Research() {
   return (
     <div className="stack kd-area">
       <PageHeader
-        title={t('keywordResearch')}
+        {...place}
         tabs={tabs}
-        lead={
-          number !== undefined && (
-            // Back to the list of earlier runs on the start page.
-            <Button
-              variant="ghost"
-              icon="left"
-              className="icon-only"
-              aria-label={t('kdAllRuns')}
-              title={t('kdAllRuns')}
-              href={href('/keywords', { site: site.workspaceId })}
-              onClick={() => go('/keywords', { site: site.workspaceId })}
-            />
-          )
-        }
         context={
           <>
             {!selection.all && !selection.keys.length && town.button}
@@ -344,10 +404,7 @@ function Research() {
             run={current}
             purchases={purchases}
             primary={!current}
-            basis={basis}
-            taken={() => setBasis(undefined)}
           />
-          {!current && <StartPage discovery={discovery} research={setBasis} />}
           {notice && <ToastLine toast={{ text: notice }} close={() => setNotice(undefined)} />}
           {town.notice}
           {renderResults()}
@@ -373,10 +430,7 @@ function Research() {
                 }
           }
           close={() => setDetail(undefined)}
-          buy={(key, preview) => {
-            setDetail(undefined)
-            purchases.start({ kind: 'metrics', keys: [key] }, preview)
-          }}
+          purchases={purchases}
           save={(key) => {
             setDetail(undefined)
             setSaving({ keys: [key], count: 1, tracked: false })
@@ -395,24 +449,46 @@ function Research() {
         <SaveDialog
           discovery={discovery}
           run={current.number}
-          query={withExceptions(base, selection)}
+          query={look === 'topics' ? topicScope([...picked]) : withExceptions(base, selection)}
           request={saving}
           close={() => setSaving(undefined)}
           saved={(result) => {
             setSaving(undefined)
             select(noSelection)
+            pick(new Set())
             refresh()
             setNotice(t('kdSavedResult', { added: result.added, existing: result.existing }))
+          }}
+        />
+      )}
+      {task && current && (
+        <TopicDialog
+          discovery={discovery}
+          run={current}
+          task={task}
+          close={() => setTask(undefined)}
+          done={(text) => {
+            setTask(undefined)
+            select(noSelection)
+            pick(new Set())
+            refresh()
+            setNotice(text)
           }}
         />
       )}
     </div>
   )
 }
+function aiUnavailable(models?: FanoutModels) {
+  if (models?.unavailable === 'connect') return 'kdAiConnectOff'
+  if (models?.unavailable === 'cloud') return 'kdAiCloudOff'
+  return 'kdAiOffText'
+}
 const fanoutBase = { kind: 'fanout' } as const
 
-// The purchases with their receipts and, inside a run, deleting it. They stand left of what
-// every tab of the research has, so changing the tab moves nothing.
+// The purchases with their receipts and, inside a run, deleting it, in one menu. The only bin in
+// the head is the way into the trash. The menu stands left of what every tab of the research has,
+// so changing the tab moves nothing.
 function RunActions({
   discovery,
   runs,
@@ -426,28 +502,32 @@ function RunActions({
 }) {
   const { t, site, data } = usePage()
   const [deleting, setDeleting] = useState<number>()
+  const items: MenuAction[] = [
+    ...(purchases.hasOrders
+      ? [
+          {
+            id: 'receipts',
+            label: t('kdReceipts'),
+            icon: 'document' as const,
+            act: purchases.receipts,
+          },
+        ]
+      : []),
+    ...(open && managesSite(data, site)
+      ? [
+          {
+            id: 'delete',
+            label: t('kdDeleteRun', { number: open.number }),
+            icon: 'trash' as const,
+            danger: true,
+            act: () => setDeleting(open.number),
+          },
+        ]
+      : []),
+  ]
   return (
     <>
-      {purchases.hasOrders && (
-        <Button
-          variant="ghost"
-          icon="document"
-          className="icon-only"
-          aria-label={t('kdReceipts')}
-          title={t('kdReceipts')}
-          onClick={purchases.receipts}
-        />
-      )}
-      {open && managesSite(data, site) && (
-        <Button
-          variant="ghost"
-          icon="trash"
-          className="icon-only"
-          aria-label={t('kdDeleteRun', { number: open.number })}
-          title={t('kdDeleteRun', { number: open.number })}
-          onClick={() => setDeleting(open.number)}
-        />
-      )}
+      <ActionMenu label={t('kdMoreActions')} hint={t('kdMoreActions')} items={items} />
       {deleting !== undefined && (
         <DeleteRun
           discovery={discovery}
@@ -466,163 +546,109 @@ function SearchPanel({
   run,
   purchases,
   primary,
-  basis,
-  taken,
 }: {
   discovery: Discovery
   run: RunSummary | undefined
   purchases: Purchases
   primary: boolean
-  // Phrases chosen elsewhere on the page: they fill the field and start the search.
-  basis: string[] | undefined
-  // The phrases are taken once. This panel mounts again for the new run, and a
-  // basis left standing would start the next run from there, without end.
-  taken: () => void
 }) {
-  const { t, locale, go, site, filterText } = usePage()
-  const options = useSiteOptions()
-  const refresh = useRefresh(discovery)
-  const [text, setText] = useState(run ? run.seeds.join(', ') : filterText)
-  const [typed, setTyped] = useState(false)
-  const [region, setRegion] = useState<Region>()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<unknown>()
-  const chosen: Region = region ??
-    (run ? { market: run.market, language: run.language } : undefined) ?? {
-      market: options.data?.market ?? 'DE',
-      language: options.data?.language ?? 'de',
-    }
-  const regions = regionOptions(Preferences.shape.market.options)
-  if (!regions.some((r) => regionValue(r) === regionValue(chosen))) regions.unshift(chosen)
-  const names = new Intl.DisplayNames(locale, { type: 'region' })
-  const languages = new Intl.DisplayNames(locale, { type: 'language' })
-  const last =
-    text
-      .split(/[,\n;]/)
-      .at(-1)
-      ?.trim() ?? ''
-  const [phrase, setPhrase] = useState('')
-  useEffect(() => {
-    const timer = setTimeout(() => setPhrase(typed ? last : ''), 280)
-    return () => clearTimeout(timer)
-  }, [last, typed])
-  const live = useQuery({
-    queryKey: [...discovery.scope, 'suggest', phrase, chosen.market, chosen.language],
-    queryFn: ({ signal }) =>
-      discovery.api.suggest({ phrase, market: chosen.market, language: chosen.language }, signal),
-    enabled: site.canStart && [...phrase].length >= liveMinimum,
-    retry: false,
-    staleTime: 60000,
-  })
-  // Search Console queries of the website come first, then Google suggestions.
-  const starts = useStarts(discovery, site.canStart)
-  const typedLast = last.toLowerCase()
-  const known = typedLast
-    ? [...(starts.data?.top ?? []), ...(starts.data?.near ?? [])]
-        .map((q) => q.phrase)
-        .filter((p, i, all) => all.indexOf(p) === i && p.toLowerCase().includes(typedLast))
-        .filter((p) => p.toLowerCase() !== typedLast)
-        .slice(0, 3)
-    : []
-  const suggestions = [
-    ...known,
-    ...(live.data?.suggestions.filter((s) => s.toLowerCase() !== typedLast && !known.includes(s)) ?? []),
-  ]
-  // A start answers late. Once this panel is gone (the user moved on, or the run
-  // opened), the answer must not navigate any more.
-  const mounted = useRef(true)
-  useEffect(() => {
-    mounted.current = true
-    return () => {
-      mounted.current = false
-    }
-  }, [])
-  async function submit(value = text) {
-    const seeds = readSeeds(value)
-    if (!seeds.length || busy) return
-    setBusy(true)
-    setError(undefined)
-    try {
-      const created = await discovery.api.create({
-        seeds,
-        market: chosen.market,
-        language: chosen.language,
-      })
-      if (mounted.current) go('/keywords', { site: site.workspaceId, kwRun: created.number })
-      else refresh()
-    } catch (failure) {
-      if (mounted.current) setError(failure)
-    } finally {
-      if (mounted.current) setBusy(false)
-    }
-  }
-  useEffect(() => {
-    if (!basis?.length) return
-    taken()
-    const next = basis.join(', ')
-    setText(next)
-    setTyped(false)
-    submit(next).catch(() => undefined)
-  }, [basis])
+  const { t, go, site } = usePage()
+  const line = useSeedSearch(discovery, run, (number) =>
+    go('/keywords', { site: site.workspaceId, kwRun: number }),
+  )
   const runs = useRuns(discovery)
   const full = !run && (runs.data?.runs.length ?? 0) >= keptRuns
-  return (
+  const panel = (
     <section className={'kd-search panel' + (run ? ' open' : '')} aria-label={t('kdSearch')}>
       <form
         className="kd-query"
         onSubmit={(event) => {
           event.preventDefault()
-          submit().catch(() => undefined)
+          line.search()
         }}
       >
         <SuggestField
           label={t('kdSearchLabel')}
+          maxLength={null}
           placeholder={t('kdSearchPlaceholder')}
-          value={text}
+          value={line.text}
           disabled={!site.canStart}
-          change={(value) => {
-            setText(value)
-            setTyped(true)
-          }}
-          suggestions={suggestions}
-          note={suggestions.length ? t('kdSuggestNote') : undefined}
-          pick={(value) => {
-            const parts = text.split(/[,\n;]/)
-            parts[parts.length - 1] = (parts.length > 1 ? ' ' : '') + value
-            const next = parts.join(',')
-            setText(next)
-            setTyped(false)
-            submit(next).catch(() => undefined)
-          }}
+          change={line.type}
+          suggestions={line.suggestions}
+          note={line.suggestions.length ? t('kdSuggestNote') : undefined}
+          pick={line.pick}
         />
-        <Select
-          label={t('kdRegion')}
-          value={regionValue(chosen)}
-          change={(value) => {
-            const found = regions.find((r) => regionValue(r) === value)
-            if (found) setRegion(found)
-          }}
-          options={regions.map((r) => ({
-            value: regionValue(r),
-            label: (names.of(r.market) ?? r.market) + ' · ' + (languages.of(r.language) ?? r.language),
-          }))}
-        />
+        <Select label={t('kdRegion')} {...line.region} />
         <Button
           type="submit"
           variant={primary ? 'primary' : 'plain'}
-          icon={busy ? 'loading' : 'search'}
-          disabled={busy || !site.canStart || !readSeeds(text).length}
+          icon={line.busy ? 'loading' : 'search'}
+          disabled={!line.ready}
         >
           {t('kdSearchButton')}
         </Button>
       </form>
-      {error !== undefined && <Notice alert tone="red" title={t(errorLabel(error))} />}
+      {line.error !== undefined && <Notice alert tone="red" title={t(errorLabel(line.error))} />}
       {!site.canStart && <p className="sub kd-readonly">{t('readOnly')}</p>}
       {full && site.canStart && (
         <p className="sub kd-readonly">{t('kdRunLimit', { limit: keptRuns })}</p>
       )}
+      {line.warning && <Notice tone="amber" title={line.warning} />}
+      {run?.rejected && <Rejected counts={run.rejected} />}
+      {site.canStart && purchases.broaderSeed && (
+        <Notice
+          tone="blue"
+          title={t('kdBroader')}
+          action={
+            <Button disabled={line.busy} onClick={() => line.search(purchases.broaderSeed)}>
+              {purchases.broaderSeed}
+            </Button>
+          }
+        />
+      )}
       <Cards discovery={discovery} run={run} purchases={purchases} />
     </section>
+  )
+  return (
+    <>
+      {panel}
+      {!run && (
+        <StartPage
+          discovery={discovery}
+          region={line.chosen}
+          research={(seeds) => line.search(seeds.join(', '))}
+        />
+      )}
+    </>
+  )
+}
+
+function Rejected({ counts }: { counts: NonNullable<RunSummary['rejected']> }) {
+  const { t } = usePage()
+  const labels = {
+    empty: 'kdRejectEmpty',
+    numeric: 'kdRejectNumeric',
+    url: 'kdRejectUrl',
+    length: 'kdRejectLength',
+    words: 'kdRejectWords',
+    secret: 'kdRejectSecret',
+    run: 'kdRejectRun',
+    unrelated: 'kdRejectUnrelated',
+    not_question: 'kdRejectStatement',
+  } as const
+  return (
+    <details>
+      <summary>
+        {t('kdReject')} ({Object.values(counts).reduce<number>((n, value) => n + (value ?? 0), 0)})
+      </summary>
+      {(Object.keys(labels) as (keyof typeof labels)[]).map((reason) =>
+        counts[reason] ? (
+          <p key={reason}>
+            {t(labels[reason])} · {counts[reason]}
+          </p>
+        ) : null,
+      )}
+    </details>
   )
 }
 
@@ -632,6 +658,7 @@ function useBarPrices(discovery: Discovery, run: RunSummary | undefined) {
   const models = useModels(discovery, write && !!run)
   const metrics = usePrice(discovery, run, write && run?.candidates ? { kind: 'metrics' } : undefined)
   const pending = metrics.data?.purchased
+  const questions = usePrice(discovery, run, write ? questionsRequest : undefined)
   const related = usePrice(discovery, run, write ? relatedRequest : undefined)
   const chosen = defaultModels(models.data?.models ?? [])
   const fanout = usePrice(
@@ -640,11 +667,11 @@ function useBarPrices(discovery: Discovery, run: RunSummary | undefined) {
     write && chosen.length ? { kind: 'fanout', scope: 'compact', models: chosen } : undefined,
   )
   const competitor = useCompetitorPrice(discovery, run, write)
-  const setup = missingSource(metrics.error) || missingSource(related.error)
-  return { metrics, related, fanout, competitor, setup, pending, models }
+  const setup = [metrics, questions, related, competitor].some(({ error }) => missingSource(error))
+  return { metrics, questions, related, fanout, competitor, setup, pending, models }
 }
 
-// Five equal cards: free sources and the four purchases with their price.
+// Free sources and purchases with their prices.
 function Cards({
   discovery,
   run,
@@ -662,14 +689,15 @@ function Cards({
     (low, m) => (low === null || m.maximumCents < low ? m.maximumCents : low),
     null,
   )
-  const noModels = withoutModels(models)
-  const actionable = !!run && site.canStart && run.state === 'ready' && !prices.setup
+  const noModels = withoutModels(models) || missingSource(prices.fanout.error)
+  const actionable = !!run && site.canStart && run.state === 'ready'
   const cards: {
     id: string
     icon: Parameters<typeof Icon>[0]['name']
     title: string
     text: string
     price: ReactNode
+    query?: ReturnType<typeof usePrice> | ReturnType<typeof useCompetitorPrice>
     start?: () => void
   }[] = [
     {
@@ -680,7 +708,19 @@ function Cards({
       price: euro(0, locale),
     },
     {
+      id: 'questions',
+      query: prices.questions,
+      icon: 'search',
+      title: t('kdGoogleQuestions'),
+      text: t('kdGoogleText'),
+      price: prices.questions.data
+        ? euro(prices.questions.data.maximumCents, locale)
+        : t('kdPriceLater'),
+      start: () => purchases.start(questionsRequest, prices.questions.data),
+    },
+    {
       id: 'metrics',
+      query: prices.metrics,
       icon: 'chart',
       title: t('kdMetrics'),
       text:
@@ -692,12 +732,13 @@ function Cards({
               ? t('kdMetricsText', { count: prices.pending })
               : t('kdMetricsTextStart'),
       price: prices.metrics.data ? euro(prices.metrics.data.maximumCents, locale) : t('kdPriceLater'),
-      ...(run?.candidates && prices.pending !== 0
+      ...(run?.candidates && (prices.pending !== 0 || prices.metrics.data?.omitted)
         ? { start: () => purchases.start({ kind: 'metrics' }, prices.metrics.data) }
         : {}),
     },
     {
       id: 'related',
+      query: prices.related,
       icon: 'link',
       title: t('kdRelated'),
       text: t('kdRelatedText'),
@@ -706,6 +747,7 @@ function Cards({
     },
     {
       id: 'competitor',
+      query: prices.competitor,
       icon: 'target',
       title: t('kdCompetitors'),
       text: t('kdCompetitorText'),
@@ -718,9 +760,10 @@ function Cards({
     },
     {
       id: 'ai',
+      query: prices.fanout,
       icon: 'bot',
       title: t('kdAi'),
-      text: t(noModels ? 'kdAiOffText' : 'kdAiText'),
+      text: t(noModels ? aiUnavailable(models) : 'kdAiText'),
       price: noModels
         ? t('kdAiOff')
         : prices.fanout.data
@@ -728,7 +771,7 @@ function Cards({
           : cheapest !== null && cheapest !== undefined
             ? t('kdFrom', { price: euro(cheapest, locale) })
             : t('kdPriceLater'),
-      ...(noModels ? {} : { start: () => purchases.start(fanoutBase) }),
+      ...(noModels || !models ? {} : { start: () => purchases.start(fanoutBase) }),
     },
   ]
   const missing = run && prices.setup
@@ -747,12 +790,30 @@ function Cards({
             <span className="sub">{card.text}</span>
           </>
         )
-        return actionable && card.start ? (
-          <Button key={card.id} variant="plain" className="kd-card" onClick={card.start}>
+        const off = card.id === 'ai' ? noModels : missingSource(card.query?.error)
+        if (actionable && !off && card.query?.isError && !missingSource(card.query.error))
+          return (
+            <div key={card.id}>
+              <Button variant="plain" className="kd-card" disabled>
+                {body}
+              </Button>
+              <LoadProblem priceCheck query={card.query} />
+            </div>
+          )
+        const preview = card.query?.data
+        return actionable && !off && card.start ? (
+          <Button
+            key={card.id}
+            variant="plain"
+            className="kd-card"
+            review={preview && 'previewId' in preview ? preview.previewId : undefined}
+            onClick={card.start}
+            disabled={!!preview && 'previewId' in preview && purchases.failedPrice(preview)}
+          >
             {body}
           </Button>
         ) : (
-          <div key={card.id} className={'kd-card' + (missing && card.id !== 'free' ? ' off' : '')}>
+          <div key={card.id} className={'kd-card' + (off ? ' off' : '')}>
             {body}
           </div>
         )

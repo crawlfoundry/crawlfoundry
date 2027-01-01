@@ -99,6 +99,33 @@ await test('checker pages through saved explorer results without ordering or fal
     )
   })
 })
+await test('tracking a question for one brand still allows another brand', async () => {
+  await withComponent(
+    `
+    import {createRoot} from 'react-dom/client'
+    import {QueryClient,QueryClientProvider} from '@tanstack/react-query'
+    import {PageContext} from './context.ts'
+    import {PromptTracking} from './prompt-tracking.tsx'
+    const site={workspaceId:'w',modules:['visibility']}
+    const body={text:'Which shop?',brand:'Garden',market:'US',language:'en',tracked:true}
+    const client={visibility:async()=>({workspaceId:'w',questions:[{workspaceId:'w',body}],observations:[]})}
+    createRoot(document.body).render(<QueryClientProvider client={new QueryClient()}>
+      <PageContext.Provider value={{site,client}}>
+        {['Garden','Other'].map(brand=>
+          <PromptTracking key={brand} tied sites={[site]} domain="a.example"
+            asked={{question:'Which shop?',brand,market:'US',language:'en'}}>
+            {track=><span>{brand} {typeof track==='function'?'add':track}</span>}
+          </PromptTracking>)}
+      </PageContext.Provider>
+    </QueryClientProvider>)`,
+    async (page, mount) => {
+      await mount()
+      await page.getByText('Garden done', { exact: true }).waitFor()
+      await page.getByText('Other add', { exact: true }).waitFor()
+    },
+  )
+})
+
 await test('answers without sources remain readable and unknown destinations are separate', async () => {
   await withComponent(
     `
@@ -106,25 +133,37 @@ await test('answers without sources remain readable and unknown destinations are
     import {PageContext} from './context.ts'
     import {AiCheckerResult} from './ai-checker-result.tsx'
     import {PromptResult} from './prompt-result.tsx'
-    const row={question:'Which shop?',engine:'google',answer:'Foundry shop',sources:[],months:[],volume:null}
+    const row={question:'Which shop?',engine:'google',answer:'Foundry shop',sources:[],months:[],volume:null,
+      mentioned:null,competitors:null,brandStatus:'unknown',brandReason:'no_site'}
     const sources=['https://a.example','https://a.example/'].map(url=>({url,domain:'a.example'}))
+    const own={question:'Cut?',sources:[{url:'https://a.example/x',domain:'a.example'}],answerTruncated:true,sourcesTruncated:true}
     const none={engine:'gemini',answer:null,failed:true,names:[],sources:[],searches:[]}
     createRoot(document.body).render(<PageContext.Provider value={{locale:'en',t:key=>key}}>
       <section id="noSources"><AiCheckerResult domain="a.example" report={{rows:[row]}}/></section>
       <section id="some"><AiCheckerResult domain="a.example" report={{rows:[row,{...row,sources}]}}/></section>
+      <section id="cut"><AiCheckerResult domain="a.example" report={{rows:[{...row,...own}]}}/></section>
       <section id="noReplies"><PromptResult domain="a.example" brand="Foundry" answers={[none]}/></section>
     </PageContext.Provider>)`,
     async (page, mount) => {
       await mount()
       const empty = page.locator('#noSources')
       await empty.getByText('tcNoSources').waitFor()
-      await empty.locator('summary').click()
-      await empty.getByText('Foundry shop').waitFor()
+      await empty.getByRole('region', { name: 'tlAnswer' }).getByText('Foundry shop').waitFor()
       const mixed = page.locator('#some')
       await mixed.getByText('tcWithoutSources').waitFor()
       await mixed.getByText('tcUnknownPage').first().waitFor()
       await mixed.getByText('/', { exact: true }).first().waitFor()
       await mixed.getByText('tcRankCount').waitFor()
+      // What was shortened says so and names no total of the sources.
+      const cut = page.locator('#cut')
+      await cut.getByText('Foundry shop …').waitFor()
+      await cut.locator('.tc-facts').getByText('tlPlace', { exact: true }).waitFor()
+      assert.equal(await cut.getByText('tlPlaceOf').count(), 0)
+      assert.equal(await cut.locator('.tc-sources').getAttribute('title'), 'tcSourcesCut')
+      assert.equal(
+        await cut.getByRole('region', { name: 'tlAnswer' }).getAttribute('title'),
+        'tcAnswerCut',
+      )
       const lead = await page.locator('#noReplies .tl-lead').innerText()
       assert.match(lead, /tpUnanswered/)
       assert.doesNotMatch(lead, /tpNobody|tpOwnNone/)

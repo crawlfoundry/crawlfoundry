@@ -1,10 +1,18 @@
 import { useState } from 'react'
-import { ActionMenu, Button, Dialog, Loading, Notice, type MenuAction } from '@crawlfoundry/ui'
+import {
+  ActionMenu,
+  Button,
+  Dialog,
+  Notice,
+  ToolButton,
+  HeadNote,
+  type MenuAction,
+} from '@crawlfoundry/ui'
 import type { DocumentInfo } from '@crawlfoundry/contracts/documents'
 import type { ExportFormat } from '@crawlfoundry/contracts/exports'
 import { usePage } from './context.ts'
 import { downloadBlob } from './delimited.ts'
-import { useCommand, useSiteQuery } from './feature-state.tsx'
+import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
 import { reportApi } from './reports-api.ts'
 import { RowPages } from './reports-preview.tsx'
 import { SendDialog } from './reports-send.tsx'
@@ -75,9 +83,12 @@ export function ReportMenu({
   ]
   return (
     <>
-      {pending && open === undefined && <Loading label={t('rmPreparing')} />}
-      <ActionMenu label={t('rmActions')} items={items} />
-      {open === undefined && problem}
+      {pending && open === undefined ? (
+        <ToolButton icon="more" label={t('rmPreparing')} busy />
+      ) : (
+        <ActionMenu label={t('rmActions')} items={items} />
+      )}
+      {open === undefined && <HeadNote>{problem}</HeadNote>}
       {open === 'send' && <SendDialog record={record} close={close} />}
       {open === 'template' && <TemplateFromReport record={record} close={close} />}
       {open === 'trash' && (
@@ -124,12 +135,14 @@ export function NewRecipients() {
   )
   const { run, pending, problem } = useCommand('report-recipient')
   const [open, setOpen] = useState(false)
+  if (query.isError) return <ResultPanel query={query}>{() => null}</ResultPanel>
   const waiting = query.data?.canDecide ? query.data.items.filter((x) => x.state === 'waiting') : []
   if (!waiting.length) return null
   const decide = (address: string, decision: 'allow' | 'deny') =>
     run(
       () => api.decide({ address, decision }),
-      () => {
+      ({ items }) => {
+        if (!items.some((item) => item.state === 'waiting')) setOpen(false)
         query.refetch().catch(() => undefined)
       },
     )

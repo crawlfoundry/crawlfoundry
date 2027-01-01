@@ -6,13 +6,10 @@ export const backlinksWords = {
   lnBackHome: ['Zurück zu {domain}', 'Back to {domain}'],
   lnOther: ['Andere Domain ansehen', 'Look at another domain'],
   lnImport: ['Datei aus der Search Console importieren', 'Import a Search Console file'],
-  lnEarlier: ['Schon geprüft', 'Checked before'],
   lnDomainCount: [
     '{count, plural, one {# Domain} other {# Domains}}',
     '{count, plural, one {# domain} other {# domains}}',
   ],
-  lnRemoveCheck: ['Entfernen', 'Remove'],
-  lnLook: ['Ansehen', 'Open'],
   lnMayNotFetch: [
     'Daten holen dürfen nur Personen mit Schreibrecht.',
     'Only people who may edit can fetch data.',
@@ -26,6 +23,9 @@ export const backlinksWords = {
 
   // Fetching data
   lnFetch: ['Daten holen', 'Fetch data'],
+  lnToolFailed: ['Zuletzt nicht angekommen: {names}', 'Did not arrive last time: {names}'],
+  lnToolMissing: ['Noch nie geholt: {names}', 'Never fetched: {names}'],
+  lnToolOld: ['Nicht mehr aktuell: {names}', 'No longer current: {names}'],
   lnFetchAgain: ['Nochmal holen', 'Fetch again'],
   lnFetchLinksShort: ['Links holen', 'Fetch links'],
   lnFetchFor: ['Holen · {price}', 'Fetch · {price}'],
@@ -183,7 +183,7 @@ export const backlinksWords = {
     '{count, plural, =0 {keine davon stark} one {# davon stark} other {# davon stark}}',
     '{count, plural, =0 {none of them strong} one {# of them strong} other {# of them strong}}',
   ],
-  lnStepBroken: ['Defekte Ziele weiterleiten', 'Redirect broken targets'],
+  lnStepBroken: ['Defekte Ziele prüfen', 'Check broken targets'],
   lnStepBrokenText: [
     '{count, plural, one {# Link läuft ins Leere} other {# Links laufen ins Leere}}',
     '{count, plural, one {# link leads nowhere} other {# links lead nowhere}}',
@@ -207,6 +207,7 @@ export const backlinksWords = {
   lnSingle: ['Einzelne Links', 'Single links'],
   lnAnchors: ['Linktexte', 'Anchor texts'],
   lnTargetPages: ['Zielseiten', 'Target pages'],
+  lnSearchLimit: ['Kürze die Suche auf 200 Zeichen.', 'Shorten the search to 200 characters.'],
   lnSearch: ['Suchen', 'Search'],
   lnFilter: ['Filter', 'Filters'],
   lnFilters: [
@@ -218,6 +219,21 @@ export const backlinksWords = {
   lnNoHit: ['Kein Treffer', 'No match'],
   lnNoHitText: ['Nimm einen Filter weg.', 'Remove a filter.'],
   lnReadOf: ['{shown} von {total} gelesen', '{shown} of {total} read'],
+  lnFull: ['Ganze Liste holen', 'Get the full list'],
+  lnUpTo: ['Bis zu {count, number} Zeilen', 'Up to {count, number} rows'],
+  lnTake: [
+    'Du kannst danach die gespeicherten Listen dieser Prüfung in deine Website übernehmen.',
+    'You can then add the saved lists from this check to your website.',
+  ],
+  lnTakeRows: [
+    'Die Prüfung hat {count, number} Zeilen für diese Liste geliefert.',
+    'The check returned {count, number} rows for this list.',
+  ],
+  lnDisavow: ['Disavow-Datei', 'Disavow file'],
+  lnDisavowHint: [
+    'Nutze die Datei nur bei einer manuellen Maßnahme von Google wegen unnatürlicher Links. Wenn du sie hochlädst, ersetzt sie deine bisherige Liste.',
+    'Use this file only for a manual action by Google over unnatural links. Uploading it replaces your previous list.',
+  ],
   lnStrongestOf: ['die stärksten von {total}', 'the strongest of {total}'],
   lnShowRows: [
     '{count, plural, one {# Zeile zeigen} other {# Zeilen zeigen}}',
@@ -271,8 +287,8 @@ export const backlinksWords = {
   lnPlaceUnknown: ['Unbekannt', 'Unknown'],
   lnMix: ['{normal} normal, {nofollow} nofollow', '{normal} normal, {nofollow} nofollow'],
   lnGoalBroken: [
-    'Die Seite antwortet mit {status}. Leite sie weiter, dann zählt der Link wieder.',
-    'The page answers with {status}. Redirect it and the link counts again.',
+    'Die Seite antwortet mit {status}. Prüfe, ob sie wieder erreichbar ist.',
+    'The page answers with {status}. Check whether it is available again.',
   ],
   lnFromSearch: ['nur aus der Search Console', 'only from the Search Console'],
   lnFromVisits: ['nur durch Besucher bekannt', 'only known from visitors'],
@@ -363,6 +379,13 @@ export const backlinksWords = {
   lnTaskKnown: [
     '{count, plural, one {Diese Aufgabe gibt es schon} other {Diese Aufgaben gibt es schon}}',
     '{count, plural, one {This task already exists} other {These tasks already exist}}',
+  ],
+  lnCheckPage: ['Seite prüfen', 'Check page'],
+  lnCheckPath: ['{path} prüfen', 'Check {path}'],
+  lnGoalCheck: ['Erreichbarkeit von {path} prüfen', 'Check whether {path} is available'],
+  lnWhyCheck: [
+    'Andere Websites verlinken diese Seite. Prüfe, ob der Fehler noch besteht, und behebe die Ursache.',
+    'Other websites link to this page. Check whether the error persists and fix the cause.',
   ],
   lnGoalRedirect: ['{path} weiterleiten', 'Redirect {path}'],
   lnGoalLinks: ['Backlinks für {path} gewinnen', 'Win backlinks for {path}'],
@@ -456,7 +479,12 @@ export const backlinksWords = {
   lnSite: ['Website', 'Website'],
   lnYouMiss: ['Fehlen dir', 'You miss'],
   lnGapDomains: ['Fehlende Domains', 'Missing domains'],
+  lnGapsLatest: [
+    'Wechsle zum neuesten Stand, um fehlende Domains zu sehen.',
+    'Switch to the latest data to see missing domains.',
+  ],
   lnWinBack: ['Zurückholen', 'Win back'],
+  lnNoListedLoss: ['Keine verlorenen Domains in dieser Liste', 'No lost domains in this list'],
   lnOwnPages: ['Eigene Seiten', 'Own pages'],
   lnLinked: ['Verlinkt', 'Linked'],
   lnNotLinked: ['nicht verlinkt', 'not linked'],

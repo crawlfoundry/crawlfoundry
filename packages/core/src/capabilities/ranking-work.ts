@@ -409,13 +409,17 @@ const restoreView = capability({
 
 // ------------------------------------------------------------ measurements
 
-const runRow = (run: Run): RankRun => ({
-  ...{ id: run.id, state: run.state, subject: run.subject, reason: run.reason },
-  ...{ startedAt: instant(run.createdAt), finishedAt: time(run.finishedAt) },
-  ...{ keywords: run.parts?.total ?? null, measured: run.parts?.done ?? null },
-  ...{ maximumCents: run.cost.maximumCents, chargedCents: run.cost.chargedCents },
-  cancellable: run.cancellable,
-})
+function runRow(call: Call, run: Run): RankRun {
+  const payer = call.as('rankings', 'buy')
+  return {
+    ...{ id: run.id, state: run.state, subject: run.subject, reason: run.reason },
+    ...{ startedAt: instant(run.createdAt), finishedAt: time(run.finishedAt) },
+    ...{ keywords: run.parts?.total ?? null, measured: run.parts?.done ?? null },
+    maximumCents: payer ? run.cost.maximumCents : null,
+    chargedCents: payer ? run.cost.chargedCents : null,
+    cancellable: run.cancellable,
+  }
+}
 async function measurementOf({ db, actor, site }: Call, id: string) {
   const run = await runService(db).get(actor, site.id, id)
   if (run.kind !== 'tracking') throw new Fault('not_found')
@@ -435,13 +439,15 @@ const measurements = capability({
   rest: { method: 'GET', path: '/rankings/measurements' },
   untrusted: ['items.subject'],
   example: { states: ['completed'] },
-  async run({ db, actor, site, page }, { states }) {
+  async run(call, { states }) {
+    const { db, actor, site, page } = call
     const found = await runService(db).list(actor, site.id, {
       ...{ kinds: ['tracking'], limit: Math.min(page.limit, 200) },
       ...(states && { states }),
       ...(page.after && { cursor: page.after }),
     })
-    return { data: { items: found.items.map(runRow) }, next: found.nextCursor, link }
+    const items = found.items.map((run) => runRow(call, run))
+    return { data: { items }, next: found.nextCursor, link }
   },
 })
 const measurement = capability({
@@ -462,11 +468,14 @@ const measurement = capability({
     const { items } = await rankingService(call.db).orderKeywords(call.actor, call.site.id, runId)
     return {
       data: {
-        ...runRow(run),
-        results: items.map(({ id, phrase, state, position, depth, measuredAt, unconfirmed }) => ({
-          ...{ id, phrase, state, position: place(position, depth) },
-          ...{ measuredAt: time(measuredAt), unconfirmed: unconfirmed ?? false },
-        })),
+        ...runRow(call, run),
+        results: items.map(
+          ({ id, phrase, state, position, depth, measuredAt, unknown, unconfirmed }) => ({
+            ...{ id, phrase, state, position: unknown ? null : place(position, depth) },
+            ...(unknown && { unknown }),
+            ...{ measuredAt: time(measuredAt), unconfirmed: unconfirmed ?? false },
+          }),
+        ),
       },
       asOf: run.finishedAt,
       link,
@@ -489,7 +498,8 @@ const cancel = capability({
   example: { runId: sample.openRun },
   async run(call, { runId }) {
     await measurementOf(call, runId)
-    return { data: runRow(await runService(call.db).cancel(call.actor, call.site.id, runId)), link }
+    const run = await runService(call.db).cancel(call.actor, call.site.id, runId)
+    return { data: runRow(call, run), link }
   },
 })
 

@@ -1,15 +1,27 @@
 # Guthaben aufladen
 
-**Für den Testbetrieb** ist kein Zahlungskonto nötig. Lass echte Zahlungen in der Docker-Vorabversion ausgeschaltet. Seit 0.0.3 sendet Crawl Foundry pro Freigabe höchstens einen Erstattungsauftrag. Waren in 0.0.2 Zahlungen aktiv, gleiche jede offene Erstattung mit Polar ab. Blieb die Antwort aus, konnte 0.0.2 dieselbe Teilerstattung ohne erneute Freigabe doppelt auslösen. Der öffentliche Verkauf über Cloud und Connect ist noch geschlossen.
+**Für den Testbetrieb** ist kein Zahlungskonto nötig. Lass echte Zahlungen in der Docker-Vorabversion ausgeschaltet. Seit 0.0.3 sendet Crawl Foundry pro Freigabe höchstens einen Erstattungsauftrag. Waren in 0.0.2 Zahlungen aktiv, gleiche jede offene Erstattung mit Polar ab. Blieb die Antwort aus, konnte 0.0.2 dieselbe Teilerstattung ohne erneute Freigabe doppelt auslösen.
 
 Organisationen können Guthaben selbst kaufen, sobald der Betreiber einen Zahlungsanbieter eingeschaltet hat. Ohne Anbieter ändert sich nichts: Es gibt dann keinen Knopf zum Aufladen und keinen Kontakt zu Polar oder Stripe.
+
+## Wie viel kann ich heute nutzen?
+
+Unter **Team und Guthaben → Guthaben** siehst du für jede Guthabenart den Restbetrag und den heute verfügbaren Anteil. Wenn du 5 € gekauft hast und noch 5 € Startguthaben hast, sind das insgesamt 10 €. Ohne Verbrauch oder Vormerkungen kannst du heute 7 € nutzen. Davon sind 5 € gekauft und 2 € stammen aus dem Startguthaben.
+
+Für den zweiten Bonus von 5 € brauchst du bis zum angezeigten Termin **eine einzelne Aufladung ab 10 € netto**. Zwei Zahlungen über je 5 € zählen nicht zusammen. Beim Aufladen siehst du vor der Zahlung, um wie viel du den gewählten Betrag noch erhöhen musst.
 
 ## Guthaben kaufen
 
 1. Öffne **Team und Guthaben** → **Guthaben** und wähle **Guthaben aufladen**. Das dürfen Inhaber, Admins und Mitglieder mit Zugriff auf die Abrechnung.
 2. Verkauft Polar das Guthaben, kannst du privat oder für ein Unternehmen kaufen. Wähle 5, 10, 20, 50, 100 oder 200 € oder gib einen ganzen Eurobetrag von 5 bis 200 ein. Für einen privaten Kauf brauchst du keine Firma. Bei anderen Zahlungswegen stehen Unternehmen 10, 20, 50, 100 und 200 € zur Auswahl.
 3. Der gewählte Betrag ist dein Nettoguthaben. Polar zeigt vor der einmaligen Zahlung die Steuer und den Gesamtpreis an. Bei 19 % Steuer kosten beispielsweise 5 € Guthaben insgesamt 5,95 €. Bezahle auf der Seite des Anbieters.
-4. Nach der Rückkehr siehst du, ob dein Guthaben eingegangen ist. Die App prüft offene Zahlungen täglich. Bleibt die Gutschrift aus, bezahle nicht erneut und frag beim Betreiber nach.
+4. Nach der Rückkehr zeigt ein Fenster, ob dein Guthaben eingegangen ist. Von dort gehst du zurück zur vorherigen Seite, lädst weiter auf oder öffnest die Rechnung. Die App prüft offene Zahlungen täglich. Bleibt die Gutschrift aus, bezahle nicht erneut und frag beim Betreiber nach.
+
+Hast du beim Auswählen von Daten aufgeladen, kehre zum ursprünglichen Fenster zurück. Sobald die Zahlung erscheint, wähle **Fertig**. Du siehst das neue Guthaben und behältst deine Auswahl. Scheitert die Preisprüfung, kannst du sie kostenlos wiederholen. Dabei kaufst du nichts.
+
+Nur du kannst die Bestätigung einer Aufladung abrufen, die du selbst begonnen hast. Der bezahlte Betrag enthält die Steuer. Gutschrift und Bonus sind getrennt ausgewiesen. Bei neuen Aufladungen beziehen sich das gesamte und das sofort verfügbare Guthaben auf den Zeitpunkt der Gutschrift. Die Tagesgrenze des Startguthabens, vorgemerkte Beträge und offene Schulden können beeinflussen, wie viel du ausgeben kannst. Ein späterer Bonus, eine Erstattung oder eine Rückbuchung ändert diese früheren Stände nicht. Bei älteren Aufladungen können beide Stände fehlen.
+
+Die Rückkehr von der Bezahlseite und die Wartezeit sagen nichts darüber aus, ob Geld abgebucht wurde. Ist die Zahlung unklar, frag vor einem neuen Versuch beim Anbieter nach. Die Rückkehr zur Ausgangsseite löst keinen Kauf aus. Bei Connect kannst du nur über eine gültige Verbindung zurückkehren.
 
 Jede Zahlung steht unter **Aufladungen**. Verkauft Polar, liegt dort auch die Rechnung von Polar.
 
@@ -26,6 +38,8 @@ Der Reiter **Rechnungen** unter **Team und Guthaben** listet alle Rechnungen. Er
 ## Erstattung
 
 Für unbenutztes gekauftes Guthaben fragst du in der Liste eine Erstattung an. Der Betrag ist gesperrt, bis der Betreiber entscheidet. Nach der Freigabe geht das Geld auf dem Weg zurück, auf dem du bezahlt hast.
+
+Scheitert eine schon gebuchte Erstattung, wird der Betrag wieder gutgeschrieben. Erreicht dieselbe Aufladung dadurch wieder 10 € netto, bekommst du auch den ungenutzten Bonus zurück. Sein Ablaufdatum bleibt gleich.
 
 Ficht jemand eine Zahlung bei der Bank an, kann die Organisation nichts ausgeben, bis die Bank entschieden hat.
 
@@ -107,12 +121,12 @@ Ein Testkauf durchläuft alles, gibt aber kein nutzbares Guthaben. Der Echtbetri
 ### Überweisungen und Prüffälle
 
 - Eine geprüfte Überweisung buchst du mit **Überweisung buchen**. Dafür brauchst du deine Verkäuferangaben und die Rechnungsangaben der Organisation. Dieselbe Bankreferenz bucht nie zweimal. Du musst dafür kein Mitglied der Organisation sein.
-- Über Erstattungen entscheidest du unter **Zahlungen**. Jede Entscheidung steht mit Person, Zeitpunkt und Begründung in der Aktivität der Organisation.
+- Über Erstattungen entscheidest du in der **Übersicht** des Betreibers. Der Antrag steht unter **Zu tun**. Gib einen Grund an, die Organisation sieht ihn auch. Jede Entscheidung steht mit Person, Zeitpunkt und Begründung in der Aktivität der Organisation.
 - Lehnt Polar oder Stripe den Zugang vor der Erstattung ab, siehst du den Grund beim Antrag und beim Konto. Ersetze den Schlüssel oder erteile das fehlende Recht. Du kannst denselben Antrag sofort wieder freigeben, solange kein früherer Versuch ungeklärt ist.
 - Kann die App eine freigegebene Erstattung etwa eine Stunde lang nicht absenden, erscheint sie wieder zur Entscheidung. Der Betrag bleibt gesperrt. Lehnt Stripe eindeutig ab, erscheint sie sofort wieder. Hast du bei Polar schon alles selbst erstattet, wird das beim nächsten Versuch gebucht. Eine erneute Freigabe sucht zuerst nach einer schon vorhandenen Erstattung. Bei eigenen Verkäufen über Stripe kannst du den Betrag auch selbst überweisen und mit der Bankreferenz buchen.
 - Hat der Anbieter die Erstattung angenommen, bleibt der Betrag bis zum passenden Beleg gesperrt. Die ursprüngliche Zahlung oder eine andere Teilerstattung schließt den Auftrag nicht ab. Auch wenn der Anbieter die Erstattung zwischenzeitlich nicht anzeigt, wird sie nicht erneut gesendet.
 - Bleibt die Antwort von Polar nach dem Absenden aus, prüft die App den Auftrag weiter und hält den Betrag gesperrt. Sie sendet den Auftrag nicht automatisch erneut. Findet sie bei zwei Prüfungen keine Erstattung, frühestens nach 24 Stunden und mit mindestens einer Stunde Abstand, kannst du wieder entscheiden. Öffne vor einer erneuten Freigabe die angezeigte Bestellung bei Polar und bestätige, dass dort keine Erstattung steht. Die App hält fest, wer das wann geprüft hat.
-- Antwortet Stripe nicht eindeutig, etwa nach einem Abbruch oder Serverfehler, kann die Erstattung schon unterwegs sein. Die Entscheidung ist dann gesperrt, und das Fenster nennt den Grund und den Zeitpunkt, ab dem du auch ohne Antwort entscheiden kannst. Die Anfrage läuft bis zu 23 Stunden mit demselben Schlüssel weiter. Danach liest die App nur noch und bucht eine gefundene Erstattung von allein. Findet sie zweimal keine, frühestens 24 Stunden nach dem letzten Auftrag und mit einer Stunde Abstand, bist du wieder dran. Vor einer neuen Freigabe oder einer eigenen Überweisung öffnest du die Zahlung bei Stripe und bestätigst, dass dort keine Erstattung steht. Person und Zeitpunkt werden festgehalten.
+- Antwortet Stripe nicht eindeutig, etwa nach einem Abbruch oder Serverfehler, kann die Erstattung schon unterwegs sein. Die Entscheidung ist dann gesperrt, und beim Antrag stehen der Grund und der Zeitpunkt, ab dem du auch ohne Antwort entscheiden kannst. Die Anfrage läuft bis zu 23 Stunden mit demselben Schlüssel weiter. Danach liest die App nur noch und bucht eine gefundene Erstattung von allein. Findet sie zweimal keine, frühestens 24 Stunden nach dem letzten Auftrag und mit einer Stunde Abstand, bist du wieder dran. Vor einer neuen Freigabe oder einer eigenen Überweisung öffnest du die Zahlung bei Stripe und bestätigst, dass dort keine Erstattung steht. Person und Zeitpunkt werden festgehalten.
 - Schickt die Bank eine Erstattung später zurück, steht der Betrag dem Kunden wieder als Guthaben zur Verfügung.
 - Solange ein Streitfall offen ist, kann die Organisation nichts ausgeben.
 - Passen Betrag und Bestellung nicht zusammen, wird nichts gebucht und ein Prüffall erscheint.

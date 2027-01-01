@@ -506,6 +506,7 @@ const Groups = z.strictObject({
 export type BacklinkGroups = z.infer<typeof Groups>
 const tablePage = {
   workspaceId: WorkspaceId,
+  listId: z.hash('sha256'),
   domain: WebsiteDomain,
   // Day of the saved observation the rows come from.
   date: Day.nullable(),
@@ -516,8 +517,7 @@ const tablePage = {
   counts: z.record(z.string(), count),
   // The supplier's full count when the saved rows are an excerpt.
   reported: count.nullable(),
-  // With a target: the rows of the saved list before the target was applied, and
-  // whether that list is an excerpt.
+  // For a shortened list or a target: rows read before filtering and completeness.
   loaded: count.optional(),
   partial: z.boolean().optional(),
   // The saved list fetched for this target, when the rows come from it. It names no lost link.
@@ -563,6 +563,31 @@ export const BacklinkTable = z.discriminatedUnion('table', [
   }),
 ])
 export type BacklinkTable = z.infer<typeof BacklinkTable>
+
+// A new delivery between export pages must not change the source being released.
+type ListSource = Pick<BacklinkTable, 'listId' | 'domain' | 'date' | 'total' | 'excerpt' | 'fetched'> & {
+  fromLinks?: boolean | undefined
+}
+export const sameBacklinkList = (first: ListSource, batch: ListSource) =>
+  !!first.listId &&
+  first.listId === batch.listId &&
+  first.domain === batch.domain &&
+  first.date === batch.date &&
+  first.fetched?.id === batch.fetched?.id &&
+  first.fromLinks === batch.fromLinks &&
+  first.excerpt?.parts === batch.excerpt?.parts &&
+  first.excerpt?.rows === batch.excerpt?.rows &&
+  (!!first.excerpt || first.total === batch.total)
+
+// The same entry can occur on overlapping pages of a saved list.
+export const backlinkExportKey = (row: BacklinkTable['rows'][number]) =>
+  'from' in row
+    ? row.from + '\n' + row.to
+    : 'domain' in row
+      ? row.domain
+      : 'url' in row
+        ? row.url
+        : JSON.stringify(row.anchor)
 
 // The purchases a page offers, grouped as the sources a person chooses.
 export const BacklinkSource = z.enum(['profile', 'domains', 'links', 'anchors', 'rivals'])

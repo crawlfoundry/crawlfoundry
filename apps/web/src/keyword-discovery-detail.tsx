@@ -1,16 +1,17 @@
-import { useEffect, type ReactNode } from 'react'
-import { Button, Dialog, Icon, Loading, UrlLink } from '@crawlfoundry/ui'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Button, Dialog, Icon, Layers, Loading, Segments, UrlLink } from '@crawlfoundry/ui'
 import {
   metricAge,
   type CandidateDetail,
-  type DiscoveryPreview,
   type RunSummary,
   type Topics,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { aiPrompts, difficultyBand, relatedTo, trendChange } from '@crawlfoundry/contracts/research'
 import { LoadProblem } from './evidence.tsx'
+import { useComparisonEntry } from './content-comparison-entry.ts'
 import { useIdeaSource } from './keyword-discovery-source.tsx'
 import { usePage } from './context.ts'
+import type { Purchases } from './keyword-discovery-buy.tsx'
 import { useDetail, usePrice, type Discovery } from './keyword-discovery-data.ts'
 import {
   bandLabels,
@@ -22,6 +23,7 @@ import {
 } from './keyword-discovery-table.tsx'
 import type { Row } from './keyword-discovery-view.ts'
 import { euro } from './order-money.tsx'
+import { useNarrow } from './window-frame.tsx'
 
 // Large trend line of the last months with the highest month marked.
 // Positions draw upside down: position 1 is the top.
@@ -70,7 +72,7 @@ export function KeywordDetail({
   topics,
   move,
   close,
-  buy,
+  purchases,
   save,
   track,
   show,
@@ -84,7 +86,7 @@ export function KeywordDetail({
   // -1 or 1: the previous or next row of the current page, if there is one.
   move: ((step: -1 | 1) => void) | undefined
   close: () => void
-  buy: (key: string, preview: DiscoveryPreview | undefined) => void
+  purchases: Purchases
   save: (key: string) => void
   track: (key: string) => void
   show: (key: string) => void
@@ -120,7 +122,7 @@ export function KeywordDetail({
       topics={topics}
       move={move}
       close={close}
-      buy={buy}
+      purchases={purchases}
       save={save}
       track={track}
       show={show}
@@ -128,9 +130,9 @@ export function KeywordDetail({
   )
 }
 
-function Demand({ metrics }: { metrics: Row['metrics'] }) {
+function Demand({ metrics, origins }: Pick<Row, 'metrics' | 'origins'>) {
   const { t, locale } = usePage()
-  const source = useIdeaSource()
+  const source = useIdeaSource(origins)
   if (!metrics)
     return (
       <>
@@ -171,7 +173,7 @@ function Details({
   topics,
   move,
   close,
-  buy,
+  purchases,
   save,
   track,
   show,
@@ -183,26 +185,34 @@ function Details({
   topics: Topics | undefined
   move: ((step: -1 | 1) => void) | undefined
   close: () => void
-  buy: (key: string, preview: DiscoveryPreview | undefined) => void
+  purchases: Purchases
   save: (key: string) => void
   track: (key: string) => void
   show: (key: string) => void
 }) {
   const { t, locale, site } = usePage()
+  const compareQuestion = useComparisonEntry()
   const metrics = row.metrics
-  const source = useIdeaSource()
+  const source = useIdeaSource(row.origins)
   const load =
     site.canStart && (!metrics || (metrics.fetchedAt ?? metrics.measuredAt) < Date.now() - metricAge)
   const price = usePrice(discovery, run, load ? { kind: 'metrics', keys: [row.key] } : undefined)
   const topic = topics?.topics.find((item) => item.id === row.topic)
   const detail = query.isError ? undefined : query.data
   const history = detail?.history ?? []
+  // A phone shows the figures and the related searches one after the other.
+  const box = useRef<HTMLDivElement>(null)
+  const narrow = useNarrow(box, 460)
+  const [part, turn] = useState<'figures' | 'related'>('figures')
   const { related, questions } = relatedTo(detail, 3)
   const prompts = aiPrompts(row.provenance)
   const facts: { label: string; value: ReactNode }[] = [
     ...(metrics
       ? [
-          { label: t('kdCpc'), value: source.figure(metrics, 'cpc', cpcText(metrics.cpc, locale)) },
+          {
+            label: t('kdCpc'),
+            value: source.figure(metrics, 'cpc', cpcText(metrics.cpc, locale, site.eurPerUsd)),
+          },
           {
             label: t('kdIntent'),
             value: metrics.intent
@@ -220,99 +230,141 @@ function Details({
     ...(topic ? [{ label: t('kdTopic'), value: topic.name }] : []),
     ...(row.question ? [{ label: t('kdQuestionWord'), value: row.question }] : []),
     ...(row.opportunity !== null ? [{ label: t('kdChance'), value: String(row.opportunity) }] : []),
-    { label: t('kdSource'), value: <SourceMarks sources={row.sources} /> },
+    { label: t('kdSource'), value: <SourceMarks sources={row.sources} origins={row.origins} /> },
   ]
+  const figures = (
+    <>
+      <div className="kd-detail-columns">
+        <section aria-label={t('kdDemand')}>
+          <span className="kd-label">{t('kdDemand')}</span>
+          <Demand metrics={metrics} origins={row.origins} />
+          {load && price.data?.blocked === 'pending' && <p>{t('kdMetricsPending')}</p>}
+          {load && price.data?.purchased !== 0 && (
+            <Button
+              review={price.data?.maximumCents}
+              icon="chart"
+              disabled={purchases.busy || purchases.failedPrice(price.data)}
+              onClick={() => {
+                close()
+                purchases.start({ kind: 'metrics', keys: [row.key] }, price.data)
+              }}
+            >
+              {price.data
+                ? t(metrics ? 'kdRenewOne' : 'kdLoadOne', {
+                    price: euro(price.data.maximumCents, locale),
+                  })
+                : t(metrics ? 'kdRenewMetrics' : 'kdLoadMetrics')}
+            </Button>
+          )}
+        </section>
+        <section aria-label={t('kdYourSite')}>
+          <span className="kd-label">{t('kdYourSite')}</span>
+          {row.position ? (
+            <>
+              <span className="kd-big-line">
+                <p className="kd-big">{Math.round(row.position.position)}</p>
+                <Curve
+                  values={history.map((point) => point.position)}
+                  label={t('kdPositionHistory', { count: history.length })}
+                  invert
+                />
+              </span>
+              <span className="sub">
+                {t(row.position.source === 'ranking' ? 'kdPositionRanking' : 'kdPositionConsole')}
+              </span>
+              {row.position.url ? (
+                <span className="kd-detail-line">
+                  <UrlLink url={row.position.url} />
+                </span>
+              ) : (
+                <span className="kd-detail-line sub">{t('kdNoTarget')}</span>
+              )}
+            </>
+          ) : (
+            <>
+              <p className="kd-big muted">–</p>
+              <span className="sub">{t('kdNoPosition')}</span>
+              <span className="kd-detail-line sub">
+                {t('kdNoPositionHint', { domain: site.domain })}
+              </span>
+            </>
+          )}
+        </section>
+      </div>
+      <dl className="kd-facts">
+        {facts.map((fact) => (
+          <div key={fact.label}>
+            <dt>{fact.label}</dt>
+            <dd>{fact.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </>
+  )
+  const none = !!detail && !prompts.length && !related.length && !questions.length
+  const renderKin = () =>
+    query.isError ? (
+      <LoadProblem query={query} />
+    ) : !detail ? (
+      <Loading label={t('loading')} />
+    ) : (
+      (prompts.length > 0 || related.length > 0 || questions.length > 0) && (
+        <div className="kd-related-groups">
+          {(prompts.length > 0 || related.length > 0) && (
+            <ul className="kd-related" aria-label={t('kdRelated')}>
+              {prompts.slice(0, 2).map((p) => (
+                <li key={(p.model ?? '') + p.prompt}>
+                  <Icon name="bot" />
+                  <span>
+                    {t('kdAskedBy', {
+                      model: [p.provider, p.model].filter(Boolean).join(' · ') || '–',
+                    })}{' '}
+                    <q>{p.prompt}</q>
+                  </span>
+                </li>
+              ))}
+              {related.map((item) => (
+                <RelatedLine key={item.key} item={item} show={show} />
+              ))}
+            </ul>
+          )}
+          {questions.length > 0 && (
+            <ul className="kd-related" aria-label={t('kdDetailQuestions')}>
+              {questions.map((item) => (
+                <RelatedLine key={item.key} item={item} show={show} />
+              ))}
+            </ul>
+          )}
+        </div>
+      )
+    )
   return (
     <Dialog title={row.phrase} close={close} closeLabel={t('close')}>
-      <div className="kd-detail">
-        <div className="kd-detail-columns">
-          <section aria-label={t('kdDemand')}>
-            <span className="kd-label">{t('kdDemand')}</span>
-            <Demand metrics={metrics} />
-            {load && price.data?.blocked === 'pending' && <p>{t('kdMetricsPending')}</p>}
-            {load && price.data?.purchased !== 0 && (
-              <Button icon="chart" onClick={() => buy(row.key, price.data)}>
-                {price.data
-                  ? t(metrics ? 'kdRenewOne' : 'kdLoadOne', {
-                      price: euro(price.data.maximumCents, locale),
-                    })
-                  : t(metrics ? 'kdRenewMetrics' : 'kdLoadMetrics')}
-              </Button>
-            )}
-          </section>
-          <section aria-label={t('kdYourSite')}>
-            <span className="kd-label">{t('kdYourSite')}</span>
-            {row.position ? (
-              <>
-                <span className="kd-big-line">
-                  <p className="kd-big">{Math.round(row.position.position)}</p>
-                  <Curve
-                    values={history.map((point) => point.position)}
-                    label={t('kdPositionHistory', { count: history.length })}
-                    invert
-                  />
-                </span>
-                <span className="sub">
-                  {t(row.position.source === 'ranking' ? 'kdPositionRanking' : 'kdPositionConsole')}
-                </span>
-                {row.position.url ? (
-                  <span className="kd-detail-line">
-                    <UrlLink url={row.position.url} />
-                  </span>
-                ) : (
-                  <span className="kd-detail-line sub">{t('kdNoTarget')}</span>
-                )}
-              </>
-            ) : (
-              <>
-                <p className="kd-big muted">–</p>
-                <span className="sub">{t('kdNoPosition')}</span>
-                <span className="kd-detail-line sub">
-                  {t('kdNoPositionHint', { domain: site.domain })}
-                </span>
-              </>
-            )}
-          </section>
-        </div>
-        <dl className="kd-facts">
-          {facts.map((fact) => (
-            <div key={fact.label}>
-              <dt>{fact.label}</dt>
-              <dd>{fact.value}</dd>
-            </div>
-          ))}
-        </dl>
-        {query.isError ? (
-          <LoadProblem query={query} />
-        ) : !detail ? (
-          <Loading label={t('loading')} />
+      <div className="kd-detail" ref={box}>
+        {narrow && !none ? (
+          <>
+            <Segments
+              label={row.phrase}
+              value={part}
+              change={turn}
+              options={[
+                { value: 'figures', label: t('kdFigures') },
+                { value: 'related', label: t('kdRelated') },
+              ]}
+            />
+            <Layers
+              at={part}
+              of={[
+                { key: 'figures', node: <div className="kd-detail">{figures}</div> },
+                { key: 'related', node: renderKin() },
+              ]}
+            />
+          </>
         ) : (
-          (prompts.length > 0 || related.length > 0 || questions.length > 0) && (
-            <div className="kd-related-groups">
-              {(prompts.length > 0 || related.length > 0) && (
-                <ul className="kd-related" aria-label={t('kdRelated')}>
-                  {prompts.slice(0, 2).map((p) => (
-                    <li key={(p.model ?? '') + p.prompt}>
-                      <Icon name="bot" />
-                      <span>
-                        {t('kdAskedBy', { model: p.model ?? p.provider ?? '–' })} <q>{p.prompt}</q>
-                      </span>
-                    </li>
-                  ))}
-                  {related.map((item) => (
-                    <RelatedLine key={item.key} item={item} show={show} />
-                  ))}
-                </ul>
-              )}
-              {questions.length > 0 && (
-                <ul className="kd-related" aria-label={t('kdDetailQuestions')}>
-                  {questions.map((item) => (
-                    <RelatedLine key={item.key} item={item} show={show} />
-                  ))}
-                </ul>
-              )}
-            </div>
-          )
+          <>
+            {figures}
+            {renderKin()}
+          </>
         )}
         <div className="actions end">
           {move && (
@@ -333,6 +385,16 @@ function Details({
           )}
           {site.canStart && (
             <>
+              {compareQuestion && (
+                <Button
+                  variant="ghost"
+                  icon="compare"
+                  className="icon-only"
+                  aria-label={t('cvOpen')}
+                  title={t('cvOpen')}
+                  onClick={() => compareQuestion({ phrase: row.phrase })}
+                />
+              )}
               <Button icon="trend" onClick={() => track(row.key)}>
                 {t('kdTrack')}
               </Button>

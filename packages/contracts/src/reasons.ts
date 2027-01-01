@@ -1,8 +1,19 @@
+import {
+  comparisonFamily,
+  comparisonOwnFamily,
+  comparisonPageFamily,
+} from './agent/content-comparison.ts'
+import { answerLabFamily } from './agent/answer-lab.ts'
+import { studyFailureFamily } from './competitor-study.ts'
 import { agentStartFamily } from './agent-start-reasons.ts'
 export { AgentStartReason, agentStartFamily, StartDetails } from './agent-start-reasons.ts'
+import { codeDeliveryFamily } from './signup.ts'
 import { backupFailureFamily } from './session.ts'
 import { paymentFailureFamily } from './payments.ts'
+import { chatFailureFamily } from './chat.ts'
 import { z } from 'zod'
+export { ModelTextReason } from './reason-enum.ts'
+import { modelPriceFamily } from './reason-enum.ts'
 import { knowledgeFailureFamily } from './website-knowledge.ts'
 import type { FailureFamily } from './errors.ts'
 import { marketFailureFamily } from './backlinks.ts'
@@ -16,11 +27,12 @@ import { labFailureFamily } from './audit-performance.ts'
 import { discoveryIssueFamily, sourceIssueFamily } from './keyword-discovery.ts'
 import { visibilityFailureFamily } from './orders.ts'
 import { blockedFamily } from './cancellation.ts'
+import { publicationReasonFamily } from './repository.ts'
 import { impactReasonFamily } from './agents.ts'
 import { placeFailureFamily } from './market-places.ts'
 import { localVolumeFailureFamily } from './local-volume.ts'
 import { linkCheckReasonFamily } from './link-checks.ts'
-import { reportSendFamily } from './shared-reports.ts'
+import { reportMailFamily, reportPdfFamily, reportSendFamily } from './shared-reports.ts'
 import { pingIssueFamily } from './index-ping.ts'
 import { supplierFailureFamily } from './data-suppliers.ts'
 
@@ -28,14 +40,22 @@ import { supplierFailureFamily } from './data-suppliers.ts'
 // Each enum is derived from its map where it is defined. This index lets the
 // worker, the operator notice and the database parity test read all of them.
 export const reasonFamilies = {
+  modelText: modelPriceFamily,
+  chat: chatFailureFamily,
   agentStart: agentStartFamily,
   backup: backupFailureFamily,
   knowledge: knowledgeFailureFamily,
+  answerLab: answerLabFamily,
+  comparison: comparisonFamily,
+  comparisonPage: comparisonPageFamily,
+  comparisonOwn: comparisonOwnFamily,
+  study: studyFailureFamily,
   market: marketFailureFamily,
   keyword: keywordFailureFamily,
   module: moduleReasonFamily,
   source: sourceFailureFamily,
   mail: mailFailureFamily,
+  codeDelivery: codeDeliveryFamily,
   fetch: fetchFailureFamily,
   render: renderFailureFamily,
   lab: labFailureFamily,
@@ -44,10 +64,13 @@ export const reasonFamilies = {
   visibility: visibilityFailureFamily,
   blocked: blockedFamily,
   impact: impactReasonFamily,
+  publication: publicationReasonFamily,
   place: placeFailureFamily,
   localVolume: localVolumeFailureFamily,
   linkCheck: linkCheckReasonFamily,
+  reportMail: reportMailFamily,
   reportSend: reportSendFamily,
+  reportPdf: reportPdfFamily,
   indexPing: pingIssueFamily,
   supplier: supplierFailureFamily,
   payment: paymentFailureFamily,

@@ -1,10 +1,11 @@
 // Installation providers on a real RLS database: the upgrade of an existing
 // installation, the operator-paid AI meter and its race between requests.
 import assert from 'node:assert/strict'
+import { operatorBoardService } from '@crawlfoundry/core/operator-board'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
-import { policy } from '@crawlfoundry/core'
+import { chatAvailability, chatSettings, policy } from '@crawlfoundry/core'
 import { ProviderResponse } from '@crawlfoundry/core/providers'
 import {
   standardModels,
@@ -14,7 +15,7 @@ import {
   providerKey,
   providerSettingsService,
 } from '@crawlfoundry/core/provider-settings'
-import { providerSettings } from '@crawlfoundry/database'
+import { organizations, providerSettings } from '@crawlfoundry/database'
 import { migrate, validateHistory } from '@crawlfoundry/database/migrate'
 import { seed } from '@crawlfoundry/database/testing'
 import { sharedPostgres } from '../../tools/shared-postgres.ts'
@@ -182,6 +183,20 @@ await test('operator-paid AI requests reserve their maximum once and never pass 
     assert.equal(await providerSettings.reserve(t.app, 'openai', randomUUID(), -1), 'conflict')
     const view = await service.view(owner)
     assert.equal(view.items.find((item) => item.kind === 'openai')?.usage.monthCents, 7)
+    const report = await operatorBoardService(t.app).figures(owner, {
+      from: Date.now() - 86400000,
+      until: Date.now() + 86400000,
+    })
+    assert.partialDeepStrictEqual(
+      report.products.find((row) => row.product === 'openai'),
+      {
+        channel: 'selfhost',
+        supplierCents: 2,
+        openMaximumCents: 5,
+        revenueCents: 0,
+        marginCents: -2,
+      },
+    )
     // The market worker holds only the derived provider key and opens no AI secret.
     const full = providerHub(t.app, key)
     const market = providerHub(worker, { providerKey: providerKey(key) })
@@ -768,4 +783,71 @@ await test('a limit is stored whatever the provider answers, and a key without c
   const answer = await service.save(owner, direct)
   assert.ok(answer.ok)
   assert.equal(answer.settings.items.find((i) => i.kind === 'autocomplete')?.testReason, 'unavailable')
+})
+
+await test('only a self-hosted operator can probe and replace a local chat endpoint', async () => {
+  await using t = await setup()
+  const { owner, editor } = t.fixture
+  await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+  const key = randomBytes(32)
+  const hub = providerHub(t.app, key, { origin: 'http://localhost:3101' })
+  const endpoint = { host: '192.168.10.8', port: 11434, model: 'own' }
+  const input = { version: 0, endpoint }
+  let probes = 0
+  let tools = false
+  const service = providerSettingsService(t.app, key, hub, (request) => {
+    probes++
+    if (request.method === 'GET')
+      return Promise.resolve('{"data":[{"id":"own","max_model_len":128000}]}')
+    const call = { index: 0, id: 'tool', type: 'function', function: { name: 'check', arguments: '{}' } }
+    const delta = tools ? { tool_calls: [call] } : { content: 'no tools' }
+    const event = JSON.stringify({ choices: [{ index: 0, delta, finish_reason: 'stop' }] })
+    return new Promise<string>((resolve) => {
+      request.onChunk!(Buffer.from('data: ' + event + '\n\ndata: [DONE]\n\n'))
+      resolve('')
+    })
+  })
+  const cloud = providerSettingsService({ ...t.app, serviceMode: 'cloud' }, key, hub, () =>
+    Promise.reject(new Error('Unexpected cloud probe')),
+  )
+  await assert.rejects(cloud.localChat(owner, input), { code: 'forbidden' })
+  await assert.rejects(service.localChat(editor, input), { code: 'forbidden' })
+  await assert.rejects(service.localChat(editor), { code: 'forbidden' })
+  assert.equal(probes, 0)
+  await assert.rejects(service.localChat(owner, input), { code: 'not_configured' })
+  assert.equal((await service.localChat(owner)).endpoint, null)
+  tools = true
+  const result = await service.localChat(owner, input)
+  assert.deepEqual(result, { version: 1, endpoint, contextTokens: 128000 })
+  assert.deepEqual(await service.localChat(owner), result)
+  const { a, org } = t.fixture
+  const info = await t.app.read(owner, (tx) => organizations.info(tx, org))
+  assert.ok(info)
+  const actor = { ...owner, expectedAccess: info.accessRevision }
+  const available = await chatSettings(t.app, actor, org)
+  assert.ok(available.models.includes('local'))
+  assert.ok(!JSON.stringify(available).includes(endpoint.host))
+  const saved = await chatSettings(t.app, actor, org, {
+    enabled: true,
+    revision: info.revision,
+    fast: 'local',
+    deep: 'local',
+    retentionDays: 90,
+    conversationCents: 10,
+    organizationMonthlyCents: 50,
+  })
+  assert.deepEqual(saved.ready, { fast: true, deep: true })
+  assert.deepEqual(await chatAvailability(t.app, editor, a), {
+    workspaceId: a,
+    fast: 'local',
+    deep: 'local',
+  })
+  await assert.rejects(service.localChat(owner, input), { code: 'conflict' })
+  assert.equal(probes, 3)
+  assert.deepEqual(await service.localChat(owner, { version: 1, endpoint: null }), {
+    version: 2,
+    endpoint: null,
+    contextTokens: null,
+  })
+  assert.deepEqual(await chatAvailability(t.app, editor, a), { workspaceId: a, fast: null, deep: null })
 })

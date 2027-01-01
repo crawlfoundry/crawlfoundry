@@ -8,6 +8,8 @@ import { Index } from '@crawlfoundry/contracts/documents'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 import { verifyLayout } from './checks.ts'
+import { switchLanguage } from './language.ts'
+import { back } from './shell.ts'
 
 await test('competitors stay separate from the example and compare actual readings in the exact market only', async () => {
   await using p = await product()
@@ -22,11 +24,11 @@ await test('competitors stay separate from the example and compare actual readin
       requests.push(request.url())
   })
   const start = site.origin + '/#/domains?site=' + site.fixture.a
-  const sample = 'Beispieldaten · alpenrad.de'
+  const sample = /Beispieldaten · alpenrad\./
   const comparison = () => page.waitForRequest((request) => request.url().endsWith('/keywords/compare'))
   // The competitor analysis opens on the pool. A direct comparison opens with a domain.
   await page.goto(start)
-  await visible('Wettbewerber-Pool')
+  await page.getByRole('heading', { name: 'Mit wem willst du dich vergleichen?' }).waitFor()
   await screens('domains-start')
   const initial = comparison()
   await page.goto(start + '&term=unbekannt.example')
@@ -132,7 +134,7 @@ await test('competitors stay separate from the example and compare actual readin
   await page.keyboard.press('Escape')
   const main = page.getByRole('main')
   await main.getByRole('button', { name: 'Domain-Übersicht', exact: true }).click()
-  await page.getByRole('heading', { name: 'Domain-Übersicht', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Domain-Übersicht shop.example', exact: true }).waitFor()
   const context = () => new URL(page.url()).searchParams
   for (const [key, value] of Object.entries({
     kwMarket: 'AT',
@@ -317,7 +319,7 @@ await test('competitors stay separate from the example and compare actual readin
   assert.ok(await dialog.getByRole('button', { name: 'Speichern', exact: true }).isDisabled())
   await accept('Öffnen')
   await visible('Gartencenter Süd')
-  await click('Zur Übersicht')
+  await back(page, 'Wettbewerbsanalyse')
   await page.waitForURL((url) => url.pathname.endsWith('/competitors'))
   await page.goto(saved)
   await visible('Gartencenter Süd')
@@ -349,7 +351,7 @@ await test('competitors stay separate from the example and compare actual readin
         .count(),
       0,
     )
-    await preview.getByRole('button', { name: 'Sprache wechseln · EN', exact: true }).first().click()
+    await switchLanguage(preview, 'EN')
     await preview.getByText('Shared keywords', { exact: true }).first().waitFor()
     await preview.getByRole('button', { name: 'Data quality', exact: true }).click()
     await preview

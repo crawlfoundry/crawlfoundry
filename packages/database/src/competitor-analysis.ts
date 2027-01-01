@@ -1,10 +1,12 @@
 import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
+import type { Market } from '@crawlfoundry/contracts/keywords'
 import type { Scope } from './access.ts'
 import type { Tx } from './connection.ts'
 import { roomy } from './keyword-library.ts'
-import { ownHost, ownSql, span, type RowsInput } from './rankings.ts'
+import { ownHost, span, type RowsInput } from './rankings.ts'
 import { selected } from './rankings-depth.ts'
+import { featureNames, hitNames, hostMap } from './ranking-hosts.ts'
 
 // Competitor analysis (docs/competitors.md, "Analysis"): the own website and the
 // confirmed pool on the rankings measurement of the selection. Row security
@@ -19,9 +21,6 @@ const rows = (q: Selection): RowsInput => ({ ...q, baseline: 'start' })
 const pool = (s: Scope) => sql`pool AS MATERIALIZED (SELECT host,label,
     row_number() OVER (ORDER BY confirmed_at,host) AS ord
   FROM data.competitor WHERE workspace_id=${s.site} AND state='confirmed' ORDER BY confirmed_at,host LIMIT 10)`
-// A host of a result list belongs to a pool host or one of its subdomains.
-const belongs = (column: SQL, host: SQL) =>
-  sql`(${column}=${host} OR right(${column},length(${host})+1)='.'||${host})`
 // The newest stored result list of every selected keyword.
 const newest = (s: Scope) => sql`cur AS MATERIALIZED (SELECT r.id,r.phrase,r.day,r.profile,r.pos,r.topic,
     r.lists,r.volume,p.serp
@@ -32,7 +31,7 @@ const newest = (s: Scope) => sql`cur AS MATERIALIZED (SELECT r.id,r.phrase,r.day
 const bestOf = (s: Scope, from: string) => sql`(SELECT c.id,x.host,min(h.organic) AS pos
   FROM ${sql.raw(from)} c JOIN data.rank_hit h ON h.workspace_id=${s.site} AND h.keyword_id=c.id AND h.day=c.day
     AND h.profile=c.profile AND h.organic IS NOT NULL
-  JOIN pool x ON ${belongs(sql`h.host`, sql`x.host`)}
+  JOIN mapped x ON x.actual=h.host
   GROUP BY c.id,x.host)`
 
 const Standing = z.object({
@@ -60,23 +59,30 @@ const bands = (column: string) =>
     count(*) FILTER (WHERE ${column} BETWEEN 21 AND 50) AS b4,
     count(*) FILTER (WHERE ${column} BETWEEN 51 AND 100) AS b5`)
 
-const grouped = (source: SQL) => sql`(SELECT coalesce(jsonb_agg(jsonb_build_object(
-    'topic',t.topic,'keywords',t.keywords,'own',t.own10,'gap',t.gap,
-    'hosts',(SELECT coalesce(jsonb_object_agg(b.host,b.cnt),'{}') FROM (
-      SELECT nb.host,count(*) AS cnt FROM ${source} c JOIN now_best nb ON nb.id=c.id AND nb.pos<=10
-      WHERE c.topic IS NOT DISTINCT FROM t.topic GROUP BY nb.host) b))
-    ORDER BY t.keywords DESC,t.topic NULLS LAST),'[]') FROM (
+const grouped = (source: SQL) => sql`(WITH totals AS (
       SELECT c.topic,count(*) AS keywords,count(*) FILTER (WHERE c.pos<=10) AS own10,
-        coalesce(sum(c.volume) FILTER (WHERE coalesce(c.pos,999)>10
-          AND EXISTS (SELECT FROM now_best b WHERE b.id=c.id AND b.pos<=10)),0) AS gap
-      FROM ${source} c GROUP BY c.topic ORDER BY count(*) DESC,c.topic NULLS LAST LIMIT 50) t)`
+        CASE WHEN bool_or(coalesce(c.pos,999)>10 AND b.id IS NOT NULL)
+          THEN sum(c.volume) FILTER (WHERE coalesce(c.pos,999)>10 AND b.id IS NOT NULL)
+          ELSE 0 END AS gap
+      FROM ${source} c LEFT JOIN (SELECT DISTINCT id FROM now_best WHERE pos<=10) b USING (id)
+      GROUP BY c.topic ORDER BY count(*) DESC,c.topic NULLS LAST LIMIT 50
+    ), per_host AS (
+      SELECT c.topic,nb.host,count(*) AS cnt FROM ${source} c JOIN now_best nb ON nb.id=c.id AND nb.pos<=10
+      GROUP BY c.topic,nb.host
+    )
+    SELECT coalesce(jsonb_agg(jsonb_build_object(
+      'topic',t.topic,'keywords',t.keywords,'own',t.own10,'gap',t.gap,
+      'hosts',coalesce(h.hosts,'{}')) ORDER BY t.keywords DESC,t.topic NULLS LAST),'[]')
+    FROM totals t LEFT JOIN (
+      SELECT topic,jsonb_object_agg(host,cnt) AS hosts FROM per_host GROUP BY topic
+    ) h ON h.topic IS NOT DISTINCT FROM t.topic)`
 
 const Groups = z.array(
   z.object({
     topic: z.string().nullable(),
     keywords: n,
     own: n,
-    gap: n,
+    gap: n.nullable(),
     hosts: z.record(z.string(), n),
   }),
 )
@@ -85,22 +91,26 @@ export async function standing(tx: Tx, s: Scope, q: Selection) {
   // Both comparisons join the entire selection, even before a new import has statistics.
   await roomy(tx)
   const w = span(q.period)
-  const own = ownSql(s, sql`f.host`)
+  const observed = sql`${hitNames(s, sql`cur`)} UNION ${hitNames(s, sql`first`)}
+    UNION ${featureNames(s, sql`cur`)}`
   const result = await tx.execute(sql`WITH ${selected(s, rows(q), true)}, ${pool(s)}, ${newest(s)},
-      first AS MATERIALIZED (SELECT DISTINCT ON (c.id) c.id,p.day,p.profile,p."position" AS pos
-        FROM cur c JOIN data.rank_point p ON p.workspace_id=${s.site} AND p.keyword_id=c.id
-          AND p.profile=c.profile AND p.day>=${w.from} AND p.day<c.day AND p.results>0
-        ORDER BY c.id,p.day),
+      first AS MATERIALIZED (SELECT c.id,x.day,c.profile,x.pos
+        FROM cur c CROSS JOIN LATERAL (
+          SELECT p.day,p."position" AS pos FROM data.rank_point p
+          WHERE p.workspace_id=${s.site} AND p.keyword_id=c.id AND p.profile=c.profile
+            AND p.day>=${w.from} AND p.day<c.day AND p.results>0
+          ORDER BY p.day LIMIT 1) x),
+      ${hostMap(s, observed, sql`SELECT host FROM pool`)},
       now_best AS MATERIALIZED ${bestOf(s, 'cur')},
       then_best AS MATERIALIZED ${bestOf(s, 'first')},
       feat AS MATERIALIZED (SELECT f.feature,x.host,count(DISTINCT c.id) AS cnt
         FROM cur c JOIN data.rank_feature_hit f ON f.workspace_id=${s.site} AND f.keyword_id=c.id
           AND f.day=c.day AND f.profile=c.profile
-        JOIN pool x ON ${belongs(sql`f.host`, sql`x.host`)} GROUP BY 1,2),
+        JOIN mapped x ON x.actual=f.host GROUP BY 1,2),
       own_feat AS MATERIALIZED (SELECT f.feature,count(DISTINCT c.id) AS cnt
         FROM cur c JOIN data.rank_feature_hit f ON f.workspace_id=${s.site} AND f.keyword_id=c.id
           AND f.day=c.day AND f.profile=c.profile
-        WHERE ${own} GROUP BY 1),
+        JOIN names n ON n.actual=f.host AND n.mine GROUP BY 1),
       moved AS MATERIALIZED (SELECT x.host,
           count(*) FILTER (WHERE coalesce(nb.pos,999)<=10 AND coalesce(tb.pos,999)>10) AS entered,
           count(*) FILTER (WHERE coalesce(tb.pos,999)<=10 AND coalesce(nb.pos,999)>10) AS exited
@@ -135,9 +145,11 @@ export async function standing(tx: Tx, s: Scope, q: Selection) {
       (SELECT EXISTS (SELECT FROM cur WHERE serp IS NOT NULL)) AS features,
       ${grouped(sql`cur`)} AS topics, ${grouped(sql`listed`)} AS lists,
       (SELECT coalesce(jsonb_agg(jsonb_build_object('phrase',w.phrase,'volume',w.volume,
-          'own',coalesce(w.pos,999)<=10,'hosts',(SELECT coalesce(jsonb_agg(nb.host),'[]') FROM now_best nb
-            WHERE nb.id=w.id AND nb.pos<=10))),'[]')
-        FROM (SELECT * FROM cur ORDER BY volume DESC NULLS LAST,phrase LIMIT ${wordLimit}) w) AS words`)
+          'own',coalesce(w.pos,999)<=10,'hosts',coalesce(b.hosts,'[]'))
+          ORDER BY w.volume DESC NULLS LAST,w.phrase,w.id),'[]')
+        FROM (SELECT id,phrase,volume,pos FROM cur ORDER BY volume DESC NULLS LAST,phrase,id LIMIT ${wordLimit}) w
+        LEFT JOIN (SELECT id,jsonb_agg(host ORDER BY host) AS hosts FROM now_best
+          WHERE pos<=10 GROUP BY id) b USING (id)) AS words`)
   return z
     .object({
       day: int.nullable(),
@@ -165,18 +177,20 @@ export type Group = {
   topic: string | null
   keywords: number
   own: number
-  gap: number
+  gap: number | null
   hosts: Record<string, number>
 }
 
 function groupOf(name: string | null, words: Word[]): Group {
+  const gaps = words.filter((w) => !w.own && w.hosts.length)
+  const known = gaps.flatMap((w) => w.volume ?? [])
   const hosts: Record<string, number> = {}
   for (const w of words) for (const h of new Set(w.hosts)) hosts[h] = (hosts[h] ?? 0) + 1
   return {
     topic: name,
     keywords: words.length,
     own: words.filter((w) => w.own).length,
-    gap: words.reduce((sum, w) => sum + (!w.own && w.hosts.length ? (w.volume ?? 0) : 0), 0),
+    gap: gaps.length && !known.length ? null : known.reduce((a, b) => a + b, 0),
     hosts,
   }
 }
@@ -258,12 +272,15 @@ export async function citations(tx: Tx, s: Scope, period: Selection['period'], h
         FROM jsonb_array_elements_text(d.body->'citations') u) AS hosts
       FROM data.document d WHERE d.workspace_id=${s.site} AND d.kind='answer'
         AND (d.body->>'observedAt')::bigint BETWEEN ${from} AND ${to}),
-    wanted AS (SELECT host,ord FROM unnest(${sql.param(hosts)}::text[]) WITH ORDINALITY AS w(host,ord))
+    wanted AS (SELECT host,ord FROM unnest(${sql.param(hosts)}::text[]) WITH ORDINALITY AS w(host,ord)),
+    ${hostMap(s, sql`SELECT DISTINCT unnest(hosts) AS host FROM ans`, sql`SELECT host FROM wanted`, true)},
+    sources AS MATERIALIZED (SELECT DISTINCT a.id,m.host FROM ans a
+      CROSS JOIN LATERAL unnest(a.hosts) u(actual) JOIN mapped m ON m.actual=u.actual)
     SELECT a.model,count(*) AS answers,
       (SELECT coalesce(jsonb_agg(x.cnt ORDER BY x.ord),'[]') FROM (
-        SELECT w.ord,count(*) FILTER (WHERE EXISTS (SELECT FROM unnest(b.hosts) u
-          WHERE ${belongs(sql`u`, sql`w.host`)})) AS cnt
-        FROM wanted w CROSS JOIN ans b WHERE b.model=a.model GROUP BY w.ord) x) AS cited
+        SELECT w.ord,count(c.id) AS cnt
+        FROM wanted w CROSS JOIN ans b LEFT JOIN sources c ON c.id=b.id AND c.host=w.host
+        WHERE b.model=a.model GROUP BY w.ord) x) AS cited
     FROM ans a WHERE a.model IS NOT NULL GROUP BY a.model ORDER BY count(*) DESC,a.model LIMIT 12`)
   return z.array(z.object({ model: z.string(), answers: n, cited: z.array(n) })).parse(result.rows)
 }
@@ -280,15 +297,22 @@ export async function duel(
   await roomy(tx)
   const w = span(q.period)
   const side = (host: string | null) =>
-    host === null
-      ? sql`p."position"`
-      : sql`(SELECT min(h.organic) FROM data.rank_hit h WHERE h.workspace_id=${s.site} AND h.keyword_id=p.keyword_id
-          AND h.day=p.day AND h.profile=p.profile AND h.organic IS NOT NULL AND ${belongs(sql`h.host`, sql`${host}::text`)})`
+    host === null ? sql`p.pos` : sql`min(h.organic) FILTER (WHERE h.host=${host})`
+  const targets = sql`SELECT unnest(${sql.param([a, b].filter((h) => h !== null))}::text[]) AS host`
   const result = await tx.execute(sql`WITH ${selected(s, rows(q), true)},
-      pts AS MATERIALIZED (SELECT r.id,p.day,${side(a)} AS a,${side(b)} AS b
+      measured AS MATERIALIZED (SELECT r.id,p.day,p.profile,p."position" AS pos
         FROM sel r JOIN data.rank_point p ON p.workspace_id=${s.site} AND p.keyword_id=r.id
           AND p.profile=r.profile AND p.day BETWEEN ${w.from} AND ${w.to} AND p.results>0
         WHERE r.observed_at IS NOT NULL),
+      ${hostMap(s, hitNames(s, sql`measured`), targets)},
+      -- Positions and pages use the same hits. Keep only the two sides.
+      duel_hits AS MATERIALIZED (SELECT p.id,p.day,p.profile,m.host,h.organic,h.url,h.cut
+        FROM measured p JOIN data.rank_hit h ON h.workspace_id=${s.site} AND h.keyword_id=p.id
+          AND h.day=p.day AND h.profile=p.profile AND h.organic IS NOT NULL
+        JOIN mapped m ON m.actual=h.host),
+      pts AS MATERIALIZED (SELECT p.id,p.day,${side(a)} AS a,${side(b)} AS b
+        FROM measured p LEFT JOIN duel_hits h ON h.id=p.id AND h.day=p.day AND h.profile=p.profile
+        GROUP BY p.id,p.day,p.pos),
       latest AS MATERIALIZED (SELECT r.id,r.phrase,r.volume,x.a,x.b FROM sel r JOIN pts x ON x.id=r.id AND x.day=r.day
         WHERE x.a IS NOT NULL OR x.b IS NOT NULL),
       lead AS (SELECT id,day,a,b,CASE WHEN coalesce(a,999)<coalesce(b,999) THEN 'a'
@@ -301,19 +325,18 @@ export async function duel(
       bh AS MATERIALIZED (SELECT DISTINCT ON (r.id,data.rank_page(h.url)) r.id,r.volume,
           data.rank_page(h.url) AS page,h.url,h.organic,x.a
         FROM sel r JOIN pts x ON x.id=r.id AND x.day=r.day
-        JOIN data.rank_hit h ON h.workspace_id=${s.site} AND h.keyword_id=r.id AND h.day=r.day
-          AND h.profile=r.profile AND h.organic IS NOT NULL AND h.url IS NOT NULL AND NOT h.cut
-          AND ${b === null ? sql`false` : belongs(sql`h.host`, sql`${b}::text`)}
+        JOIN duel_hits h ON h.id=r.id AND h.day=r.day AND h.profile=r.profile AND h.host=${b}::text
+          AND h.url IS NOT NULL AND NOT h.cut
         ORDER BY r.id,data.rank_page(h.url),h.organic)
     SELECT (SELECT count(*) FROM latest) AS total,(SELECT max(day) FROM pts) AS day,
       (SELECT count(*) FROM latest WHERE coalesce(a,999)<coalesce(b,999)) AS "winsA",
       (SELECT count(*) FROM latest WHERE coalesce(b,999)<coalesce(a,999)) AS "winsB",
       (SELECT count(*) FROM latest WHERE a IS NOT NULL AND b IS NOT NULL) AS shared,
       (SELECT coalesce(jsonb_agg(jsonb_build_object('url',g.url,'keywords',g.keywords,'top10',g.top10,
-          'best',g.best,'volume',g.volume,'shared',g.shared) ORDER BY g.volume DESC,g.keywords DESC,g.url),'[]')
+          'best',g.best,'volume',g.volume,'shared',g.shared) ORDER BY g.volume DESC NULLS LAST,g.keywords DESC,g.url),'[]')
         FROM (SELECT min(url) AS url,count(*) AS keywords,count(*) FILTER (WHERE organic<=10) AS top10,
-            min(organic) AS best,coalesce(sum(volume),0) AS volume,count(*) FILTER (WHERE a IS NOT NULL) AS shared
-          FROM bh GROUP BY page ORDER BY coalesce(sum(volume),0) DESC,count(*) DESC,min(url) LIMIT 8) g) AS pages,
+            min(organic) AS best,sum(volume) AS volume,count(*) FILTER (WHERE a IS NOT NULL) AS shared
+          FROM bh GROUP BY page ORDER BY sum(volume) DESC NULLS LAST,count(*) DESC,min(url) LIMIT 8) g) AS pages,
       (SELECT coalesce(jsonb_agg(jsonb_build_object('id',l.id,'phrase',l.phrase,'volume',l.volume,'a',l.a,'b',l.b)
         ORDER BY l.volume DESC NULLS LAST,l.phrase),'[]') FROM (
         SELECT * FROM latest ORDER BY volume DESC NULLS LAST,phrase LIMIT ${limit}) l) AS points,
@@ -340,7 +363,7 @@ export async function duel(
           keywords: n,
           top10: n,
           best: n,
-          volume: n,
+          volume: n.nullable(),
           shared: n,
         }),
       ),
@@ -363,4 +386,37 @@ export async function confirmedHost(tx: Tx, s: Scope, host: string) {
   const result = await tx.execute(sql`SELECT EXISTS (SELECT FROM data.competitor
     WHERE workspace_id=${s.site} AND state='confirmed' AND host=${host}) AS ok`)
   return z.object({ ok: z.boolean() }).parse(result.rows[0]).ok
+}
+
+export async function studyPoints(tx: Tx, s: Scope, q: Selection & { market: Market; host: string }) {
+  const { market, language, device, location } = q.market
+  const w = span(q.period)
+  const result = await tx.execute(sql`WITH ${selected(s, rows(q))}, chosen AS (
+  SELECT r.id,r.day,r.profile,r.observed_at AS at,r.phrase,
+    (SELECT jsonb_build_array(o.day,o.observed_at) FROM data.rank_point o
+     WHERE o.workspace_id=${s.site} AND o.keyword_id=r.id AND o.profile=r.profile
+      AND o.results>0 AND o.day>=${w.from} AND o.day<r.day ORDER BY o.day DESC LIMIT 1) AS prior
+   FROM sel r JOIN data.rank_point p
+   ON p.workspace_id=${s.site} AND p.keyword_id=r.id AND p.day=r.day AND p.profile=r.profile AND p.results>0
+   WHERE r.day BETWEEN ${w.from} AND ${w.to} AND r.market=${market} AND r.language=${language}
+    AND r.device=${device} AND coalesce(r.location,'')=${location ?? ''}
+   ORDER BY r.profile DESC,r.id LIMIT 5001)
+  SELECT c.id,c.day,c.profile,c.at,c.prior,h.url,h.organic AS position,c.phrase FROM chosen c
+  LEFT JOIN data.rank_hit h ON h.workspace_id=${s.site} AND h.keyword_id=c.id AND h.profile=c.profile AND h.day=c.day
+    AND h.host IN (${q.host},${'www.' + q.host}) AND NOT h.cut AND h.url IS NOT NULL AND h.organic IS NOT NULL
+  ORDER BY c.profile DESC,c.id,h.url,h.organic LIMIT 5001`)
+  return z
+    .array(
+      z.object({
+        id: z.uuid(),
+        day: n,
+        profile: z.string(),
+        at: n,
+        prior: z.tuple([n, n]).nullable(),
+        phrase: z.string(),
+        url: z.string().nullable(),
+        position: n.nullable(),
+      }),
+    )
+    .parse(result.rows)
 }

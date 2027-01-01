@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import type { OperatorUser } from '@crawlfoundry/contracts/operator-users'
 import { Button, DataTable, Loading, Panel, State } from '@crawlfoundry/ui'
-import { CreditDialog, PersonDialog, type PersonAction, type Team } from './admin-dialogs.tsx'
-import { Row, Stamp, StateText, SubHead, Two } from './admin-parts.tsx'
+import { PersonDialog, type PersonAction } from './admin-dialogs.tsx'
+import { GiftDialog, type Team } from './admin-gift.tsx'
+import { Row, Stamp, StateText, SubHead, TeamLink, Two } from './admin-parts.tsx'
 import { signIn, useOrganizations, useUser } from './admin-people.ts'
 import { errorLabel, RequestError } from './api.ts'
 import { useSessionPage } from './context.ts'
@@ -80,7 +81,7 @@ function Person({ user, back }: { user: OperatorUser; back: () => void }) {
         : t('adSpendUpTo', { limit: euro(spending.maximumCents, locale) })
   return (
     <>
-      <SubHead to={{ s: 'users' }} back={t('adToUsers')} title={user.name} sub={user.email} />
+      <SubHead to={{ s: 'users' }} title={user.name} sub={user.email} />
       <div className="ad-two cn-even">
         <Panel title={t('adSignIn')}>
           <ul className="ad-rows">
@@ -146,7 +147,10 @@ function Person({ user, back }: { user: OperatorUser; back: () => void }) {
               mobile: true,
               sort: (item) => item.name.toLowerCase(),
               display: (item) => (
-                <Two top={item.name} sub={roleLabel({ ...item, targets: [], billing: false }, t)} />
+                <Two
+                  top={<TeamLink id={item.id} name={item.name} />}
+                  sub={roleLabel({ ...item, targets: [], billing: false }, t)}
+                />
               ),
             },
             {
@@ -183,10 +187,10 @@ function Person({ user, back }: { user: OperatorUser; back: () => void }) {
                     display: (item: Membership) => (
                       <Button
                         icon="plus"
-                        aria-label={t('adCredit') + ': ' + item.name}
+                        aria-label={t('obGift') + ': ' + item.name}
                         onClick={() => setTeam(item)}
                       >
-                        <span className="desktop">{t('adCredit')}</span>
+                        <span className="desktop">{t('obGiveNone')}</span>
                       </Button>
                     ),
                   },
@@ -213,7 +217,7 @@ function Person({ user, back }: { user: OperatorUser; back: () => void }) {
       {action && (
         <PersonDialog user={user} action={action} close={() => setAction(undefined)} deleted={back} />
       )}
-      {team && <CreditDialog team={team} close={() => setTeam(undefined)} />}
+      {team && <GiftDialog team={team} close={() => setTeam(undefined)} />}
     </>
   )
 }

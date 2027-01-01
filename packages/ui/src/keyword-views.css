@@ -268,13 +268,22 @@
 /* Columns and views dialog */
 .kc {
   display: grid;
-  grid-template-columns: 15rem minmax(0, 1fr);
+  grid-template-columns: 16.5rem minmax(0, 1fr);
   gap: 16px;
+}
+.kc-work {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  min-width: 0;
+  & > .segment {
+    justify-self: start;
+  }
 }
 dialog:has(.kc) {
   width: min(900px, calc(100vw - 28px));
 }
-dialog:has(.kld.smart) {
+dialog:has(.kld-smart) {
   width: min(1040px, calc(100vw - 28px));
 }
 dialog:has(.ktg) {
@@ -284,6 +293,7 @@ dialog:has(.ktg) {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
   padding-right: 16px;
   border-right: 1px solid var(--line);
 }
@@ -299,9 +309,11 @@ dialog:has(.ktg) {
   margin: 0;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
 }
 .kc-views .btn {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -318,9 +330,14 @@ dialog:has(.ktg) {
 }
 .kc-views .btn span:nth-child(2) {
   flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .kc-views li {
   display: flex;
+  min-width: 0;
+  height: 36px;
 }
 .kc-views .btn.icon-only {
   flex: none;
@@ -335,9 +352,12 @@ dialog:has(.ktg) {
   color: var(--teal);
   font-weight: 600;
 }
+/* From top to bottom, then the next column, like the table from left to right. */
 .kc-order {
-  max-height: 18rem;
-  overflow: auto;
+  grid-template-rows: repeat(9, auto);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 5px 14px;
 }
 .kc-order li {
   display: flex;
@@ -415,12 +435,10 @@ dialog:has(.ktg) {
 }
 
 /* List dialog */
-.kld {
+.kld-smart {
   display: grid;
-  gap: 16px;
-}
-.kld.smart {
   grid-template-columns: minmax(0, 1fr) minmax(0, 24rem);
+  gap: 16px;
 }
 .kld-form {
   display: flex;
@@ -545,8 +563,9 @@ dialog:has(.ktg) {
   overflow-wrap: normal;
   white-space: nowrap;
 }
-.kld-matches th {
+.kld-matches table th[scope='row'] {
   width: 100%;
+  max-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
   line-height: 1.25;
@@ -555,21 +574,24 @@ dialog:has(.ktg) {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.kld-foot {
-  grid-column: 1 / -1;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
 .kld-delete {
-  margin-right: auto;
+  align-self: start;
   color: var(--viz-bad-text);
 }
 
 /* Rules of a smart list: field, operator, value and remove in one row. */
 .kl-rules {
   display: grid;
+  align-content: start;
   gap: 8px;
   justify-items: start;
+  & > .paged {
+    width: 100%;
+  }
+}
+.kl-rule-list {
+  display: grid;
+  gap: 8px;
 }
 .kl-rule {
   display: grid;
@@ -594,10 +616,19 @@ dialog:has(.ktg) {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.kl-rule-picks {
+.kl-rule-picks .gh-paged {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 10px;
+}
+
+/* The choice of values gets a line of its own below the condition. */
+.kl-rule:has(> .kl-rule-picks) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  & > .kl-rule-picks {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
 }
 
 /* Tags dialog */
@@ -618,12 +649,28 @@ dialog:has(.ktg) {
   min-height: 40px;
   border-bottom: 1px solid var(--line);
 }
+.ktg-list .kld-colors {
+  flex: none;
+  flex-wrap: nowrap;
+}
 .ktg-name {
   flex: 1;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   gap: 8px;
   font-weight: 500;
+  overflow-wrap: anywhere;
+}
+/* On a phone a row shows its colour, and all of them while it is being edited. */
+@media (max-width: 560px) {
+  .ktg-list li:not([data-editing]) .kld-colors {
+    display: none;
+  }
+  .ktg-list li[data-editing] {
+    flex-wrap: wrap;
+    padding-block: 6px;
+  }
 }
 .ktg-rename {
   flex: 1;
@@ -650,7 +697,7 @@ dialog:has(.ktg) {
   margin: 0;
 }
 
-@media (max-width: 1180px) {
+@container page (max-width: 1165px) {
   .kl-layout {
     grid-template-columns: 12.5rem minmax(0, 1fr);
   }
@@ -675,13 +722,20 @@ dialog:has(.ktg) {
     grid-column: 1 / -1;
   }
   .kc,
-  .kld.smart {
+  .kld-smart {
     grid-template-columns: minmax(0, 1fr);
     min-width: 0;
   }
   .kc-side {
     border-right: 0;
     padding-right: 0;
+  }
+  .kc-order {
+    grid-template-rows: repeat(13, auto);
+  }
+  .kc-order li {
+    padding: 0 2px;
+    font-size: 0.78rem;
   }
   .km-plot {
     padding-left: 40px;

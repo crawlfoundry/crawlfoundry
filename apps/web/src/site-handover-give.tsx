@@ -69,7 +69,7 @@ export function GiveDialog({
 
   function create() {
     if (!scope) return
-    const to = email.trim()
+    const to = check.data?.mailUnavailable ? '' : email.trim()
     step.run(org, { action: 'create', scope, ...(to && { email: to }) }, (result) => {
       if (result.action !== 'create') return
       keep(result)
@@ -128,6 +128,7 @@ export function GiveDialog({
               : []),
           ]}
         />
+        {check.data?.mailUnavailable && <p className="sub">{t('tmLinkOnly')}</p>}
         {!check.data?.mailUnavailable && (
           <div className="handover-entry">
             <Field
@@ -168,10 +169,23 @@ export function GiveDialog({
         </>
       )
     }
+    const delivery = fresh && fresh.id !== entry?.id ? fresh.delivery : entry?.delivery
+    const status =
+      delivery &&
+      t(
+        (
+          {
+            pending: 'hoMailPending',
+            sent: 'hoSent',
+            failed: fresh ? 'tmDeliveryFailed' : 'hoFailed',
+          } as const
+        )[delivery],
+      )
     if (!fresh)
       return (
         <>
           <Pair from={org.name} to={undefined} waiting />
+          {status && <p role="status">{status}</p>}
           <p className="handover-text">
             {entry?.blockers.includes('changed')
               ? t('hoChangedCode')
@@ -182,7 +196,9 @@ export function GiveDialog({
     return (
       <>
         <Pair from={org.name} to={undefined} waiting={false} />
-        <p className="handover-text">{sentTo ? t('hoMailed', { email: sentTo }) : t('hoSend')}</p>
+        <p className="handover-text">
+          {status ?? (sentTo ? t('hoMailed', { email: sentTo }) : t('hoSend'))}
+        </p>
         <div className="handover-code">
           <code>{fresh.code}</code>
           <div className="actions">

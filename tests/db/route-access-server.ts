@@ -72,6 +72,7 @@ export async function accessServer(
   db: Database,
   sessions: Record<Exclude<Person, 'guest'>, Session>,
   profile: 'full' | 'connect' | 'cloud',
+  webRoot?: string,
 ) {
   const { a, org, customerA } = t.fixture
   const cloud = profile === 'cloud'
@@ -79,6 +80,7 @@ export async function accessServer(
   const host = new URL(origin).host
   const demo = () => Promise.resolve([])
   const server = await createApp({
+    ...(webRoot && { webRoot }),
     mail: { resolve: () => Promise.resolve('127.0.0.1'), plaintext: true },
     db: cloud ? { ...db, serviceMode: 'cloud' } : db,
     origin,
@@ -197,7 +199,7 @@ export async function accessServer(
     const own = await stampOf(session ?? sessions.owner, site)
     const owner = await stampOf(sessions.owner, site)
     const kind = /^(?:team|\/api\/v1\/operator)/.test(route) ? 'org' : 'site'
-    const path = route.replace(/:(\w+)/g, (_, name: string) => {
+    const path = route.replace(/:(\w+)|\*/g, (_, name: string = '*') => {
       const value = asked.at?.[name]
       if (value === undefined) throw new Error(`${key} needs a value for ${name}`)
       return encodeURIComponent(value)

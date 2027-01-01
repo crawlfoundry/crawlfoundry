@@ -1,0 +1,103 @@
+/* What reading a page or a file says below its field, and rows to pick from. */
+.kx-said {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  min-width: 0;
+  color: var(--sub);
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+.kx-said > svg {
+  flex: none;
+}
+.kx-said > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.kx-said > .btn {
+  flex: none;
+  min-height: 32px;
+  padding: 0;
+  font-size: inherit;
+}
+.kx-said[data-tone='bad'] > svg {
+  color: var(--viz-warn-text);
+}
+.kx-said[data-tone='bad'] > span {
+  color: var(--fg);
+}
+.kx-said[data-tone='good'] > svg {
+  color: var(--viz-good-text);
+}
+.kx-recent {
+  min-width: 0;
+  padding: 12px var(--pad);
+  border-top: 1px solid var(--line);
+}
+.kx-recent h3 {
+  margin: 0 0 4px;
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 500;
+}
+.kx-recent ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.kx-recent li + li {
+  border-top: 1px solid var(--line);
+}
+.kx-source {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 5px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.kx-source > svg {
+  color: var(--sub);
+}
+.kx-source > span {
+  display: grid;
+  min-width: 0;
+}
+.kx-source :is(strong, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kx-source strong {
+  font-size: 14px;
+  font-weight: 540;
+}
+.kx-source:hover strong {
+  color: var(--teal);
+}
+.kx-source small {
+  color: var(--sub);
+  font-size: 13px;
+}
+/* On a phone the way out stands below what it answers. */
+@media (max-width: 760px) {
+  .kx-said:has(> .btn) {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .kx-said:has(> .btn) > span {
+    flex: 1 1 calc(100% - 26px);
+  }
+  .kx-said > span + .btn {
+    margin-inline-start: 25px;
+  }
+}

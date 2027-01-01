@@ -128,6 +128,8 @@ export const repositoryConnections = app
       repo: text().notNull(),
       baseBranch: text('base_branch').notNull(),
       root: text().notNull(),
+      projectHint: jsonb('project_hint'),
+      boundAt: millis('bound_at'),
       access: text().notNull(),
       enabled: boolean().notNull(),
       revision: integer().notNull(),

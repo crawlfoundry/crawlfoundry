@@ -1,3 +1,4 @@
+import { supportsQuestions } from './providers/dataforseo-questions.ts'
 import type { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   type AiCheck,
@@ -10,6 +11,7 @@ import {
   CheckPurchase,
   CheckQuery,
   CheckRequest,
+  ProgramCheckRequest,
   CheckScope,
   CheckStarted,
   CheckTerms,
@@ -23,20 +25,27 @@ import {
   type CheckKind,
   type CheckModule,
 } from '@crawlfoundry/contracts/domain-checks'
-import { aiEngines } from '@crawlfoundry/contracts/ai-tools'
+import { hasQuestionOperator } from '@crawlfoundry/contracts/documents'
+import { aiEngines, QuestionFinding, StoredAnswers } from '@crawlfoundry/contracts/ai-tools'
+import { questionFinding } from '@crawlfoundry/contracts/ai-tools-report'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { reportRowLimit } from '@crawlfoundry/contracts/market-reports'
 import {
   domainChecks,
+  listScopes,
   trash,
+  visibilityBrand,
   visibilityQuestions,
+  visibilitySummary,
   type Database,
   type Principal,
   type Tx,
 } from '@crawlfoundry/database'
+import { decimal, scale, units } from './amount.ts'
 import { aiScope, aiSteps, aiUnitUsd } from './ai-check-plan.ts'
 import { checkLines, unitUsd, type HeldModules } from './domain-check-plan.ts'
 import { Fault } from './fault.ts'
-import { moduleCommand } from './modules.ts'
+import { moduleCommand, moduleQuery } from './modules.ts'
 import { organizationReach } from './organizations.ts'
 import { limitCode } from './spending.ts'
 import { markupPercent, purchaseOffer } from './wallet-purchase.ts'
@@ -47,7 +56,7 @@ import type { CheckAccount } from './providers/check-account.ts'
 export type CheckAccounts = (team: string) => CheckAccount | undefined
 type Line = { id: string; rows: number; lines: { id: string; quantity: number; unitPrice: string }[] }
 type AiRequest = CheckRequest & { check: AiCheck }
-const [Current, Offer] = CheckOffer.options
+const [Current, Offer, Held] = CheckOffer.options
 
 const sizeOf = (account: CheckAccount) => account.config.marketLinks?.rows ?? checkPageSize
 const ready = (account: CheckAccount | undefined, kind: CheckKind): account is CheckAccount =>
@@ -56,6 +65,26 @@ const rateOf = (account: CheckAccount) => account.config.dataforseo!.eurPerUsd
 // Customer price of one dollar at the supplier, in cents and unrounded.
 const factor = (account: CheckAccount) =>
   Number(rateOf(account)) * (100 + markupPercent[account.channel])
+
+// Allocate the rounded total by cumulative cost, without repricing individual requests.
+function portions(parts: Line[], account: CheckAccount) {
+  const rate = units(rateOf(account)) * BigInt(100 + markupPercent[account.channel])
+  const denominator = scale * scale
+  let total = 0n
+  let assigned = 0
+  return parts.map(({ id, rows, lines }) => {
+    const cost =
+      lines.reduce((sum, line) => sum + units(line.unitPrice) * BigInt(line.quantity), 0n) * rate
+    total += cost
+    const through = Number((total + denominator - 1n) / denominator)
+    const cents = through - assigned
+    assigned = through
+    // A wallet unit includes the fee, before rounding the order to cents.
+    const divisor = scale * 100n * BigInt(rows)
+    const unitEur = decimal((cost + divisor - 1n) / divisor)
+    return { id, rows, lines, cents, unitEur }
+  })
+}
 
 function prices(account: CheckAccount, kind: CheckKind): CheckTerms['prices'] {
   const each = factor(account)
@@ -113,6 +142,46 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
     const found = await domainChecks.active(tx, team, subject)
     if (found?.state === 'conflict') throw new Fault('conflict', { reason: 'already_running' })
     return found
+  }
+
+  async function compare(actor: Principal, team: OrganizationId, number: number, stored: unknown) {
+    const { rows } = StoredAnswers.parse(stored)
+    if (!rows.length) return []
+    const { sites, domain } = await read(actor, team, async (tx) => {
+      const home = await visibilityQuestions.checkHome(tx, team, number)
+      const entry = await one(tx, team, number, home)
+      if (entry?.kind !== 'mentions' || !entry.domain) throw new Fault('not_found')
+      if (!(await visibilityQuestions.checkShared(tx, team, number))) throw new Fault('not_shared')
+      // An independent check may match only one accessible site of the same customer.
+      const sites = (await listScopes(tx)).filter(
+        (s) =>
+          s.org === team &&
+          (home ? s.site === home : !entry.customer || entry.customer === s.customer) &&
+          marketDomain(s.domain) === entry.domain,
+      )
+      return { sites, domain: entry.domain }
+    })
+    const site = sites[0]
+    if (!site || sites.length !== 1) return rows.map((row) => questionFinding(row, domain))
+    const reader = actor.kind === 'session' ? { ...actor, expectedAccess: site.stamp } : actor
+    return moduleQuery('visibility', db, reader, site.site, QuestionFinding.array(), async (tx, s) => {
+      if (s.org !== team || s.customer !== site.customer || s.domain !== site.domain)
+        throw new Fault('not_found')
+      const own = (await visibilityBrand.spelling(tx, s)) ?? { names: [], excludes: [] }
+      if (!own.names.length) {
+        const [main] = await visibilityBrand.questionBrands(tx, s)
+        if (main) own.names.push(main.brand)
+      }
+      const { competition } = await visibilitySummary.around(tx, s)
+      const rivals = competition
+        ? (await visibilitySummary.competitors(tx, s)).flatMap(({ body }) =>
+            body.brand && marketDomain(body.domain) !== domain
+              ? [{ domain: body.domain, names: [body.brand, ...(body.names ?? [])] }]
+              : [],
+          )
+        : null
+      return rows.map((row) => questionFinding(row, domain, { own, rivals }))
+    })
   }
 
   async function links(tx: Tx, team: OrganizationId, request: CheckRequest, account: CheckAccount) {
@@ -195,11 +264,17 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
     const { check, place, fresh, site, customer } = request
     if (!place) throw new Fault('invalid_request')
     const steps = aiSteps(check, place, 'price')
+    for (const { engine, request } of steps) {
+      if (engine !== 'aiOverview' && engine !== 'aiMode') continue
+      const keyword = request?.body[0].keyword
+      if (typeof keyword !== 'string' || hasQuestionOperator(keyword)) throw new Fault('invalid_request')
+    }
     const subject: domainChecks.Subject = {
       kind: check.kind,
       domain: check.domain,
       market: placeKey(place),
       scope: aiScope(check, steps),
+      ...(check.kind === 'mentions' && (check.research || check.engine) && { account: account.scope }),
       simulated: account.simulated,
       ...(site && { site }),
       ...(customer && { customer }),
@@ -246,7 +321,7 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
         organizationId: team,
         blocked: open ? found.blocked : 'offline',
         mayBuy: found.mayBuy,
-        payer: channel === 'selfhost' ? 'operator' : 'wallet',
+        payer: account?.relay ? 'connect' : channel === 'selfhost' ? 'operator' : 'wallet',
         simulated: account?.simulated ?? false,
         availableCents: found.availableCents,
         prices: open ? prices(account, kind) : {},
@@ -256,20 +331,58 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
 
   // Freezes one price for five minutes. Nothing is reserved before the confirmation. The units
   // behind it are for programs (purchases/checks.ts), a person sees the parts.
-  async function offered(actor: Principal, team: OrganizationId, input: CheckRequest) {
-    const request = CheckRequest.parse(input)
+  async function offered(actor: Principal, team: OrganizationId, input: CheckRequest, program = false) {
+    const { data: request } = (program ? ProgramCheckRequest : CheckRequest).safeParse(input)
+    if (!request) throw new Fault('invalid_request')
     const account = accounts(team)
     if (!ready(account, request.check.kind)) {
       const { mayBuy } = await terms(actor, team, request.check.kind, request.site)
       throw new Fault(mayBuy ? 'not_configured' : 'forbidden')
+    }
+    const { check, site, place } = request
+    const questions = check.kind === 'mentions' && (check.research || check.engine)
+    if (questions && site && place) {
+      await read(actor, team, async (tx) => {
+        if (
+          !(await domainChecks.questionTarget(
+            tx,
+            team,
+            site,
+            check.domain,
+            placeKey(place),
+            check.research,
+          ))
+        )
+          throw new Fault('not_found')
+      })
+      if (!(await supportsQuestions(account, check, place).catch(() => false)))
+        throw new Fault('unavailable')
     }
     return write(actor, team, async (tx) => {
       const plan =
         request.check.kind === 'links'
           ? await links(tx, team, request, account)
           : await ai(tx, team, request as AiRequest, account)
-      if (plan.current)
-        return { offer: Current.parse({ state: 'current', ...plan.current }), units: null }
+      if (plan.current) {
+        const offer = Current.parse({ state: 'current', ...plan.current })
+        if (check.kind === 'mentions' && site && (check.research || check.engine)) {
+          const shared = check.research
+            ? await domainChecks.attachQuestions(tx, team, site, offer.number, check.research)
+            : await visibilityQuestions.checkShared(tx, team, offer.number)
+          if (!shared) {
+            const reason = offer.running ? ('running' as const) : ('not_shared' as const)
+            if (actor.kind === 'session') {
+              const number = (await one(tx, team, offer.number, site))?.number
+              return {
+                offer: Held.parse({ state: 'held', reason, ...(number && { number }) }),
+                units: null,
+              }
+            }
+            return { offer, units: null, existingCheck: { reason, number: offer.number } }
+          }
+        }
+        return { offer, units: null }
+      }
       const { subject, parts, free, reuse, number } = plan
       // Everything asked for is already there or the supplier has nothing more.
       if (!parts.length) throw new Fault('conflict')
@@ -301,30 +414,33 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
         ...(number !== undefined && { extends: number }),
         reuse,
       })
-      const cents = (part: Line) =>
-        roundUp(
-          part.lines.reduce((sum, item) => sum + Number(item.unitPrice) * item.quantity, 0) *
-            factor(account),
-        )
+      const priced = portions(parts, account)
       const shown = Offer.parse({
         state: 'offer',
         quote,
+        ...(questions && {
+          emptyCents: roundUp(Number(aiUnitUsd('storedAnswers').baseUsd) * factor(account)),
+        }),
         cents: offer.payer === 'wallet' ? offer.maximumCents : offer.externalMaximumCents,
-        payer: offer.payer,
-        lines: parts.map((part) => ({ id: part.id, rows: part.rows, cents: cents(part) })),
+        payer: account.relay ? 'connect' : offer.payer,
+        ...(account.relay && { markupPercent: markupPercent.connect }),
+        lines: priced.map(({ id, rows, cents }) => ({ id, rows, cents })),
         free,
         extends: number ?? null,
       })
       const { externalUsd, eurPerUsd } = offer
-      return { offer: shown, units: { externalUsd, eurPerUsd, parts } }
+      return {
+        offer: shown,
+        units: { externalUsd, eurPerUsd, parts: priced, simulated: account.simulated },
+      }
     })
   }
 
   return {
     terms,
     offered,
-    quote: async (...asked: Parameters<typeof offered>): Promise<CheckOffer> =>
-      (await offered(...asked)).offer,
+    quote: async (actor: Principal, team: OrganizationId, input: CheckRequest): Promise<CheckOffer> =>
+      (await offered(actor, team, input)).offer,
 
     async buy(actor: Principal, team: OrganizationId, input: CheckPurchase): Promise<CheckStarted> {
       const { id, maximumCents, priceVersion } = CheckPurchase.parse(input)
@@ -353,7 +469,7 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
     },
     async page(actor: Principal, team: OrganizationId, input: CheckPageQuery): Promise<CheckPage> {
       const { number, module, page } = CheckPageQuery.parse(input)
-      return read(actor, team, async (tx) => {
+      const result = await read(actor, team, async (tx) => {
         const found = await domainChecks.readPage(tx, team, number, module, page)
         if (found) return found
         // A program sees that the check exists, not what was bought for the app.
@@ -361,6 +477,13 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
         const held = actor.kind !== 'session' && page <= (modules?.[module]?.pages ?? 0)
         throw new Fault(held ? 'not_shared' : 'not_found')
       })
+      if (
+        module === 'storedAnswers' &&
+        result.body &&
+        (actor.kind === 'session' || actor.right === 'read')
+      )
+        result.findings = await compare(actor, team, number, result.body.stored)
+      return result
     },
     // A request that already left is still stored and paid.
     async stop(actor: Principal, team: OrganizationId, number: number) {

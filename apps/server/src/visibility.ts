@@ -1,4 +1,4 @@
-import { countAnswers, visibilityService } from '@crawlfoundry/core'
+import { countAnswers, discoveryRunner, visibilityService, type DiscoveryDeps } from '@crawlfoundry/core'
 import type { SupplierSource } from '@crawlfoundry/core/market-supplier'
 import type { Database } from '@crawlfoundry/database'
 import { logError } from '@crawlfoundry/core/log'
@@ -11,6 +11,7 @@ export function visibilityJobs(
   config?: VisibilityConfig,
   supplier?: SupplierSource,
   sourceKey?: Buffer,
+  research?: DiscoveryDeps,
 ) {
   const service = visibilityService(db, config, supplier, sourceKey)
   const halt = new AbortController()
@@ -29,7 +30,17 @@ export function visibilityJobs(
     }
   }
   // Unsent reservations must expire even after the last provider was removed.
+  const ai = research && discoveryRunner(db, { ...research, aiOnly: true, supplier: () => undefined })
   const tasks = [
+    ...(ai
+      ? Array.from({ length: 4 }, () =>
+          repeated(async (signal) => {
+            while (!signal.aborted && (await ai.step())) {
+              // Database limits apply across all servers.
+            }
+          }),
+        )
+      : []),
     repeated(service.runDue),
     repeated(service.runBatches),
     repeated((signal) => countAnswers(db, signal)),

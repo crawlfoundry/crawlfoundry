@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { normalize, KeywordId, type Keyword } from '@crawlfoundry/contracts/keywords'
+import { encodePhrase, normalize, KeywordId, type Keyword } from '@crawlfoundry/contracts/keywords'
 
 import { DecimalAmount as cost } from '@crawlfoundry/contracts/order-money'
 import { scale, units } from '../amount.ts'
@@ -44,11 +44,12 @@ const task = z
       max_crawl_pages: z.int().optional(),
       priority: z.literal(1).optional(),
       load_async_ai_overview: z.literal(false).optional(),
+      resolve_goto_urls: z.literal(true).optional(),
       resolve_poisoned_results: z.boolean().optional(),
       include_clickstream_data: z.literal(false).optional(),
     }),
     result_count: z.int().min(0).max(1),
-    result: z.array(z.unknown()).max(1).nullable(),
+    result: z.array(z.unknown()).max(1).nullish(),
   })
   .refine((t) => (t.result?.length ?? 0) === t.result_count)
 export type Task = z.infer<typeof task>
@@ -89,7 +90,7 @@ export function areaResponse(raw: string) {
 
 // Maps names a point with its zoom, or a town by its code. Only the message tells
 // an empty search from a refused field, both arrive as 40501.
-export const mapsData = receiptData.extend({
+export const mapsData = receiptData.omit({ resolve_goto_urls: true }).extend({
   location_coordinate: z.string().max(48).optional(),
   search_places: z.boolean().optional(),
 })
@@ -129,10 +130,7 @@ function readResponse<T extends Task>(raw: string, schema: z.ZodType<T>) {
 
 export { hasOperator } from '@crawlfoundry/contracts/documents'
 
-export function encodePhrase(raw: string) {
-  // A literal "+" would otherwise be decoded as a space.
-  return raw.normalize('NFC').replaceAll('%', '%25').replaceAll('+', '%2B')
-}
+export { encodePhrase }
 export function matches(
   t: Pick<Task, 'data'>,
   targets: readonly Target[],

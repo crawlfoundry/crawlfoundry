@@ -1,10 +1,19 @@
-import { useMemo } from 'react'
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useLayoutEffect, useMemo, useRef } from 'react'
+import {
+  hashKey,
+  queryOptions,
+  useQueries,
+  useQuery,
+  useQueryClient,
+  type UseQueryResult,
+} from '@tanstack/react-query'
 import type {
+  CandidatePage,
   CandidateQuery,
   DiscoveryOrder,
   DiscoveryOrders,
   QuoteDiscovery,
+  StartMarket,
   RunSummary,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { usePage } from './context.ts'
@@ -26,6 +35,18 @@ export function useDiscovery() {
 }
 export type Discovery = ReturnType<typeof useDiscovery>
 
+// A late reply can refresh the data, but must not close a newer window or navigate away.
+export function useResearchOpen() {
+  const open = useRef(true)
+  useLayoutEffect(() => {
+    open.current = true
+    return () => {
+      open.current = false
+    }
+  }, [])
+  return open
+}
+
 export function useRuns({ api, scope }: Discovery) {
   return useQuery({
     queryKey: [...scope, 'runs'],
@@ -42,7 +63,8 @@ export function useRunPage({ api, scope }: Discovery, page: number, pageSize: nu
     queryFn: ({ signal }) => api.listPage({ page, pageSize }, signal),
     retry: false,
     staleTime: 10000,
-    placeholderData: (last) => last,
+    placeholderData: (last, before) =>
+      scope.every((part, i) => before?.queryKey[i] === part) ? last : undefined,
     refetchInterval: (query) =>
       query.state.data?.runs.some((r) => r.state === 'collecting') ? 3000 : false,
   })
@@ -63,27 +85,59 @@ export function useRun({ api, scope }: Discovery, number: number | undefined) {
 }
 export const isCollecting = collecting
 
-export function useCandidates(
+// Counts can change during collection. Never offer rows from another run or access scope.
+function sameRun(scope: Discovery['scope'], run: RunSummary | undefined, key?: readonly unknown[]) {
+  return !!run && !!key && key[scope.length + 1] === run.number && scope.every((v, i) => key[i] === v)
+}
+
+const candidateOptions = (
   { api, scope }: Discovery,
   run: RunSummary | undefined,
   query: CandidateQuery,
-) {
-  return useQuery({
+) => {
+  const { sort, desc, ...filter } = query
+  return queryOptions({
     // The run's counts are part of the key: new candidates or readings reload the page.
-    queryKey: [...scope, 'candidates', run?.number, run?.candidates, run?.measured, query],
+    queryKey: [...scope, 'candidates', run?.number, run?.candidates, run?.measured, sort, desc, filter],
     queryFn: ({ signal }) => api.candidates(run?.number ?? 0, query, signal),
     enabled: !!run,
     retry: false,
-    placeholderData: keepPreviousData,
   })
 }
+export function useCandidates(discovery: Discovery, run: RunSummary | undefined, query: CandidateQuery) {
+  const options = candidateOptions(discovery, run, query)
+  return useQuery({
+    ...options,
+    // Keep the table in place while sorting, but never show another selection.
+    placeholderData: (last, before) =>
+      sameRun(discovery.scope, run, before?.queryKey) &&
+      hashKey([before?.queryKey.at(-1)]) === hashKey([options.queryKey.at(-1)])
+        ? last
+        : undefined,
+  })
+}
+// Several pages at once. A page that is not here yet is undefined.
+export function useCandidatePages(
+  discovery: Discovery,
+  run: RunSummary | undefined,
+  queries: CandidateQuery[],
+) {
+  return useQueries({
+    queries: queries.map((query) => candidateOptions(discovery, run, query)),
+    combine: allPages,
+  })
+}
+const allPages = (results: UseQueryResult<CandidatePage>[]) => ({
+  pages: results.map((result) => result.data),
+  failed: results.find((result) => result.isError),
+})
 export function useTopics({ api, scope }: Discovery, run: RunSummary | undefined, enabled = true) {
   return useQuery({
-    queryKey: [...scope, 'topics', run?.number, run?.candidates, run?.measured],
+    queryKey: [...scope, 'topics', run?.number, run?.state, run?.candidates, run?.measured],
     queryFn: ({ signal }) => api.topics(run?.number ?? 0, signal),
     enabled: !!run && enabled,
     retry: false,
-    placeholderData: keepPreviousData,
+    placeholderData: (last, before) => (sameRun(scope, run, before?.queryKey) ? last : undefined),
   })
 }
 export function useModels({ api, scope }: Discovery, enabled: boolean) {
@@ -93,6 +147,16 @@ export function useModels({ api, scope }: Discovery, enabled: boolean) {
     enabled,
     retry: false,
     staleTime: 60000,
+  })
+}
+// Countries and languages with stored answers of AI systems.
+export function useQuestionSources({ api, scope }: Discovery, enabled: boolean) {
+  return useQuery({
+    queryKey: [...scope, 'question-sources'],
+    queryFn: ({ signal }) => api.questionSources(signal),
+    enabled,
+    retry: false,
+    staleTime: 300000,
   })
 }
 // Known only after the answer. While it loads or fails, nothing is ruled out.
@@ -108,10 +172,10 @@ export function useCompetitors({ api, scope }: Discovery, enabled: boolean) {
   })
 }
 // Search Console queries of the website as starting points, free.
-export function useStarts({ api, scope }: Discovery, enabled: boolean) {
+export function useStarts({ api, scope }: Discovery, enabled: boolean, region?: StartMarket) {
   return useQuery({
-    queryKey: [...scope, 'starts'],
-    queryFn: ({ signal }) => api.starts(signal),
+    queryKey: [...scope, 'starts', region],
+    queryFn: ({ signal }) => api.starts(signal, region),
     enabled,
     retry: false,
     staleTime: 300000,

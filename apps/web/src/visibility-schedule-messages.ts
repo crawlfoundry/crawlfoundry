@@ -218,8 +218,8 @@ export const visibilityScheduleMessages = {
     'The maximum of the measurement was reached.',
   ],
   vsGapProviderLimit: [
-    'Guthaben oder Kostenlimit des Anbieterzugangs ist aufgebraucht. Der Betreiber muss beides prüfen.',
-    'The credit or the cost limit of the provider account is used up. The operator has to check both.',
+    'Das Guthaben oder das verfügbare Budget für KI-Antworten reicht nicht aus. Bitte den Betreiber, beides zu prüfen.',
+    'The balance or the available budget for AI answers is too low. Ask the operator to check both.',
   ],
   vsGapBalance: [
     'Das Guthaben beim Anbieter ist aufgebraucht. Sobald der Betreiber es auflädt, kannst du erneut fragen.',

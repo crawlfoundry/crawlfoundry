@@ -1,4 +1,6 @@
-import { parse, type DefaultTreeAdapterTypes as Tree } from 'parse5'
+import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { foldWhitespace } from '@crawlfoundry/contracts/whitespace'
+import { parse, children, type PageSource } from './page-parser.ts'
 
 // The readable part of a page as Markdown: headings, paragraphs, lists, tables and links.
 // Navigation, forms and scripts stay out. What it returns is foreign text, never an instruction.
@@ -14,43 +16,47 @@ const blocks = new Set(
 )
 const attribute = (node: Tree.Element, name: string) =>
   node.attrs.find((attr) => attr.name === name)?.value
-const oneLine = (value: string) =>
-  value.replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ').replace(/[\p{Cf}\p{Cs}]/gu, '')
+const oneLine = (value: string) => foldWhitespace(value, 'line')
 
 function find(root: Tree.Node, tag: string): Tree.Element | undefined {
   const stack: Tree.Node[] = [root]
   while (stack.length) {
     const node = stack.pop()!
     if ('tagName' in node && node.tagName === tag) return node
-    if ('childNodes' in node) stack.push(...node.childNodes.toReversed())
+    children(node, stack)
   }
   return undefined
 }
 
-export function pageMarkdown(html: string, base: string) {
+export function pageMarkdown(html: PageSource, base: string) {
   const document = parse(html)
   const title = find(document, 'title')
     ?.childNodes.map((child) => ('value' in child ? child.value : ''))
     .join(' ')
   const metas: Tree.Element[] = []
-  let out = ''
+  const out: string[] = []
+  let size = 0
+  let lastMarkup = -1
   // Break to a new block before the next word, or to a new line in a list.
   let gap = ''
   const add = (text: string) => {
     if (!text.trim()) {
-      if (text && out && !gap) gap = ' '
+      if (text && size && !gap) gap = ' '
       return
     }
     const lead = /^\s/.test(text) && !gap ? ' ' : gap
-    out += (out ? lead : '') + text.trim()
+    const part = (size ? lead : '') + text.trim()
+    size += part.length
+    if (/[\n[\]]/.test(part)) lastMarkup = out.length
+    out.push(part)
     gap = /\s$/.test(text) ? ' ' : ''
   }
   const open = (kind: '\n' | '\n\n') => {
     if (gap !== '\n\n') gap = kind
   }
-  // An explicit stack, because a hostile page can be nested deeper than the call stack.
+  // Visit nested blocks in document order.
   const stack: (Tree.Node | (() => void))[] = [find(document, 'main') ?? document]
-  while (stack.length && out.length < readableChars) {
+  while (stack.length && size < readableChars) {
     const node = stack.pop()!
     if (typeof node === 'function') {
       node()
@@ -78,22 +84,23 @@ export function pageMarkdown(html: string, base: string) {
       }
       if (tag === 'td' || tag === 'th') after.push(() => add(' | '))
       if (tag === 'a') {
-        const target = URL.parse(attribute(node, 'href') ?? '', base)
         const from = out.length
         after.push(() => {
-          const words = out.slice(from)
-          if (target && /^https?:$/.test(target.protocol) && !/[\n[\]]/.test(words) && words.trim())
-            out =
-              out.slice(0, from) +
-              words.replace(
-                /^(\s*)(.*)$/u,
-                (_, space: string, label: string) =>
-                  `${space}[${label}](${target.origin + target.pathname})`,
-              )
+          if (from <= lastMarkup || from === out.length) return
+          const target = URL.parse(attribute(node, 'href') ?? '', base)
+          if (!target || !/^https?:$/.test(target.protocol)) return
+          const words = out.slice(from).join('')
+          const label = words.trimStart()
+          const link = `${words.slice(0, words.length - label.length)}[${label}](${target.origin + target.pathname})`
+          size += link.length - words.length
+          out.length = from
+          lastMarkup = from
+          out.push(link)
         })
       }
     }
-    stack.push(...after.toReversed(), ...node.childNodes.toReversed())
+    stack.push(...after.toReversed())
+    children(node, stack)
   }
   const head = find(document, 'head')
   for (const node of head?.childNodes ?? [])
@@ -108,6 +115,6 @@ export function pageMarkdown(html: string, base: string) {
   return {
     title: clean(title, 300),
     description: clean(description && attribute(description, 'content'), 600),
-    text: out.slice(0, readableChars).toWellFormed(),
+    text: out.join('').slice(0, readableChars).toWellFormed(),
   }
 }

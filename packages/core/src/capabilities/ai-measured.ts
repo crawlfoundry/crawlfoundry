@@ -1,3 +1,8 @@
+import { z } from 'zod'
+import {
+  MeasuredSourcesExport,
+  MeasuredSourcesExportQuery,
+} from '@crawlfoundry/contracts/visibility-measured'
 import { sample } from '@crawlfoundry/contracts/agent/ai-visibility'
 import * as shapes from '@crawlfoundry/contracts/agent/ai-measured'
 import { instant, sorted } from '@crawlfoundry/contracts/agent/common'
@@ -11,6 +16,7 @@ import {
   Fault,
   readMeasuredQuestions,
   readMeasuredSource,
+  exportMeasuredSources,
   readMeasuredSources,
   readMeasuredTopics,
   readMeasurements,
@@ -20,6 +26,31 @@ import { fitting, omit } from './measuring.ts'
 import { slice } from './paging.ts'
 import { inPages } from './ranking-query.ts'
 import { capability, type Call } from './registry.ts'
+
+export const exportSources = capability({
+  id: 'ai_visibility.source_export',
+  right: 'read',
+  title: { de: 'Quellen zum Herunterladen', en: 'Export AI sources' },
+  text: {
+    de: 'Lies die zum Herunterladen freigegebenen Seiten und Domains der letzten Messung.',
+    en: 'Export permitted pages or domains of the latest measurement, optionally selected by item.',
+  },
+  input: z.strictObject({ selection: MeasuredSourcesExportQuery }),
+  output: MeasuredSourcesExport.omit({ workspaceId: true, rows: true }).extend({
+    items: MeasuredSourcesExport.shape.rows,
+  }),
+  paged: true,
+  usual: 5,
+  rest: { method: 'POST', path: '/ai/measurements/sources/export' },
+  untrusted: ['assistants', 'items'],
+  example: { selection: { days: 30, view: 'pages' } },
+  async run({ db, actor, site, page }, { selection }) {
+    const found = await exportMeasuredSources(db, actor, site.id, selection)
+    const { current, at, allowed, answers, assistants } = found
+    const { items, ...rest } = slice(page, found.rows)
+    return { data: { current, at, allowed, answers, assistants, items }, ...rest }
+  },
+})
 
 const usualDays = 90
 type Head = Pick<
@@ -119,7 +150,11 @@ export const measuredQuestions = capability({
   output: shapes.MeasuredQuestions,
   rest: { method: 'GET', path: '/ai/measurements/questions' },
   untrusted: [
-    ...['assistants.model', 'items.question', 'items.topic', 'items.byAssistant.assistant'],
+    'assistants.id',
+    'assistants.model',
+    'items.question',
+    'items.topic',
+    'items.byAssistant.assistant',
     'course.answers.assistant',
   ],
   example: { days: 30 },
@@ -225,7 +260,13 @@ export const measuredSources = capability({
   input: shapes.MeasuredSourcesInput,
   output: shapes.MeasuredSources,
   rest: { method: 'GET', path: '/ai/measurements/sources' },
-  untrusted: ['assistants.model', 'items.item', 'items.domain', 'items.byAssistant.assistant'],
+  untrusted: [
+    'assistants.id',
+    'assistants.model',
+    'items.item',
+    'items.domain',
+    'items.byAssistant.assistant',
+  ],
   example: { days: 30 },
   async run(call, { days, level = 'pages', search, sort = '-answers', ...input }) {
     const { by, desc } = sorted(sort)

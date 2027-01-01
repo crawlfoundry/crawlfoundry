@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { operatorUserService } from '@crawlfoundry/core/operator-users'
+import { operatorBoardService } from '@crawlfoundry/core/operator-board'
 import { KeywordDelivery } from '@crawlfoundry/contracts/keyword-orders'
 import { importKeywords, keyword, keywordOrderService } from '@crawlfoundry/core'
 import { cloudKeywordSource } from '@crawlfoundry/core/dataforseo'
@@ -92,6 +94,23 @@ await test('one written agreement opens keyword figures and rankings, warns befo
   assert.equal(await run(figures.id), 'completed')
   assert.deepEqual(await wallet(), { balance: 1000 - figures.maximumCents, reserved: 0 })
 
+  // Cloud purchases and the operator's own provider allowance are separate.
+  await cash.query('UPDATE auth."user" SET "twoFactorEnabled"=true WHERE id=$1', [owner.subject])
+  const until = Date.now() + day
+  const report = await operatorBoardService(app).figures(owner, { from: until - 2 * day, until })
+  assert.partialDeepStrictEqual(
+    report.products.find((row) => row.product === 'keywordMetrics'),
+    {
+      channel: 'cloud',
+      revenueCents: figures.maximumCents,
+      giftCents: 0,
+      supplierCents: 2,
+      marginCents: figures.maximumCents - 2,
+      openCount: 0,
+    },
+  )
+  const { rows: spent } = await cash.query("SELECT app.provider_spent('dataforseo',0) AS spent")
+  assert.deepEqual(spent, [{ spent: '0' }])
   // Two pages for 0.0006 USD each cost the customer 0.18 cents, rounded up once.
   const before = (await wallet())!.balance
   const ranking = await quote('serp')
@@ -140,4 +159,14 @@ await test('one written agreement opens keyword figures and rankings, warns befo
   assert.equal(posts, sent + 1)
   assert.deepEqual(await wallet(), { balance: before - 1, reserved: 0 })
   assert.equal(await enabled(), false)
+
+  const users = operatorUserService(app, origin)
+  const gift = { requestId: randomUUID(), reason: 'Kulanz', cents: 100 }
+  await Promise.all([users.credit(owner, org, gift), users.credit(owner, org, gift)])
+  assert.deepEqual(await wallet(), { balance: before + 99, reserved: 0 })
+  const proof = await cash.query(
+    'SELECT kind,cents,billing.funding_proof(organization_id,id) AS valid FROM billing.ledger_event WHERE id=$1',
+    [gift.requestId],
+  )
+  assert.deepEqual(proof.rows, [{ kind: 'gift', cents: 100, valid: true }])
 })

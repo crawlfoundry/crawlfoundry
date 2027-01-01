@@ -33,7 +33,7 @@ export function usePlanOffer(request: AreaPreviewInput | null, already = 0) {
   const quote = query.data
   const expired = useExpired(quote?.validUntil ?? Infinity)
   const runs = Math.max(0, (quote?.maximumRuns ?? 1) - already)
-  const priced = quote && areaAmounts(quote, linked, locale, runs)
+  const priced = quote && areaAmounts(quote, linked, locale, runs, site.eurPerUsd)
   const state = !request
     ? 'none'
     : query.isError

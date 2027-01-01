@@ -50,7 +50,8 @@ export function issueCode(
   return value(
     tx,
     time,
-    sql`app.computer_code(${team},${hash},${input.program},${input.language},${at}::bigint)`,
+    sql`app.computer_code(${team},${hash},${input.program},${input.language},
+      ${at}::bigint,${input.allowScheduled ?? false}::boolean)`,
   )
 }
 export function remove(tx: Tx, team: OrganizationId, computer: ComputerId) {
@@ -158,3 +159,5 @@ export function answer(tx: Tx, lease: Lease, callId: string, reply: ComputerRepl
 export async function sweep(tx: Tx, at: number) {
   await tx.execute(sql`SELECT jobs.computer_sweep(${at}::bigint)`)
 }
+
+export * as starter from './starter.ts'

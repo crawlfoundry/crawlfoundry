@@ -3,6 +3,7 @@ import { Button, Field, SelectionBar } from '@crawlfoundry/ui'
 import { ListName } from '@crawlfoundry/contracts/keywords'
 import { usePage } from './context.ts'
 import { useKeywordLists } from './keyword-lists-dialogs.tsx'
+import { Paged } from './paged.tsx'
 import './keyword-window.css'
 
 type BarProps = Omit<ComponentProps<typeof SelectionBar>, 'label' | 'closeLabel' | 'moreLabel'>
@@ -156,12 +157,16 @@ function ListChoice({
   return (
     <>
       <div className="kw-lists">
-        {manual.map((list) => (
-          <Button key={list.id} variant="ghost" onClick={() => pick(list.name)}>
-            <bdi>{list.name}</bdi>
-            <small>{list.count.toLocaleString(locale)}</small>
-          </Button>
-        ))}
+        <Paged items={manual} most={5} of="">
+          {(shown) =>
+            shown.map((list) => (
+              <Button key={list.id} variant="ghost" onClick={() => pick(list.name)}>
+                <bdi>{list.name}</bdi>
+                <small>{list.count.toLocaleString(locale)}</small>
+              </Button>
+            ))
+          }
+        </Paged>
         {withoutList && (
           <Button variant="ghost" onClick={() => pick(null)}>
             <span>{t('kwNoList')}</span>

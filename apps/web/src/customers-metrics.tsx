@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Button, Icon } from '@crawlfoundry/ui'
 import {
   Change,
@@ -28,6 +29,8 @@ export type Board = {
   loads?: ((source: Source) => PeriodStatus) | undefined
   // Moves a website to another client. Absent without the right to do so.
   assign?: (website: Website) => void
+  // The tile of the budget and whether its table stands below. Absent without the right to see it.
+  budget?: { active: boolean; tile: ReactNode } | undefined
 }
 // The same columns on every step: visitors, visits and the rest.
 export function fields(source: Source) {
@@ -113,6 +116,7 @@ export function MetricTabs({
     page: { t, locale },
     source,
     visits,
+    budget,
   } = board
   const limited = rows.some((row) => row.jobs.limited)
   const jobs = jobFields.map((key) => rows.reduce((n, row) => n + row.jobs[key], 0))
@@ -136,7 +140,13 @@ export function MetricTabs({
     <>
       {/* The period note explains the figures on hover: no loose line between
           the figures and the list. */}
-      <div className="cu-tabs" role="group" aria-label={t('cuMetrics')} title={footnote}>
+      <div
+        className="cu-tabs"
+        data-four={budget && ''}
+        role="group"
+        aria-label={t('cuMetrics')}
+        title={budget?.active ? undefined : footnote}
+      >
         {(['b', 'g', 'a'] as const).map((key) => {
           const info = key === 'a' ? null : sources[key]
           const indices = key === 'g' ? [0, 1, 2, 3] : key === 'a' ? [0, 2] : [0, 1]
@@ -148,7 +158,7 @@ export function MetricTabs({
             <Button
               key={key}
               className="cu-tab"
-              aria-pressed={key === source}
+              aria-pressed={key === source && !budget?.active}
               onClick={() => select(key)}
               title={title}
             >
@@ -188,6 +198,7 @@ export function MetricTabs({
             </Button>
           )
         })}
+        {budget?.tile}
       </div>
     </>
   )

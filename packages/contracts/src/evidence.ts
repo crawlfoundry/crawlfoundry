@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { foldWhitespace } from './whitespace.ts'
 import { AuditId, WorkspaceId, Site, Revision, PackageId, UrlId } from './access.ts'
 import { AuditSummary } from './audit.ts'
 import { PageRelations, proofLimit } from './page-relations.ts'
@@ -9,6 +10,7 @@ import {
   ExternalUrl,
   PagePath,
   PageResponse,
+  RobotDirectives,
   ProofPath,
   ownedPageLimit,
   pageHtmlBytes,
@@ -23,16 +25,15 @@ import { AgentWork } from './agents.ts'
 
 import { Rule, Severity, ruleSeverity } from './audit-rules.ts'
 export * from './audit-rules.ts'
+import { StructuredFacts, StructuredType, pageCountLimit } from './structured-facts.ts'
+export * from './structured-facts.ts'
 
 export const Placement = z.enum(['navigation', 'footer', 'content'])
 export type Placement = z.infer<typeof Placement>
 // Excerpts are untrusted public text. Omit links, credentials, query strings and long identifiers.
 export function safeExcerpt(value: string | undefined) {
   if (!value) return null
-  const text = value
-    .normalize('NFKC')
-    .replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ')
-    .trim()
+  const text = foldWhitespace(value.normalize('NFKC'), 'excerpt').trim()
   if (
     !text ||
     /[@=]|(?:https?|mailto|tel|data):|\?\S|%[0-9a-f]{2}|\b(?:token|secret|password|passwort|api[ _-]?key|bearer|session|signature)\b|[A-Za-z0-9_-]{32}|\d{10}/i.test(
@@ -54,158 +55,32 @@ const snippet = z
 const issueData = z.strictObject({ rule: Rule, severity: Severity })
 export const Issue = issueData.refine((v) => v.severity === ruleSeverity(v.rule))
 export type Issue = z.infer<typeof Issue>
-// Only vocabulary labels from this list may cross the capture boundary.
-// Custom types, property values, identifiers and contexts stay in the document.
-export const StructuredType = z.enum([
-  'Article',
-  'BlogPosting',
-  'NewsArticle',
-  'BreadcrumbList',
-  'ListItem',
-  'ItemList',
-  'WebPage',
-  'WebSite',
-  'CollectionPage',
-  'ContactPage',
-  'AboutPage',
-  'ProfilePage',
-  'Organization',
-  'LocalBusiness',
-  'OnlineStore',
-  'Restaurant',
-  'Hotel',
-  'Store',
-  'Brand',
-  'Person',
-  'PostalAddress',
-  'GeoCoordinates',
-  'Place',
-  'Product',
-  'ProductGroup',
-  'Offer',
-  'AggregateOffer',
-  'MerchantReturnPolicy',
-  'OfferShippingDetails',
-  'Review',
-  'AggregateRating',
-  'Rating',
-  'Service',
-  'FAQPage',
-  'QAPage',
-  'Question',
-  'Answer',
-  'HowTo',
-  'HowToStep',
-  'Recipe',
-  'Event',
-  'Course',
-  'JobPosting',
-  'ImageObject',
-  'VideoObject',
-  'AudioObject',
-  'SoftwareApplication',
-  'MobileApplication',
-  'Book',
-  'Movie',
-  'CreativeWork',
-  'Dataset',
-  'SearchAction',
-  'ContactPoint',
-  'MedicalWebPage',
-  'TouristTrip',
-])
-export type StructuredType = z.infer<typeof StructuredType>
-// A profile check is a local field hint. It cannot change an audit finding
-// or satisfy a recheck. Property values and object references never cross
-// this boundary.
-export const FieldHint = z.enum([
-  'Product.name',
-  'Product.offers',
-  'Product.offers.price',
-  'Product.offers.priceCurrency',
-  'BreadcrumbList.itemListElement',
-  'BreadcrumbList.position',
-  'BreadcrumbList.name',
-  'BreadcrumbList.item',
-  'Event.name',
-  'Event.location',
-  'Event.startDate',
-  'Event.previousStartDate',
-  'Recipe.name',
-  'Recipe.image',
-  'VideoObject.name',
-  'VideoObject.thumbnailUrl',
-  'VideoObject.uploadDate',
-  'LocalBusiness.name',
-  'LocalBusiness.address',
-])
-export type FieldHint = z.infer<typeof FieldHint>
-export const supportedProfiles = [
-  'Product',
-  'BreadcrumbList',
-  'Event',
-  'Recipe',
-  'VideoObject',
-  'LocalBusiness',
-] as const satisfies readonly StructuredType[]
-const profileCount = z
-  .int()
-  .min(0)
-  .max(8192 * supportedProfiles.length)
-export const FieldChecks = z
-  .strictObject({
-    version: z.literal(1),
-    checked: profileCount,
-    limited: profileCount,
-    affected: profileCount,
-    hints: z.partialRecord(FieldHint, profileCount.positive()),
-  })
-  .refine((value) => {
-    const counts = Object.values(value.hints)
-    return (
-      value.affected <= value.checked + value.limited &&
-      counts.every((n) => n <= value.affected) &&
-      counts.reduce((sum, n) => sum + n, 0) >= value.affected
-    )
-  })
-export type FieldChecks = z.infer<typeof FieldChecks>
-export const StructuredFacts = z
-  .strictObject({
-    blocks: z.int().min(0).max(50000),
-    malformed: z.int().min(0).max(64),
-    untyped: z.int().min(0).max(64),
-    skipped: z.int().min(0).max(50000),
-    entities: z.int().min(0).max(8192),
-    unknown: z.int().min(0).max(8192),
-    types: z.array(StructuredType).max(StructuredType.options.length),
-    profiles: FieldChecks.optional(),
-    // Typed entities per listed type. An entity with two listed types counts
-    // for both. Absent for pages measured by an older parser.
-    counts: z.partialRecord(StructuredType, z.int().min(1).max(8192)).optional(),
-  })
-  .refine(
-    (f) =>
-      (!f.counts ||
-        (Object.keys(f.counts).length === f.types.length &&
-          f.types.every((type) => f.counts?.[type] !== undefined))) &&
-      f.malformed + f.untyped + f.skipped <= f.blocks &&
-      f.unknown <= f.entities &&
-      (!f.profiles ||
-        (((!f.profiles.checked && !f.profiles.affected) || (!f.malformed && !f.skipped)) &&
-          f.profiles.checked + f.profiles.limited <=
-            (f.entities - f.unknown) *
-              supportedProfiles.filter((type) => f.types.includes(type)).length &&
-          Object.keys(f.profiles.hints).every((key) =>
-            f.types.some((type) => key.startsWith(type + '.')),
-          ))) &&
-      new Set(f.types).size === f.types.length,
-  )
-export type StructuredFacts = z.infer<typeof StructuredFacts>
-const count = z.int().min(0).max(50000)
+const count = z.int().min(0).max(pageCountLimit)
+export const technicalCounters = [
+  'alternates',
+  'invalidAlternates',
+  'duplicateAlternates',
+  'images',
+  'emptyAlt',
+  'unsizedImages',
+  'lazyImages',
+  'scripts',
+  'stylesheets',
+  'mixed',
+  'forms',
+  'scriptLinks',
+] as const
 export const TechnicalFacts = z
   .strictObject({
     canonical: z.enum(['none', 'self', 'internal', 'external', 'multiple', 'unresolved']),
     canonicalPath: CrawlPath.nullable(),
+    canonicalProblem: z.enum(['invalid', 'outside', 'unchecked']).optional(),
+    invalidLanguage: z.literal(true).optional(),
+    alternateSources: z
+      .array(z.enum(['html', 'http', 'sitemap']))
+      .max(3)
+      .optional(),
+    incompleteAlternates: z.literal(true).optional(),
     lang: z
       .string()
       .regex(/^[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-(?:[A-Z]{2}|\d{3}))?$/)
@@ -214,8 +89,21 @@ export const TechnicalFacts = z
     invalidAlternates: count,
     defaultAlternate: z.boolean(),
     nofollow: z.boolean(),
+    robots: z
+      .strictObject({
+        meta: RobotDirectives.optional(),
+        header: RobotDirectives.optional(),
+      })
+      .optional(),
     viewport: z.boolean(),
+    viewportWidth: z.enum(['missing', 'invalid']).optional(),
+    invalidRefresh: z.literal(true).optional(),
+    misplacedTitles: count.positive().optional(),
+    misplacedDescriptions: count.positive().optional(),
     images: count,
+    fallbackImages: count.positive().optional(),
+    assetsIncomplete: z.literal(true).optional(),
+    clipped: z.array(z.enum(technicalCounters)).min(1).max(technicalCounters.length).optional(),
     emptyAlt: count,
     unsizedImages: count,
     lazyImages: count,
@@ -234,20 +122,22 @@ export const TechnicalFacts = z
     // On an HTTPS page: subresources requested over HTTP and forms posting to HTTP.
     mixed: count.positive().optional(),
     forms: count.positive().optional(),
-    // Links with a javascript:, vbscript: or data: address.
+    // Script addresses and navigation without an address.
+    clickLinks: count.positive().optional(),
     scriptLinks: count.positive().optional(),
     // Crawl log. Milliseconds from the page request to its complete answer, and the
-    // security headers present: 1 HSTS, 2 CSP, 4 nosniff, 8 X-Frame-Options,
+    // security checks: 1 HSTS, 2 CSP, 4 nosniff, 8 frame protection,
     // 16 Referrer-Policy. Absent for older runs and non-HTTP sources.
     elapsed: z.int().min(0).max(86_400_000).optional(),
     headers: z.int().min(0).max(31).optional(),
     // The final answer of a public crawl (see PageResponse). Absent for older runs.
     response: PageResponse.optional(),
+    previousTtfb: z.int().nonnegative().optional(),
     // Rule set 10. Language codes with two or more different alternate URLs, and
     // the number of elements in the document, stored only above largeDomElements.
     duplicateAlternates: count.positive().optional(),
     elements: z.int().min(0).max(400_000).optional(),
-    // Rule set 13. A viewport meta tag without width=device-width, and a link
+    // Rule set 13. A numeric viewport width, and a link
     // rel=alternate with a media query naming the separate mobile address of the page.
     viewportFixed: z.literal(true).optional(),
     mobileAlternate: z.literal(true).optional(),
@@ -283,20 +173,24 @@ export const RepeatedLink = z.strictObject({
 // counts compare distinct link addresses with the measured pages of the run.
 // `incoming` counts distinct measured source pages and exists only when every
 // measured page kept its complete link list. The start page has none.
-// Rule set 6. A repeated link enters the target and nofollow counts only of the
-// first page in crawl order that carries it. That page lists its problem
-// targets in `repeated` with the number of pages that carry the same link.
+// Repeated targets and the first nofollow declaration are grouped separately.
+// nofollowOccurrences keeps the source count before grouping. incomingMinimum
+// is a lower bound when not all possible sources were measured.
 export const LinkFacts = z.strictObject({
   body: z.int().min(0).max(pageLinkLimit).optional(),
+  targetsChecked: z.literal(true).optional(),
+  other: z.literal(true).optional(),
   empty: linkCount.optional(),
   generic: linkCount.optional(),
   nofollow: linkCount.optional(),
+  nofollowOccurrences: linkCount.optional(),
   conflicts: linkCount.optional(),
   broken: linkCount.optional(),
   redirected: linkCount.optional(),
   noindex: linkCount.optional(),
   canonical: linkCount.optional(),
   incoming: z.int().min(0).max(ownedPageLimit).optional(),
+  incomingMinimum: z.int().min(0).max(ownedPageLimit).optional(),
   repeated: z.array(RepeatedLink).min(1).max(repeatedLinkLimit).optional(),
   // Rule set 9. The complete link list of an unscoped run holds no link to another page.
   none: z.literal(true).optional(),
@@ -326,6 +220,8 @@ const externalState = z.enum(['broken', 'redirect', 'insecure', 'environment', '
 export const ExternalProof = z.strictObject({
   url: ExternalUrl,
   state: externalState,
+  reason: z.enum(['loop', 'missing', 'open', 'dns', 'robots', 'policy']).optional(),
+  measuredAt: z.int().nonnegative().optional(),
   status: z.int().min(100).max(599).optional(),
 })
 export type ExternalProof = z.infer<typeof ExternalProof>
@@ -333,6 +229,7 @@ export const ExternalFacts = z
   .strictObject({
     links: z.int().min(0).max(pageLinkLimit),
     checked: z.int().min(0).max(pageLinkLimit).optional(),
+    oldestMeasurement: z.int().nonnegative().optional(),
     broken: linkCount.optional(),
     redirected: linkCount.optional(),
     unverified: linkCount.optional(),
@@ -360,6 +257,9 @@ export const SitemapAudit = z.strictObject({
     .min(0)
     .max(ownedPageLimit * 2),
   files: z.int().min(0).max(1000),
+  transport: z.int().positive().max(ownedPageLimit).optional(),
+  unknownPolicy: z.int().positive().max(ownedPageLimit).optional(),
+  otherScheme: z.int().positive().optional(),
   errorPaths: z.array(ProofPath).max(proofLimit).optional(),
   blockedPaths: z.array(ProofPath).max(proofLimit).optional(),
   filePaths: z.array(ProofPath).max(proofLimit).optional(),
@@ -382,6 +282,12 @@ export const RenderFacts = z.strictObject({
   failure: RenderFailure.optional(),
   ms: z.int().min(0).max(600_000).optional(),
   deadline: z.literal(true).optional(),
+  rawElements: z.int().min(0).max(400_000).optional(),
+  elements: z.int().min(0).max(400_000).optional(),
+  incomplete: z.literal(true).optional(),
+  linksLimited: z.literal(true).optional(),
+  structuredLimited: z.literal(true).optional(),
+  removed: linkCount.optional(),
   title: snippet.nullable().optional(),
   titles: z.int().min(0).max(1000).optional(),
   noindex: z.boolean().optional(),
@@ -428,6 +334,12 @@ export const DeviceFacts = z.strictObject({
   why: DeviceWhy,
   failure: z.enum(['unreachable', 'redirect', 'robots', 'oversize', 'unsupported']).optional(),
   status: z.int().min(200).max(599).optional(),
+  linksLimited: z.literal(true).optional(),
+  structuredLimited: z.literal(true).optional(),
+  missingType: StructuredType.optional(),
+  contentLimited: z.literal(true).optional(),
+  missingWords: z.int().positive().max(8192).optional(),
+  importantLink: z.literal(true).optional(),
   title: snippet.nullable().optional(),
   titles: z.int().min(0).max(1000).optional(),
   description: snippet.nullable().optional(),
@@ -447,6 +359,26 @@ export const DeviceFacts = z.strictObject({
 export type DeviceFacts = z.infer<typeof DeviceFacts>
 export const Observations = z.strictObject({
   http: HttpFacts.optional(),
+  // Rule set 15. The page answers 200 with the text of an error page, like at least one
+  // other page of the run. `errorText`: no other page of the run repeats it.
+  soft404: z.literal(true).optional(),
+  errorText: z.literal(true).optional(),
+  failedRedirects: z
+    .strictObject({
+      chains: count,
+      listed: count,
+      examples: z
+        .array(
+          z.strictObject({
+            path: ProofPath,
+            hops: z.int().min(1).max(5),
+            status: z.int().min(400).max(599),
+            listed: z.boolean(),
+          }),
+        )
+        .max(proofLimit),
+    })
+    .optional(),
   // Rule set 13. Present only for a page the crawl also fetched as desktop.
   device: DeviceFacts.optional(),
   // Absent means captured with an older parser. An empty set is an observation.
@@ -471,6 +403,7 @@ export const Observations = z.strictObject({
     .max(ownedPageLimit * 2)
     .optional(),
   listing: SitemapAudit.optional(),
+  sitemapTargetsChecked: z.boolean().optional(),
   external: ExternalFacts.optional(),
   structured: StructuredFacts.optional(),
   technical: TechnicalFacts.optional(),
@@ -486,11 +419,13 @@ export const Observations = z.strictObject({
       lists: z.int().nonnegative(),
       // The counters cover a declared main area only.
       main: z.literal(true).optional(),
+      uncertainWords: z.literal(true).optional(),
     })
     .optional(),
   titles: z.int().nonnegative(),
   title: snippet.nullable(),
   headings: z.int().nonnegative(),
+  heading: snippet.nullable().optional(),
   descriptions: z.int().nonnegative(),
   description: snippet.nullable(),
   language: z.boolean(),
@@ -499,6 +434,11 @@ export const Observations = z.strictObject({
   canonicals: z.int().nonnegative(),
 })
 export type Observations = z.infer<typeof Observations>
+
+export function indexable(facts: Observations) {
+  const canonical = facts.technical?.canonical
+  return !facts.noindex && (!canonical || canonical === 'none' || canonical === 'self')
+}
 export const PageRecord = z
   .strictObject({
     path: CrawlPath,
@@ -515,13 +455,34 @@ export const PageRecord = z
       new Set(p.issues.map((i) => i.rule)).size === p.issues.length &&
       (p.status === 200
         ? p.facts !== null && !p.issues.some((i) => i.rule === 'http_error')
-        : p.status >= 400 &&
+        : (p.status === 204 || p.status >= 400) &&
           p.facts === null &&
           p.outgoing === 0 &&
-          p.issues.length === 1 &&
-          p.issues[0]?.rule === 'http_error'),
+          p.issues.length === Number(p.status !== 204) &&
+          p.issues.every((i) => i.rule === 'http_error')),
   )
 export type PageRecord = z.infer<typeof PageRecord>
+// Large reports pass through several checks. Keep the parsed record immutable
+// so unchanged pages can be shared. A changed page always goes through PageRecord.
+const checkedPages = new WeakSet<PageRecord>()
+function freezeRecord(value: unknown) {
+  if (!value || typeof value !== 'object') return
+  for (const child of Object.values(value)) freezeRecord(child)
+  Object.freeze(value)
+}
+const reportPages = z
+  .array(z.union([z.custom<PageRecord>((value) => checkedPages.has(value as PageRecord)), PageRecord]))
+  .min(1)
+  .max(ownedPageLimit)
+  .transform((pages) => {
+    if (pages.length > auditDetailPages)
+      for (const page of pages) {
+        if (checkedPages.has(page)) continue
+        freezeRecord(page)
+        checkedPages.add(page)
+      }
+    return pages
+  })
 export const Occurrence = z.strictObject({
   flags: z.int().min(0).max(7),
   anchor: snippet.nullable(),
@@ -538,6 +499,53 @@ export const Edge = z.strictObject({
   occurrences: z.array(Occurrence).min(1).max(pageLinkLimit),
 })
 export type Edge = z.infer<typeof Edge>
+// Check each edge before keeping it. Only these immutable lists can be shared
+// by the crawl, its checkpoints and the receipt. JSON always takes the full schema.
+const checkedEdges = new WeakSet<Edge[]>()
+export function checkedLinks(edges: Iterable<Edge>) {
+  const links: Edge[] = []
+  const singles = new Map<number, Occurrence[]>()
+  for (const value of edges) {
+    const edge = Edge.parse(value)
+    const single = edge.occurrences.length === 1 && edge.occurrences[0]
+    const known = singles.get(edge.to)
+    const prior = known?.[0]
+    if (
+      single &&
+      known &&
+      prior &&
+      prior.flags === single.flags &&
+      prior.anchor === single.anchor &&
+      prior.requested === single.requested &&
+      prior.emptyAnchor === single.emptyAnchor
+    )
+      edge.occurrences = known
+    else {
+      for (const occurrence of edge.occurrences) Object.freeze(occurrence)
+      Object.freeze(edge.occurrences)
+      if (single) singles.set(edge.to, edge.occurrences)
+    }
+    Object.freeze(edge)
+    links.push(edge)
+  }
+  Object.freeze(links)
+  if (links.length <= runLinkLimit) checkedEdges.add(links)
+  return links
+}
+
+function validLinks(links: Edge[], pages: number) {
+  const keys = new Set<number>()
+  const placements = Placement.options
+  let total = 0
+  for (const edge of links) {
+    total += edge.occurrences.length
+    if (total > runLinkLimit || edge.from >= pages || edge.to >= pages) return false
+    const pair = edge.from * pages + edge.to
+    keys.add(pair * placements.length + placements.indexOf(edge.placement))
+  }
+  return keys.size === links.length
+}
+
 export const CrawlData = z
   .strictObject({
     rendering: z.enum(['rendered', 'fallback']).optional(),
@@ -554,17 +562,18 @@ export const CrawlData = z
       .min(1)
       .max(siteHostLimit - 1)
       .optional(),
-    pages: z.array(PageRecord).min(1).max(ownedPageLimit),
-    links: z.array(Edge).max(runLinkLimit),
+    pages: reportPages,
+    links: z.union([
+      z.custom<Edge[]>((value) => checkedEdges.has(value as Edge[])),
+      z.array(Edge).max(runLinkLimit),
+    ]),
   })
   .refine(
     (d) =>
       new Set(d.pages.map((p) => (p.host ?? 0) + ' ' + p.path)).size === d.pages.length &&
       new Set(d.hosts).size === (d.hosts?.length ?? 0) &&
       d.pages.every((p) => p.host === undefined || p.host <= (d.hosts?.length ?? 0)) &&
-      d.links.reduce((total, e) => total + e.occurrences.length, 0) <= runLinkLimit &&
-      new Set(d.links.map((e) => e.from + '/' + e.to + '/' + e.placement)).size === d.links.length &&
-      d.links.every((e) => e.from < d.pages.length && e.to < d.pages.length),
+      validLinks(d.links, d.pages.length),
   )
 export type CrawlData = z.infer<typeof CrawlData>
 export const AuditProfiles = z.array(z.string().max(5000).nullable()).max(ownedPageLimit)
@@ -587,8 +596,17 @@ export const Finding = issueData.extend({
   excerpt: snippet.nullable(),
 })
 export type Finding = z.infer<typeof Finding>
+export const PageHost = z
+  .string()
+  .max(253)
+  .regex(/^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/)
+  .optional()
+export function pageAddress({ host, path }: { host?: string | undefined; path: string }) {
+  return host ? 'https://' + host + path : path
+}
 export const CheckedPage = z.strictObject({
   urlId: UrlId,
+  host: PageHost,
   path: CrawlPath,
   status: Finding.shape.status,
   incoming: z.int().nonnegative(),
@@ -626,6 +644,7 @@ export const ChangeExample = z.strictObject({
 export type ChangeExample = z.infer<typeof ChangeExample>
 export const Updated = z.strictObject({ workspaceId: WorkspaceId, revision: Revision })
 export const ProofValue = Finding.extend({
+  host: PageHost,
   domain: Site.shape.domain,
   source: AuditSummary.shape.source,
   coverage: AuditSummary.shape.coverage,
@@ -638,6 +657,12 @@ export type ProofValue = z.infer<typeof ProofValue>
 const proofTime = { evidenceId: z.uuid(), expiresAt: z.int().positive() }
 const Outcome = z.enum(['baseline', 'fixed', 'still_present', 'not_checked', 'not_comparable'])
 export type Outcome = z.infer<typeof Outcome>
+const RepairGroup = z.strictObject({
+  pageCount: z.int().min(2),
+  pages: z.array(z.string()).min(2).max(5),
+  remaining: z.int().nonnegative().optional(),
+})
+export type RepairGroup = z.infer<typeof RepairGroup>
 export const Evidence = z.discriminatedUnion('state', [
   z.strictObject({ ...proofTime, state: z.literal('expired') }),
   z.strictObject({
@@ -646,6 +671,7 @@ export const Evidence = z.discriminatedUnion('state', [
     auditId: AuditId,
     checkedAt: z.int().positive(),
     outcome: Outcome,
+    group: RepairGroup.optional(),
     snapshot: ProofValue.nullable(),
   }),
 ])
@@ -774,10 +800,61 @@ export type ActionList = z.infer<typeof ActionList>
 // purchases anything. A follow-up reads a newer stored observation of the
 // same subject. A null position or URL records that the subject was no
 // longer found in that observation.
-export const DataSource = z.enum(['ranking', 'gap', 'link', 'market', 'spam'])
+export const DataSource = z.enum([
+  'ranking',
+  'gap',
+  'link',
+  'market',
+  'spam',
+  'answer_lab',
+  'study',
+  'comparison',
+])
 export type DataSource = z.infer<typeof DataSource>
 const rank = z.int().min(1).max(100)
+export const StudyFinding = z.strictObject({
+  source: z.literal('study'),
+  url: PublicPage,
+  rival: WebsiteDomain,
+  subject: z.string().min(1).max(80),
+  strategy: z.string().min(1).max(200),
+  check: z.string().min(1).max(1200),
+  evidence: z
+    .array(
+      z.strictObject({
+        url: PublicPage,
+        day: z.iso.date(),
+        label: z.string().min(1).max(300),
+        value: z.number().nullable(),
+        // Estimated visits a month, or keywords in the top ten where no estimate exists.
+        unit: z.enum(['visits', 'terms']).nullable(),
+      }),
+    )
+    .min(1)
+    .max(5),
+})
+export type StudyFinding = z.infer<typeof StudyFinding>
 export const DataSnapshot = z.discriminatedUnion('source', [
+  StudyFinding,
+  z.strictObject({
+    source: z.literal('comparison'),
+    number: z.int().positive(),
+    url: PublicPage.nullable(),
+    question: z.string().min(1).max(80),
+    topic: z.string().min(1).max(64),
+  }),
+  z.strictObject({
+    source: z.literal('answer_lab'),
+    number: z.int().positive(),
+    url: PublicPage,
+    question: z.string().min(1).max(400),
+    speaker: z.string().max(200).nullable(),
+    search: z.string().min(1).max(400),
+    gap: z.enum(['open', 'amount', 'duration', 'unclear', 'long', 'evidence', 'date']),
+    rank: z.int().positive().nullable(),
+    passage: z.string().max(200),
+    cited: z.boolean().nullable(),
+  }),
   z.strictObject({
     source: z.literal('ranking'),
     keyword: Phrase,
@@ -836,8 +913,11 @@ export const DataEvidence = z.discriminatedUnion('state', [
   }),
 ])
 export type DataEvidence = z.infer<typeof DataEvidence>
+const targetPage = PublicPage.optional()
 export const DataWorkPackage = WorkPackage.omit({ requiresNewBaseline: true }).extend({
   kind: z.literal('data'),
+  targetPage,
+  review: z.enum(['obsolete', 'changed']).nullable().optional(),
   source: DataSource,
   before: DataEvidence,
   after: DataEvidence.nullable(),
@@ -845,12 +925,49 @@ export const DataWorkPackage = WorkPackage.omit({ requiresNewBaseline: true }).e
   agentWork: AgentWork.optional(),
 })
 export type DataWorkPackage = z.infer<typeof DataWorkPackage>
+export const DataSuggestion = z.strictObject({
+  ref: z.string().regex(/^[a-f0-9]{64}$/),
+  checkedAt: z.int().positive(),
+  finding: DataSnapshot,
+  targetPage,
+  loss: z
+    .strictObject({
+      clicks: z.int().nonnegative(),
+      previousClicks: z.int().nonnegative(),
+      position: z.number(),
+      previousPosition: z.number(),
+      from: z.iso.date(),
+      to: z.iso.date(),
+      previousFrom: z.iso.date(),
+      previousTo: z.iso.date(),
+    })
+    .optional(),
+  support: z
+    .array(z.strictObject({ checkedAt: z.int().positive(), finding: DataSnapshot }))
+    .max(20)
+    .optional(),
+  benefit: z.enum(['low', 'medium', 'high']).optional(),
+})
+export const DataPreview = DataSuggestion.extend({
+  benefit: DataSuggestion.shape.benefit.unwrap(),
+  action: z.string().min(1),
+  rationale: z.string().min(1),
+})
+export type DataPreview = z.infer<typeof DataPreview>
 export const DataWorkList = WorkList.extend({
+  suggestions: z.array(DataPreview).optional(),
   packages: z.array(DataWorkPackage).max(workListLimit),
   created: z.int().nonnegative().max(openWorkLimit).optional(),
 })
 export type DataWorkList = z.infer<typeof DataWorkList>
-export const CreateDataWork = z.strictObject({})
+export const CreateDataWork = z.strictObject({
+  refs: z
+    .array(DataSuggestion.shape.ref)
+    .min(1)
+    .max(openWorkLimit)
+    .refine((refs) => new Set(refs).size === refs.length)
+    .optional(),
+})
 export const ChangeDataWork = z.strictObject({
   action: z.enum(['applied', 'declined', 'measure']),
   revision: Revision,

@@ -1,24 +1,24 @@
-import { ModelRules, ModelSelection } from '@crawlfoundry/contracts/agent-model-catalog'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import { ModelRules, ModelSelection } from '@crawlfoundry/contracts/agent-model-catalog'
 import {
   CompanyAnalysis,
+  CompanyBrief,
   CompanyNote,
   CompanyOverview,
   CompanyState,
   RunCompany,
   SitePages,
-  CompanyBrief,
   type CompanyProposal,
   type CompanyProposalId,
 } from '@crawlfoundry/contracts/company'
-import { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { DocumentId } from '@crawlfoundry/contracts/documents'
 import { Rule } from '@crawlfoundry/contracts/evidence'
 import { BrandHints } from '@crawlfoundry/contracts/shared-reports'
 import type { Scope } from './access.ts'
 import type { Lease } from './agents.ts'
-import type { Database, Tx } from './connection.ts'
+import type { Database, Principal, Tx } from './connection.ts'
 
 // Company knowledge of the agents (company_profile.sql). Runs read through
 // their lease, people through the bound website.
@@ -90,7 +90,8 @@ export function decide(
 // The paid call for the text about a company (company_brief_money.sql). Every
 // limit, the balance in the Cloud and the operator's account count it together.
 // review: the answer to a review of Google Maps (review_answers.sql).
-export type TextSource = 'stored' | 'address' | 'document' | 'review' | 'analysis'
+export type TextSource =
+  'stored' | 'address' | 'document' | 'review' | 'analysis' | 'answer_lab' | 'study' | 'comparison'
 const TextLink = z.strictObject({
   grantId: z.uuid(),
   payer: z.string(),
@@ -102,17 +103,28 @@ const TextLink = z.strictObject({
   rules: ModelRules,
 })
 export function textLink(tx: Tx, s: Scope, source: TextSource) {
+  if (source === 'answer_lab') return Promise.resolve(null)
   return value(tx, TextLink.nullable(), sql`jobs.connect_text_offer(${s.site},${source}::text)`)
 }
-export function textCurrent(db: Database, ref: string) {
-  return db.entry((tx) => value(tx, z.boolean(), sql`jobs.connect_text_current(${ref}::uuid)`))
+export function textCurrent(db: Database, actor: Principal, ref: string) {
+  return db.read(actor, (tx) => value(tx, z.boolean(), sql`jobs.connect_text_current(${ref}::uuid)`))
 }
 export function briefRoom(tx: Tx, s: Scope, maximumCents: number, source: TextSource) {
+  if (source === 'answer_lab') {
+    return value(
+      tx,
+      z.enum(['ok', 'limit', 'balance', 'channel']),
+      sql`CASE WHEN jobs.answer_lab_models(${s.site}) IS NULL THEN 'channel' ELSE jobs.company_brief_room(${s.site},${maximumCents}::integer,${source}::text) END`,
+    )
+  }
   return value(
     tx,
     z.enum(['ok', 'limit', 'balance', 'channel']),
     sql`jobs.company_brief_room(${s.site},${maximumCents}::integer,${source}::text)`,
   )
+}
+export function analysisFits(tx: Tx, s: Scope, supplierCents: number) {
+  return value(tx, z.boolean(), sql`jobs.analysis_fits(${s.site},${supplierCents}::integer)`)
 }
 export type BriefOrder = {
   ref: string
@@ -130,7 +142,18 @@ export type BriefOrder = {
 export function orderBrief(tx: Tx, s: Scope, o: BriefOrder) {
   return value(
     tx,
-    z.enum(['ok', 'known', 'open', 'limit', 'balance', 'channel', 'account', 'busy']),
+    z.enum([
+      'ok',
+      'known',
+      'open',
+      'limit',
+      'balance',
+      'channel',
+      'account',
+      'busy',
+      'ai_day',
+      'ai_month',
+    ]),
     sql`jobs.order_company_brief(${s.site},${o.ref}::uuid,${o.automatic}::boolean,${o.source}::text,
       ${o.maximumCents}::integer,${o.supplierCents}::integer,${JSON.stringify(o.binding)}::jsonb,
       ${o.review ?? null}::uuid)`,
@@ -143,7 +166,7 @@ export function briefCurrent(db: Database, ref: string) {
 export async function settleBrief(
   db: Database,
   ref: string,
-  result: 'ready' | 'little' | 'failed',
+  result: 'ready' | 'little' | 'failed' | 'model_price',
   paid: { supplierCents: number; chargedCents: number; usd: string } | null,
   // Only for a review. Null without a usable text.
   answer?: string | null,
@@ -164,7 +187,7 @@ export async function answerOrder(tx: Tx, s: Scope, review: string, ref: string 
     z
       .strictObject({
         open: z.boolean(),
-        result: z.enum(['ready', 'little', 'failed']).nullable(),
+        result: z.enum(['ready', 'little', 'failed', 'model_price']).nullable(),
         free: z.boolean(),
       })
       .nullable(),
@@ -197,6 +220,9 @@ const PageWords = z.strictObject({
   brand: BrandHints.optional(),
 })
 export type PageWords = z.infer<typeof PageWords>
+// Older servers accept only PageWords. A fetched page always has a URL.
+const timedOut: PageWords = { url: '', title: '', description: '', text: '' }
+const PageOutput = PageWords.transform((page) => (page.url === '' ? ('timeout' as const) : page))
 export function pageReady(tx: Tx, s: Scope, purpose: PagePurpose) {
   return value(tx, z.boolean(), sql`jobs.page_ready(${s.site},${purpose})`)
 }
@@ -217,7 +243,7 @@ export function readPage(tx: Tx, s: Scope, id: string) {
   const state = z.enum(['queued', 'running', 'done', 'failed'])
   return value(
     tx,
-    z.strictObject({ state, output: PageWords.nullable() }).nullable(),
+    z.strictObject({ state, output: PageOutput.nullable() }).nullable(),
     sql`jobs.read_company_page(${s.site},${id}::uuid)`,
   )
 }
@@ -235,8 +261,8 @@ export function claimPage(db: Database) {
 export function recheckPage(db: Database, id: string) {
   return db.process((tx) => value(tx, z.boolean(), sql`jobs.recheck_company_page(${id}::uuid)`))
 }
-export async function savePage(db: Database, id: string, words: PageWords | null) {
-  const output = words && JSON.stringify(words)
+export async function savePage(db: Database, id: string, words: z.infer<typeof PageOutput> | null) {
+  const output = words && JSON.stringify(words === 'timeout' ? timedOut : words)
   await db.process((tx) => tx.execute(sql`SELECT jobs.save_company_page(${id}::uuid,${output}::jsonb)`))
 }
 export function briefPaid(tx: Tx, s: Scope) {

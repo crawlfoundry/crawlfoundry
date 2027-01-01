@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { CheckPaymentAccount, PaymentFailure } from '@crawlfoundry/contracts/payments'
+import {
+  PaymentView,
+  type CheckPaymentAccount,
+  type PaymentFailure,
+} from '@crawlfoundry/contracts/payments'
 import { ProviderResponse, type Transport } from '@crawlfoundry/core/providers'
 import {
   paymentProviders,
@@ -839,13 +843,21 @@ await test('payment providers', async (s) => {
       await first.dispute('dispute', 'dp_x')
       assert.equal(await first.dispute('lose', 'dp_x'), 'applied')
       assert.equal((await x.state()).debtCents, 1000)
-      const second = x.purchase(polar, await x.order(polar.id, 5000), { net: 5000, tax: 950 })
+      const id = await x.order(polar.id, 5000)
+      const second = x.purchase(polar, id, { net: 5000, tax: 950 })
       assert.equal(await second.pay(), 'applied')
       const settled = await x.state()
       assert.deepEqual([settled.debtCents, settled.availableCents], [0, 4000])
       assert.equal(await first.dispute('win', 'dp_x'), 'applied')
       assert.equal((await x.state()).availableCents, 5000)
       assert.equal(await second.refund(5950, 5000), 'applied')
+      const receipt = await x.run(t.app, await x.signed(x.owner), 'payment_status', x.org, id)
+      assert.partialDeepStrictEqual(receipt, {
+        creditedCents: 5000,
+        before: { availableCents: 0 },
+        after: { availableCents: 4000 },
+        refundedNetCents: 5000,
+      })
       const end = await x.state()
       assert.deepEqual([end.debtCents, end.matched], [0, true])
       // The first payment pays for the ten euros that were really spent.
@@ -860,14 +872,7 @@ await test('payment providers', async (s) => {
       await x.save(account.id, 0, 'polar', 'test', account.reference, 'polar')
       await x.enable(account.id)
       const mine = await x.signed(x.owner)
-      type View = {
-        accounts: { id: string }[]
-        items: Record<string, unknown>[]
-        total: number
-        confirmed: boolean
-        privateBuyer: boolean
-      }
-      const view = async () => (await x.run(t.app, mine, 'payment_view', x.org, 1)) as View
+      const view = async () => PaymentView.parse(await x.run(t.app, mine, 'payment_view', x.org, 1))
       const before = await view()
       assert.ok(before.accounts.some((a) => a.id === account.id))
       const id = await x.order(account.id, 2000)
@@ -887,10 +892,7 @@ await test('payment providers', async (s) => {
         [item.netCents, item.grossCents, item.refundableCents, item.review],
         [2000, 2380, 2000, false],
       )
-      assert.equal(
-        await x.run(t.app, mine, 'request_refund', x.org, id, Number(item.version), 500),
-        'ok',
-      )
+      assert.equal(await x.run(t.app, mine, 'request_refund', x.org, id, item.version, 500), 'ok')
       const board = (await x.run(t.app, x.other, 'operator_payments')) as {
         refunds: Record<string, unknown>[]
         recent: { id: string }[]

@@ -340,7 +340,7 @@ export function draftPage(site: Inventory, title: string, own = '/'): Page {
   }
 }
 // Title without the name of the website behind it.
-const headline = (title: string) => title.split(/\s+[|–—·]\s+|\s+-\s+/u)[0]!.trim()
+const headline = (title: string) => title.split(/\s[|–—·-]\s/u)[0]!.trim()
 
 type Placed = {
   page: Page

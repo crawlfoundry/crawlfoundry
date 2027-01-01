@@ -5,6 +5,7 @@ import { blankInstallation } from '../../tools/local.ts'
 import { secret } from '../../tools/postgres.ts'
 import { launch } from './browser.ts'
 import { accessibility, verifyLayout } from './checks.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 await test('personal profile, security, language and theme work across two independent browsers', async () => {
   await using t = await blankInstallation({ web: true, worker: false })
@@ -61,7 +62,7 @@ await test('personal profile, security, language and theme work across two indep
     await text('Mareike Kühn')
     // Readable paths load a new document on goto, so visit the dashboard inside the app.
     await page.getByRole('link', { name: 'Crawl Foundry', exact: true }).click()
-    await main.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
+    await page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
     await page.goBack()
     await text('Mareike Kühn')
     // Return while the previous save is still in flight. Its response must not strand the
@@ -92,7 +93,7 @@ await test('personal profile, security, language and theme work across two indep
       await submitted
       // Browser history leaves the page and its open dialog without a new document.
       await page.goForward()
-      await main.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
+      await page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
       assert.equal(new URL(page.url()).pathname, '/')
       await page.goBack()
       await text('Mareike')
@@ -103,9 +104,14 @@ await test('personal profile, security, language and theme work across two indep
       await page.unroute(address)
     }
     await page.setViewportSize({ width: 375, height: 814 })
-    // The setup left its language as the default of the account. From here every browser decides.
-    await main.getByText(/^Deutsch · Helle Darstellung\./).waitFor()
-    // The local choice must survive the dashboard read after removing the account default.
+    // Language and colours have one place, the menu at the top right.
+    assert.equal(await main.getByRole('button', { name: /^(?:English|Dunkel)$/ }).count(), 0)
+    const second = await other.newPage()
+    second.setDefaultTimeout(20_000)
+    await second.goto(t.origin + '/#/konto')
+    await second.getByRole('main').getByText(credentials.email, { exact: true }).waitFor()
+    await second.locator('html[lang=de][data-theme=light]').waitFor()
+    // The choice must survive a dashboard read that is still on its way.
     const dashboard = endpoint + '/dashboard'
     const resume = Promise.withResolvers<void>()
     await page.route(dashboard, async (route) => {
@@ -114,27 +120,21 @@ await test('personal profile, security, language and theme work across two indep
     })
     try {
       const read = page.waitForRequest(dashboard)
-      await click('Nur diesen Browser verwenden')
+      await click('Name ändern')
+      await name.fill('Mareike Kühn')
+      await click('Speichern')
       await read
-      await text('Kontovorgabe entfernt. Jeder Browser verwendet wieder seine eigene Auswahl.')
-      await click('English')
-      await click('Dark theme')
-      assert.equal(await main.getByRole('button', { name: 'Save as account default' }).count(), 1)
+      await switchLanguage(page, 'EN')
+      await switchTheme(page, 'dark')
     } finally {
       resume.resolve()
       await page.unrouteAll({ behavior: 'wait' })
     }
     await verifyLayout(page, 'Profile EN mobile')
-    const second = await other.newPage()
-    second.setDefaultTimeout(20_000)
-    await second.goto(t.origin + '/#/konto')
-    await second.getByRole('main').getByText(credentials.email, { exact: true }).waitFor()
-    await second.locator('html[lang=de][data-theme=light]').waitFor()
-    await click('Save as account default')
-    await text('Account default saved.')
+    // The account brings the choice to every other browser, without a second step.
     await second.locator('html[lang=en][data-theme=dark]').waitFor()
     await second.reload()
-    await second.getByRole('button', { name: 'Update default' }).waitFor()
+    await second.getByRole('main').getByText(credentials.email, { exact: true }).waitFor()
     await second.locator('html[lang=en][data-theme=dark]').waitFor()
     assert.equal(await second.evaluate(() => localStorage.getItem('cf.lang')), null)
     await second.screenshot({
@@ -146,15 +146,13 @@ await test('personal profile, security, language and theme work across two indep
       fullPage: true,
     })
     await accessibility(page)
-    await click('Deutsch')
-    await click('Vorgabe aktualisieren')
-    await text('Kontovorgabe gespeichert.')
+    await switchLanguage(page, 'DE')
     await second.locator('html[lang=de][data-theme=dark]').waitFor()
-    await click('Nur diesen Browser verwenden')
-    await second.locator('html[lang=de][data-theme=light]').waitFor()
-    await page.locator('html[lang=en][data-theme=dark]').waitFor()
+    // The other browser has the same say.
+    await switchTheme(second, 'light')
+    await page.locator('html[lang=de][data-theme=light]').waitFor()
+    await switchTheme(page, 'dark')
     await second.close()
-    await click('Deutsch')
     await click('Persönlich · Profil')
     await main.getByRole('link', { name: 'Sicherheit', exact: true }).click()
     assert.equal(new URL(page.url()).pathname, '/account/security')
@@ -228,7 +226,8 @@ await test('personal profile, security, language and theme work across two indep
       assert.ok(!stored.includes(value))
       assert.ok(urls.every((url) => !url.includes(value)))
     }
-    await click('Abmelden')
+    await page.getByRole('button', { name: /^Konto · / }).click()
+    await page.getByRole('menuitem', { name: 'Abmelden', exact: true }).click()
     await page.locator('input[type=email]').waitFor()
     // The sign-in page keeps the look this browser showed last.
     await page.locator('html[lang=de][data-theme=dark]').waitFor()

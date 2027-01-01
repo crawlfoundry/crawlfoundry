@@ -25,13 +25,13 @@ Look for the expected image ID and `ready: true` under `renderer`. Use only imag
 
 ## Choose what to render
 
-**New crawl** shows **Render JavaScript** once the service is enabled.
+Once the service is running, open **Crawler** in the website settings. Choose **Change** next to **JavaScript**. The setting applies to new crawls.
 
-- **Automatic per template** groups pages by address pattern and structure and renders three pages of each group. If one of them differs clearly, every page of the group is rendered. Pages that are obviously built in the browser are rendered at once. About 5% of the remaining pages serve as a control sample.
-- **All pages** renders every page up to the page limit.
+- **Automatic** groups pages by address pattern and structure and renders three pages of each group. If one of them differs clearly, every page of the group is rendered. Pages that are obviously built in the browser are rendered at once. About 5% of the remaining pages serve as a control sample.
+- **On every page** renders every page up to the page limit.
 - **Off** keeps the crawl to the original HTML.
 
-The report keeps the original values and adds only what differs, with the reason why the page was rendered. A crawl renders for at most 50 minutes. After that the remaining pages keep their HTML result. Automatic selection can miss single changed pages. Choose **All pages** if every page matters.
+The report keeps the original values and adds only what differs, with the reason why the page was rendered. A crawl renders for at most 50 minutes. After that the remaining pages keep their HTML result. Automatic selection can miss single changed pages. Choose **On every page** if every page matters.
 
 An audit [approved with proof of ownership](public-https.md#approve-a-site-you-own) can render up to 50 pages.
 
@@ -51,13 +51,22 @@ The renderer uses a mobile window of 412 × 823 pixels. Where the desktop versio
 
 ## Measure Core Web Vitals
 
-The lab service measures Core Web Vitals on a sample of pages with throttled network and processor. It is a separate container with its own image. The installer has no command for it yet. If you maintain the Compose files yourself, use the template `templates/lab.yaml` from the package.
+The lab measures how fast a sample of pages loads. It is off by default. Start the installation first. You need Docker with Linux amd64, nftables, a spare CPU core and 1.5 GiB of free memory. On Docker Desktop, check how many resources Docker can use.
 
-1. Build the image with `corepack pnpm --filter @crawlfoundry/lab build` and `docker build --pull -t crawl-foundry-lab:local apps/lab/dist`. Reserve one CPU core and 1.5 GiB of memory per instance.
-2. Set `CF_LAB_IMAGE` to the image ID, `CF_LAB_SECRET` to a random value of at least 32 characters, `CF_LAB_REPLICAS` to the number of instances and `CF_LAB_URLS` to their addresses, for example `http://lab:8090`. List every instance separately. Leave `CF_LAB_URLS` empty while no instance runs.
-3. Block private, link-local, metadata and installation addresses for the network `crawl-egress` in the host firewall. The service itself only connects to the public address of the audited website.
+Use your verified installer for the installed version. Set `IMAGE` to its full address including the digest and use your installation name.
 
-Each instance runs one measurement at a time so that parallel work does not distort the values. If no instance answers, the crawl stays valid and the affected pages show no measurement.
+```sh
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" lab --name crawlfoundry --enable
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" status --name crawlfoundry
+```
+
+The installer downloads the matching image, creates a random key and connects the worker. Check that `lab` and `lab-firewall` are healthy. Only the helper forwards DNS requests to Docker. The browser cannot connect to port 53, private networks or metadata addresses. Block your installation's own public addresses for `lab-crawl-egress` on the host as well. After a restart the browser waits for the firewall. Keep the sandbox and network rules in place.
+
+Each instance measures one page at a time. If the lab fails, the measurement is unavailable. Crawls, startup, updates and backups can continue. Check `status`, correct the cause and run `start` again. Updates replace the bundled image. For offline updates, load the matching image in advance.
+
+For a source build, run `corepack pnpm --filter @crawlfoundry/lab build` and `docker build --quiet apps/lab/dist`. Use `node dist/cf.mjs lab --home "$HOME/crawl/instance" --image sha256:…` with the full reviewed image ID. Updates keep this choice. Rebuild regularly for Chromium security fixes.
+
+Replace `--enable` or `--image sha256:…` with `--disable` to stop both containers and remove the lab key and definitions. A restored installation starts with the lab off. Enable it again after recovery.
 
 ## Correct errors or disable the service
 

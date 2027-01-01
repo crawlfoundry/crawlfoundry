@@ -1,62 +1,11 @@
 export const keywordResearchMessages = {
   krAudit: ['Site Audit', 'Site audit'],
-  krAuditTitle: ['Seitentitel', 'Page title'],
-  krAuditLink: ['Interner Linktext', 'Internal link text'],
-  krAuditHint: [
-    'Titel und interne Linktexte zeigen, wie du deine Themen beschreibst. Sie belegen keine Suchnachfrage.',
-    'Titles and internal links show how you describe your topics. They do not establish search demand.',
-  ],
-  krAuditLimit: [
-    'Die ersten {count} von {total} internen Links sind berücksichtigt.',
-    'Based on the first {count} of {total} internal links.',
-  ],
-  krCheckList: ['Keyword-Liste prüfen', 'Check a keyword list'],
-  krCheckOnce: ['Einmalig prüfen', 'Check once'],
-  krCheckLimit: [
-    'Gib höchstens {count} unterschiedliche Begriffe ein.',
-    'Enter up to {count} unique terms.',
-  ],
-  krNotSaved: ['Noch nicht gespeichert', 'Not saved yet'],
-  krSharedVolume: [
-    'Aus „{device}“ übernommen. Das Suchvolumen gilt für beide Geräte.',
-    'From “{device}”. Search volume applies to both devices.',
-  ],
-  krSaveNew: [
-    '{count, plural, one {Ein neues Keyword speichern} other {# neue Keywords speichern}}',
-    '{count, plural, one {Save one new keyword} other {Save # new keywords}}',
-  ],
-  krCheckMissing: [
-    'Ein Strich bedeutet, dass für den Zeitraum kein eindeutiger Wert vorliegt.',
-    'A dash means no unambiguous value is available for this period.',
-  ],
-  krCheckManual: [
-    'Öffne ein gespeichertes Keyword, um Messwerte oder Suchergebnisse einzutragen.',
-    'Open a saved keyword to add metrics or search results.',
-  ],
-  krCheckOrder: [
-    'Einmaliger Abruf für {count, plural, one {ein gespeichertes Keyword} other {# gespeicherte Keywords}}. Du siehst den Preis vor der Bestätigung.',
-    'One-time request for {count, plural, one {one saved keyword} other {# saved keywords}}. You’ll see the price before confirming.',
-  ],
-  krCheckSerp: ['Suchergebnisse für {term}', 'Search results for {term}'],
-  krPageAction: ['Keywords zu dieser Seite recherchieren', 'Research keywords for this page'],
-  krAudited: ['Letzter Site Audit vom {date}', 'Latest site audit on {date}'],
   krMarket: ['Markt', 'Market'],
-  krPages: ['{count} Zielseiten', '{count} landing pages'],
-  krGoogleOnly: ['Alle Länder und Geräte', 'All countries and devices'],
-  krSavedOnly: ['Gespeichertes Keyword', 'Saved keyword'],
   krConsole: ['Search Console', 'Search Console'],
   krAutocomplete: ['Autocomplete', 'Autocomplete'],
   krOrigin: ['Herkunft', 'Origin'],
-  krNoTopics: ['Noch kein Thema zugeordnet', 'No topic assigned'],
-  krFromGsc: ['Google-Suche · {from} bis {to}', 'Google Search · {from} to {to}'],
-  krGscSaved: [
-    'Letzter gespeicherter Stand. Die letzte Aktualisierung ist fehlgeschlagen.',
-    'Last saved snapshot. The latest refresh failed.',
-  ],
-  krGap: ['Wettbewerber rankt, wir nicht', 'Competitor ranks, we do not'],
   krEasyScore: ['Leicht', 'Easy'],
   krMediumScore: ['Mittel', 'Moderate'],
   krHardScore: ['Schwer', 'Hard'],
   krVeryHardScore: ['Sehr schwer', 'Very hard'],
-  krDetails: ['Details zu {term}', 'Details for {term}'],
 } as const

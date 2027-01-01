@@ -165,8 +165,6 @@
   border-top: 1px solid var(--line);
 }
 .bin-result ul {
-  max-height: min(52vh, 460px);
-  overflow-y: auto;
   border: 1px solid var(--line);
   border-radius: 10px;
 }

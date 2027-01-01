@@ -9,7 +9,6 @@ import {
   jobRows,
   jobsFilter,
   jobTone,
-  limits,
   mark,
   parts,
   readFilter,
@@ -17,6 +16,7 @@ import {
   share,
   show,
 } from '../../apps/web/src/funds-data.ts'
+import { limits } from '../../apps/web/src/spending-limits.ts'
 import { translator } from '../../apps/web/src/messages.ts'
 import { dayAgo, sampleFunds, sampleSpending, spendingAnswers } from '../browser/funds-fixture.ts'
 
@@ -163,13 +163,14 @@ await test('the CSV holds exact amounts and only the currencies that exist here'
   const rows = jobs.map((job, i) => (i ? job : { ...job, openUsd: '0.0054' }))
   const [head = [], ...body] = jobRows(rows, report, translator('de'))
   assert.equal(body.length, rows.length)
-  // The columns before the open costs keep the places they had without them.
-  assert.deepEqual(head.slice(-3), [
+  assert.deepEqual(head.slice(-5), [
+    'Kosten bei Anbietern (EUR)',
     'Kosten bei Anbietern (USD)',
     'Auftragsnummer',
+    'Ohne Beleg, höchstens (EUR)',
     'Ohne Beleg, höchstens (USD)',
   ])
-  assert.ok(!head.some((name) => /EUR/.test(String(name))))
+  assert.equal(head.filter((name) => /EUR/.test(String(name))).length, 2)
   assert.ok(body.every((row) => row.length === head.length))
   const column = (name: string) => body.map((row) => row[head.indexOf(name)])
   assert.deepEqual(
@@ -184,6 +185,17 @@ await test('the CSV holds exact amounts and only the currencies that exist here'
     column('Ohne Beleg, höchstens (USD)'),
     rows.map((job) => job.openUsd),
   )
+  assert.ok(column('Kosten bei Anbietern (EUR)').every((value) => value === null))
+  assert.ok(column('Ohne Beleg, höchstens (EUR)').every((value) => value === null))
+  const priced = jobRows(
+    [{ ...rows[0]!, usd: '1.021', openUsd: '1.021' }],
+    { ...report, eurPerUsd: '0.5' },
+    translator('de'),
+  )
+  assert.deepEqual(priced[0], head)
+  assert.deepEqual(priced[1]?.slice(-5), ['0.51', '1.021', rows[0]!.operationId, '0.52', '1.021'])
+  assert.equal(show({ ...report.totals, usd: '0.005' }, 'usd', 'en', '0.9'), 'less than €0.01')
+  assert.equal(mark(50, 'usd', 'en', '0.9').text, '€0.45')
   const paid = jobRows(
     [{ ...rows[0]!, cents: 5 as never }],
     { wallet: true, supplier: false },
@@ -194,5 +206,25 @@ await test('the CSV holds exact amounts and only the currencies that exist here'
     !jobRows(rows, { wallet: false, supplier: false }, translator('en'))[0]!.some((x) =>
       /EUR|USD/.test(String(x)),
     ),
+  )
+})
+
+await test('a customer cannot supply the monthly limit in the change dialog', () => {
+  const customer = {
+    customer: randomUUID(),
+    name: 'Garden',
+    period: 'monthly',
+    unit: 'cents',
+    maximum: 100,
+    consumed: 23,
+    reserved: 4,
+  }
+  const funds = Funds.parse({ ...(sampleFunds(org) as object), limits: [], customerLimits: [customer] })
+  assert.equal(limits(funds).monthly, undefined)
+  assert.deepEqual(limits(funds).others, [{ ...customer, domain: null }])
+  assert.equal(Funds.safeParse({ ...funds, limits: [{ ...customer, domain: null }] }).success, false)
+  assert.equal(
+    Funds.safeParse({ ...funds, customerLimits: [{ ...customer, setBy: 'private' }] }).success,
+    false,
   )
 })

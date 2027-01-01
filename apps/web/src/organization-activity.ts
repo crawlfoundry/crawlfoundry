@@ -15,10 +15,10 @@ import type { SymbolName } from '@crawlfoundry/ui'
 import type { Label, Translate } from './messages.ts'
 import type { OrganizationPage } from './organization-context.ts'
 import { agentName } from './agents-labels.ts'
-import { sourceLabel } from './create-work.tsx'
+import { sourceLabel } from './work-labels.ts'
 import { exportRows } from './delimited.ts'
-import { euro } from './order-money.tsx'
-import { pdfStyleName } from './export-style.tsx'
+import { euro } from './order-money-data.ts'
+import { pdfStyleName } from './export-style-data.ts'
 
 type Words = Pick<OrganizationPage, 't' | 'locale' | 'view'>
 // Every step into the archive and the trash and back. They name what was closed.
@@ -42,10 +42,16 @@ const names = {
   program: 'actvProgram',
   dailyLimit: 'brLimitEvent',
   monthlyLimit: 'brMonthlyLimitEvent',
+  customerBudget: 'brClientBudgetEvent',
+  siteBudget: 'brSiteBudgetEvent',
+  budgetCeiling: 'brCeilingEvent',
+  budgetDelegate: 'brDelegateEvent',
+  customerMarkup: 'brMarkupEvent',
   created: 'orgEventCreated',
   rename: 'orgEventRename',
   pdfStyle: 'orgEventPdfStyle',
   addSite: 'orgEventSite',
+  correctDomain: 'orgEventDomain',
   addCustomer: 'orgEventClient',
   renameCustomer: 'orgEventClientRename',
   assign: 'orgEventAssign',
@@ -82,12 +88,29 @@ export const topicLook = {
   organization: ['actvTopicOrganization', 'org'],
   programs: ['actvTopicPrograms', 'plug'],
 } as const satisfies Record<Topic, [Label, SymbolName]>
+const moneyTopics = {
+  dailyLimit: 'money',
+  monthlyLimit: 'money',
+  customerBudget: 'money',
+  siteBudget: 'money',
+  budgetCeiling: 'money',
+  budgetDelegate: 'money',
+  customerMarkup: 'money',
+  spending: 'money',
+  credit: 'money',
+  payment: 'money',
+  refund: 'money',
+  refundDeclined: 'money',
+  operatorIssue: 'money',
+} as const
+const concernsMoney = (action: string): action is keyof typeof moneyTopics => action in moneyTopics
 export const topics = {
   program: 'programs',
   created: 'organization',
   rename: 'organization',
   pdfStyle: 'organization',
   addSite: 'sites',
+  correctDomain: 'sites',
   addCustomer: 'sites',
   renameCustomer: 'sites',
   assign: 'sites',
@@ -115,14 +138,7 @@ export const topics = {
   remove: 'team',
   leave: 'team',
   transferOwner: 'team',
-  dailyLimit: 'money',
-  monthlyLimit: 'money',
-  spending: 'money',
-  credit: 'money',
-  payment: 'money',
-  refund: 'money',
-  refundDeclined: 'money',
-  operatorIssue: 'money',
+  ...moneyTopics,
   releaseReport: 'reports',
   withdrawReport: 'reports',
   shareGithub: 'sites',
@@ -205,34 +221,49 @@ export function changeText(page: Words, change: ActivityChange) {
   const arrow = (a: string, b: string) => a + ' → ' + b
   const name = (text: string | null) => text ?? '–'
   const rights = (text: string | null) => (text ? access(page, text) : '–')
-  const limit = (text: string | null) =>
-    text && /^\d+$/.test(text) ? euro(Number(text), locale) : t('actvNoLimit')
-  const allowance = (text: string | null) =>
-    text && /^\d+$/.test(text)
-      ? euro(Number(text), locale)
-      : t(text === 'unlimited' ? 'orgSpendUnlimited' : 'orgSpendNone')
   const client = (text: string | null) => text ?? t('actvNoClient')
   const style = (text: string | null) => {
     const name = text ? pdfStyleName(text) : undefined
     return name ? t(name) : (text ?? '–')
   }
+  function moneyChange(action: keyof typeof moneyTopics) {
+    const limit = (text: string | null) =>
+      text && /^\d+$/.test(text) ? euro(Number(text), locale) : t('actvNoLimit')
+    const allowance = (text: string | null) =>
+      text && /^\d+$/.test(text)
+        ? euro(Number(text), locale)
+        : t(text === 'unlimited' ? 'orgSpendUnlimited' : 'orgSpendNone')
+    switch (action) {
+      case 'customerBudget':
+      case 'siteBudget':
+      case 'budgetCeiling':
+        return join(target, arrow(limit(before), limit(after)))
+      case 'budgetDelegate':
+      case 'customerMarkup':
+        return target
+      case 'dailyLimit':
+      case 'monthlyLimit':
+        return arrow(limit(before), limit(after))
+      case 'spending':
+        return join(target, arrow(allowance(before), allowance(after)))
+      case 'credit':
+      case 'payment':
+      case 'refund':
+      case 'refundDeclined':
+        return join(target, after && euro(Number(after), locale))
+      case 'operatorIssue':
+        return refusedArea(t, after)
+    }
+  }
+
   if (closes(action)) return target
+  if (concernsMoney(action)) return moneyChange(action)
   switch (action) {
-    case 'dailyLimit':
-    case 'monthlyLimit':
-      return arrow(limit(before), limit(after))
     case 'pdfStyle':
       return arrow(style(before), style(after))
     case 'rename':
     case 'renameCustomer':
       return arrow(name(before), name(after))
-    case 'spending':
-      return join(target, arrow(allowance(before), allowance(after)))
-    case 'credit':
-    case 'payment':
-    case 'refund':
-    case 'refundDeclined':
-      return join(target, after && euro(Number(after), locale))
     case 'offerSite':
     case 'withdrawSite':
     case 'transferSite':
@@ -254,14 +285,14 @@ export function changeText(page: Words, change: ActivityChange) {
         target,
         t('actvClient', { name: before ? arrow(before, client(after)) : client(after) }),
       )
+    case 'correctDomain':
+      return arrow(name(before), name(after))
     case 'addSite':
       return join(target, t('actvSiteAdded'))
     case 'releaseReport':
       return join(target, t('actvShared'))
     case 'withdrawReport':
       return join(target, t('actvUnshared'))
-    case 'operatorIssue':
-      return refusedArea(t, after)
     case 'shareGithub':
       return join(target, after)
     case 'created':
@@ -303,6 +334,9 @@ export const jobLook = {
   companyBrief: ['odBrief', 'bot'],
   reviewAnswer: ['odReviewAnswer', 'edit'],
   websiteAnalysis: ['odWebsiteAnalysis', 'bot'],
+  answerLab: ['odAnswerLab', 'bot'],
+  contentComparison: ['actvComparison', 'compare'],
+  studyWording: ['odStudyWording', 'edit'],
   domainCheck: ['actvCheck', 'tools'],
   localVolume: ['actvVolume', 'place'],
   discovery: ['actvDiscovery', 'search'],

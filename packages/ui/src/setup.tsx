@@ -18,6 +18,7 @@ export {
   AccessPicture,
   AccountPicture,
   LegalPicture,
+  LetterPicture,
   ModePicture,
   ModulesPicture,
   OwnPicture,
@@ -34,8 +35,11 @@ export {
 export type { PictureModule, PictureWord, PictureWords } from './setup-scenes.tsx'
 export {
   ConnectCard,
+  OwnLine,
+  QuietWay,
   SetupLinks,
   SourceCard,
+  SourceRow,
   type ConnectTile,
   type SetupLink,
   type SourceEntry,

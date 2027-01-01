@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { AuditId, PackageId, Site, WorkspaceId } from './access.ts'
 import { Window } from './analytics.ts'
-import { ReportImpact } from './report-sections.ts'
+import { ReportImpact, ReportTaskEntry } from './report-sections.ts'
 import { AuditSummary } from './audit.ts'
 import {
   DocumentId,
@@ -129,6 +129,7 @@ const SearchProof = z.discriminatedUnion('state', [
 ])
 const task = {
   packageId: PackageId,
+  number: ReportTaskEntry.shape.number.optional(),
   workspaceId: WorkspaceId,
   decision: z.enum(['applied', 'declined']).nullable(),
   decidedAt: time.nullable(),
@@ -315,6 +316,9 @@ export const ReportSnapshot = z.strictObject({
       )
       .max(100),
     impact: z.strictObject({ workspaceId: WorkspaceId, measurements: z.array(ReportImpact) }),
+    steps: z
+      .strictObject({ workspaceId: WorkspaceId, items: z.array(ReportTaskEntry).max(5000) })
+      .optional(),
     work: z.array(
       z.discriminatedUnion('kind', [
         z.strictObject({

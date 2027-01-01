@@ -56,9 +56,14 @@ function purchaseState(orders: MissedPurchase[], now: number): AttentionState | 
 
 type Bucket = Omit<AttentionGroup, 'charged' | 'open' | 'running' | 'done'> & {
   cents: number
-  usd: string[]
+  usd: { amount: string; cents: number | null }[]
   unclear: boolean
 }
+
+type Allow = (
+  area: 'rankings' | 'keywords' | 'audit' | 'backlinks' | 'domains',
+  right: 'read' | 'buy',
+) => boolean
 
 async function reports(
   tx: Tx,
@@ -67,12 +72,16 @@ async function reports(
   bucket: (cause: AttentionCause) => Bucket,
   now: number,
   supplier?: SupplierSource,
+  allow?: Allow,
 ) {
   for (const orders of Map.groupBy(purchases, (order) => order.key).values()) {
     const newest = orders[0]
     const missed = orders.find((order) => order.status === 'failed')
     const state = purchaseState(orders, now)
     if (!newest || !missed || !state) continue
+    const area = missed.kind === 'marketLinks' ? 'backlinks' : 'domains'
+    if (allow && !allow(area, 'read')) continue
+    const payer = !allow || allow(area, 'buy')
     const { detail } = missed
     // Failures from before the reasons were stored: unsent ones had missed their turn.
     const cause = detail.failure
@@ -98,20 +107,26 @@ async function reports(
       state === 'open'
         ? previewMarket(s, base, supplier, await storedMonths(tx, s, base, supplier))
         : undefined
+    const maximumCents = state === 'running' ? newest.detail.maximumCents : (price?.maximumCents ?? null)
     group.reports.push({
       workspaceId: s.site,
       state,
       at: missed.at,
       request: price ? { ...base, rows: price.rows, previewId: price.previewId } : base,
-      maximumCents: state === 'running' ? newest.detail.maximumCents : (price?.maximumCents ?? null),
+      maximumCents: payer ? maximumCents : null,
       ...(newest.detail.bundle && { bundle: newest.detail.bundle }),
     })
+    if (!payer) {
+      group.unclear = true
+      continue
+    }
     for (const order of orders) {
       if (order.status !== 'failed') continue
       const { chargedCents, actualUsd } = order.detail
       // A direct account is billed in USD by the supplier. The cents only track its budget.
       if (chargedCents === null || actualUsd === null) group.unclear = true
-      else if (actualUsd !== undefined) group.usd.push(actualUsd)
+      else if (actualUsd !== undefined)
+        group.usd.push({ amount: actualUsd, cents: order.detail.budget?.usedCents ?? null })
       else group.cents += chargedCents
     }
   }
@@ -119,10 +134,11 @@ async function reports(
 
 function crawlRequest({ input, free }: MissedCrawl) {
   if (!free) return null
-  const { pageLimit, scope, crawl, urls, rendering } = input
+  const { pageLimit, scope, crawl, urls, rendering, assets } = input
   return (
     SiteCrawl.safeParse({
       pageLimit,
+      assets: !!assets,
       ...(scope && { scope }),
       ...(crawl && { crawl }),
       ...(urls && { urls }),
@@ -147,14 +163,7 @@ export async function ordersAttention(
 ) {
   if (actor.kind !== 'session') throw new Fault('forbidden')
   const query = AttentionQuery.parse(input)
-  const buckets = new Map<AttentionCause, Bucket>()
-  const bucket = (cause: AttentionCause) => {
-    const known = buckets.get(cause)
-    if (known) return known
-    const next = { cause, reports: [], rankings: [], crawls: [], cents: 0, usd: [], unclear: false }
-    buckets.set(cause, next)
-    return next
-  }
+  const { collect, finish } = attention(now, supplier)
   const access = await db.read(actor, async (tx) => {
     const snapshot = await sessionScope(tx)
     if (currentView(snapshot.scopes) !== query.view) throw new Fault('conflict')
@@ -166,71 +175,105 @@ export async function ordersAttention(
     if (!scopes.length && (query.workspaceId || query.organizationId)) throw new Fault('not_found')
     for (const s of scopes) {
       await bind(tx, s, 'read')
-      const missed = await orderAttention(tx, s, now - attentionDays * dayMs)
-      await reports(tx, s, missed.purchases, bucket, now, supplier)
-      const costs = new Set<string>()
-      for (const order of missed.rankings) {
-        const group = bucket('rankings')
-        if (group.rankings.length >= attentionItems) break
-        // Tracking needs a tracked keyword. An untracked one is measured once.
-        const tracking = order.kind === 'tracking' && order.items.every((item) => item.tracked)
-        group.rankings.push({
-          workspaceId: s.site,
-          state: order.running ? 'running' : 'open',
-          at: order.at,
-          request: {
-            kind: tracking ? 'tracking' : 'serp',
-            depth: order.depth,
-            fresh: true,
-            targets: order.items.map(({ id, version }) => ({ id, version })),
-          },
-          phrases: order.items.map((item) => item.phrase),
-        })
-        if (costs.has(order.operation_id)) continue
-        costs.add(order.operation_id)
-        if (order.external !== null) group.usd.push(order.external)
-        else if (order.charged === null) group.unclear = true
-        else group.cents += order.charged
-      }
-      const [newest, before] = missed.crawls
-      const run = failedCrawl(newest) ? newest : activeCrawl(newest) ? before : undefined
-      if (failedCrawl(run))
-        bucket('crawl').crawls.push({
-          workspaceId: s.site,
-          state: run === newest ? 'open' : 'running',
-          at: run.at,
-          reason: run.reason,
-          request: crawlRequest(run),
-        })
+      await collect(tx, s)
     }
     return { stamp: orgVersions(snapshot).orgAccess, outage: await supplierOutage(tx) }
   })
   const current = await db.read(actor, (tx) => sessionScope(tx, 'revisions'))
   if (currentView(current.scopes) !== query.view || orgVersions(current).orgAccess !== access.stamp)
     throw new Fault('conflict')
-  const groups = AttentionCause.options.flatMap((cause) => {
-    const found = buckets.get(cause)
-    if (!found) return []
-    const { cents, usd, unclear, ...lists } = found
-    const size = (state: AttentionState) =>
-      lists.reports.filter((item) => item.state === state).length +
-      lists.crawls.filter((item) => item.state === state).length +
-      lists.rankings
-        .filter((item) => item.state === state)
-        .reduce((sum, item) => sum + item.phrases.length, 0)
-    const open = size('open')
-    const running = size('running')
-    // Nothing left to do or to wait for: the cause disappears.
-    if (!open && !running) return []
-    return [
-      {
-        ...lists,
-        open,
-        running,
-        done: size('done'),
-        charged: unclear ? null : { cents, usd: sumUsd(usd) },
-      },
-    ]
-  })
-  return OrderAttention.parse({ groups, outage: access.outage })
+  return finish(access.outage)
+}
+
+export function attention(now: number, supplier?: SupplierSource) {
+  const buckets = new Map<AttentionCause, Bucket>()
+  const bucket = (cause: AttentionCause) => {
+    const known = buckets.get(cause)
+    if (known) return known
+    const next = { cause, reports: [], rankings: [], crawls: [], cents: 0, usd: [], unclear: false }
+    buckets.set(cause, next)
+    return next
+  }
+  async function collect(tx: Tx, s: Scope, allow?: Allow) {
+    const missed = await orderAttention(tx, s, now - attentionDays * dayMs)
+    await reports(tx, s, missed.purchases, bucket, now, supplier, allow)
+    const costs = new Set<string>()
+    for (const order of allow && !allow('rankings', 'read') ? [] : missed.rankings) {
+      const group = bucket('rankings')
+      if (group.rankings.length >= attentionItems) break
+      // Tracking needs a tracked keyword. An untracked one is measured once.
+      const tracking = order.kind === 'tracking' && order.items.every((item) => item.tracked)
+      group.rankings.push({
+        workspaceId: s.site,
+        state: order.running ? 'running' : 'open',
+        at: order.at,
+        request: {
+          kind: tracking ? 'tracking' : 'serp',
+          depth: order.depth,
+          fresh: true,
+          targets: order.items.map(({ id, version }) => ({ id, version })),
+        },
+        phrases: order.items.map((item) => item.phrase),
+        ...(order.ordered !== null && { ordered: order.ordered }),
+      })
+      if (costs.has(order.operation_id)) continue
+      costs.add(order.operation_id)
+      if (allow && !allow(order.kind === 'tracking' ? 'rankings' : 'keywords', 'buy'))
+        group.unclear = true
+      else if (order.external !== null) group.usd.push({ amount: order.external, cents: order.used })
+      else if (order.charged === null) group.unclear = true
+      else group.cents += order.charged
+    }
+    const [newest, before] = allow && !allow('audit', 'read') ? [] : missed.crawls
+    const run = failedCrawl(newest) ? newest : activeCrawl(newest) ? before : undefined
+    if (failedCrawl(run)) {
+      const group = bucket('crawl')
+      if (allow && !allow('audit', 'buy')) group.unclear = true
+      group.crawls.push({
+        workspaceId: s.site,
+        state: run === newest ? 'open' : 'running',
+        at: run.at,
+        reason: run.reason,
+        request: crawlRequest(run),
+      })
+    }
+  }
+  function finish(outage: OrderAttention['outage']) {
+    const groups = AttentionCause.options.flatMap((cause) => {
+      const found = buckets.get(cause)
+      if (!found) return []
+      const { cents, usd, unclear, ...lists } = found
+      const size = (state: AttentionState) =>
+        lists.reports.filter((item) => item.state === state).length +
+        lists.crawls.filter((item) => item.state === state).length +
+        lists.rankings
+          .filter((item) => item.state === state)
+          .reduce((sum, item) => sum + item.phrases.length, 0)
+      const open = size('open')
+      // An order that cost nothing needs no rate.
+      const paid = usd.filter(({ amount }) => /[1-9]/.test(amount))
+      const known = paid.every((part) => part.cents !== null)
+      const usdCents = paid.reduce((sum, part) => sum + (part.cents ?? 0), 0)
+      const running = size('running')
+      // Nothing left to do or to wait for: the cause disappears.
+      if (!open && !running) return []
+      return [
+        {
+          ...lists,
+          open,
+          running,
+          done: size('done'),
+          charged: unclear
+            ? null
+            : {
+                cents,
+                usd: sumUsd(usd.map(({ amount }) => amount)),
+                ...(known && paid.length > 0 && { usdCents }),
+              },
+        },
+      ]
+    })
+    return OrderAttention.parse({ groups, outage })
+  }
+  return { collect, finish }
 }

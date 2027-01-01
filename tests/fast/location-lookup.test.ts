@@ -134,6 +134,10 @@ await test('a Google search hint never becomes an identity without a listing ID'
     Promise.resolve('<title>Blumen, Mettmann - Google Maps</title>'),
   )
   assert.equal(hint?.kind, 'search')
+  const localized = await resolveMapsLink(search, () =>
+    Promise.resolve('<title lang="de">Blumen, Mettmann - Google Maps</title>'),
+  )
+  assert.deepEqual(localized, hint)
   const id = 'ChIJabcdefgh12345'
   assert.deepEqual(await resolveMapsLink('https://google.de/maps?query_place_id=' + id), {
     kind: 'identity',

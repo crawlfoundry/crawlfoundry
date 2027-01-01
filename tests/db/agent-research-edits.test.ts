@@ -48,6 +48,16 @@ await test('a program hides keywords and keeps topics of its own while the resea
   }
   assert.equal(await members(), all.length)
 
+  const withoutOne = all.filter((phrase) => phrase !== one)
+  assert.deepEqual(await names({ except: [one.toUpperCase()] }), withoutOne)
+  assert.deepEqual(await names({ tab: 'new' }), all)
+  const unassigned = (await keywords()).filter((row) => row.topic === null)
+  assert.deepEqual(await keywords({ topics: [null] }), unassigned)
+  for (const filter of [{ tab: 'unknown' }, { topics: Array(21).fill(null) }, { except: [''] }]) {
+    const invalid = await call('research_get', { view: 'keywords', run, filter })
+    assert.deepEqual(refused(invalid), [400, 'invalid_request'])
+  }
+
   // Hidden keywords are gone everywhere and nothing is lost.
   assert.equal((await edit('mark', { phrases: [one], hidden: true })).changed, 1)
   assert.equal((await edit('mark', { phrases: [one], hidden: true })).changed, 0)
@@ -69,6 +79,7 @@ await test('a program hides keywords and keeps topics of its own while the resea
     filter: { include: ['kaffeemaschine'] },
   })
   assert.equal(data<{ added: number }>(saved).added, all.length - 1)
+  assert.deepEqual(await names({ tab: 'new' }), [])
   const shownAgain = await server.rest(api, 'PATCH', base + '/keywords', {
     filter: { hidden: true },
     hidden: false,
@@ -86,6 +97,11 @@ await test('a program hides keywords and keeps topics of its own while the resea
     (await keywords()).filter(({ topic }) => topic === 'Tests').map(({ phrase }) => phrase.toLowerCase())
   assert.deepEqual((await tested()).sort(), all.filter((phrase) => phrase.includes('test')).sort())
   assert.deepEqual((await names({ topics: [own.id] })).sort(), (await tested()).sort())
+  const skipped = await server.rest(api, 'PATCH', base + '/keywords', {
+    filter: { topics: [own.id], except: await tested() },
+    hidden: true,
+  })
+  assert.equal(data<Edited>(skipped).changed, 0)
   const mine = (await topics()).items.filter((topic) => topic.own)
   assert.deepEqual(
     mine.map(({ id, name, count }) => [id, name, count]),

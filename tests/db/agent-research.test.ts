@@ -43,6 +43,10 @@ await test('a program starts, keeps, exports and deletes a research', async () =
   const named = items(found).map(({ phrase }) => phrase.toLowerCase())
   assert.ok(named.includes('kaffeemaschine test'), named.join())
   assert.ok(reasons(found).includes('not_measured'))
+  const topics = await call('research_get', { view: 'topics', run, fields: ['volume'] })
+  assert.equal(topics.status, 200, topics.text)
+  const gaps = topics.body.missing as { fields: string[]; reason: string }[]
+  assert.deepEqual(gaps.find((gap) => gap.reason === 'not_measured')?.fields, ['items.volume'])
   assert.deepEqual(refused(await call('research_get', { view: 'keywords', run, sort: 'name' })), [
     400,
     'invalid_request',
@@ -120,6 +124,22 @@ await test('ideas need no more than the right to read and store nothing', async 
   assert.equal(asked.length, before, 'the second answer comes from the cache')
   const questions = await server.call(reader, 'research_ideas', { view: 'questions', ...query })
   assert.ok(data<{ phrases: string[] }>(questions).phrases.length > 0)
+  const sources = { view: 'question_sources', ai: true }
+  const empty = { googleQuestions: false, aiMarkets: [] }
+  const offline = { ...empty, aiUnavailable: 'unavailable' }
+  const path = `/api/v1/sites/${t.fixture.a}/research/question-sources`
+  const api = await server.connect('api')
+  assert.deepEqual(data(await server.rest(api, 'GET', path + '?ai=true')), offline)
+  assert.deepEqual(data(await server.call(reader, 'research_ideas', sources)), offline)
+  assert.equal((await server.rest(api, 'GET', path + '?ai=')).status, 400)
+  assert.equal((await server.call(reader, 'research_ideas', { ...sources, ai: '' })).status, 400)
+  const limited = await server.connect('mcp', { rights: without('ai_visibility', 'read') })
+  assert.deepEqual(data(await server.call(limited, 'research_ideas', { view: sources.view })), empty)
+  assert.deepEqual(refused(await server.call(limited, 'research_ideas', sources)), [403, 'forbidden'])
+  const noResearch = await server.connect('api', { rights: without('research', 'read') })
+  assert.deepEqual(refused(await server.rest(noResearch, 'GET', path)), [403, 'forbidden'])
+  const foreign = { ...sources, site: t.fixture.b }
+  assert.equal((await server.call(reader, 'research_ideas', foreign)).status, 404)
   const { rows } = await t.admin.query('SELECT FROM data.discovery_run')
   assert.equal(rows.length, 0)
   const start = { action: 'start', seeds: ['zaun'], market: 'DE', language: 'de' }

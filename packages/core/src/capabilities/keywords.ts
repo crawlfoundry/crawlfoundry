@@ -1,3 +1,4 @@
+import { sample as ai } from '@crawlfoundry/contracts/agent/ai-visibility'
 import { instant, sorted, type DataSource, type Missing } from '@crawlfoundry/contracts/agent/common'
 import {
   AddKeywords,
@@ -31,6 +32,10 @@ import {
 } from '@crawlfoundry/contracts/agent/keywords'
 import type { DataSupplier } from '@crawlfoundry/contracts/data-suppliers'
 import {
+  KeywordScatter,
+  ScatterColor,
+  FromQuestions,
+  QuestionsSaved,
   comparisonLimit,
   importLimit,
   largestPage,
@@ -61,6 +66,7 @@ import {
   library,
   lookupKeywords,
   modifyKeywords,
+  saveQuestions,
 } from '../index.ts'
 import { wrong } from './execute.ts'
 import { asked, askedBy, chosen } from './keyword-filter.ts'
@@ -69,7 +75,7 @@ import { groupTools } from './keyword-groups.ts'
 import { chances, groups, history, overlaps, targetPages } from './keyword-insights.ts'
 import { purchaseTools } from './keyword-purchases.ts'
 import { trashAndFiles } from './keyword-trash.ts'
-import { pages, periodOf, reach } from './paging.ts'
+import { slice, pages, periodOf, reach } from './paging.ts'
 import { area, capability, connecting, tool, type Call } from './registry.ts'
 
 export { chosen } from './keyword-filter.ts'
@@ -115,7 +121,10 @@ function item(
     lists: row.lists,
     tracked: row.tracked,
     origin: row.source,
-    volume: value?.volume ?? null,
+    volume: value?.volume ?? row.volume ?? null,
+    aiRequests: row.aiRequests ?? null,
+    aiRequestsReason: row.aiRequestsReason ?? (row.aiRequests ? null : 'unknown'),
+    citations: row.citations ?? [],
     difficulty: value?.difficulty ?? null,
     competition: value?.competition ?? null,
     cpc: value?.cpc ?? null,
@@ -165,7 +174,7 @@ const list = capability({
   own: ['strategist', 'content_maker'],
   right: 'read',
   paged: true,
-  brief: ['phrase', 'topic', 'status', 'volume', 'difficulty', 'position', 'url'],
+  brief: ['phrase', 'topic', 'status', 'volume', 'aiRequests', 'difficulty', 'position', 'url'],
   title: { de: 'Keywords auflisten', en: 'List keywords' },
   text: {
     de: 'Keywords der Website mit Suchvolumen, Schwierigkeit, Position, Status und Listen.',
@@ -304,6 +313,36 @@ const spread = capability({
     }
   },
 })
+const scatter = capability({
+  id: 'keywords.scatter',
+  right: 'read',
+  title: { de: 'Suchvolumen und Schwierigkeit', en: 'Volume against difficulty' },
+  text: {
+    de: 'Vergleiche Nachfrage und Schwierigkeit nach Suchabsicht oder Status.',
+    en: 'Plot volume against difficulty by intent or status. Pending cells have no difficulty yet.',
+  },
+  input: FilterOnly.extend({ color: ScatterColor }),
+  output: KeywordScatter.omit({ workspaceId: true, cells: true, pending: true }).extend({
+    items: KeywordScatter.shape.cells.element.partial({ x: true, lead: true }).array(),
+  }),
+  paged: true,
+  usual: 10,
+  supplied: 'keywordMetrics',
+  rest: { method: 'GET', path: '/keywords/insights/scatter' },
+  untrusted: ['items.samples', 'items.lead'],
+  example: { color: 'intent' },
+  async run({ db, actor, site, page }, { color, ...input }) {
+    const result = await keywordScatter(db, actor, site.id, { filter: asked(input), color })
+    const { total, plotted, median, volume, difficulty, unmeasured, quadrants, cells, pending } = result
+    const { items, ...rest } = slice(page, [...cells, ...pending])
+    return {
+      data: { color, total, plotted, median, volume, difficulty, unmeasured, quadrants, items },
+      ...rest,
+      source: 'mixed',
+      link,
+    }
+  },
+})
 const matrix = capability({
   id: 'keywords.matrix',
   own: ['strategist', 'content_maker'],
@@ -325,17 +364,7 @@ const matrix = capability({
       input: { filter: asked(input), axis },
     })
     return {
-      data: {
-        axis,
-        total,
-        volume: volume || null,
-        topics: rows.map((row) => ({
-          topic: row.topic,
-          total: row.total,
-          volume: row.volume || null,
-          cells: row.cells.map((cell) => ({ ...cell, volume: cell.volume || null })),
-        })),
-      },
+      data: { axis, total, volume, topics: rows },
       source: 'mixed',
       link,
     }
@@ -419,6 +448,7 @@ const compare = capability({
           ranks: domains.map((domain, i) => ({
             domain,
             position: latest.ranks[i] ?? null,
+            ...(latest.observed && { observed: latest.observed[i] }),
             url: latest.urls?.[i] ?? null,
           })),
         })),
@@ -454,6 +484,7 @@ const get = capability({
     'keyword.location',
     'keyword.tags',
     'keyword.lists',
+    'question.lists',
     'note',
     'positions.url',
   ],
@@ -462,7 +493,7 @@ const get = capability({
     const span = periodOf(call, period, '3m', reach.open)
     const { db, actor, site } = call
     const id = await findKeyword(db, actor, site.id, keywordId)
-    const { entry, history, metricsHistory } = await keyword(db, actor, site.id, id)
+    const { entry, history, metricsHistory, question } = await keyword(db, actor, site.id, id)
     const inside = (at: number) => {
       const day = instant(at).slice(0, 10)
       return day >= span.period.from && day <= span.period.to
@@ -476,6 +507,7 @@ const get = capability({
     return {
       data: {
         keyword: row,
+        ...(question && { question }),
         note: entry.note ?? null,
         trend: entry.metrics?.value.trend ?? [],
         metrics: newestFirst(closed ? [] : metricsHistory, 12).map((reading) => ({
@@ -662,6 +694,25 @@ const saved = (ids: KeywordId[], changed: number, list?: string | null) => ({
   link: list ? addresses.sitePaths.keywordList(list) : link,
 })
 const listIn = (change: KeywordChange) => (change.type === 'add' ? change.list : null)
+const fromQuestions = capability({
+  id: 'keywords.from_questions',
+  right: 'write',
+  additive: true,
+  idempotent: true,
+  title: { de: 'Fragen speichern', en: 'Save questions' },
+  text: {
+    de: 'Speichert bis zu 200 beobachtete Fragen kostenlos als Keywords. Du kannst eine Liste wählen.',
+    en: 'Save up to 200 watched questions as keywords in an optional list. Free.',
+  },
+  input: FromQuestions,
+  output: QuestionsSaved,
+  rest: { method: 'POST', path: '/keywords/from-questions' },
+  example: { promptIds: [ai.prompt], list: 'Gartenfragen' },
+  async run({ db, actor, site }, input) {
+    const data = await saveQuestions(db, actor, site.id, input)
+    return { data, link: input.list && data.saved ? addresses.sitePaths.keywordList(input.list) : link }
+  },
+})
 const add = capability({
   id: 'keywords.add',
   right: 'write',
@@ -685,7 +736,7 @@ const add = capability({
   },
   async run({ db, actor, site }, request) {
     const { keywords, list = null, tags, status, skipRefused } = request
-    const { market, language, device = 'desktop', location = null } = request
+    const { market, language, device, location } = request
     const unique = new Map<string, (typeof keywords)[number]>()
     for (const entry of keywords) {
       const key = normalize(entry.phrase)
@@ -828,6 +879,7 @@ export const keywords = area(
             overlaps,
             groups,
             spread,
+            scatter,
             matrix,
             opportunities,
             compare,
@@ -840,11 +892,11 @@ export const keywords = area(
           name: 'keywords_save',
           title: { de: 'Keywords anlegen und ändern', en: 'Add and change keywords' },
           text: {
-            de: `Legt bis zu ${importLimit} Keywords an (add), ändert eines (change) oder viele (bulk): Status, Priorität, Thema, Zielseite, Notiz, Listen und Tags. Hier bekommen Keywords ihre Tags, ein neuer Tag wird dabei angelegt. Kostet nichts. Rankings danach mit rankings_track beobachten, löschen mit items_delete.`,
-            en: `Adds up to ${importLimit} keywords (add), changes one (change) or many (bulk): status, priority, topic, target page, note, lists and tags. This is how keywords get tags, a new tag is created on the way. Free. To watch rankings use rankings_track afterwards, to delete items_delete.`,
+            de: `Legt bis zu ${importLimit} Keywords an (add), ändert eines (change) oder viele (bulk): Status, Priorität, Thema, Zielseite, Notiz, Listen und Tags. from_questions speichert beobachtete Fragen aus der KI-Sichtbarkeit in einer Liste. Kostet nichts. Rankings danach mit rankings_track beobachten, löschen mit items_delete.`,
+            en: `Adds up to ${importLimit} keywords (add), changes one (change) or many (bulk): status, priority, topic, target page, note, lists and tags. Use from_questions to save watched AI questions to a list. Free. To watch rankings use rankings_track afterwards, to delete items_delete.`,
           },
         },
-        { action: { add, change, bulk, measure } },
+        { action: { add, from_questions: fromQuestions, change, bulk, measure } },
       ),
       ...groupTools,
       ...purchaseTools,

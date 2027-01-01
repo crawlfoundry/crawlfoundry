@@ -1,0 +1,173 @@
+/* The bar at the right edge of the window (side-dock.tsx). Paper only gets the page. */
+.dock {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--surface);
+  color: var(--fg);
+  &:focus,
+  & h2:focus {
+    outline: none;
+  }
+  & > header {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    height: var(--header);
+    padding: 0 12px 0 16px;
+    border-bottom: 1px solid var(--line);
+    & > div {
+      display: grid;
+      flex: 1;
+      min-width: 0;
+      line-height: 1.35;
+    }
+    & h2 {
+      font-size: 15px;
+      font-weight: 620;
+    }
+    & .sub {
+      font-size: 12.5px;
+    }
+    & .btn {
+      flex: none;
+      color: var(--sub);
+    }
+  }
+}
+.dock-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  /* The button of a problem stands below its words, as on a phone. */
+  & .notice {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 14px 12px;
+    & > div {
+      flex: 1;
+      min-width: 60%;
+    }
+    & .btn {
+      margin-left: 0;
+    }
+  }
+}
+/* The left edge. Its hit area reaches a little into both sides. */
+.dock-handle {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  left: -5px;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+  &::after {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    left: 4px;
+    width: 1px;
+    background: var(--line);
+  }
+  &:is(:hover, :active, :focus-visible)::after {
+    left: 3px;
+    width: 3px;
+    background: var(--primary);
+  }
+  &:focus-visible {
+    outline: none;
+  }
+}
+@media print {
+  .dock {
+    display: none;
+  }
+}
+@media screen {
+  [data-dock] .dock {
+    position: fixed;
+    /* Above everything of the page, below every window, menu and hint. */
+    z-index: 61;
+    inset: 0 0 0 auto;
+    width: var(--dock);
+  }
+  [data-dock='full'] {
+    overflow: hidden;
+    scrollbar-gutter: auto;
+    & .dock {
+      width: auto;
+      inset: 0;
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+  }
+  /* The page scrolls in itself, or the scrollbar of the window would part the bar from its edge.
+     The frame stands for the window in the rules of the pages: it reaches unseen below the
+     navigation, without the 15px of the scrollbar inside. */
+  :is([data-dock='beside'], [data-dock='over']) {
+    overflow: hidden;
+    scrollbar-gutter: auto;
+    & .shell {
+      height: 100dvh;
+      overflow: clip;
+    }
+    & .shell > .frame {
+      --beyond: calc(var(--rail) - 15px);
+      container: page / inline-size;
+      margin-left: calc(-1 * var(--beyond));
+    }
+    & .frame > .body {
+      /* With the 15px of the scrollbar, like the window. */
+      --page-vw: calc(1cqi + 0.15px);
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      margin-left: var(--beyond);
+    }
+    & .top {
+      flex: none;
+    }
+    /* Only what scrolls has the scrollbar, so the top bar reaches the bar beside it. Nothing
+       below it has to stay clear of the top bar any more. */
+    & .page-scroll {
+      --clear: var(--header);
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      scroll-padding-top: 10px;
+      scrollbar-gutter: stable;
+    }
+    &:has(dialog[open] .hp-tour) .page-scroll {
+      overflow: hidden;
+    }
+  }
+  [data-dock='beside'] {
+    & .shell {
+      grid-template-columns: var(--rail) minmax(0, 1fr) var(--dock);
+    }
+    /* The pages know their width beside an open navigation, so a folded one counts the same. */
+    & .shell > .frame {
+      --beyond: 231px;
+    }
+    & .dock {
+      position: relative;
+      inset: auto;
+      width: auto;
+      height: 100dvh;
+    }
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dock[data-arriving] {
+    animation: dock-in 0.18s ease-out;
+  }
+}
+@keyframes dock-in {
+  from {
+    transform: translateX(100%);
+  }
+}

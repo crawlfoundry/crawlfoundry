@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { AutomationSchedule, AutomationToolKind } from '@crawlfoundry/contracts/automation'
 import {
@@ -11,6 +11,7 @@ import {
   PageHeader,
   Panel,
   Table,
+  ToolButton,
 } from '@crawlfoundry/ui'
 import { RequestError, errorLabel } from './api.ts'
 import {
@@ -39,21 +40,29 @@ import { AutomationModal } from './automation-modal.tsx'
 import { DeviceToggle } from './audit-devices.tsx'
 import { useAuditTabs } from './audit-tabs.ts'
 import { usePage } from './context.ts'
-import { AuditActions } from './first-audit-crawl.tsx'
+import { useCrumb } from './page-path.ts'
+import { AuditExport } from './audit-export.tsx'
+import { AuditMain, RunPicker } from './first-audit-crawl.tsx'
 import { useStartState } from './start.tsx'
+
+// The schedule of an area is a page below it. Its name stands in the path, the area before it
+// leads back.
+export function useSchedulePlace(area: string, title: ReactNode = area) {
+  const { search, path, t } = usePage()
+  const crumb = useCrumb()
+  return search.ansicht === 'automation'
+    ? { title: t('autoTitle'), trail: [crumb(area, path, { ...search, ansicht: undefined })] }
+    : { title }
+}
 
 export function AutomationHeadControl({
   tool,
-  compactOnly = false,
   activeView = false,
 }: {
   tool: AutomationToolKind
-  compactOnly?: boolean
   activeView?: boolean
 }) {
   const { site, data, search, locale, go, path, t } = usePage()
-  const wrapRef = useRef<HTMLSpanElement | null>(null)
-  const [narrow, setNarrow] = useState(compactOnly)
   const [modalOpen, setModalOpen] = useState(false)
 
   const listQuery = useWorkspaceSchedules(site.workspaceId, !!data.identity.session)
@@ -64,23 +73,6 @@ export function AutomationHeadControl({
   const isViewOpen = activeView || search.ansicht === 'automation'
   // A scheduled report needs its report. Without one there is nothing to set up here.
   const needsReport = tool === 'reports' && !hasSchedule
-
-  useEffect(() => {
-    if (compactOnly) {
-      setNarrow(true)
-      return
-    }
-    const el = wrapRef.current
-    const host = el?.closest('.page-head-row')
-    if (!host || typeof ResizeObserver === 'undefined') return
-    const check = () => {
-      setNarrow(host.clientWidth < 540 || host.scrollWidth > host.clientWidth + 2)
-    }
-    check()
-    const obs = new ResizeObserver(check)
-    obs.observe(host)
-    return () => obs.disconnect()
-  }, [compactOnly])
 
   const labelText = activeSchedule?.automationSchedule
     ? (formatRhythm(activeSchedule.automationSchedule.rhythm, locale).split(' · ')[0] ??
@@ -97,19 +89,17 @@ export function AutomationHeadControl({
 
   if (needsReport) return null
   return (
-    <span ref={wrapRef} className="auto-ctl-wrap">
-      <Button
-        variant="ghost"
-        className={'auto-ctl' + (narrow ? ' is-icon' : '') + (isViewOpen ? ' is-open' : '')}
-        title={labelText}
-        aria-label={`${t('autoTitle')}: ${labelText}`}
+    <>
+      <ToolButton
+        icon="clock"
+        className="auto-ctl"
+        label={`${t('autoTitle')}: ${labelText}`}
+        hint={labelText}
         aria-pressed={isViewOpen}
         onClick={handleClick}
       >
-        <Icon name="clock" />
-        <span className="auto-ctl-label">{labelText}</span>
         {hasSchedule && <span className={'auto-ctl-dot' + (!hasActive ? ' is-paused' : '')} />}
-      </Button>
+      </ToolButton>
       {modalOpen && (
         <AutomationModal
           workspaceId={site.workspaceId}
@@ -119,7 +109,7 @@ export function AutomationHeadControl({
           saved={() => go(path, { ...search, ansicht: 'automation' })}
         />
       )}
-    </span>
+    </>
   )
 }
 
@@ -357,6 +347,9 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
                         <td>
                           <div className="auto-stack-sm">
                             <b>{s.name}</b>
+                            {s.toolKind === 'audit' && s.lastResult?.status === 'blocked_quota' && (
+                              <strong className="auto-issue">{t('autoBlockedRun')}</strong>
+                            )}
                             <small>{formatScope(s.scope, locale)}</small>
                           </div>
                         </td>
@@ -710,6 +703,7 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
 export function AuditAutomationScreen() {
   const { go, search, site, t } = usePage()
   const start = useStartState()
+  const place = useSchedulePlace(t('audit'))
   const tabs = useAuditTabs('automation', site.latest, (id) =>
     go('/audit', { ...search, ansicht: id === 'summary' ? undefined : id }),
   )
@@ -717,21 +711,23 @@ export function AuditAutomationScreen() {
   return (
     <div className="stack audit-screen">
       <PageHeader
-        title={t('audit')}
+        {...place}
         tabs={tabs}
-        actions={
+        context={
           <>
             <HeadRoom on={false}>
               <DeviceToggle />
             </HeadRoom>
-            <AutomationHeadControl tool="audit" compactOnly activeView />
-            <AuditActions
-              state={start}
-              result={site.latest}
-              start={!!site.latest || !!site.operations.length}
-            />
+            <RunPicker shown={site.latest?.auditId} />
           </>
         }
+        actions={
+          <>
+            <AutomationHeadControl tool="audit" activeView />
+            {site.latest && <AuditExport key={site.latest.auditId} result={site.latest} />}
+          </>
+        }
+        main={<AuditMain state={start} start={!!site.latest || !!site.operations.length} />}
       />
       <AutomationToolView tool="audit" />
     </div>

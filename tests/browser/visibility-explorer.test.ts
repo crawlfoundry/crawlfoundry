@@ -252,7 +252,7 @@ await test('earlier questions stay readable without a new purchase and a refusal
   const before = await db.receipts()
 
   await openExplorer(p)
-  await visible('Fragen aus dem bisherigen Explorer')
+  await visible('Fragen an einzelne Modelle')
   const row = page.getByRole('button', { name: text })
   await row.getByText(/GartenWerk in 2 von 2 Antworten genannt/u).waitFor()
   await bothWidths(p, 'Explorer earlier questions')
@@ -272,6 +272,16 @@ await test('earlier questions stay readable without a new purchase and a refusal
   await visible('Diese Abfrage ist fehlgeschlagen. Es liegt keine Antwort vor.')
   await bothWidths(p, 'Explorer earlier answers')
 
+  // Another question can finish while this one is open.
+  await db.pg.query(
+    `INSERT INTO data.visibility_exploration
+     (workspace_id,organization_id,customer_id,actor,request,prompt_text,brand,market,language,providers,
+      maximum_cents,charged_cents,state,results,created_at,finished_at)
+     SELECT workspace_id,organization_id,customer_id,actor,gen_random_uuid(),'Neuere Frage?',brand,
+       market,language,providers,maximum_cents,charged_cents,state,results,$2,$2
+     FROM data.visibility_exploration WHERE workspace_id=$1 AND prompt_text=$3`,
+    [site.fixture.a, Date.now(), text],
+  )
   await click('In KI-Sichtbarkeit übernehmen')
   await visible('In KI-Sichtbarkeit')
   await page.reload()
@@ -294,7 +304,7 @@ await test('earlier questions stay readable without a new purchase and a refusal
     { kind: 'prompt', count: 1 },
   ])
   await click('Alle Fragen')
-  await visible('Fragen aus dem bisherigen Explorer')
+  await visible('Fragen an einzelne Modelle')
   assert.deepEqual(await db.receipts(), before)
 
   const confirm = dialog.getByRole('button', { name: /^Für höchstens .+ prüfen$/u })

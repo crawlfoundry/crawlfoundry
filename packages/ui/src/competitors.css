@@ -500,7 +500,11 @@
   color: var(--text);
 }
 
-/* Small tables inside cards: normal density, one row per domain. */
+/* Small tables inside cards: normal density, one row per domain. What a phone cannot
+   show at once moves inside the card. */
+.ca-mini {
+  overflow: auto hidden;
+}
 .ca-mini table {
   table-layout: auto;
   font-size: 0.85rem;
@@ -525,7 +529,7 @@
   white-space: nowrap;
 }
 .ca-mini tbody th {
-  max-width: 10rem;
+  max-width: 7rem;
   font-weight: inherit;
 }
 .ca-mini tbody th small {
@@ -540,7 +544,7 @@
 }
 .ca-bar-cell {
   width: 45%;
-  min-width: 5rem;
+  min-width: 4rem;
 }
 .ca-row-fetch {
   text-align: right;

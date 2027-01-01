@@ -24,7 +24,11 @@ If you keep the page open, a message tells you when the check has delivered resu
 
 ## Read the list and the history
 
+A scheduled grid only shows measurements for the same device, language, centre, radius, points and depth. Other measurements at the same place remain available separately.
+
 Filters and sorting apply to the entire selected place. Every row is a keyword with its grid as dots. Green means position 1 to 3, blue 4 to 10, red not listed, grey without a result. **Avg. position** counts only points where your website was found. That is why the number of points on page one stands next to it. **Mostly first** names who leads at most points.
+
+Under **More**, download the list as CSV. The file includes only measured keywords that match the filter.
 
 The history above shows the average of all keywords, for one place or all of them, separately for web search and Google Maps. Each day counts the latest reading of the last 35 days, so places measured on different days do not make the line jump, and a large grid counts no more than a small one. A mark shows when keywords or the grid changed. The comparison starts at the most recent change.
 
@@ -36,7 +40,7 @@ Select a keyword. The map shows your position at every point, with the list of p
 
 - **Change** compares with an earlier check of the same points. A point without a result never counts as a loss.
 - **Competitors** shows who is listed at how many points. Select one to see both of you on the map. Known directories and platforms can be hidden as portals. This costs nothing.
-- **Next step** says what helps most. If you are missing at some points or have no page for the keyword yet, you can turn it into a task in the Action Center.
+- **Next step** suggests checking again if any points lack a result. With full results you can create an Action Center task for points outside the top 10 or a missing page.
 - All checks are listed below the map. Under **More** you download them as CSV or delete one.
 
 ## Measure Google Maps
@@ -50,7 +54,7 @@ The grid is placed around your business. Up to 20 listings are checked per point
 
 ## Compare profiles and answer reviews
 
-The **Profiles** tab shows your listing on Google Maps beside up to four other businesses: rating, photos, categories, opening hours per week, details for customers and what is missing. Hover over the hours to see every day.
+The **Profiles** tab shows your listing on Google Maps beside up to four other businesses: rating, photos, categories, opening hours per week, details for customers and what is missing. Hover over the hours to see every day. Hours after midnight count towards the next day. Maps results with zero reviews show no star rating.
 
 You can read saved reviews before loading the profile. The rating and review count each use the latest available figure. Check the dates beside the profile to see when each was collected.
 
@@ -58,7 +62,7 @@ You can read saved reviews before loading the profile. The rating and review cou
 - Two steps compare what the others offer: whether you are closed on Saturdays while they are open, and which details for customers you leave out, such as parking or contactless payment. Open one to see all rows and create a task from it.
 - **What customers write about** shows the words Google finds most often in the reviews. Select one to see the loaded reviews that contain it.
 - **Answer** opens a review with room for your answer to the customer. **Copy and open on Google** copies the text and opens the listing. Crawl Foundry publishes nothing there.
-- **Write a suggestion** drafts that answer in the language of the review, with the brand, the tone and the rules you confirmed under **Knowledge**. A text that promises a refund, a discount or an amount you did not confirm is discarded. The highest price and who pays stand beside the button. A balance is only charged for a usable text. With your own AI access the provider also charges an attempt without one. Your own text comes back with **Undo**. Always read the suggestion before you publish it.
+- Where available, **Write a suggestion** uses the review language and the brand, tone and rules confirmed under **Knowledge**. Check the payer and maximum first. Cloud balance cannot pay for drafts yet. With your own AI account, the provider can charge for an unusable attempt. The app discards promises of unapproved refunds, discounts or amounts. **Undo** restores your text. Read the draft before publishing.
 
 **Update** loads profiles and the newest reviews for one price with a maximum. Values from the last 7 days are free.
 

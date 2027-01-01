@@ -1,0 +1,30 @@
+:root {
+  --compact-display-height: 396px;
+}
+.chat-display-status {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  box-sizing: border-box;
+  min-height: 112px;
+}
+.chat-display-status[data-state='loading'] {
+  min-height: var(--compact-display-height);
+}
+.chat-display {
+  position: relative;
+}
+.chat-display > iframe {
+  display: block;
+  border: 0;
+  width: 100%;
+}
+.chat-display > iframe:not([height]) {
+  position: absolute;
+  inset: 0;
+  height: var(--compact-display-height);
+  visibility: hidden;
+}

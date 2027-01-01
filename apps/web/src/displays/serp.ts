@@ -1,6 +1,8 @@
+import type { Compact } from '../display/compact.ts'
 import type { SerpType } from '@crawlfoundry/contracts/rankings'
 import { lines } from '../display/charts.ts'
 import { h, type Child } from '../display/dom.ts'
+import { displayName } from '../display/format.ts'
 import { plainName } from '../display/names.ts'
 import {
   button,
@@ -305,7 +307,7 @@ const placeOf = (view: V, { market, device, location }: Partial<Place>) =>
   market === undefined
     ? []
     : [
-        location?.replaceAll(',', ', ') ?? view.f.country(market.toUpperCase()),
+        location?.replaceAll(',', ', ') ?? displayName(view.locale, 'region', market.toUpperCase()),
         view.t(device === 'mobile' ? 'mobile' : 'desktop'),
       ]
 const typesOf = ({ t }: V, types: string[]) =>
@@ -550,7 +552,7 @@ function benchmark(view: V, answer: Answer<Benchmark>, go: Go): Paint {
           ],
       section(
         t('pages'),
-        table(columns, all, { label: t('pages'), id: (page) => `${page.position}${page.host}` }),
+        table(columns, all, { label: t('pages') }),
         !outlines &&
           readable.length > 0 &&
           can(read) &&
@@ -690,7 +692,7 @@ function changes(view: V, answer: Answer<Changes>, go: Go): Paint {
       list.failure,
       list.rows.length === 0
         ? notice(t('noChanges'))
-        : table(columns, list.rows, { label: t('changes'), id: ({ url, host }) => url ?? host }),
+        : table(columns, list.rows, { label: t('changes') }),
       list.more(),
     )
 }
@@ -738,8 +740,7 @@ function history(view: V, answer: Answer<History>, go: Go): Paint {
                   })
                 : h('p', { class: 'sub' }, t('notFound')),
             ),
-            hosts.length > 0 &&
-              section(t('hosts'), table(columns, hosts, { label: t('hosts'), id: ({ host }) => host })),
+            hosts.length > 0 && section(t('hosts'), table(columns, hosts, { label: t('hosts') })),
           ],
     )
 }
@@ -778,7 +779,7 @@ function rivals(view: V, answer: Answer<Rivals>): Paint {
       list.failure,
       list.rows.length === 0
         ? notice(t('nothing'))
-        : table(columns, list.rows, { label: t('strongest'), id: ({ host }) => host }),
+        : table(columns, list.rows, { label: t('strongest') }),
       list.more(),
     )
 }
@@ -815,9 +816,7 @@ function saved<T extends Saved | Row>(
       view,
       { title, about: answer.site?.domain, answer: list.answer },
       list.failure,
-      list.rows.length === 0
-        ? notice(t('nothing'))
-        : table(columns, list.rows, { label: title, id: idOf }),
+      list.rows.length === 0 ? notice(t('nothing')) : table(columns, list.rows, { label: title }),
       list.more(),
     )
 }
@@ -867,7 +866,7 @@ const comparisons = (view: V, answer: Answer<{ items: Row[] }>, go: Go) =>
     ],
   )
 
-export default display({
+export default /* @__PURE__ */ display({
   shows: [read, start],
   calls: [read, start, taskTool],
   words,
@@ -890,3 +889,23 @@ export default display({
       return () => plainCard(view, answer)
     }),
 })
+
+export const compact: Compact = (answer, { t }) => {
+  const data = typed<Benchmark | Results | History>(answer).data
+  const title = t('serp')
+  const label = t('domain')
+  if ('pages' in data)
+    return {
+      title,
+      label,
+      metric: t('words'),
+      rows: data.pages.map((row) => [row.host, row.words]),
+    }
+  return {
+    title,
+    label,
+    metric: t('position'),
+    rank: true,
+    rows: ('hosts' in data ? data.hosts : (data.results ?? [])).map((row) => [row.host, row.position]),
+  }
+}

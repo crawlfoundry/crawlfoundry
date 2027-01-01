@@ -2,7 +2,13 @@ import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { ConnectionOverview } from '@crawlfoundry/contracts/connections'
 import { WorkspaceId, type OrganizationId } from '@crawlfoundry/contracts/access'
-import { Preferences, Settings, Reader, type AccessRequest } from '@crawlfoundry/contracts/settings'
+import {
+  Preferences,
+  Settings,
+  Reader,
+  TrackingDefaults,
+  type AccessRequest,
+} from '@crawlfoundry/contracts/settings'
 import { StorageError, type Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 
@@ -11,8 +17,19 @@ export async function connections(tx: Tx, team: OrganizationId, search: string) 
   return ConnectionOverview.shape.items.parse(result.rows[0]?.value)
 }
 
+const BaseSettings = Settings.omit({ tracking: true, domain: true, canCorrectDomain: true })
 export async function preferences(tx: Tx, s: Scope) {
   const result = await tx.execute(sql`SELECT app.preferences(${s.site}) AS value`)
+  const value = result.rows[0]?.value
+  if (!value) throw new StorageError('forbidden')
+  return BaseSettings.parse(value)
+}
+
+export async function options(tx: Tx, s: Scope) {
+  const result = await tx.execute(
+    sql`SELECT app.preferences(${s.site}) || app.domain_options(${s.site}) ||
+      jsonb_build_object('tracking',data.tracking_defaults(${s.site})) AS value`,
+  )
   const value = result.rows[0]?.value
   if (!value) throw new StorageError('forbidden')
   return Settings.parse(value)
@@ -49,7 +66,7 @@ export async function crawlDefaults(tx: Tx, s: Scope) {
   return Preferences.parse(value)
 }
 export async function save(tx: Tx, s: Scope, p: Preferences) {
-  return (await store(tx, s, p)) ? preferences(tx, s) : undefined
+  return (await store(tx, s, p)) ? options(tx, s) : undefined
 }
 // False after a change in between.
 export async function store(tx: Tx, s: Scope, p: Preferences) {
@@ -58,6 +75,27 @@ export async function store(tx: Tx, s: Scope, p: Preferences) {
   )
   return result.rows[0]?.saved === true
 }
+export async function trackingDefaults(tx: Tx, site: string) {
+  const result = await tx.execute(sql`SELECT data.tracking_defaults(${site}) AS value`)
+  return TrackingDefaults.parse(result.rows[0]?.value)
+}
+
+export async function saveTracking(tx: Tx, s: Scope, value: TrackingDefaults, expected?: number) {
+  const { device, place, depth, excludeTerms, revision } = value
+  const result = await tx.execute(
+    sql`SELECT app.save_tracking(${s.site},${revision},${device},${place},${depth},
+      ${sql.param(excludeTerms)}::text[],${expected ?? null}::integer) AS saved`,
+  )
+  return result.rows[0]?.saved === true
+}
+
+export async function correctDomain(tx: Tx, s: Scope, revision: number, domain: string) {
+  const result = await tx.execute(
+    sql`SELECT app.correct_domain(${s.site},${revision},${domain}) AS saved`,
+  )
+  return result.rows[0]?.saved === true
+}
+
 export async function register(tx: Tx, s: Scope, domain: string) {
   const result = await tx.execute(
     sql`SELECT app.add_offline_site(${s.site},${s.org},${domain}) AS value`,

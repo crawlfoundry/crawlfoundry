@@ -60,9 +60,9 @@ const fields: Record<ScheduleKind, ScopeField[]> = {
   rankings: ['keywords', 'tag', 'keywordIds', 'depth', 'device', 'market'],
   keywords: ['olderThanDays', 'market'],
   ai_visibility: ['questionIds', 'providers'],
-  audit: ['mode', 'maxPages', 'include', 'exclude', 'urls'],
+  audit: ['mode', 'maxPages', 'assets', 'include', 'exclude', 'urls', 'sitemap', 'render'],
   reports: ['reportId'],
-  backlinks: [],
+  backlinks: ['lostLinks'],
   search_console: [],
   watch: [],
   local: [],
@@ -107,16 +107,18 @@ function questionScope(wanted: ScheduleScope, before: StoredScope | null): Store
 }
 function crawlScope(wanted: ScheduleScope, before: StoredScope | null): StoredScope {
   const old = before?.kind === 'audit' ? before : { mode: 'standard' as const, maxPages: 5000 }
-  const { mode = old.mode, maxPages = old.maxPages, include, exclude, urls } = wanted
-  return {
-    ...old,
-    kind: 'audit',
-    mode,
-    maxPages,
-    ...(include && { include }),
-    ...(exclude && { exclude }),
-    ...(urls && { urls }),
+  const { mode = old.mode, maxPages = old.maxPages } = wanted
+  const next: Extract<StoredScope, { kind: 'audit' }> = { ...old, kind: 'audit', mode, maxPages }
+  for (const key of ['assets', 'sitemap', 'render'] as const) {
+    if (wanted[key] !== undefined) next[key] = wanted[key]
   }
+  for (const key of ['include', 'exclude', 'urls'] as const) {
+    const paths = wanted[key]
+    if (!paths) continue
+    if (!paths.length && next[key]) delete next[key]
+    else next[key] = paths
+  }
+  return next
 }
 // Only the named fields differ from what is stored, or from the usual scope of a new schedule.
 export function storedScope(
@@ -127,6 +129,8 @@ export function storedScope(
   const [strange] = Object.keys(scope ?? {}).filter((name) => !fields[kind].some((f) => f === name))
   if (strange) throw wrong(`scope.${strange}`, 'not_supported')
   if (!scope || !Object.keys(scope).length) return undefined
+  if (kind === 'backlinks')
+    return { ...(before?.kind === 'links' && before), kind: 'links', lostLinks: scope.lostLinks }
   if (kind === 'rankings') return rankingScope(scope, before)
   if (kind === 'keywords') return figureScope(scope, before)
   if (kind === 'ai_visibility') return questionScope(scope, before)
@@ -154,19 +158,23 @@ export function shownScope(scope: StoredScope | null): ScheduleScope | null {
     case 'visibility':
       return { providers: scope.providers, ...(scope.promptIds && { questionIds: scope.promptIds }) }
     case 'audit': {
-      const { mode, maxPages, include, exclude, urls } = scope
+      const { mode, maxPages, include, exclude, urls, assets, sitemap, render } = scope
       return {
         mode,
         maxPages,
-        ...(include?.length && { include }),
-        ...(exclude?.length && { exclude }),
-        ...(urls?.length && { urls }),
+        ...(include && { include }),
+        ...(exclude && { exclude }),
+        ...(urls && { urls }),
+        ...(assets !== undefined && { assets }),
+        ...(sitemap !== undefined && { sitemap }),
+        ...(render !== undefined && { render }),
       }
     }
     case 'reports':
       return scope.reportId ? { reportId: scope.reportId } : {}
-    case 'market':
     case 'links':
+      return scope.lostLinks ? { lostLinks: true } : {}
+    case 'market':
     case 'competitors':
     case 'index':
     case 'watch':
@@ -233,8 +241,8 @@ export function storedAlerts(alerts: Omit<AddAlert, 'scheduleId'>[] | undefined,
   ]
 }
 
-export function scheduleRow(item: Schedule): ScheduleRow {
-  const { last } = item
+export function scheduleRow(item: Schedule, payer: boolean): ScheduleRow {
+  const { last, expectedRunCents = item.estimatedRunCents } = item
   return {
     id: item.id,
     kind: kindOf(item.tool),
@@ -244,26 +252,27 @@ export function scheduleRow(item: Schedule): ScheduleRow {
     needsConfirmation: item.needsConfirmation,
     frequency: item.frequency,
     nextAt: item.next[0] === undefined ? null : instant(item.next[0]),
-    expectedRunCents:
-      item.expectedRunCents === undefined ? item.estimatedRunCents : item.expectedRunCents,
+    expectedRunCents: payer ? expectedRunCents : null,
     ...(item.missing && { missing: item.missing }),
-    spentMonthCents: item.spent.monthCents,
-    limits: item.limits,
+    spentMonthCents: payer ? item.spent.monthCents : null,
+    limits: payer
+      ? item.limits
+      : { ...item.limits, perRunCents: null, perMonthCents: null, totalCents: null },
     last: last && {
       at: last.at === null ? null : instant(last.at),
       state: last.status,
       reason: last.reason,
-      costCents: last.costCents,
+      costCents: payer ? last.costCents : null,
     },
   }
 }
-export const scheduleDetail = (item: Schedule): ScheduleDetail => ({
-  ...scheduleRow(item),
+export const scheduleDetail = (item: Schedule, payer: boolean): ScheduleDetail => ({
+  ...scheduleRow(item, payer),
   scope: shownScope(item.scope),
   rhythm: item.rhythm,
   next: item.next.map(instant),
   runs: item.spent.runs,
-  leftTotalCents: item.spent.totalLeftCents,
+  leftTotalCents: payer ? item.spent.totalLeftCents : null,
   alerts: item.alerts.map((rule) => shownAlert(rule, item.createdBy)),
   version: item.version,
 })

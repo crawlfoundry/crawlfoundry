@@ -1,5 +1,5 @@
 // What the keyword database shows and offers for one town or region.
-import { Button, type SelectionAction } from '@crawlfoundry/ui'
+import { ToolButton, type SelectionAction } from '@crawlfoundry/ui'
 import type {
   BulkFilter,
   KeywordId,
@@ -66,20 +66,16 @@ export type LibraryTown = ReturnType<typeof useLibraryTown>
 
 export function TownLoad({ town, offer, buy }: { town: LibraryTown; offer: boolean; buy: () => void }) {
   const { t, locale } = usePage()
-  if (town.loading)
-    return (
-      <Button icon="loading" disabled>
-        {t('lvBusy', { place: town.name })}
-      </Button>
-    )
+  if (town.loading) return <ToolButton icon="place" label={t('lvBusy', { place: town.name })} busy />
   if (!offer) return null
+  const count = Math.min(town.open, localVolumeLimit).toLocaleString(locale)
   return (
-    <Button variant="primary" icon="place" onClick={buy}>
-      {t('lvLoad', {
-        count: Math.min(town.open, localVolumeLimit).toLocaleString(locale),
-        place: town.name,
-      })}
-    </Button>
+    <ToolButton
+      icon="place"
+      label={t('lvLoad', { count, place: town.name })}
+      note={count}
+      onClick={buy}
+    />
   )
 }
 

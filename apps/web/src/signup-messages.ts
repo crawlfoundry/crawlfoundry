@@ -82,13 +82,33 @@ export const signupMessages = {
   suForgot: ['Passwort vergessen?', 'Forgot password?'],
   suForgotTitle: ['Passwort vergessen', 'Forgot password'],
   suForgotText: [
-    'Wir schicken dir einen Link, mit dem du ein neues Passwort setzt.',
-    'We send you a link that lets you set a new password.',
+    'Fordere einen Code an, um ein neues Passwort zu setzen.',
+    'Request a code to set a new password.',
   ],
-  suForgotSent: ['Sieh in dein Postfach', 'Check your inbox'],
+  suHasCode: ['Ich habe schon einen Code', 'I already have a code'],
+  suResetCode: ['Code, 12 Zeichen', 'Code, 12 characters'],
+  suResetWrong: [
+    'Prüfe deine E-Mail-Adresse und den Code. Verwende einen der drei neuesten Codes aus den letzten 24 Stunden.',
+    'Check your email address and code. Use one of the three most recent codes from the last 24 hours.',
+  ],
+  suResetHint: ['Der Code aus deiner E-Mail gilt 24 Stunden.', 'The code in your email lasts 24 hours.'],
+  suRetry: ['Versuche es ab {time} erneut.', 'Try again from {time}.'],
+  suResetRetry: [
+    'Versuche es ab {time} erneut. Schau in deinem Postfach nach einem gültigen Code.',
+    'Try again from {time}. Check your inbox for a valid code.',
+  ],
+  suForgotSent: ['Code und neues Passwort', 'Code and new password'],
   suForgotSentText: [
-    'Gibt es ein Konto zu {email}, ist ein Link unterwegs. Er gilt eine Stunde und nur einmal.',
-    'If there is an account for {email}, a link is on its way. It works once within one hour.',
+    'Gibt es ein Konto zu {email}, erhältst du einen Code. Er gilt 24 Stunden.',
+    'If there is an account for {email}, you will receive a code. It expires in 24 hours.',
+  ],
+  suResetDelivery: [
+    'Beim Versand gab es ein Problem. Kommt kein Code an, fordere in einer Minute einen neuen an.',
+    'There was a delivery problem. If no code arrives, request a new one in a minute.',
+  ],
+  suUndelivered: [
+    'Der Versand ist gestört. Versuche es gleich noch einmal oder bitte den Betreiber um Hilfe.',
+    'Email delivery is disrupted. Try again shortly or ask the operator for help.',
   ],
   suForgotWait: [
     'Nichts bekommen? Sieh im Spam-Ordner nach oder versuche es in einer Minute noch einmal.',
@@ -245,17 +265,15 @@ export const signupMessages = {
   ],
   rgOpen: ['Jeder', 'Everybody'],
   rgOpenText: [
-    'Mit Mailserver bestätigt die Person ihre Adresse mit einem Code. Ohne Mailserver gibst du jedes Konto frei.',
-    'With a mail server people confirm their address with a code. Without one you approve every account.',
+    'Mit E-Mail-Versand bestätigt die Person ihre Adresse mit einem Code. Sonst gibst du jedes Konto frei.',
+    'With email delivery, people confirm their address with a code. Otherwise you approve each account.',
   ],
   rgOpenApproval: [
-    'Es ist kein Mailserver eingerichtet, deshalb gibst du jedes Konto frei.',
-    'No mail server is set up, so you approve every account.',
+    'Der E-Mail-Versand fehlt. Du gibst jedes Konto selbst frei.',
+    'Email delivery is unavailable, so you approve every account.',
   ],
   rgWaiting: ['Warten auf Freigabe', 'Waiting for approval'],
   rgAsked: ['Angefragt am', 'Requested on'],
-  rgKnown: ['hat schon ein Konto', 'already has an account'],
-  rgNobody: ['Keine offenen Anfragen', 'No open requests'],
   rgApprove: ['Freigeben', 'Approve'],
   rgDecline: ['Ablehnen', 'Decline'],
   rgLinks: ['Rechtliche Seiten', 'Legal pages'],
@@ -273,9 +291,9 @@ export const signupMessages = {
     'For {name}, once per person across Cloud and Connect. Valid for 30 days. Use up to €2 a day until you top up at least €10. Get another €5 with your first successful top-up of at least €10 in net credit within those 30 days.',
   ],
   wgGranted: ['5 € Startguthaben erhalten', '€5 starting balance credited'],
-  wgUntil: [
-    'Lade bis {until} mindestens 10 € Nettoguthaben auf, um weitere 5 € zu erhalten. Bis zur ersten Aufladung ab 10 € kannst du täglich bis zu 2 € nutzen.',
-    'Top up at least €10 in net credit by {until} for another €5. You can use up to €2 a day until you top up at least €10.',
+  wgDaily: [
+    'Vom Startguthaben sind bis dahin täglich bis zu 2 € verfügbar.',
+    'Until then, up to €2 of starting credit is available each day.',
   ],
   wgUnavailable: [
     'Das Startguthaben konnte nicht vergeben werden.',
@@ -329,15 +347,7 @@ export const signupMessages = {
     'Set an overall limit to activate. Each limit must be at least €10. Daily limit ≤ monthly limit ≤ overall limit.',
   ],
   wgReviews: ['Startguthaben prüfen', 'Review starting balances'],
-  wgGive: ['Vergeben', 'Give'],
   wgRefuse: ['Ablehnen', 'Refuse'],
-  wgGiveTitle: ['Startguthaben an {email} vergeben?', 'Give {email} the starting balance?'],
-  wgRefuseTitle: ['Startguthaben für {email} ablehnen?', 'Refuse the starting balance for {email}?'],
-  wgGiveText: [
-    'Die Person bekommt es, sobald sie die App das nächste Mal öffnet.',
-    'The person gets it the next time they open the app.',
-  ],
-  wgRefuseText: ['Das Konto selbst bleibt unverändert.', 'The account itself stays as it is.'],
 
   adFactorOn: ['Eingeschaltet', 'Switched on'],
   adFactorOff: ['Nicht eingerichtet', 'Not set up'],

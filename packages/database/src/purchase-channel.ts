@@ -97,3 +97,8 @@ export async function supplyWarnings(tx: Tx) {
   )
   return z.array(SupplyWarning).parse(result.rows)
 }
+
+export async function connectPriceWarning(tx: Tx) {
+  const result = await tx.execute(sql`SELECT day,operator FROM billing.connect_price_warning()`)
+  return z.object({ day: z.string(), operator: z.string().nullable() }).optional().parse(result.rows[0])
+}

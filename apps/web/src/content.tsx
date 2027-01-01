@@ -1,19 +1,21 @@
 import { useEffect, useRef } from 'react'
 import { UrlId } from '@crawlfoundry/contracts/access'
 import type { Opportunity } from '@crawlfoundry/contracts/agent/content'
-import { Button, EmptyState, Notice, PageHeader } from '@crawlfoundry/ui'
-import { TextCheck } from './content-check.tsx'
+import { Button, EmptyState, Notice, PageHeader, ToolButton } from '@crawlfoundry/ui'
+import { ContentComparison, type ContentArea } from './content-comparison.tsx'
 import { ContentExport } from './content-export.tsx'
+import { ContentMatch } from './content-match.tsx'
 import { Overview } from './content-overview.tsx'
 import { ContentPage, rememberTitle } from './content-page.tsx'
 import { GhostPages, useFigures } from './content-parts.tsx'
 import { Planning } from './content-planning.tsx'
 import { underway, usePage, type Search } from './context.ts'
+import { useCrumb } from './page-path.ts'
 import { useCrawlPrice, useLocked } from './empty-state-owner.tsx'
 import { AuditStart } from './first-audit-crawl.tsx'
 import { useStartState } from './start.tsx'
 
-type Area = 'chances' | 'planning'
+type Area = ContentArea
 // How somebody last looked at the list of a website, for the way back from one page.
 const lastLook = new Map<string, Search>()
 
@@ -21,28 +23,56 @@ export function Content() {
   const { site, t, search, path, href, go, openSite } = usePage()
   const page = UrlId.optional().safeParse(search.url)
   const start = useStartState()
-  const area: Area = search.coView === 'planning' ? 'planning' : 'chances'
-  const listed = search.url === undefined && area === 'chances'
+  const area: Area =
+    search.coView === 'planning' || search.coView === 'comparisons' ? search.coView : 'chances'
+  const listed = search.url === undefined && !search.coView
   const latest = useRef(search)
   latest.current = search
   useEffect(() => {
     if (listed) lastLook.set(site.workspaceId, latest.current)
   })
+  const crumb = useCrumb()
   const chances = (): Search => ({ ...lastLook.get(site.workspaceId), site: site.workspaceId })
+  const home = crumb(t('ctTitle'), path, chances())
   const at = (id: Area): Search =>
-    id === 'planning' ? { site: site.workspaceId, coView: 'planning' } : chances()
+    id === 'chances' ? chances() : { site: site.workspaceId, coView: id }
   const open = (row: Opportunity) => {
     rememberTitle(row)
     if (row.pageId) openSite(site, '/content', { url: row.pageId })
     else if (row.url) openSite(site, '/uebersicht', { tab: 'google' })
     else if (row.keyword) openSite(site, '/content', { coView: 'planning', term: row.keyword })
   }
+  if (search.coView === 'compare' && page.success)
+    return (
+      <div className="stack cx-page">
+        <ContentMatch
+          key={site.workspaceId + (page.data ?? '')}
+          pageId={page.data}
+          trail={[
+            home,
+            ...(page.data ? [crumb(t('coPage'), path, { site: site.workspaceId, url: page.data })] : []),
+          ]}
+        />
+      </div>
+    )
   if (page.success && page.data)
     return (
       <div className="stack cx-page">
-        <ContentPage key={page.data} pageId={page.data} back={() => go(path, chances())} />
+        <ContentPage key={page.data} pageId={page.data} area={home} />
       </div>
     )
+  const tabs = {
+    label: t('coViews'),
+    selected: area,
+    items: [
+      { id: 'chances' as const, label: t('coChances') },
+      { id: 'planning' as const, label: t('coPlanning') },
+      { id: 'comparisons' as const, label: t('cvTab') },
+    ],
+    change: (id: Area) => go(path, at(id)),
+    href: (id: Area) => href(path, at(id)),
+  }
+  if (area === 'comparisons') return <ContentComparison key={site.workspaceId} tabs={tabs} />
   // Google already names pages before the first audit read one.
   const early = !site.latest
   const google = !!site.indicators?.search && site.modules?.includes('googleSearch') === true
@@ -53,34 +83,22 @@ export function Content() {
     <div className="stack cx-page">
       <PageHeader<Area>
         title={t('ctTitle')}
-        tabs={{
-          label: t('coViews'),
-          selected: area,
-          items: [
-            { id: 'chances', label: t('coChances') },
-            { id: 'planning', label: t('coPlanning') },
-          ],
-          change: (id) => go(path, at(id)),
-          href: (id) => href(path, at(id)),
-        }}
+        tabs={tabs}
         actions={
           <>
-            <TextCheck key={site.workspaceId} />
+            {shown && <ContentExport />}
+            <ToolButton
+              icon="checked"
+              label={t('ctCheck')}
+              onClick={() => go(path, { site: site.workspaceId, coView: 'compare' })}
+            />
             {site.canStart &&
               !early &&
               (running ? (
-                <Button
-                  variant="ghost"
-                  className="icon-only"
-                  icon="loading"
-                  disabled
-                  title={progressText(t, progress)}
-                  aria-label={progressText(t, progress)}
-                />
+                <ToolButton icon="refresh" label={progressText(t, progress)} busy />
               ) : (
                 <AuditStart state={start} icon={t('coCheckPages')} />
               ))}
-            {shown && <ContentExport />}
           </>
         }
       />

@@ -1,4 +1,4 @@
-import type { DataSource, MissingReason } from '@crawlfoundry/contracts/agent/common'
+import type { MissingReason } from '@crawlfoundry/contracts/agent/common'
 import type { Figure } from '@crawlfoundry/contracts/agent/sites'
 import { h, run, type Child, type Press } from './dom.ts'
 import type { Answer, Refusal, View } from './spec.ts'
@@ -24,6 +24,8 @@ const refusals: Record<string, CommonWord> = {
   forbidden: 'failedForbidden',
   unauthorized: 'failedForbidden',
   not_found: 'failedMissing',
+  // Only a person approves, so no display ever meets it.
+  content_conflict: 'failedConflict',
   conflict: 'failedConflict',
   duplicate: 'failedConflict',
   detail_expired: 'failedConflict',
@@ -52,10 +54,12 @@ type ButtonOptions = {
   disabled?: boolean
   label?: string
   pressed?: boolean
+  // Holds the button back until its price was in sight, see review.ts.
+  review?: (node: HTMLButtonElement) => void
 }
 export const button = (text: Child, onPress: Press, options: ButtonOptions = {}) => {
-  const { kind = 'plain', key, disabled, label, pressed } = options
-  return h(
+  const { kind = 'plain', key, disabled, label, pressed, review } = options
+  const node: HTMLButtonElement = h(
     'button',
     {
       type: 'button',
@@ -72,6 +76,8 @@ export const button = (text: Child, onPress: Press, options: ButtonOptions = {})
     },
     text,
   )
+  if (!disabled) review?.(node)
+  return node
 }
 // Several ways to look at the same thing, one of them chosen.
 export const choice = <T extends string>(
@@ -88,44 +94,10 @@ export const choice = <T extends string>(
     ),
   )
 
-const sources: Record<DataSource, CommonWord> = {
-  entered: 'sourceEntered',
-  purchased: 'sourcePurchased',
-  search_console: 'sourceSearchConsole',
-  analytics: 'sourceAnalytics',
-  crawl: 'sourceCrawl',
-  chrome: 'sourceChrome',
-  bing: 'sourceBing',
-  calculated: 'sourceCalculated',
-  mixed: 'sourceMixed',
-}
-// Why fields are empty, at the end of a display and in place of a single part.
-const reasons: Record<MissingReason, CommonWord> = {
-  not_measured: 'missingNotMeasured',
-  not_connected: 'missingNotConnected',
-  not_configured: 'missingNotConnected',
-  not_shared: 'missingNotShared',
-  no_right: 'missingNoRight',
-  no_comparison: 'missingNoComparison',
-  expired: 'missingExpired',
-  not_delivered: 'missingNotDelivered',
-  nothing_found: 'missingNothingFound',
-  left_out: 'missingLeftOut',
-}
-const partReasons: Record<MissingReason, keyof typeof whyWords> = {
-  not_measured: 'whyNotMeasured',
-  not_connected: 'whyNotConnected',
-  not_configured: 'whyNotConnected',
-  not_shared: 'whyNotShared',
-  no_right: 'whyNoRight',
-  no_comparison: 'whyNoComparison',
-  expired: 'whyExpired',
-  not_delivered: 'whyNotDelivered',
-  nothing_found: 'whyNothingFound',
-  left_out: 'whyLeftOut',
-}
+// Both the footer and individual sections explain the same gaps.
+const gap = (reason: MissingReason) => (reason === 'not_configured' ? 'not_connected' : reason)
 export const reasonText = ({ t }: View<keyof typeof whyWords>, reason: MissingReason) =>
-  t(partReasons[reason])
+  t(`why_${gap(reason)}`)
 // Short facts beside each other with a dot between them, also when they need a second line.
 const dotted = (facts: Child[], kind = 'sub') =>
   h(
@@ -137,15 +109,19 @@ const dotted = (facts: Child[], kind = 'sub') =>
 function foot({ t, f }: Any, { asOf, source, coverage, missing }: Answer) {
   const facts = [
     asOf && t('asOf', { date: f.day(asOf) }),
-    source && t(sources[source]),
+    source && t(`source_${source}`),
     coverage &&
       coverage.known < coverage.total &&
       t('covered', { known: coverage.known, total: coverage.total }),
   ].filter((fact) => typeof fact === 'string')
-  const gaps = [...new Set(missing?.map(({ reason }) => reason))].map((reason) => t(reasons[reason]))
+  const gaps = [...new Set(missing?.map(({ reason }) => reason))].map((reason) =>
+    t(`missing_${gap(reason)}`),
+  )
   if (!facts.length && !gaps.length) return null
   return h('footer', null, dotted(facts, 'stand'), gaps.length > 0 && h('p', null, gaps.join(' ')))
 }
+export const spanOf = ({ f }: Any, { site, period }: Answer) => [site?.domain, period && f.span(period)]
+
 export type CardOptions = {
   title: Child
   // One line below the title, such as the website and the period. Several facts as a list.
@@ -264,7 +240,9 @@ export const toned = (tone: Tone, ...children: Child[]) => h('span', { class: `t
 // a smaller number and still a way up.
 export type Better = 'more' | 'less' | 'rank'
 export function change(view: Any, value: number, previous: number, better?: Better) {
-  const difference = value - previous
+  return movement(view, value - previous, better)
+}
+export function movement(view: Any, difference: number | null | undefined, better?: Better) {
   if (!difference) return null
   const good = better === 'more' ? difference > 0 : difference < 0
   const up = better === 'rank' ? good : difference > 0
@@ -300,7 +278,7 @@ export const figures = (list: { label: string; value: Child; more?: Child }[]) =
 export const meter = (label: Child, value: Child, part: number, more?: Child) =>
   h(
     'div',
-    { class: 'meter' },
+    { class: 'gauge' },
     h('div', null, h('span', null, label), h('span', null, value)),
     h('div', { class: 'track' }, h('div', { style: { width: `${Math.min(1, part) * 100}%` } })),
     more && h('small', null, more),
@@ -335,24 +313,10 @@ type TableOptions<T> = {
   label: string
   // Several tables below each other share the width of their columns.
   even?: true
-  id: (row: T) => string
-  // Boxes in front of the rows.
-  chosen?: { has: (id: string) => boolean; toggle: (id: string) => void; label: (row: T) => string }
-  onAll?: { state: 'all' | 'some' | 'none'; press: () => void; label: string }
-}
-const box = (state: 'all' | 'some' | 'none', label: string, key: string, press: () => void) => {
-  const input = h('input', {
-    type: 'checkbox',
-    'aria-label': label,
-    'data-key': key,
-    on: { change: press },
-  })
-  input.checked = state === 'all'
-  input.indeterminate = state === 'some'
-  return h('label', { class: 'box' }, input)
+  pick?: { head: Child; cell: (row: T) => Child; selected: (row: T) => boolean }
 }
 export function table<T>(columns: Column<T>[], rows: T[], options: TableOptions<T>) {
-  const { label, id, even, chosen, onAll } = options
+  const { label, even, pick } = options
   const kind = ({ number, middle, from }: Column<T>, index: number) =>
     [index === 0 && 'lead', number && 'number', middle && 'middle', from].filter(Boolean).join(' ')
   return h(
@@ -364,7 +328,7 @@ export function table<T>(columns: Column<T>[], rows: T[], options: TableOptions<
       h(
         'tr',
         null,
-        chosen && h('th', { class: 'pick' }, onAll && box(onAll.state, onAll.label, 'all', onAll.press)),
+        pick?.head,
         columns.map((column, index) =>
           h(
             'th',
@@ -394,15 +358,8 @@ export function table<T>(columns: Column<T>[], rows: T[], options: TableOptions<
       rows.map((row) =>
         h(
           'tr',
-          { class: chosen?.has(id(row)) ? 'chosen' : undefined },
-          chosen &&
-            h(
-              'td',
-              { class: 'pick' },
-              box(chosen.has(id(row)) ? 'all' : 'none', chosen.label(row), 'row-' + id(row), () => {
-                chosen.toggle(id(row))
-              }),
-            ),
+          { class: pick?.selected(row) ? 'chosen' : undefined },
+          pick?.cell(row),
           columns.map((column, index) => h('td', { class: kind(column, index) }, column.cell(row))),
         ),
       ),

@@ -52,12 +52,13 @@ export async function sealDatabases(
   web: string,
   description: Snapshot,
   dump: (database: DatabaseName) => ReturnType<typeof captureDump>,
+  remember?: (token: string) => void,
 ) {
   const main = dump('crawl')
   let tracking: ReturnType<typeof captureDump> | undefined
   try {
     if (description.tracking) tracking = dump('cf_umami')
-    await seal(file, key, web, description, main.database, main.finished, tracking)
+    await seal(file, key, web, description, main.database, main.finished, tracking, remember)
   } finally {
     main.close()
     tracking?.close()

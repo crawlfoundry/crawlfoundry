@@ -10,6 +10,7 @@ import { analyticsFixture } from '../tracking.ts'
 import { product } from './product.ts'
 import { periodPicker } from './period.ts'
 import { savedId } from './saved.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 await test('the shared period travels from audit to coverage and drafts, with explicit fetches per source and frozen exports', async () => {
   const google = googleFixture()
@@ -78,11 +79,12 @@ await test('the shared period travels from audit to coverage and drafts, with ex
     ).map((value) => value.replace(/\s/g, '')),
     ['19', '210', '9,05%', '4,7'],
   )
-  await click('Dunkle Darstellung')
-  await click('Sprache wechseln · EN')
+  await switchTheme(page, 'dark')
+  await switchLanguage(page, 'EN')
   await screens('reports-shared-period')
   const id = await savedId(page, () => click('Save report'))
-  await article.getByRole('heading', { name: 'Website results', level: 1 }).waitFor()
+  await page.waitForURL((url) => /\/reports\/\d+$/.test(url.pathname))
+  await article.getByRole('heading', { name: 'Website results', level: 2 }).waitFor()
   const stored = Stored.parse(await ok(await owner.call('documents/report/' + id)))
   assert.equal(stored.body.kind, 'report')
   assert.deepEqual(stored.body.period, { from: '2025-07-26', to: '2026-11-17' })
@@ -92,7 +94,7 @@ await test('the shared period travels from audit to coverage and drafts, with ex
   shorter.searchParams.set('period', '7')
   await page.goto(shorter.href)
   assert.equal(new URL(page.url()).searchParams.get('period'), '7')
-  await article.getByRole('heading', { name: 'Website results', level: 1 }).waitFor()
+  await article.getByRole('heading', { name: 'Website results', level: 2 }).waitFor()
   assert.equal(await range.group.count(), 0)
   assert.equal(await article.innerText(), content)
   assert.deepEqual(calls(), both)

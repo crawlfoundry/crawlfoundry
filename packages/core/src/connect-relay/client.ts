@@ -6,6 +6,15 @@ import { z } from 'zod'
 import {
   CloseReply,
   ConnectMailReply,
+  ConnectMailReady,
+  ConnectMailKinds,
+  ReportConsent,
+  ReportOffer,
+  ReportReceipt,
+  type ReportTarget,
+  OriginOffer,
+  ConnectMailSendReply,
+  type ConnectMailSend,
   type ConnectMail,
   LinkStatus,
   LinkUses,
@@ -14,6 +23,7 @@ import {
   PairOpened,
   PartReply,
   PriceReply,
+  QuestionSources,
   SignedReply,
   type LinkCall,
   type RefusalReason,
@@ -23,7 +33,12 @@ import { TrackingReply, type TrackingQuery } from '@crawlfoundry/contracts/conne
 import { CreditTariff } from '@crawlfoundry/contracts/supplier-contract'
 import { digest } from '../digest.ts'
 import { ProviderError, Unsettled, type PartReason } from '../fault.ts'
-import { apiRoot, resultRoot } from '../providers/dataforseo-products.ts'
+import {
+  apiRoot,
+  mapsResultRoot,
+  resultRoot,
+  reviewsResultRoot,
+} from '../providers/dataforseo-products.ts'
 import type { Transport } from '../providers/provider-http.ts'
 import { contexts, keyHash, signed, verified, type Identity } from './signature.ts'
 
@@ -151,30 +166,115 @@ export function linkClient(
   }
   // A lost connection says nothing about the purchase. The same call finds out.
   // `again` is asked before each repetition, because the first try may never have arrived.
-  async function patient<T>(
-    schema: z.ZodType<T>,
-    action: LinkCall,
-    again?: () => Promise<boolean>,
-  ): Promise<T> {
+  async function patient<T>(work: () => Promise<T>, again?: () => Promise<boolean>): Promise<T> {
     for (let attempt = 0; ; attempt++)
       try {
-        return await call(schema, action)
+        return await work()
       } catch (error) {
         if (!(error instanceof RelayUnavailable) || attempt >= 5) throw error
         await wait(500 * 2 ** attempt)
         if (again && !(await again())) throw error
       }
   }
+  // An older service refuses the unknown field before it looks at the request.
+  async function reasoned(action: Extract<LinkCall, { action: 'send' | 'fetch' }>) {
+    try {
+      return await call(PartReply, { ...action, reasons: true })
+    } catch (error) {
+      if (!(error instanceof UnsupportedCall)) throw error
+      return call(PartReply, action)
+    }
+  }
+  // A service up to 0.0.6 does not know `resolve_goto_urls` and refuses the part before it stores
+  // or sends anything. The same part without the option is then the first one it accepts. Once that
+  // part is stored, a repetition is `changed` until it leaves the option out as well.
+  async function sent(action: Extract<LinkCall, { action: 'send' | 'read' }>) {
+    const reply = await call(PartReply, action)
+    if (action.action !== 'send' || reply.state !== 'refused') return reply
+    if (reply.reason !== 'invalid' && reply.reason !== 'changed') return reply
+    const body = JSON.stringify(action.body)
+    if (!body.includes('"resolve_goto_urls":true')) return reply
+    const plain: unknown = JSON.parse(body, (key, value: unknown) =>
+      key === 'resolve_goto_urls' ? undefined : value,
+    )
+    return call(PartReply, { ...action, body: plain })
+  }
   const state = z.object({ state: z.string() })
   return {
-    status: (confirmedEpoch = false, signal?: AbortSignal) =>
-      call(LinkStatus, { action: 'status', ...(confirmedEpoch && { confirmedEpoch }) }, signal),
+    status: async (confirmedEpoch = false, signal?: AbortSignal) => {
+      const request = { action: 'status' as const, ...(confirmedEpoch && { confirmedEpoch }) }
+      try {
+        return await call(LinkStatus, { ...request, catalogue: 2 }, signal)
+      } catch (error) {
+        if (!(error instanceof UnsupportedCall)) throw error
+        return call(LinkStatus, request, signal)
+      }
+    },
+    origin: (origin: string): Promise<z.infer<typeof OriginOffer>> =>
+      call(OriginOffer, { action: 'origin', origin }, AbortSignal.timeout(6000)).catch(
+        (error: unknown) => {
+          if (error instanceof UnsupportedCall) return { verified: false, templates: [] }
+          throw error
+        },
+      ),
+    mailReports: () =>
+      call(ReportOffer.nullable(), { action: 'mail-reports' }).catch((error: unknown) => {
+        if (error instanceof UnsupportedCall) return { templates: [] }
+        throw error
+      }),
+    mailReceipt: (event: string) => call(ReportReceipt.nullable(), { action: 'mail-receipt', event }),
+    mailConsent: (target: ReportTarget) =>
+      call(ReportConsent.nullable(), { ...target, action: 'mail-consent' }),
+    mailKinds: () =>
+      call(ConnectMailKinds.nullable(), { action: 'mail-kinds' }).catch((error: unknown) => {
+        if (error instanceof UnsupportedCall) return { templates: [] }
+        throw error
+      }),
     mailReady: () => call(z.boolean(), { action: 'mail-ready' }),
+    questionSources: (ai: boolean, signal?: AbortSignal) =>
+      call(QuestionSources.nullable(), { action: 'question-sources', ai }, signal).catch(
+        (error: unknown) => {
+          if (error instanceof UnsupportedCall) return null
+          throw error
+        },
+      ),
+    mailTemplates: async () => {
+      try {
+        const offer = await call(
+          ConnectMailReady.extend({
+            templates: ConnectMailReady.shape.templates.default([]),
+          }).or(z.boolean()),
+          {
+            action: 'mail-ready',
+            templates: true,
+          },
+        )
+        return typeof offer === 'boolean' ? { ready: offer, templates: [] } : offer
+      } catch (error) {
+        if (!(error instanceof UnsupportedCall)) throw error
+        return {
+          ready: await call(z.boolean(), { action: 'mail-ready' }).catch(() => false),
+          templates: [],
+        }
+      }
+    },
+    mailAnswer: (receipt: string) =>
+      call(z.boolean(), { action: 'mail-answer', receipt }, AbortSignal.timeout(4000)),
+    mailSend: (message: ConnectMailSend) => call(ConnectMailSendReply, message),
     tracking: (query: TrackingQuery, signal?: AbortSignal) =>
       call(TrackingReply.nullable(), { action: 'tracking', query }, signal),
     mail: (notice: ConnectMail) => call(ConnectMailReply, notice),
-    agentModels: (signal?: AbortSignal) =>
-      call(PlatformCatalog.nullable(), { action: 'agent-models' }, signal).catch((error: unknown) => {
+    agentModels: (signal?: AbortSignal, files?: true) =>
+      call(
+        PlatformCatalog.nullable(),
+        { action: 'agent-models', ...(files && { files }) },
+        signal,
+      ).catch((error: unknown) => {
+        if (error instanceof UnsupportedCall) return null
+        throw error
+      }),
+    questionModel: (signal?: AbortSignal) =>
+      call(PlatformCatalog.nullable(), { action: 'question-model' }, signal).catch((error: unknown) => {
         if (error instanceof UnsupportedCall) return null
         throw error
       }),
@@ -183,18 +283,29 @@ export function linkClient(
     rotate: async (next: Identity) =>
       (await call(state, { action: 'rotate', publicKey: next.publicKey })).state,
     leave: async (signal?: AbortSignal) => (await call(state, { action: 'leave' }, signal)).state,
-    price: (usd: string[], signal?: AbortSignal) =>
-      call(z.union([PriceReply, OpenReply]), { action: 'price', usd }, signal),
+    price: (usd: string[], signal?: AbortSignal, knowledgeParts?: 50) =>
+      call(
+        z.union([PriceReply, OpenReply]),
+        { action: 'price', usd, ...(knowledgeParts && { knowledgeParts }) },
+        signal,
+      ),
     open: (order: Omit<Extract<LinkCall, { action: 'open' }>, 'action'>) =>
-      patient(OpenReply, { action: 'open', ...order }),
-    close: (operation: string) => patient(CloseReply, { action: 'close', operation }),
+      patient(() => call(OpenReply, { action: 'open', ...order })),
+    close: (operation: string, savedQuestion = false) =>
+      patient(() =>
+        call(CloseReply, {
+          action: 'close',
+          operation,
+          ...(savedQuestion && { savedQuestion: true as const }),
+        }),
+      ),
     agentTurn: (turn: Extract<LinkCall, { action: 'agent-turn' }>) => call(PartReply, turn),
     sendText: (operation: string, path: TextRequest['path'], body: unknown, part = 1) =>
-      call(PartReply, { action: 'send', operation, part, path, body }),
+      reasoned({ action: 'send', operation, part, path, body }),
     part: (
       action: Extract<LinkCall, { action: 'send' | 'fetch' | 'read' }>,
       again?: () => Promise<boolean>,
-    ) => patient(PartReply, action, again),
+    ) => patient(() => (action.action === 'fetch' ? reasoned(action) : sent(action)), again),
     // One paid request per part. `part` is stored by the caller before it sends.
     // Reading a finished search needs the part that submitted it.
     transport(operation: string, part: number, polls = 60, again?: () => Promise<boolean>): Transport {
@@ -206,11 +317,12 @@ export function linkClient(
             : url.startsWith(apiRoot)
               ? url.slice(apiRoot.length)
               : null
-        if (!path || (!paid && !url.startsWith(resultRoot))) throw new ProviderError('setup')
+        const root = [resultRoot, mapsResultRoot, reviewsResultRoot].find((r) => url.startsWith(r))
+        if (!path || (!paid && !root)) throw new ProviderError('setup')
         let reply = await this.part(
           paid
             ? { action: 'send', operation, part, path, body: JSON.parse(body) }
-            : { action: 'read', operation, part, task: url.slice(resultRoot.length) },
+            : { action: 'read', operation, part, task: url.slice(root!.length) },
           again,
         )
         for (let i = 0; paid && reply.state === 'pending' && i < polls; i++) {

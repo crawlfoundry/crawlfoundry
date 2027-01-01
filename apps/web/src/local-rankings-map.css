@@ -794,7 +794,7 @@
     font-weight: 560;
   }
 }
-@media (width <= 1340px) {
+@container page (width <= 1325px) {
   .lr-body {
     grid-template-columns: minmax(0, 1fr) 428px;
   }

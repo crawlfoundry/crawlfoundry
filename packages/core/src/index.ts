@@ -1,11 +1,12 @@
-export { ordersPage } from './orders.ts'
+export { offerReconciliation } from './repository.ts'
+export { dashboardStates, ordersPage } from './orders.ts'
 export { ordersAttention } from './order-attention.ts'
 export { quoteMarket, buyMarket } from './market-orders.ts'
 export * from './supplier-prices.ts'
 export { marketSeriesService, admitMarketSeries } from './market-series.ts'
 export { getAuditPreferences, saveAuditPreferences } from './audit-preferences.ts'
 export { createMarketLibrary, type MarketLibrary } from './market-publications.ts'
-export { fetchMarket, marketOffers, takeMarket } from './market-library.ts'
+export { offerLibrary, fetchMarket, marketOffers, takeMarket } from './market-library.ts'
 export {
   comparison,
   contentRankings,
@@ -92,7 +93,13 @@ export {
   questionQueries,
   runSuggestion,
 } from './suggestions.ts'
-export { personalAccount, personalSessions, changeAccount, confirmEmail } from './account.ts'
+export {
+  personalAccount,
+  personalExtract,
+  personalSessions,
+  changeAccount,
+  confirmEmail,
+} from './account.ts'
 export { arrangeOverview, getModules, changeModule } from './modules.ts'
 export {
   visibility,
@@ -122,6 +129,7 @@ export {
   readAnswerHistory,
   readAnswerResults,
   answersNamed,
+  answerMatrix,
   answerTable,
   readBrandReport,
   readVisibilityRun,
@@ -138,12 +146,14 @@ export {
   saveOwnBrand,
   undoTopics,
 } from './visibility-brand.ts'
+export { saveQuestions, watchKeywords } from './question-transfer.ts'
 export { changeQuestions, questionTitle } from './visibility-questions.ts'
 export { readAiCheck } from './ai-check-report.ts'
 export { changeWatchedQuestions, paidBy } from './question-watch.ts'
 export {
   listAnswers,
   listExplorations,
+  readExploration,
   listQuestions,
   listRivals,
   matchingQuestions,
@@ -160,6 +170,7 @@ export {
 } from './visibility-runs.ts'
 export type { InstallationVisibility, VisibilityMeter } from './providers/visibility-providers.ts'
 export { getAuditInsights } from './audit-insights.ts'
+export { auditPriorities } from './audit-priorities.ts'
 export { getAuditStats, organizationAudits } from './audit-stats.ts'
 export { exportAudit } from './audit-export.ts'
 export { getAuditCrawlLog } from './audit-crawl-log.ts'
@@ -185,6 +196,7 @@ export {
   revokeReader,
   touchReader,
 } from './settings.ts'
+export { chatAvailability, chatSettings } from './chat-settings.ts'
 export { guidedSetup } from './guided-setup.ts'
 export {
   needsSetup,
@@ -220,6 +232,8 @@ export {
   changeNotes,
   editNote,
   exportNotes,
+  authorizeSource,
+  readSource,
   importNote,
   knowledgeProfile,
   readNote,
@@ -343,7 +357,15 @@ export { discoveryRunner, type RunnerDeps } from './keyword-discovery-runner.ts'
 export * from './signup.ts'
 export * from './welcome.ts'
 export * from './audit-reader.ts'
+export * from './audit-comparison.ts'
+export { auditLinkDepth } from './audit-structure.ts'
 export { auditSuggestions } from './audit-suggestions.ts'
+export {
+  reviewSuggestions,
+  suggestionCount,
+  suggestionArchive,
+  decideSuggestion,
+} from './suggestion-review.ts'
 export * from './audit-exceptions.ts'
 export * from './audit-settings.ts'
 export * from './audit-traffic.ts'

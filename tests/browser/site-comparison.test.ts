@@ -9,12 +9,13 @@ import { policy } from '@crawlfoundry/core'
 import { readComparedPage } from '@crawlfoundry/core/site-comparisons'
 import { openDatabase, work } from '@crawlfoundry/database'
 import { competitors } from '../db/site-comparison-fixture.ts'
-import { accessibility, verifyLayout } from './checks.ts'
+import { accessibility, verifyLayout, windowFits } from './checks.ts'
 import { pictures } from './browser.ts'
 import { product } from './product.ts'
 import { steady } from './steady.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
-const own = 'garten-lindner.auditfixture'
+const own = 'garten-wiesen.auditfixture'
 const beet = 'beetfreunde.auditfixture'
 const moos = 'gartenhaus-moosbach.auditfixture'
 const daumen = 'gruener-daumen.auditfixture'
@@ -42,7 +43,7 @@ const looks: Record<string, (n: number) => Look & { ms: number }> = {
 
 await test('pages beside competitors: empty, running, side by side and one website', async () => {
   await using p = await product()
-  const { site, page, click, accept, dialog } = p
+  const { site, page, accept, dialog } = p
   const { a } = site.fixture
   await using cleanup = new AsyncDisposableStack()
   const admin = new Client({ connectionString: site.urls.migrate })
@@ -160,36 +161,48 @@ await test('pages beside competitors: empty, running, side by side and one websi
 
   // Every value of every website, and the pages of one.
   await pages.getByRole('button', { name: own }).click()
-  await dialog.getByRole('table', { name: 'Seiten im Vergleich' }).waitFor()
   const pagesOf = (host: string) => dialog.getByRole('table', { name: 'Gelesene Seiten von ' + host })
   await pagesOf(own).getByRole('link', { name: '/hochbeet-anlegen' }).waitFor()
   await shot('seiten-fenster-1440')
   await accessibility(page)
-  const inside = steady(page, 'dialog[open], dialog .sc-sites, dialog .layers, dialog .sc-sites td')
+  const website = dialog.getByRole('combobox', { name: 'Website' })
+
+  const inside = steady(page, 'dialog[open], dialog .segment, dialog .layers')
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 940 })
+    await windowFits(page, 'window ' + String(width))
     for (const host of [moos, daumen, own])
       await inside(`${host} ${width}`, async () => {
-        await dialog.getByRole('button', { name: host }).click()
+        await website.selectOption(host)
         await pagesOf(host).waitFor()
       })
+    await inside(`every website ${width}`, async () => {
+      await dialog.getByRole('button', { name: /^Websites/ }).click()
+      await dialog.getByRole('table', { name: 'Seiten im Vergleich' }).waitFor()
+    })
+    await verifyLayout(page, 'every website ' + String(width))
+    // A website of this list opens its pages.
+    await inside(`back to the pages ${width}`, async () => {
+      await dialog.getByRole('button', { name: own }).click()
+      await pagesOf(own).waitFor()
+    })
     await verifyLayout(page, 'window ' + String(width))
   }
   await shot('seiten-fenster-390')
   await page.setViewportSize({ width: 1440, height: 940 })
-  await dialog.getByRole('button', { name: moos }).click()
+  await website.selectOption(moos)
   await dialog.getByRole('list', { name: 'Befunde' }).getByText('10 Seiten').first().waitFor()
   await shot('seiten-fenster-anderer-1440')
   // Who could not be read has no pages to show, only the reason.
-  await dialog.getByRole('button', { name: blog }).click()
+  await website.selectOption(blog)
   await pagesOf(blog).getByText('Lesen per robots.txt verboten').waitFor()
   await accept('Schließen')
 
   // The address brings the same view back, in English and in the dark as well.
   await page.reload()
   await pages.getByText('10 von 10').waitFor()
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   const table = card.getByRole('table', { name: 'Pages compared' })
   await table.getByText('10 of 10').waitFor()
   await sizes('seiten-karte-en-dunkel')

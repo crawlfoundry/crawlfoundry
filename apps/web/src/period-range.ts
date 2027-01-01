@@ -1,12 +1,16 @@
-import { periodWindow, windowEnding, type PeriodStep } from '@crawlfoundry/contracts/monitoring'
+import {
+  periodWindow,
+  windowDays,
+  windowEnding,
+  type PeriodStep,
+} from '@crawlfoundry/contracts/monitoring'
 import type { Translate } from './messages.ts'
 
 // The product-wide period choice of a page head (PeriodPicker). The address keeps
 // range and compare, every card, table delta and detail reads the same period.
 export const ranges = ['7d', '1m', '3m', '6m', '12m', '16m'] as const
 export type Range = (typeof ranges)[number]
-// Rankings also offer two months, for what happened around a single change.
-export const rankingRanges = ['7d', '1m', '2m', '3m', '6m', '12m', '16m'] as const
+export const rankingRanges = ['7d', '1m', '2m', '3m', '6m', '12m', '16m', '24m'] as const
 export type RankingRange = (typeof rankingRanges)[number]
 export const defaultRange: Range = '3m'
 export type DayPeriod = { from: string; to: string }
@@ -19,22 +23,22 @@ export const rangeDays = {
   '6m': 180,
   '12m': 365,
   '16m': 480,
-} as const satisfies Record<Range, PeriodStep> & { '2m': number }
+  '24m': 730,
+} as const satisfies Record<Range, PeriodStep> & Record<RankingRange, number>
 // Addresses of an older version: four weeks read as one month, twelve as three.
 export const formerRange = (value: unknown) => (value === '4w' ? '1m' : value === '12w' ? '3m' : value)
 
 // Fixed days back to yesterday (UTC), the last complete day. Measurements of the
 // running day stay visible, so the period reaches up to today. The comparison is the
 // equally long period right before.
-const day = 86400000
 export function periodOf(range: RankingRange, now = Date.now()): DayPeriod {
   return {
     from: periodWindow(rangeDays[range], now).current.from,
     to: new Date(now).toISOString().slice(0, 10),
   }
 }
-export function previousOf({ from, to }: DayPeriod): DayPeriod {
-  return windowEnding(Date.parse(from) - day, (Date.parse(to) - Date.parse(from)) / day).current
+export function previousOf(period: DayPeriod): DayPeriod {
+  return windowEnding(Date.parse(period.to), windowDays(period)).previous
 }
 
 const short = {
@@ -45,6 +49,7 @@ const short = {
   '6m': 'prShort6m',
   '12m': 'prShort12m',
   '16m': 'prShort16m',
+  '24m': 'prShort24m',
 } as const
 const long = {
   '7d': 'prLong7d',
@@ -54,6 +59,7 @@ const long = {
   '6m': 'prLong6m',
   '12m': 'prLong12m',
   '16m': 'prLong16m',
+  '24m': 'prLong24m',
 } as const
 export const rangeName = (t: Translate, range: RankingRange) => t(long[range])
 export const rangeShort = (t: Translate, range: RankingRange) => t(short[range])

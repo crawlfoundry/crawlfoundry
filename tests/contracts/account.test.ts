@@ -2,11 +2,19 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { AccountResult, AccountState } from '@crawlfoundry/contracts/account'
+import { Setup } from '@crawlfoundry/contracts/session'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { issueCode } from '@crawlfoundry/database/operator'
 import { blankInstallation, local } from '../../tools/local.ts'
 import { secret } from '../../tools/postgres.ts'
 import { expectProblem, login, readHeaders } from '../client.ts'
+
+await test('setup accepts a missing choice and both previous choices', () => {
+  const look = Setup.pick({ theme: true })
+  assert.deepEqual(look.parse({}), {})
+  for (const theme of ['system', 'dark', 'light']) assert.equal(look.parse({ theme }).theme, theme)
+  assert.equal(look.safeParse({ theme: 'other' }).success, false)
+})
 
 function cookie(response: Response) {
   return response.headers
@@ -104,6 +112,18 @@ await test('personal settings are session-bound for every role and never expose 
   assert.deepEqual((await second.latest()).appearance, afterClear)
   assert.deepEqual(await (await second.change(dark)).json(), { ok: false, issue: 'conflict' })
   assert.deepEqual((await reader.state()).appearance, afterClear)
+  let expected = afterClear.version
+  for (const theme of ['system', 'light', 'dark']) {
+    const appearance = { locale: 'de', theme }
+    const response = AccountResult.parse(
+      await (await reader.change({ action: 'appearance', appearance, expected })).json(),
+    )
+    assert.ok(response.ok && response.account.appearance)
+    expected = response.account.appearance.version
+    assert.deepEqual((await second.latest()).appearance?.choice, appearance)
+    assert.equal(response.account.email, initial.email)
+    assert.notEqual(response.account.email, prior.email)
+  }
   const revoked = AccountResult.parse(await (await reader.change({ action: 'revoke' })).json())
   assert.ok(revoked.ok)
   assert.equal(revoked.account.otherSessions, 0)
@@ -143,6 +163,7 @@ await test('a confirmed password change wins once against competing sessions and
   const first = await browser(t.origin, cookie(setup))
   const second = await browser(t.origin, cookie(await post('/login', current)))
   const initial = await first.state()
+  assert.equal(initial.appearance?.choice?.theme, 'system')
   assert.ok(initial.passwordEnabled)
   assert.equal(initial.otherSessions, 1)
   const change = { action: 'password', current, password: secret() }

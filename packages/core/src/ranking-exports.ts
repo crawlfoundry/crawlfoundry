@@ -213,8 +213,8 @@ export const exportableKeywords = (
     return ids
   })
 
-// Up to 200 keywords with 488 days each.
-const coursePage = 200
+// Bound the rows materialized per query, also for daily files over two years.
+const coursePage = 128
 export function rankingExports(db: Database): ExportSource[] {
   const service = rankingService(db)
   const selected = (actor: Principal, site: WorkspaceId, query: ExportQuery) =>

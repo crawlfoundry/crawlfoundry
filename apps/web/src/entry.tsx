@@ -2,7 +2,7 @@ import './entry.css'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Brand, Button, Field, Panel } from '@crawlfoundry/ui'
 import type { Shell } from './context.ts'
-import { Appearance } from './appearance.tsx'
+import { EntryLanguage } from './appearance.tsx'
 import { Showcase } from './showcase.tsx'
 
 // Every page before the app. `news` puts the area for news beside the card.
@@ -27,7 +27,7 @@ export function EntryPage({
   const card = (
     <>
       <div className="entry-controls">
-        <Appearance {...shell} />
+        <EntryLanguage {...shell} />
       </div>
       <div className="entry-wrap">
         <Brand {...(home ? { home } : {})} />

@@ -1,5 +1,14 @@
+import { randomBytes } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import {
+  OperatorBoard,
+  OperatorCauses,
+  OperatorFigures,
+  OperatorOrganization,
+  OperatorQueue,
+  OperatorRuns,
+} from '@crawlfoundry/contracts/operator-board'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
 import {
   OperatorOrganizations,
@@ -49,6 +58,56 @@ await test('the operator blocks, unblocks, resets and deletes accounts over HTTP
     const operator = await client(t, await login(t, 'owner'))
     const editorCookie = await login(t, 'editor')
     const member = await client(t, editorCookie)
+    const board = OperatorBoard.parse(await (await operator.get('/operator/board')).json())
+    assert.equal(board.attention.dailyMail, false)
+    assert.equal(JSON.stringify(board).includes('passwordSet'), false)
+    assert.equal(
+      OperatorOrganization.parse(await (await operator.get('/operator/organizations/' + org)).json()).id,
+      org,
+    )
+    OperatorQueue.parse(await (await operator.get('/operator/queue')).json())
+    const request = { state: 'all', since: 0, cursor: null }
+    OperatorRuns.parse(await (await operator.post('/operator/runs', request)).json())
+    const since = Date.now() - 86400000
+    const causes = '/operator/causes?since=' + since
+    assert.equal(OperatorCauses.parse(await (await operator.get(causes)).json()).since, since)
+    await expectProblem(await member.get(causes), 403)
+    await expectProblem(await operator.get('/operator/causes?since=0'), 400)
+    await expectProblem(await operator.get(causes + '&extra=1'), 400)
+    await expectProblem(await operator.get(causes + '&since=1'), 400)
+    await expectProblem(await operator.get('/operator/causes?since=' + (Date.now() + 60000)), 400)
+    await expectProblem(await operator.post('/operator/runs', { ...request, reason: 'free text' }), 400)
+    const filtered = await operator.post('/operator/runs', { ...request, reason: 'none' })
+    assert.equal(filtered.status, 200)
+    assert.ok(OperatorRuns.parse(await filtered.json()).items.every((r) => r.reason === null))
+    const stopAll = '/operator/sales/stop-all'
+    await expectProblem(await member.post(stopAll, { confirmed: true }), 403)
+    await expectProblem(await operator.post(stopAll, { confirmed: false }), 400)
+    await expectProblem(await operator.post(stopAll, { confirmed: true, open: true }), 400)
+    assert.deepEqual(await (await operator.post(stopAll, { confirmed: true })).json(), { closed: 0 })
+    await expectProblem(await member.get('/operator/board'), 403)
+    await expectProblem(await member.post('/operator/runs', request), 403)
+    await expectProblem(
+      await operator.post('/operator/daily', { enabled: true }, { Authorization: 'Bearer invalid' }),
+      403,
+    )
+    await expectProblem(
+      await operator.post('/operator/sales/stop', {
+        confirmed: false,
+        channel: 'cloud',
+        supplier: 'dataforseo',
+      }),
+      400,
+    )
+    await expectProblem(await operator.get('/operator/figures?from=2&until=1'), 400)
+    const figures = await operator.get('/operator/figures?from=0&until=1')
+    assert.equal(figures.status, 200)
+    const amounts = OperatorFigures.parse(await figures.json())
+    assert.equal(amounts.balanceGiftCents, 0)
+    assert.equal(
+      OperatorFigures.safeParse({ ...amounts, balanceGiftCents: amounts.balanceCents + 1 }).success,
+      false,
+    )
 
     const list = await operator.post('/operator/users/search', { page: 1 })
     assert.equal(list.status, 200)
@@ -91,7 +150,15 @@ await test('the operator blocks, unblocks, resets and deletes accounts over HTTP
     const sent = await change({ action: 'resetPassword' })
     assert.equal(sent.status, 200)
     const mail = await db.query<{ text_body: string }>('SELECT text_body FROM app.mail_outbox')
-    const token = /\/reset#([A-Za-z0-9_-]{43})/.exec(mail.rows[0]!.text_body)![1]!
+    assert.doesNotMatch(mail.rows[0]!.text_body, /#|\d{6}/)
+    assert.equal((await db.query('SELECT FROM app.password_reset')).rowCount, 0)
+    // Keep checking links already issued before the upgrade.
+    const token = randomBytes(32).toString('base64url')
+    await db.query(
+      `INSERT INTO app.password_reset(user_id,token_hash,epoch,created_at,expires_at)
+       VALUES($1,encode(sha256($2::bytea),'hex'),$3,1,9999999999999)`,
+      [editor.subject, token, t.epoch],
+    )
     assert.ok(!(await sent.text()).includes(token))
     const reset = (body: unknown) =>
       fetch(t.origin + '/api/v1/password-reset', {

@@ -186,7 +186,10 @@ export function RowDetail({
           {t(pageId ? 'coOpenPage' : row.url ? 'coOpenGoogle' : 'coOpenBrief')}
         </Button>
         {pageId && tasks && !row.left && (
-          <Button disabled={!plannable(row) || command.pending} onClick={() => actions.plan(pageId)}>
+          <Button
+            disabled={!plannable(row) || command.pending}
+            onClick={() => actions.plan(pageId, row.careAction)}
+          >
             {t('coPlan')}
           </Button>
         )}

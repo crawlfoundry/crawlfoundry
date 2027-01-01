@@ -8,7 +8,7 @@ import { Cents } from '@crawlfoundry/contracts/access'
 import { programOf, type ConnectRequest, type Program } from '@crawlfoundry/contracts/agent/connections'
 import { Brand, Button, Dialog, Icon, Loading, Notice, Panel, Select, State } from '@crawlfoundry/ui'
 import { api, errorLabel, RequestError } from './api.ts'
-import { Appearance } from './appearance.tsx'
+import { EntryLanguage } from './appearance.tsx'
 import { limitText } from './connect-parts.tsx'
 import type { Shell } from './context.ts'
 import { useExpired } from './evidence.tsx'
@@ -73,7 +73,7 @@ function Frame({
   return (
     <main className="entry va-entry" id="main" tabIndex={-1}>
       <div className="entry-controls">
-        <Appearance {...shell} />
+        <EntryLanguage {...shell} />
       </div>
       <div className={'entry-wrap' + (wide ? ' va-wrap' : '')}>
         <Brand />

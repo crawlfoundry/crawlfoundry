@@ -159,12 +159,12 @@ export const checkedRows = twice({
   title: { de: 'Zeilen einer Prüfung', en: 'Rows of a check' },
   text: {
     de: 'Domains, Links, verlorene Links, Linktexte, Seiten oder Verlauf einer Prüfung.',
-    en: 'Domains, links, lost links, anchor texts, pages or history of one check.',
+    en: 'Domains, links, lost links, anchor texts, pages or history of one check. Request detail in fields for full link context.',
   },
   input: CheckRowsInput,
   output: CheckRows,
   rest: { method: 'GET', path: '/domain-checks/{check}/rows' },
-  untrusted: ['items.url', 'items.anchor', 'items.to'],
+  untrusted: ['items.url', 'items.anchor', 'items.to', 'items.detail'],
   example: { check: sample.check, part: 'linking_domains' },
   async run(call, { check, part = 'linking_domains' }) {
     const module = partNames[part]
@@ -192,6 +192,7 @@ export const checkedRows = twice({
         part,
         day: day ?? held.day,
         items: rows.map((row) => ({
+          detail: row.detail ?? null,
           domain: row.domain ?? null,
           url: row.url ?? row.from ?? null,
           to: row.to ?? null,

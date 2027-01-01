@@ -13,6 +13,7 @@ import {
 } from '@crawlfoundry/core'
 import { operatorUserService } from '@crawlfoundry/core/operator-users'
 import { organizations, type Principal } from '@crawlfoundry/database'
+import { delivered } from './signup-fixture.ts'
 import { setup, type TestSystem } from '../setup.ts'
 
 type Person = Extract<Principal, { kind: 'session' }>
@@ -25,23 +26,49 @@ const passwords = {
   hashPassword: () => Promise.resolve('c'.repeat(100)),
 }
 
+await test('only the signed-in member controls their alert mail', async () => {
+  await using t = await setup()
+  const { owner, reader } = t.fixture
+  const stop = { action: 'alertMail', enabled: false } as const
+  const result = await changeAccount(t.app, reader, stop, false, passwords)
+  assert.ok(result.ok && result.account.alertsOff)
+  assert.equal((await personalAccount(t.app, owner, false)).alertsOff, undefined)
+  const resume = await changeAccount(t.app, reader, { ...stop, enabled: true }, false, passwords)
+  assert.ok(resume.ok && resume.account.alertsOff === undefined)
+  await assert.rejects(
+    changeAccount(
+      t.app,
+      { kind: 'api', digest: 'x', client: 'x', resource: 'x' },
+      stop,
+      false,
+      passwords,
+    ),
+    refused('forbidden'),
+  )
+})
+
 function tools(t: TestSystem) {
+  const key = randomBytes(32)
   const change = (who: Principal, input: AccountChange, demo = false) =>
-    changeAccount(t.app, who, input, demo, passwords, origin)
+    changeAccount(t.app, who, input, demo, passwords, key)
   const email = (who: Principal, address: string, current = 'richtiges Passwort') =>
     change(who, { action: 'email', email: address, current })
   const mails = async () =>
     (
-      await t.admin.query<{ recipient: string; text_body: string }>(
-        'SELECT recipient,text_body FROM app.mail_outbox ORDER BY created_at,id',
+      await t.admin.query<{ id: string; recipient: string; text_body: string }>(
+        'SELECT id,recipient,text_body FROM app.mail_outbox ORDER BY created_at,id',
       )
     ).rows
   const token = async (path: string, to: string) => {
     const found = (await mails()).filter((m) => m.recipient === to).at(-1)
-    const value = new RegExp(`https://seo\\.example/${path}#([A-Za-z0-9_-]{43})`).exec(
-      found?.text_body ?? '',
-    )?.[1]
+    assert.ok(found)
+    assert.match(found.text_body, /^cf-handover-v1:/)
+    const text = await delivered(t, key, found.id)
+    const value = (
+      path === 'email' ? /\b(\d{6})\b/ : /https:\/\/seo\.example\/invite#([A-Za-z0-9_-]{43})/
+    ).exec(text)?.[1]
     assert.ok(value)
+    assert.ok(!found.text_body.includes(value))
     return value
   }
   const signIn = async (who: Person, agent: string | null = null): Promise<Person> => {
@@ -57,11 +84,15 @@ function tools(t: TestSystem) {
     t.admin.query(`INSERT INTO app.mail_setting(host,port,security,sender,version,updated_at)
       VALUES('smtp.example',465,'tls','post@seo.example',1,1)`)
   // A minute passes for the pause between two mails.
-  const later = () => t.admin.query('UPDATE app.email_change SET created_at=created_at-60001')
+  const later = () =>
+    t.admin.query(
+      "UPDATE app.email_change SET created_at=created_at-60001; DELETE FROM app.attempt_limit WHERE kind='mail_minute'",
+    )
   const address = async (who: Person) =>
     (await t.admin.query<{ email: string }>('SELECT email FROM auth."user" WHERE id=$1', [who.subject]))
       .rows[0]?.email
-  return { change, email, mails, token, signIn, mailServer, later, address }
+  const confirm = (who: Principal, code: string) => change(who, { action: 'confirmEmail', code })
+  return { change, email, mails, token, signIn, mailServer, later, address, confirm, key }
 }
 
 await test('a person ends one of their own sessions and no other', async () => {
@@ -108,11 +139,11 @@ await test('a person ends one of their own sessions and no other', async () => {
   await assert.rejects(change(third, { action: 'endSession', id: sessions[0]!.id }))
 })
 
-await test('a new address counts only after its link was opened', async () => {
+await test('only the requesting session can confirm the address by code', async () => {
   await using t = await setup({ passwordHash: password })
   const { editor, owner } = t.fixture
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
-  const { change, email, mails, token, mailServer, later, address } = tools(t)
+  const { change, email, mails, token, mailServer, later, address, confirm, signIn } = tools(t)
   const next = 'neu@studio.example'
   assert.equal((await personalAccount(t.app, editor, false)).mail, false)
   await assert.rejects(email(editor, next), refused('mail_unavailable'))
@@ -130,7 +161,14 @@ await test('a new address counts only after its link was opened', async () => {
   assert.ok(asked.ok)
   assert.equal(asked.account.email, 'editor@demo.example')
   assert.equal(asked.account.pendingEmail?.email, next)
-  await assert.rejects(email(editor, 'andere@studio.example'), refused('rate_limited'))
+  await t.admin.query('UPDATE app.email_change SET created_at=created_at-30000 WHERE user_id=$1', [
+    editor.subject,
+  ])
+  await assert.rejects(
+    email(editor, 'andere@studio.example'),
+    (error: unknown) =>
+      refused('rate_limited')(error) && error instanceof Fault && (error.details.retryAfter ?? 60) <= 30,
+  )
   const link = await token('email', next)
   const stored = await t.admin.query('SELECT row_to_json(c)::text AS row FROM app.email_change c')
   assert.ok(!JSON.stringify([stored.rows, asked]).includes(link))
@@ -142,7 +180,9 @@ await test('a new address counts only after its link was opened', async () => {
      SELECT $1,$2,epoch,1,9999999999999 FROM app.email_change`,
     [editor.subject, '1'.repeat(64)],
   )
-  assert.deepEqual(await confirmEmail(t.app, { token: link }), { email: next })
+  assert.deepEqual(await confirm(await signIn(editor), link), { ok: false, issue: 'code' })
+  assert.deepEqual(await confirm(t.fixture.other, link), { ok: false, issue: 'code' })
+  assert.equal((await confirm(editor, link)).ok, true)
   const after = await personalAccount(t.app, editor, false)
   assert.equal(after.email, next)
   assert.equal(after.pendingEmail, undefined)
@@ -150,39 +190,66 @@ await test('a new address counts only after its link was opened', async () => {
   const notice = (await mails()).filter((m) => m.recipient === 'editor@demo.example')
   assert.equal(notice.length, 1)
   assert.ok(!notice[0]!.text_body.includes(next))
-  await assert.rejects(confirmEmail(t.app, { token: link }), refused('not_found'))
+  assert.deepEqual(await confirm(editor, link), { ok: false, issue: 'code' })
   const { events } = await operatorUserService(t.app, origin).user(owner, editor.subject)
   assert.deepEqual(
     events.map((e) => e.action),
     ['changeEmail'],
   )
 
-  // An expired, a cancelled and a link from before a new password are worthless.
+  await later()
+  assert.ok((await email(editor, 'limit@studio.example')).ok)
+  const spent = await token('email', 'limit@studio.example')
+  for (let i = 0; i < 3; i++)
+    assert.equal((await confirm(editor, spent === '111111' ? '222222' : '111111')).ok, false)
+  assert.equal((await confirm(editor, spent)).ok, false)
+
+  await later()
+  assert.ok((await email(editor, 'wechsel@example.org')).ok)
+  assert.equal((await confirm(editor, await token('email', 'wechsel@example.org'))).ok, true)
+  assert.ok((await email(t.fixture.reader, 'limit+alias@studio.example')).ok)
+  assert.equal(
+    (await confirm(t.fixture.reader, await token('email', 'limit+alias@studio.example'))).ok,
+    true,
+  )
+
+  // Expiry, cancellation and password changes invalidate the code.
   for (const spoil of [
     () => t.admin.query('UPDATE app.email_change SET created_at=1,expires_at=2'),
     () => change(editor, { action: 'cancelEmail' }),
-    () =>
-      change(editor, {
+    async () => {
+      await t.admin.query(
+        `INSERT INTO app.password_reset(user_id,token_hash,code_hash,epoch,created_at,expires_at)
+         SELECT $1,$2,$3,epoch,1,9999999999999 FROM app.installation`,
+        [editor.subject, 'a'.repeat(64), 'b'.repeat(64)],
+      )
+      await change(editor, {
         action: 'password',
         current: 'richtiges Passwort',
         password: 'ein neues Passwort',
-      }),
+      })
+      assert.equal(
+        (await t.admin.query('SELECT FROM app.password_reset WHERE user_id=$1', [editor.subject]))
+          .rowCount,
+        0,
+      )
+    },
   ]) {
     await later()
     assert.ok((await email(editor, 'dritte@studio.example')).ok)
     const fresh = await token('email', 'dritte@studio.example')
     await spoil()
     assert.equal((await personalAccount(t.app, editor, false)).pendingEmail, undefined)
-    await assert.rejects(confirmEmail(t.app, { token: fresh }), refused('not_found'))
+    assert.equal((await confirm(editor, fresh)).ok, false)
   }
-  assert.equal(await address(editor), next)
+  assert.equal(await address(editor), 'wechsel@example.org')
 })
 
 await test('an address in use stays with its owner and is not revealed', async () => {
   await using t = await setup({ passwordHash: password })
   const { editor, reader, owner } = t.fixture
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
-  const { email, mails, token, mailServer, address } = tools(t)
+  const { email, mails, token, mailServer, address, confirm, later } = tools(t)
   await mailServer()
   const free = await email(reader, 'frei@studio.example')
   const taken = await email(editor, 'owner@demo.example')
@@ -191,22 +258,14 @@ await test('an address in use stays with its owner and is not revealed', async (
   const [mail] = (await mails()).filter((m) => m.recipient === 'owner@demo.example')
   assert.ok(mail && !/#[A-Za-z0-9_-]{43}/.test(mail.text_body))
 
-  // Whoever takes the address first keeps it, also when both links open at once.
-  await t.admin.query("UPDATE app.email_change SET email='frei@studio.example' WHERE user_id=$1", [
-    editor.subject,
-  ])
+  // Two valid challenges race for the same address.
   const link = await token('email', 'frei@studio.example')
-  const rival = randomBytes(32).toString('base64url')
-  await t.admin.query(
-    'UPDATE app.email_change SET token_hash=encode(sha256($2::bytea),$3) WHERE user_id=$1',
-    [editor.subject, rival, 'hex'],
-  )
-  const results = await Promise.allSettled([
-    confirmEmail(t.app, { token: link }),
-    confirmEmail(t.app, { token: rival }),
-  ])
-  assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1)
-  assert.ok(results.some((r) => r.status === 'rejected' && refused('not_found')(r.reason)))
+  await later()
+  assert.ok((await email(editor, 'frei@studio.example')).ok)
+  const rival = await token('email', 'frei@studio.example')
+  const results = await Promise.all([confirm(reader, link), confirm(editor, rival)])
+  assert.equal(results.filter((r) => r.ok).length, 1)
+  assert.ok(results.some((r) => !r.ok && r.issue === 'code'))
   assert.equal(
     [await address(editor), await address(reader)].filter((a) => a === 'frei@studio.example').length,
     1,
@@ -218,7 +277,7 @@ await test('a blocked person cannot finish a change of address', async () => {
   await using t = await setup({ passwordHash: password })
   const { editor, owner } = t.fixture
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
-  const { email, token, mailServer, address } = tools(t)
+  const { email, token, mailServer, address, confirm } = tools(t)
   await mailServer()
   await email(editor, 'neu@studio.example')
   const link = await token('email', 'neu@studio.example')
@@ -227,15 +286,15 @@ await test('a blocked person cannot finish a change of address', async () => {
     revision: (await operator.user(owner, editor.subject)).revision,
     change: { action: 'block', reason: 'Test' },
   })
-  await assert.rejects(confirmEmail(t.app, { token: link }), refused('not_found'))
+  await assert.rejects(confirm(editor, link), { code: 'unauthorized' })
   assert.equal(await address(editor), 'editor@demo.example')
 })
 
 await test('an invitation goes out by mail and its link stays out of the answer', async () => {
   await using t = await setup({ passwordHash: password })
   const { owner, org, a } = t.fixture
-  const { mails, token, mailServer } = tools(t)
-  const service = organizationService(t.app, randomBytes(32), undefined, origin)
+  const { mails, token, mailServer, key } = tools(t)
+  const service = organizationService(t.app, key, undefined, origin)
   const access = async () => {
     const info = await t.app.read(owner, (tx) => organizations.info(tx, org))
     assert.ok(info)
@@ -296,7 +355,7 @@ await test('a deleted account leaves none of its addresses in the history', asyn
   await using t = await setup({ passwordHash: password })
   const { editor, owner, org } = t.fixture
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
-  const { email, token, mailServer } = tools(t)
+  const { email, token, mailServer, confirm } = tools(t)
   const organization = organizationService(t.app, randomBytes(32))
   const allow = async (maximumCents: number) => {
     const info = await t.app.read(owner, (tx) => organizations.info(tx, org))
@@ -314,7 +373,7 @@ await test('a deleted account leaves none of its addresses in the history', asyn
   await allow(100)
   const next = 'neu@studio.example'
   await email(editor, next)
-  await confirmEmail(t.app, { token: await token('email', next) })
+  assert.ok((await confirm(editor, await token('email', next))).ok)
   await allow(200)
   const targets = async () =>
     (

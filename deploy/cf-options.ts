@@ -1,3 +1,4 @@
+import { createInterface } from 'node:readline/promises'
 import { requireRepositoryHost } from './sandbox/check.ts'
 import { parseArgs } from 'node:util'
 import { release } from './docker.ts'
@@ -18,7 +19,7 @@ const helpText =
   '  node cf.mjs recovery-key --home DIR --directory DIR   (copies the key needed to restore backups)\n' +
   '  node cf.mjs remove --home DIR --confirm   (deletes services and database, keeps the recovery key)\n' +
   '  node cf.mjs agent-isolate --home DIR --confirm   (stopped installation)\n' +
-  '  node cf.mjs agent-start --home DIR --confirm     (eligible jobs can spend money)\n' +
+  '  node cf.mjs agent-start --home DIR [--slots 1..8] --confirm  (default 2, eligible jobs can spend money)\n' +
   '  node cf.mjs agent-stop --home DIR               (keeps isolated keys)\n' +
   '  node cf.mjs repository-check --home DIR         (read-only local preflight, no jobs)\n' +
   '  node cf.mjs repository-start --home DIR --confirm (eligible jobs can spend money)\n' +
@@ -44,6 +45,7 @@ const helpText =
   '    Enable website crawls without a contact or publish the supplied address to visited sites.\n' +
   '  node cf.mjs github --home DIR [--disable]\n' +
   '    Let people connect websites to GitHub projects. Set up the GitHub app in the browser afterwards.\n' +
+  '  node cf.mjs lab --home DIR (--enable | --image sha256:<64 hex digits> | --disable)\n' +
   '  node cf.mjs renderer --home DIR (--enable | --image sha256:<64 hex digits> | --disable)\n' +
   '    Check this host for the pinned release image or use a local ID. Disable persists across updates.\n' +
   '  node cf.mjs autocomplete --home DIR (--direct google-web | --disable)\n' +
@@ -81,6 +83,7 @@ const helpText =
   '  node cf.mjs prepare-agreement --receipt FILE < local-terms.json\n' +
   '  node cf.mjs import-agreement --home DIR --receipt HASH --confirm < prepared.json\n' +
   '    Supply the separately reviewed SHA-256 of the prepared line including its final LF.\n' +
+  '  node cf.mjs model-account --home DIR\n' +
   '  node cf.mjs record-agreement --home DIR --receipt FILE --confirm < agreement.json\n' +
   '    Record a written supplier agreement for as long as the contract lasts. See docs/cloud-operator.md.\n' +
   '  node cf.mjs end-agreement --home DIR --grant ID --confirm\n' +
@@ -144,6 +147,7 @@ export function argumentsForCommand() {
       point: string,
       'verification-directory': string,
       'max-pages': string,
+      slots: string,
       organization: string,
       reconciled: flag,
       from: string,
@@ -234,6 +238,8 @@ function validateOperatorOptions(action: string, v: Options) {
 }
 
 function validateHostOptions(action: string, v: Options) {
+  if (v.slots !== undefined && (action !== 'agent-start' || !/^[1-8]$/.test(v.slots)))
+    throw new Error('Use --slots 1 to 8 only with agent-start')
   if (action === 'check-recovery' && (!v.home || Object.keys(v).length !== 1))
     throw new Error('Use check-recovery with --home DIR only')
   if (['repository-check', 'repository-start', 'repository-stop'].includes(action)) {
@@ -244,7 +250,7 @@ function validateHostOptions(action: string, v: Options) {
   }
   if (['agent-isolate', 'agent-start', 'agent-stop'].includes(action)) {
     const confirm = action !== 'agent-stop'
-    if (Object.keys(v).some((k) => k !== 'home' && k !== 'confirm') || !!v.confirm !== confirm)
+    if (Object.keys(v).some((k) => !['home', 'confirm', 'slots'].includes(k)) || !!v.confirm !== confirm)
       throw new Error('Use --confirm only for agent-isolate and agent-start. See --help.')
   }
 }
@@ -263,10 +269,11 @@ export function validateOptions(action: string, v: Options, positionals: string[
     (!v.directory || Object.keys(v).some((k) => !['home', 'directory'].includes(k)))
   )
     throw new Error('Choose --directory for the archives')
-  if (v.image !== undefined && action !== 'renderer') throw new Error('Use --image with renderer only')
-  const renderer = action === 'renderer' ? rendererSelection(v) : undefined
-  if ((v.enable || v.contact !== undefined) && action !== 'crawler' && action !== 'renderer')
-    throw new Error('Use --enable with crawler or renderer and --contact with crawler only')
+  const browser = action === 'renderer' || action === 'lab'
+  if (v.image !== undefined && !browser) throw new Error('Use --image with renderer or lab only')
+  const renderer = browser ? rendererSelection(v) : undefined
+  if ((v.enable || v.contact !== undefined) && action !== 'crawler' && !browser)
+    throw new Error('Use --enable with crawler, renderer or lab and --contact with crawler only')
   if (
     action === 'crawler' &&
     (Object.keys(v).some((k) => !['enable', 'contact', 'home', 'disable'].includes(k)) ||
@@ -286,4 +293,19 @@ export function validateOptions(action: string, v: Options, positionals: string[
   )
     throw new Error('Choose exactly one of --direct google-web or --disable')
   return renderer
+}
+
+export async function required(label: string, value: string | undefined, fallback?: string) {
+  if (value) return value
+  if (!process.stdin.isTTY) {
+    if (fallback) return fallback
+    throw new Error('Provide ' + label)
+  }
+  const prompt = createInterface({ input: process.stdin, output: process.stdout })
+  try {
+    const answer = await prompt.question(label + (fallback ? ' [' + fallback + '] ' : ' '))
+    return answer.trim() || (fallback ?? '')
+  } finally {
+    prompt.close()
+  }
 }

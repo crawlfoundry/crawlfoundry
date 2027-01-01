@@ -3,6 +3,7 @@ import type { PeriodResult } from '@crawlfoundry/contracts/sources'
 import { useQueries } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { workspaceApi, errorLabel, RequestError } from './api.ts'
+import type { Against } from './comparison.ts'
 import type { Page } from './context.ts'
 import { type Period, type Source, type SavedReadings } from './dashboard-data.ts'
 import { targetsFor, type Target } from './dashboard-period-data.ts'
@@ -32,8 +33,13 @@ const identity = (target: Target) =>
 // The stored reports of the chosen step for every website. What is stored shows at
 // once. A missing or outdated report of a connected source loads itself in the
 // background, like the period of the website overview. Nothing here costs money.
-export function useDashboardPeriods(page: Board, sites: WorkspaceOverview[], period: Period) {
-  const targets = targetsFor(sites, period)
+export function useDashboardPeriods(
+  page: Board,
+  sites: WorkspaceOverview[],
+  period: Period,
+  against: Against = 'previous',
+) {
+  const targets = targetsFor(sites, period, against === 'year')
   // A source report that ends on an older day than yesterday is fetched again first.
   const renewing = useSourceRenewal(page, sites)
   const saved = targets.filter((t) => t.at !== undefined)
@@ -50,6 +56,7 @@ export function useDashboardPeriods(page: Board, sites: WorkspaceOverview[], per
           'dashboard-period',
           request.key,
           request.span,
+          request.compare,
           at,
         ],
         queryFn: async ({ signal }: { signal: AbortSignal }) => {
@@ -105,11 +112,11 @@ export function useDashboardPeriods(page: Board, sites: WorkspaceOverview[], per
     }
     readings.set(id, row)
   })
-  // Only the report of the chosen step is loaded, only where the viewer may and the
+  // Only the report of the chosen step is loaded, and the one behind its comparison, only where the viewer may and the
   // stored state asks for it.
   const due = targets.filter((target) => {
     const id = identity(target)
-    if (!target.exact || !target.canRefresh || reading.has(id) || unsettled.has(id)) return false
+    if (!target.needed || !target.canRefresh || reading.has(id) || unsettled.has(id)) return false
     const result = results.get(target)
     return !result || needsFetch(result, target.through)
   })

@@ -1,3 +1,4 @@
+import type { PurchaseLimit } from '@crawlfoundry/contracts/order-money'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { Cents, WorkspaceId } from '@crawlfoundry/contracts/access'
@@ -13,8 +14,8 @@ import {
   type Tx,
 } from '@crawlfoundry/database'
 import { Fault, requireBuyer, workspaceCommand } from './access.ts'
-import { discoveryAccount } from './keyword-discovery-grant.ts'
-import { blockingOf, budgetOf, discoveryPrice, discoveryQuotes } from './keyword-discovery-quote.ts'
+import { discoveryAccount, discoveryBinding } from './keyword-discovery-grant.ts'
+import { purchaseRoom, discoveryPrice, discoveryQuotes } from './keyword-discovery-quote.ts'
 import type { DiscoveryDeps } from './keyword-discovery.ts'
 import { requireMarketService } from './market-service.ts'
 import { moduleCommand } from './modules.ts'
@@ -67,10 +68,11 @@ export type DataOffer = {
   lines: PriceLine[]
   // Paid from the balance, the buyer sees the price and never our purchase.
   usd: { total: string; rate: string } | null
+  limit: PurchaseLimit | null
   blocked: 'limit' | 'balance' | null
 }
 type DataQuote = {
-  payer: 'wallet' | 'supplier'
+  payer: 'wallet' | 'connect' | 'supplier'
   availableCents: number | null
   running: string[]
   times: number[]
@@ -103,11 +105,14 @@ export function dataOrders(db: Database, deps: DiscoveryDeps) {
     return moduleCommand('keywords', db, actor, site, async (tx, s) => {
       if (wish.links) await modules.ensure(tx, s, 'backlinks')
       const now = Date.now()
-      const channel = channelOf(s)
-      const wallet = channel === 'cloud'
+      const source = channelOf(s)
+      const wallet = source === 'cloud'
+      const linked = !wallet && (await agentPurchases.throughConnect(tx))
+      // The signed installation rate already includes the Connect fee.
+      const channel = linked ? 'selfhost' : source
       const { missing, running, times } = await wish.look(tx, s, now)
       const have = {
-        payer: wallet ? ('wallet' as const) : ('supplier' as const),
+        payer: wallet ? ('wallet' as const) : linked ? ('connect' as const) : ('supplier' as const),
         availableCents: wallet ? await serpLookups.spendable(tx, s) : null,
         running,
         times,
@@ -115,25 +120,24 @@ export function dataOrders(db: Database, deps: DiscoveryDeps) {
       if (!missing) return { ...have, offer: null }
       if (!(await keywordDiscovery.takeUsage(tx, s, quotesPerMinute, 'quote')))
         throw new Fault('rate_limited', { retryAfter: 60 })
-      // Crawl Foundry sells none of this through Connect yet, so its relay would refuse the order.
-      const linked = channel === 'connect' || (await agentPurchases.throughConnect(tx))
-      const t = linked ? null : tariff('dataforseo', s)
-      const epoch = t && (await keywordDiscovery.discoveryEpoch(tx, t, 0))
-      if (!t?.eurPerUsd || !epoch) throw new Fault('not_configured')
+      const account = wallet ? null : deps.profile().dataforseo
+      const t = linked && account ? discoveryBinding(account) : tariff(s)
+      if (!t?.eurPerUsd || channel === 'connect') throw new Fault('not_configured')
+      const epoch = await keywordDiscovery.discoveryEpoch(tx, t, 0, linked)
+      if (!epoch) throw new Fault('not_configured')
       await requireMarketService(db, tx)
       const { requests, plan: details } = missing
       const lines = missing.lines.flatMap(({ item, quantity, unitPrice, fee }) => [
         { id: item, quantity, unitPrice },
         ...(fee === null ? [] : [{ id: item + ':request', quantity: 1, unitPrice: fee }]),
       ])
-      const { offer, maximumCents } = discoveryPrice({
+      const { offer, maximumCents: quoted } = discoveryPrice({
         priceVersion: t.priceVersion,
         channel,
         currency: 'USD',
         eurPerUnit: t.eurPerUsd,
         lines,
       })
-      const account = wallet ? null : deps.profile().dataforseo
       const plan = {
         ...{ market: wish.market, language: wish.language, domain: s.domain },
         ...details,
@@ -150,20 +154,34 @@ export function dataOrders(db: Database, deps: DiscoveryDeps) {
       }
       const id = DiscoveryOrderId.parse(randomUUID())
       const expiresAt = now + quoteMinutes * 60000
-      const task = { id, run: null, kind: wish.kind, plan, maximumCents, expiresAt }
+      const terms = linked && (await keywordDiscovery.connectTerms(tx, s, id, wish.kind, plan))
+      if (terms === null) throw new Fault('not_configured')
+      const maximumCents = terms ? terms.maximumCents : quoted
+      const task = {
+        id,
+        run: null,
+        kind: wish.kind,
+        plan: terms ? { ...plan, relayParts: terms.parts } : plan,
+        maximumCents,
+        expiresAt,
+      }
       await keywordDiscovery.insertTask(tx, s, task, now)
-      const short = wallet && !(await keywordDiscovery.affordable(tx, s, maximumCents))
-      const budget = await budgetOf(tx, s)
+      const short = terms
+        ? terms.short
+        : wallet && !(await keywordDiscovery.affordable(tx, s, maximumCents))
+      const { budget, limit: cap, blocked: full } = await purchaseRoom(tx, s, maximumCents)
       return {
         ...have,
+        ...(terms && { availableCents: terms.availableCents }),
         offer: {
           id,
           maximumCents,
           priceVersion: t.priceVersion,
           expiresAt,
           lines: missing.lines,
-          usd: wallet ? null : { total: offer.purchase.total, rate: t.eurPerUsd },
-          blocked: blockingOf(budget, maximumCents) ? 'limit' : short ? 'balance' : null,
+          usd: wallet || linked ? null : { total: offer.purchase.total, rate: t.eurPerUsd },
+          limit: cap,
+          blocked: full ? 'limit' : short ? 'balance' : null,
           leftCents: budget.remainingCents,
         },
       }
@@ -190,7 +208,7 @@ export function dataOrders(db: Database, deps: DiscoveryDeps) {
       if (task.state === 'quoted') {
         await requireMarketService(db, tx)
         // A changed tariff since the quote never buys at the old price.
-        const now = tariff('dataforseo', s)
+        const now = task.plan.relayParts ? deps.profile().dataforseo : tariff(s)
         if (now?.priceVersion !== task.plan.priceVersion)
           throw new Fault(now ? 'conflict' : 'not_configured')
       }

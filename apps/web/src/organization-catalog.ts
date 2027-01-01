@@ -24,6 +24,7 @@ import { customerInvoiceMessages } from './customer-invoice-messages.ts'
 import { fundsMessages } from './funds-messages.ts'
 import { paymentMessages } from './payment-messages.ts'
 import { billingReportMessages } from './billing-report-messages.ts'
+import { budgetMessages } from './budget-messages.ts'
 import { accountMessages } from './account-messages.ts'
 import { agentComputerMessages } from './agent-computer-messages.ts'
 import { programMessages } from './program-messages.ts'
@@ -66,6 +67,7 @@ export const organizationCatalog = {
   ...fundsMessages,
   ...paymentMessages,
   ...billingReportMessages,
+  ...budgetMessages,
   ...accountMessages,
   ...agentComputerMessages,
   ...programMessages,

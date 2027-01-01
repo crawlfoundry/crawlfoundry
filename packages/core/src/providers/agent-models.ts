@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { fallbackPlatformModels } from '@crawlfoundry/contracts/agent-contract'
-import type { AgentModelPrice } from '@crawlfoundry/contracts/agent-model-catalog'
+import type { AgentModelCatalog, AgentModelPrice } from '@crawlfoundry/contracts/agent-model-catalog'
 import type {
   AgentId,
   Assignment,
@@ -10,6 +10,7 @@ import type {
   ModelProvider,
 } from '@crawlfoundry/contracts/agents'
 import type { AgentStartReason } from '@crawlfoundry/contracts/reasons'
+import { units } from '../amount.ts'
 import { ratesAt, usedRequestUsd } from '../agent-model-catalog.ts'
 import { quotePrice, usdCostCents } from '../pricing.ts'
 import type { InstallationProfile } from '../provider-settings.ts'
@@ -40,7 +41,9 @@ export type ChatMessage =
   | { role: 'assistant'; content: string; toolCalls: ToolCall[] }
   | { role: 'tool'; toolCallId: string; content: string }
 export type ChatRequest = {
+  signal?: AbortSignal
   model: string
+  verifyModel?: boolean
   messages: readonly ChatMessage[]
   tools: readonly ToolSpec[]
   maxOutputTokens: number
@@ -52,14 +55,15 @@ export type ChatUsage = {
   cacheWriteTokens?: number | undefined
   costUsd: string | null
 }
-const refusals = {
+export const refusals = {
   access: 'provider_access',
   balance: 'provider_balance',
   provider_limit: 'provider_limit',
   busy: 'provider_busy',
+  price: 'model_price',
   invalid: 'model_unavailable',
   unavailable: 'model_unavailable',
-} as const satisfies Record<AiRefusal | 'invalid' | 'unavailable', AgentStartReason>
+} as const satisfies Record<AiRefusal | 'price' | 'invalid' | 'unavailable', AgentStartReason>
 export type ChatRefusal = (typeof refusals)[keyof typeof refusals]
 export type ChatOutcome = { receipt?: ProviderReceipt } & (
   | { ok: true; text: string; toolCalls: ToolCall[]; usage: ChatUsage | null }
@@ -108,7 +112,7 @@ const Reply = z.object({
     .optional(),
 })
 
-function wire(message: ChatMessage) {
+export function wire(message: ChatMessage) {
   if (message.role === 'tool')
     return { role: 'tool', tool_call_id: message.toolCallId, content: message.content }
   if (message.role === 'assistant')
@@ -157,11 +161,50 @@ export function readChat(json: unknown): ChatOutcome {
   }
 }
 
+export type PriceRefresh = () => Promise<AgentModelCatalog | null>
+
+// A slow list can still repair the next preview. It must never hold up settlement for long.
+const priceCheckMs = 10_000
+export async function endpointRefusal(
+  refresh: PriceRefresh | undefined,
+  sent: AgentModelPrice,
+  inputTokens: number,
+): Promise<ChatRefusal> {
+  if (!refresh) return refusals.unavailable
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const catalog = await Promise.race([
+      refresh(),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), priceCheckMs)
+      }),
+    ])
+    const current =
+      catalog?.models.find((m) => m.model === sent.model) ??
+      catalog?.retired.find((m) => m.model === sent.model && m.state === 'superseded')?.entry
+    if (current?.price.model === sent.model && current.price.release === sent.release) {
+      const was = ratesAt(sent, inputTokens)
+      const now = ratesAt(current.price, inputTokens)
+      if (
+        units(now.inputUsdPer1M) > units(was.inputUsdPer1M) ||
+        units(now.outputUsdPer1M) > units(was.outputUsdPer1M)
+      )
+        return refusals.price
+    }
+    return refusals.unavailable
+  } catch {
+    return refusals.unavailable
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 // One client calls one model at the price its run was ordered at.
 export type OpenRouterChatConfig = {
   apiKey: string
   price: AgentModelPrice
   origin?: string | undefined
+  refresh?: PriceRefresh | undefined
 }
 export function openRouterChat(config: OpenRouterChatConfig, send?: Transport): ChatModel {
   const origin = (config.origin ?? 'https://openrouter.ai').replace(/\/+$/, '')
@@ -170,48 +213,81 @@ export function openRouterChat(config: OpenRouterChatConfig, send?: Transport): 
       if (request.model !== config.price.model) return { ok: false, confirmedUnbilled: true }
       const messages = request.messages.map(wire)
       const size = JSON.stringify([messages, request.tools]).length
-      const rates = ratesAt(config.price, estimateTokens(size))
+      const inputTokens = estimateTokens(size)
+      const rates = ratesAt(config.price, inputTokens)
       const { route } = config.price
-      const res = await dispatchJsonPost({
-        directAi: true,
-        url: `${origin}/api/v1/chat/completions`,
-        // The key travels only in this header, never in a prompt or a log.
-        headers: { authorization: `Bearer ${config.apiKey}`, 'x-title': 'Crawl Foundry' },
-        body: {
-          model: request.model,
-          messages,
-          ...(request.tools.length && {
-            tools: request.tools.map((tool) => ({ type: 'function', function: tool })),
-            tool_choice: 'auto',
-          }),
-          max_tokens: request.maxOutputTokens,
-          stream: false,
-          usage: { include: true },
-          // Never a dearer endpoint than the reserved maximum assumes.
-          provider: {
-            max_price: { prompt: Number(rates.inputUsdPer1M), completion: Number(rates.outputUsdPer1M) },
-            require_parameters: true,
-            // No operator may train on the input. One that keeps it for some days
-            // is reached only when the order says so, and then only by name.
-            data_collection: 'deny',
-            ...(route?.storage !== 'kept' && { zdr: true }),
-            ...(route && { only: route.operators }),
+      const refusal = async (res: Awaited<ReturnType<typeof dispatchJsonPost>>) => {
+        if (res.ok || !res.confirmedUnbilled) return
+        return res.receipt?.httpStatus === 404 && refusals[res.issue] === refusals.unavailable
+          ? endpointRefusal(config.refresh, config.price, inputTokens)
+          : refusals[res.issue]
+      }
+      // A short text needs no thinking: it counts as output and can use up the whole answer. Some
+      // models always think, others know no such field. They refuse it without a charge and are
+      // asked the next way, unless the price was the reason.
+      const post = (effort: string | undefined, permit: typeof authorize) =>
+        dispatchJsonPost({
+          directAi: true,
+          url: `${origin}/api/v1/chat/completions`,
+          // The key travels only in this header, never in a prompt or a log.
+          headers: { authorization: `Bearer ${config.apiKey}`, 'x-title': 'Crawl Foundry' },
+          body: {
+            model: request.model,
+            messages,
+            ...(request.tools.length && {
+              tools: request.tools.map((tool) => ({ type: 'function', function: tool })),
+              tool_choice: 'auto',
+            }),
+            max_tokens: request.maxOutputTokens,
+            ...(effort && { reasoning: { effort } }),
+            stream: false,
+            usage: { include: true },
+            // Never a dearer endpoint than the reserved maximum assumes.
+            provider: {
+              max_price: {
+                prompt: Number(rates.inputUsdPer1M),
+                completion: Number(rates.outputUsdPer1M),
+              },
+              require_parameters: true,
+              // No operator may train on the input. One that keeps it for some days
+              // is reached only when the order says so, and then only by name.
+              data_collection: 'deny',
+              ...(route?.storage !== 'kept' && { zdr: true }),
+              ...(route && { only: route.operators }),
+            },
           },
-        },
-        authorize,
-        send,
-        timeoutMs: modelTimeoutMs,
-      })
-      if (!res.ok) {
-        const busy = res.confirmedUnbilled && res.receipt?.httpStatus === 429
+          authorize: permit,
+          send,
+          timeoutMs: modelTimeoutMs,
+          ...(request.signal && { signal: request.signal }),
+        })
+      const efforts = request.tools.length ? [] : ['none', 'low']
+      let res = await post(efforts.shift(), authorize)
+      let reason = await refusal(res)
+      for (const effort of efforts.length ? [...efforts, undefined] : []) {
+        const status = res.ok ? undefined : res.receipt?.httpStatus
+        if ((status !== 400 && status !== 404) || reason !== refusals.unavailable) break
+        res = await post(effort, () => Promise.resolve(!request.signal?.aborted))
+        reason = res.ok || !res.confirmedUnbilled ? undefined : refusals[res.issue]
+      }
+      if (!res.ok)
         return {
           ok: false,
           confirmedUnbilled: res.confirmedUnbilled,
-          busy,
-          ...(res.confirmedUnbilled && { reason: refusals[res.issue] }),
+          busy: res.confirmedUnbilled && res.receipt?.httpStatus === 429,
+          ...(reason && { reason }),
         }
+      const answer = readChat(res.json)
+      if (request.verifyModel) {
+        const reported = z.object({ model: z.string().min(1) }).safeParse(res.json).data?.model
+        if (!reported || (reported !== request.model && reported !== config.price.release))
+          return {
+            ok: false,
+            confirmedUnbilled: false,
+            ...(answer.receipt && { receipt: answer.receipt }),
+          }
       }
-      return readChat(res.json)
+      return answer
     },
   }
 }
@@ -382,7 +458,7 @@ export type ModelGateway = {
   } | null
 }
 // Visibility settings never select an agent model. SQL checks the account and limit again.
-function enabled(entry: InstallationProfile['ai']['openrouter']) {
+export function enabled(entry: InstallationProfile['ai']['openrouter']) {
   return !!entry?.apiKey && entry.agentReady === true && entry.settings.monthlyLimitCents > 0
 }
 export function platformAvailability(entry?: InstallationProfile['ai']['openrouter']): AvailableModel[] {
@@ -402,7 +478,11 @@ export const fallbackConnectModels: AvailableModel[] = fallbackPlatformModels.ma
     available: true,
   }),
 )
-export function platformGateway(profile: () => InstallationProfile, send?: Transport): ModelGateway {
+export function platformGateway(
+  profile: () => InstallationProfile,
+  send?: Transport,
+  refresh?: PriceRefresh,
+): ModelGateway {
   return {
     available: () => platformAvailability(profile().ai.openrouter),
     eurPerUsd() {
@@ -420,7 +500,7 @@ export function platformGateway(profile: () => InstallationProfile, send?: Trans
         !enabled(entry)
       )
         return null
-      const client = openRouterChat({ apiKey: entry.apiKey, price }, send)
+      const client = openRouterChat({ apiKey: entry.apiKey, price, refresh }, send)
       const selected = choice.model
       return {
         client: {

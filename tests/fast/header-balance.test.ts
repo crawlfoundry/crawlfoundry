@@ -16,20 +16,28 @@ const checkedAt = new Date(2026, 11, 23, 11, 42).getTime()
 const parse = (balance: unknown) => HeaderBalance.parse({ organizationId: id, balance }).balance
 const plain = (text: string | null) => text?.replaceAll('\u00a0', ' ') ?? null
 
-await test('each source shows its own currency and an unknown balance never reads as zero', () => {
+await test('every source shows euros and an unknown balance never reads as zero', () => {
   const de = translator('de')
   const wallet = parse({ source: 'wallet', availableCents: 124950 })
   assert.equal(plain(balanceAmount(wallet, 'de')), '1.249,50 €')
   assert.equal(plain(balanceLabel(wallet, de, 'de')), 'Guthaben · Verfügbar 1.249,50 €')
   const connect = parse({ source: 'connect', availableCents: 0, checkedAt })
   assert.equal(plain(balanceLabel(connect, de, 'de')), 'Guthaben · Verfügbar 0,00 € · Stand 11:42')
-  // Cut, not rounded: 48.139 USD must not show as more than is left.
-  const supplier = parse({ source: 'supplier', amountUsd: '1048.139', checkedAt })
-  assert.equal(plain(balanceAmount(supplier, 'de')), '1.048,13 USD')
-  assert.equal(plain(balanceAmount(supplier, 'en')), '1,048.13 USD')
+  // Cut, not rounded: 1,148.139 USD must not show as more than is left.
+  const account = { source: 'supplier', amountUsd: '1148.139', checkedAt }
+  const supplier = parse({ ...account, eurPerUsd: '0.921' })
+  assert.equal(plain(balanceAmount(supplier, 'de')), '1.057,43 €')
+  assert.equal(plain(balanceAmount(supplier, 'en')), '€1,057.43')
   assert.equal(
     plain(balanceLabel(supplier, de, 'de')),
-    'Guthaben · Beim Datenanbieter 1.048,13 USD · Stand 11:42',
+    'Guthaben · Beim Datenanbieter 1.057,43 € · 1.148,13 USD · 1 USD = 0,921 EUR · Stand 11:42',
+  )
+  // Without a rate only the tip names the dollars.
+  const unrated = parse({ ...account, eurPerUsd: null })
+  assert.equal(balanceAmount(unrated, 'de'), null)
+  assert.equal(
+    plain(balanceLabel(unrated, de, 'de')),
+    'Guthaben · Beim Datenanbieter 1.148,13 USD · Stand 11:42',
   )
   for (const [reason, text] of [
     ['none', 'Guthaben'],

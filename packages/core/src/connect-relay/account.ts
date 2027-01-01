@@ -1,6 +1,7 @@
 // The account of an installation that buys through Crawl Foundry. It offers the
 // same interface as a DataForSEO account, so quotes, admission, budgets and
 // receipts of every module stay the same.
+import { setTimeout as wait } from 'node:timers/promises'
 import { z } from 'zod'
 import type { ConnectProduct } from '@crawlfoundry/contracts/connect-installation'
 import { maxParts, type RefusalReason } from '@crawlfoundry/contracts/connect-link'
@@ -9,7 +10,7 @@ import { ProviderError, Unbought, Unsettled, type PartReason } from '../fault.ts
 import { usdCostCents } from '../pricing.ts'
 import type { Refusal } from '../providers/dataforseo-client.ts'
 import { unbilledFault } from '../providers/dataforseo-protocol.ts'
-import { apiRoot, products, type ProductKey } from '../providers/dataforseo-products.ts'
+import { apiRoot, organicLiveMs, products, type ProductKey } from '../providers/dataforseo-products.ts'
 import type { Transport } from '../providers/provider-http.ts'
 import { linkClient, partReason, RelayRefused, RelayUnavailable } from './client.ts'
 import { relayEndpoint, relayPost } from './endpoint.ts'
@@ -33,6 +34,8 @@ export type Order = {
   // that can never be carried out then closes the order at Crawl Foundry instead of
   // waiting for a receipt. Closing deletes every answer that was not collected.
   closes?: boolean
+  // After a persisted intent these callers only collect the original part.
+  once?: boolean
 }
 // Travels in the place of the API password and never leaves the process.
 export const LinkSecret = z.strictObject({
@@ -94,6 +97,7 @@ export function relayAccount(
     // number. Only a request it never received, or one that failed without
     // costs, goes out now.
     const buy = (o: Order): Transport => {
+      if (o.once) return relay.transport(o.operation, o.part ?? 1, 60, () => Promise.resolve(false))
       const { allowed } = o
       if (allowed) {
         const send = rebuy(o, allowed)
@@ -217,6 +221,27 @@ export function relayAccount(
         if (!order || !(await authorize())) throw new ProviderError('access')
         if (request.method === 'POST') {
           if (request.url !== apiRoot + products[kind].path) throw new Error('Invalid receipt request')
+          if (order.once) {
+            const fetchPart = () =>
+              relay.part({
+                action: 'fetch',
+                operation: order.operation,
+                part: order.part ?? 1,
+              })
+            const until = kind === 'liveSerp' ? Date.now() + organicLiveMs + 30_000 : 0
+            let reply = await fetchPart()
+            for (
+              let attempt = 0;
+              reply.state === 'pending' && (until ? Date.now() < until : attempt < 6);
+              attempt++
+            ) {
+              await wait(Math.min(1000 * (attempt + 1), 15_000))
+              if (!(await authorize())) throw new ProviderError('access')
+              reply = await fetchPart()
+            }
+            if (reply.state !== 'answered') throw new Unsettled(partReason(reply))
+            return reply.answer
+          }
           return buy(order)(request)
         }
         return look(order)(request)

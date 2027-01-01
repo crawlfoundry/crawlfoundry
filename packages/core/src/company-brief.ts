@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { parse, type DefaultTreeAdapterTypes as Tree } from 'parse5'
+import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { parse, children, PageBudgetExceeded } from './page-parser.ts'
 import { z } from 'zod'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
@@ -15,6 +16,7 @@ import {
 } from '@crawlfoundry/contracts/company'
 import { DocumentId, Profile, type Note } from '@crawlfoundry/contracts/documents'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
+import { firstChars } from '@crawlfoundry/contracts/whitespace'
 import type { Fetched, FetchJob, FetchPage } from '@crawlfoundry/contracts/fetch'
 import {
   agents,
@@ -32,12 +34,13 @@ import {
   type Tx,
 } from '@crawlfoundry/database'
 import { digest, Fault } from './access.ts'
+import { requireAi } from './ai-display.ts'
 import { readBrand } from './brand-hints.ts'
 import { buyText, type TextQuote } from './connect-texts.ts'
 import { modelRate } from './agent-model-catalog-service.ts'
 import { uuidFrom } from './agent-tools.ts'
 import { logError } from './log.ts'
-import { modelTexts, plain, type TextDeps, type TextOffer } from './model-texts.ts'
+import { modelTexts, plain, textResult, type TextDeps, type PersonalOffer } from './model-texts.ts'
 import { moduleCommand, moduleQuery, purchaseCommand } from './modules.ts'
 import { pageLanguage, websiteLanguage } from './knowledge-text.ts'
 import { readAddress } from './page-address.ts'
@@ -73,9 +76,9 @@ export function briefProfile(text: string, suggested: string[], name: string) {
   )
   return Profile.parse({
     kind: 'profile',
-    brand: name.slice(0, 120),
+    brand: firstChars(name, 120),
     offer: offer.replace(/ {2,}/g, ' ').trim() || text,
-    audience: audience ?? text.slice(0, 2400),
+    audience: audience ?? firstChars(text, 2400),
     tone: tone ?? null,
   })
 }
@@ -106,7 +109,7 @@ export function pageText(html: string) {
       }
       if (skippedTags.has(node.tagName)) continue
     }
-    if ('childNodes' in node) stack.push(...node.childNodes.toReversed())
+    children(node, stack)
   }
   // A cut can halve an emoji, and the database takes whole characters only.
   return {
@@ -128,6 +131,7 @@ type Options = TextDeps & {
   automatic?: boolean
 }
 type Wish = {
+  payWith?: 'wallet' | undefined
   quote: TextQuote | null | undefined
   selection: CompanyBriefQuery['selection']
   rate: string | null
@@ -155,7 +159,7 @@ async function suggestion(tx: Tx, s: Scope, state: string | undefined) {
     ? { id: note.id, version: note.version, lines: note.body.content.split('\n') }
     : undefined
 }
-const signedIn = (actor: Principal) => {
+function signedIn(actor: Principal): asserts actor is Extract<Principal, { kind: 'session' }> {
   if (actor.kind !== 'session') throw new Fault('forbidden')
 }
 
@@ -212,7 +216,7 @@ function readable(
   if (purpose === 'company') return { url, ...pageText(html) }
   const page = { url, ...pageMarkdown(html, url) }
   return purpose === 'content'
-    ? { ...page, issues: analyze(html, origin, path, robots).issues.map(({ rule }) => rule) }
+    ? { ...page, issues: analyze(html, origin, path, { robots }).issues.map(({ rule }) => rule) }
     : page
 }
 
@@ -223,34 +227,47 @@ export async function readCompanyPage(db: Database, fetch: FetchPage, signal: Ab
   const page = signal.aborted ? null : await company.claimPage(db)
   if (!page) return false
   const { id, workspaceId, organizationId, origin, path, purpose } = page
-  const get = (target: Pick<FetchJob, 'origin' | 'path' | 'resource'>, timeout: number) =>
+  const get = (target: Pick<FetchJob, 'origin' | 'path' | 'resource'>, deadline: AbortSignal) =>
     fetch(
       {
         ...{ run: id, ...target },
         binding: { kind: 'public', organizationId, workspaceId, approvalId: id },
       },
-      AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
+      AbortSignal.any([signal, deadline]),
       () => company.recheckPage(db, id),
     )
   const read = async (from: string) => {
-    return { from, reply: await get({ origin: from, path }, pageTimeout) }
+    const deadline = AbortSignal.timeout(pageTimeout)
+    const reply = await get({ origin: from, path }, deadline)
+    return { from, reply, timedOut: deadline.aborted && !signal.aborted }
   }
-  let { from, reply } = await read(origin)
+  let { from, reply, timedOut } = await read(origin)
   // Many websites answer only with or only without "www".
   if (!reply.ok && (reply.reason === 'redirect' || reply.reason === 'dns'))
-    ({ from, reply } = await read(twin(origin)))
-  if (!reply.ok || reply.status !== 200) await company.savePage(db, id, null)
-  else if (purpose !== 'brand') await company.savePage(db, id, readable(from, reply, purpose))
-  else {
+    ({ from, reply, timedOut } = await read(twin(origin)))
+  const content = async (reply: Received) => {
+    if (purpose !== 'brand') return readable(from, reply, purpose)
     const url = from + reply.path
     const picture = async (path: string) => {
-      const answer = await get({ origin: from, path, resource: 'image' }, pictureTimeout)
+      const answer = await get(
+        { origin: from, path, resource: 'image' },
+        AbortSignal.timeout(pictureTimeout),
+      )
       return answer.ok && answer.status === 200 ? answer.image : undefined
     }
     const { title } = pageText(reply.html)
     const brand = await readBrand(reply.html, url, picture)
-    await company.savePage(db, id, { url, title, description: '', text: '', brand })
+    return { url, title, description: '', text: '', brand }
   }
+  let result: Parameters<typeof company.savePage>[2] = null
+  if (reply.ok && reply.status === 200) {
+    try {
+      result = await content(reply)
+    } catch (error) {
+      if (!(error instanceof PageBudgetExceeded)) throw error
+    }
+  } else if (purpose === 'content' && timedOut) result = 'timeout'
+  await company.savePage(db, id, result)
   return true
 }
 
@@ -264,11 +281,11 @@ export function companyBriefs(db: Database, { automatic = false, ...deps }: Opti
   async function offer(
     tx: Tx,
     s: Scope,
-    { selection, rate, source, quote }: Wish,
-  ): Promise<TextOffer | null> {
-    if (!selection && !quote) return null
-    const terms = await texts.offer(tx, s, source, selection ?? undefined, rate, quote)
-    return typeof terms === 'string' ? null : terms
+    { selection, rate, source, quote, payWith }: Wish,
+  ): Promise<PersonalOffer | null> {
+    const terms = await texts.personalOffer(tx, s, source, selection ?? undefined, rate, quote, payWith)
+    if (typeof terms === 'string' || (!selection && !quote && !terms.planStamp)) return null
+    return terms
   }
   // A confirmed profile or a waiting proposal has its own way. The call is a
   // purchase. Confirming the profile needs the right to manage, as before.
@@ -280,13 +297,15 @@ export function companyBriefs(db: Database, { automatic = false, ...deps }: Opti
   }
 
   async function read(actor: Principal, site: WorkspaceId, raw: CompanyBriefQuery) {
-    const { selection } = CompanyBriefQuery.parse(raw)
+    const { selection, payWith } = CompanyBriefQuery.parse(raw)
     const quote = await texts.prepare(actor, site, selection ?? { policy: 'auto' })
     const rate = selection && !quote ? await modelRate(hub) : null
     return moduleQuery(['knowledge', 'agents'], db, actor, site, CompanyBrief, async (tx, s) => {
       await ready(tx, s)
       const paid = await company.briefPaid(tx, s)
-      const terms = paid?.open ? null : await offer(tx, s, { selection, rate, quote, source: 'stored' })
+      const terms = paid?.open
+        ? null
+        : await offer(tx, s, { selection, rate, quote, source: 'stored', payWith })
       const source = await stored(tx, s)
       const known = await suggestion(tx, s, source?.state)
       const enough = source?.enough === true
@@ -295,10 +314,14 @@ export function companyBriefs(db: Database, { automatic = false, ...deps }: Opti
         text: known ? shown(known.lines) : null,
         paid,
         offer: terms && {
+          way: terms.way,
+          ...(terms.google && { google: terms.google }),
+          ...(terms.planStamp && { planStamp: terms.planStamp }),
           ...(terms.connect && { connect: terms.connect.preview }),
           maximumCents: terms.maximumCents,
           stored: enough,
-          automatic: itself && !terms.connect && enough && terms.maximumCents <= automaticBriefCents,
+          automatic:
+            itself && terms.way === 'own_key' && enough && terms.maximumCents <= automaticBriefCents,
           balance: terms.balance,
           address: await company.pageReady(tx, s, 'company'),
         },
@@ -340,8 +363,17 @@ export function companyBriefs(db: Database, { automatic = false, ...deps }: Opti
       z.custom<Begin>(),
       async (tx, s) => {
         await ready(tx, s)
-        const terms = await offer(tx, s, { selection, rate, quote, source: source.kind })
+        await requireAi(tx)
+        const terms = await offer(tx, s, {
+          selection,
+          rate,
+          quote,
+          source: source.kind,
+          payWith: input.payWith,
+        })
         if (!terms) throw new Fault('unavailable')
+        if ((input.way && input.way !== terms.way) || input.planStamp !== terms.planStamp)
+          throw new Fault('conflict')
         if (terms.balance === 'short') throw new Fault('limit_reached')
         if (
           terms.maximumCents > input.maximumCents ||
@@ -371,7 +403,10 @@ export function companyBriefs(db: Database, { automatic = false, ...deps }: Opti
     const ref = input.automatic
       ? identity('automatic', site, begin.state ?? 'none')
       : identity('request', site, input.request)
-    return texts.once(ref, () => order(actor, site, input, begin, ref, quote))
+    return texts.once(
+      JSON.stringify([actor.subject, ref, input.way, input.planStamp, input.payWith]),
+      () => order(actor, site, input, begin, ref, quote),
+    )
   }
   async function order(
     actor: Principal,
@@ -404,7 +439,7 @@ export function companyBriefs(db: Database, { automatic = false, ...deps }: Opti
     // Checked again next to the reservation. Its transaction ends before the call.
     const claim = await purchaseCommand('knowledge', db, actor, site, async (tx, s) => {
       await ready(tx, s)
-      const claimed = await texts.reserve(tx, s, {
+      const claimed = await texts.orderText(tx, s, actor, input, {
         ...{ ref, automatic: input.automatic, source: source.kind },
         ...{ selection, rate, agreedCents: input.maximumCents },
         quote,
@@ -422,11 +457,12 @@ export function companyBriefs(db: Database, { automatic = false, ...deps }: Opti
     if (claim.status !== 'ok') return { status: 'little', paid: claim.paid }
 
     if (claim.connect) {
-      const result = await buyText(db, ref, claim.connect, 'brief', language, content)
+      const result = await buyText(db, actor, ref, claim.connect, 'brief', language, content)
       const paid = await moduleQuery('knowledge', db, actor, site, CompanyBrief.shape.paid, (tx, s) =>
         company.briefPaid(tx, s),
       )
       if (result === undefined) return { status: 'open', paid }
+      if (result.reason) return { status: result.reason, paid }
       return Array.isArray(result.text)
         ? { status: 'ready', text: shown(result.text), paid }
         : { status: 'failed', paid }
@@ -435,7 +471,7 @@ export function companyBriefs(db: Database, { automatic = false, ...deps }: Opti
       briefRequest(model, content, language),
     )
     const lines = briefLines(outcome)
-    const status = !outcome.ok ? 'failed' : lines ? 'ready' : 'little'
+    const status = textResult(outcome, !!lines)
     const total = await texts
       .settle(ref, status, usd, claim)
       .then(() =>
@@ -444,39 +480,16 @@ export function companyBriefs(db: Database, { automatic = false, ...deps }: Opti
         ),
       )
       .catch((error: unknown) => {
+        if ('planId' in claim) throw error
         // The worker closes the call later.
         logError('company_brief.settle_failed', error)
         return claim.paid
       })
+    if (status === 'model_price') return { status, paid: total }
     if (!lines) return { status: status === 'failed' ? 'failed' : 'little', paid: total }
-    await keep(actor, site, begin.state, lines, language)
+    await keepBrief(db, actor, site, begin.state, lines, language)
     return { status: 'ready', text: shown(lines), paid: total }
   }
-  // An unread suggestion under "Knowledge". Agents never read it, and an
-  // existing one stays as it is.
-  async function keep(
-    actor: Principal,
-    site: WorkspaceId,
-    state: string | undefined,
-    lines: string[],
-    language: string,
-  ) {
-    await moduleCommand('knowledge', db, actor, site, async (tx, s) => {
-      const body: Note = {
-        kind: 'note',
-        category: 'fact',
-        chamber: 'client',
-        content: lines.join('\n'),
-        origin: s.domain.slice(0, 240),
-        tags: [],
-        reviewed: false,
-      }
-      const title = language === 'de' ? 'Zusammenfassung der Website' : 'Summary of the website'
-      const draft = { id: noteId(s, state), version: null, title, body, maximumCents: 0 as const }
-      await documents.save(tx, s, draft, digest(JSON.stringify(draft)))
-    }).catch((error: unknown) => logError('company_brief.keep_failed', error))
-  }
-
   // The person started the team with this text on screen. That is the one
   // confirmation, so the analysis task and its proposal are not needed.
   function confirm(actor: Principal, site: WorkspaceId, raw: ConfirmCompanyBrief) {
@@ -512,3 +525,72 @@ export function companyBriefs(db: Database, { automatic = false, ...deps }: Opti
   return { read, write, confirm }
 }
 export type CompanyBriefs = ReturnType<typeof companyBriefs>
+
+// An unread suggestion under "Knowledge". Agents never read it, and an
+// existing one stays as it is.
+export async function keepBrief(
+  db: Database,
+  actor: Principal,
+  site: WorkspaceId,
+  state: string | undefined,
+  lines: string[],
+  language: string,
+) {
+  await moduleCommand('knowledge', db, actor, site, async (tx, s) => {
+    const body: Note = {
+      kind: 'note',
+      category: 'fact',
+      chamber: 'client',
+      content: lines.join('\n'),
+      origin: s.domain.slice(0, 240),
+      tags: [],
+      reviewed: false,
+    }
+    const title = language === 'de' ? 'Zusammenfassung der Website' : 'Summary of the website'
+    const draft = { id: noteId(s, state), version: null, title, body, maximumCents: 0 as const }
+    await documents.save(tx, s, draft, digest(JSON.stringify(draft)))
+  }).catch((error: unknown) => logError('company_brief.keep_failed', error))
+}
+
+export async function briefForDraft(
+  tx: Tx,
+  s: Scope,
+  input: Pick<WriteCompanyBrief, 'language' | 'source'>,
+) {
+  const view = await company.overview(tx, s)
+  if (view.profile || view.proposal) throw new Fault('conflict')
+  const found = input.source.kind === 'stored' ? await stored(tx, s) : undefined
+  const state = found?.state ?? (await stateOf(tx, s))
+  const language = websiteLanguage(
+    found?.languages ?? [],
+    (await marketAccess.siteMarket(tx, s)).language,
+    input.language,
+  )
+  const saved = await suggestion(tx, s, state)
+  const content: BriefSource | undefined =
+    input.source.kind === 'document'
+      ? { kind: 'document', data: input.source.text }
+      : found?.enough
+        ? {
+            kind: 'website',
+            data: { website: found.website, pages: found.pages, searches: found.searches },
+          }
+        : undefined
+  return { language, state, content, saved, note: noteId(s, state) }
+}
+export async function draftPage(
+  db: Database,
+  actor: Principal,
+  site: WorkspaceId,
+  url: string,
+  id: string,
+) {
+  const page = await readAddress(db, actor, site, 'company', url, {
+    id,
+    allow: async (tx, s) => {
+      const view = await company.overview(tx, s)
+      if (view.profile || view.proposal) throw new Fault('conflict')
+    },
+  })
+  return page && page.text.length + page.description.length >= storedChars ? page : undefined
+}

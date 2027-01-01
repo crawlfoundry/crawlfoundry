@@ -9,6 +9,7 @@ import {
 import type { Connection } from '@crawlfoundry/contracts/sources'
 import { automationApi } from './automation-api.ts'
 import { usePage } from './context.ts'
+import { Paged } from './paged.tsx'
 import { ResultPanel, useCommand } from './feature-state.tsx'
 import { auditedInspectionUrl } from './google-index-data.ts'
 import { InspectionFacts } from './google-index.tsx'
@@ -306,14 +307,18 @@ export function PageDialog({
               {history.length > 0 && (
                 <div className="stack compact">
                   <strong>{t('ixHistory')}</strong>
-                  <ol className="ix-past">
-                    {history.map((entry) => (
-                      <li key={entry.at}>
-                        <span className="sub">{shortDay(entry.at, locale)}</span>
-                        <span>{t(`ixStatus_${entry.status}`)}</span>
-                      </li>
-                    ))}
-                  </ol>
+                  <Paged items={history} most={5}>
+                    {(shown) => (
+                      <ol className="ix-past">
+                        {shown.map((entry) => (
+                          <li key={entry.at}>
+                            <span className="sub">{shortDay(entry.at, locale)}</span>
+                            <span>{t(`ixStatus_${entry.status}`)}</span>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </Paged>
                 </div>
               )}
               {pending && <Loading label={t('giBusy')} />}

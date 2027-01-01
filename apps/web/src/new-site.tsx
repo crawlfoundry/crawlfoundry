@@ -1,5 +1,5 @@
 import './new-site.css'
-import { Suspense, useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { canAdminister, type Organization } from '@crawlfoundry/contracts/organization'
 import { Button, Dialog, Loading, Notice, Segments, Select } from '@crawlfoundry/ui'
@@ -123,6 +123,7 @@ type SiteProps = {
   domain?: string
   // Runs once the website exists, before it opens. Its failure never undoes the website.
   added?: (workspaceId: WorkspaceId) => Promise<void>
+  result?: { title: string; content: ReactNode; close: () => void } | undefined
   close: () => void
 }
 
@@ -152,6 +153,12 @@ export function SiteDialog(props: SiteProps) {
   )
   const taking = way === 'take'
   const working = taking ? frame?.busy : busy
+  if (props.result)
+    return (
+      <Dialog title={props.result.title} closeLabel={t('close')} close={props.result.close} settled>
+        {props.result.content}
+      </Dialog>
+    )
   return (
     <Dialog
       title={(taking && frame?.title) || t('addSite')}

@@ -8,7 +8,9 @@ import type { ProviderRequest, Transport } from '@crawlfoundry/core/providers'
 import { agreedCloud } from '../cloud-purchase.ts'
 import { priceReply } from '../dataforseo-rates.ts'
 import { dayLimit } from './daily-limit-fixture.ts'
-import { code, overview } from './keyword-discovery-fixture.ts'
+import { briefSystem } from './company-brief-fixture.ts'
+import { setPurchaseChannel } from '../../packages/database/src/purchase-channel.ts'
+import { code, fanout, overview, routerReply, listing, type Live } from './keyword-discovery-fixture.ts'
 import { listedSpending } from './spending-fixture.ts'
 
 await test('the Cloud sells keyword research from the balance', async () => {
@@ -194,4 +196,160 @@ await test('the Cloud sells keyword research from the balance', async () => {
   await discovery.remove(owner, a, 1)
   assert.deepEqual(await month(), { reserved: 0, consumed: 2, shown: 2 })
   await limit.ended(2)
+})
+
+await test('Cloud AI questions require an open channel and the agreement for this account until dispatch', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { app, worker, owner, a, cash, wallet, agree } = await agreedCloud(resources)
+  const { options } = await briefSystem({ app, worker, admin: cash, owner })
+  const sell = (open: boolean) =>
+    setPurchaseChannel(cash, { channel: 'cloud', supplier: 'openrouter', open, by: 'operator' })
+  let sent = 0
+  let response = routerReply
+  const deps = {
+    profile: options.hub.profile,
+    autocomplete: () => undefined,
+    meter: installationMeter(app),
+    channel: () => 'cloud' as const,
+    send: {
+      ai: () => {
+        sent++
+        return Promise.resolve(response)
+      },
+    },
+  }
+  const shop = keywordDiscoveryService(app, deps)
+  const ai = discoveryRunner(app, { ...deps, aiOnly: true, supplier: () => undefined })
+  await shop.create(owner, a, { seeds: ['Kaffeemaschine'], market: 'DE', language: 'de' })
+  const quote = () => shop.quote(owner, a, 1, fanout)
+  const buy = (q: DiscoveryQuote) =>
+    shop.confirm(owner, a, 1, randomUUID(), {
+      id: q.id,
+      priceVersion: q.priceVersion,
+      maximumCents: q.maximumCents,
+      confirmed: true,
+    })
+  await sell(true)
+  assert.equal(await code(quote), 'not_configured')
+  const { rows } = await cash.query<{ hash: string }>('SELECT billing.model_account() AS hash')
+  await agree({ supplier: 'openrouter', products: ['agent'], accountHash: rows[0]!.hash })
+  const offer = await quote()
+  assert.equal(offer.payer, 'wallet')
+  assert.deepEqual(offer.lines, [])
+  assert.equal(offer.maximumCents, 17)
+  const first = await buy(offer)
+  assert.deepEqual(await wallet(), { balance: 1000, reserved: offer.maximumCents })
+  await sell(false)
+  assert.deepEqual((await shop.models(owner, a)).models, [])
+  assert.equal(await ai.step(first.id), true)
+  assert.equal(sent, 0)
+  assert.deepEqual(await wallet(), { balance: 1000, reserved: 0 })
+  await sell(true)
+  const second = await buy(await quote())
+  assert.equal(await ai.step(second.id), true)
+  assert.equal(await ai.step(second.id), false)
+  assert.equal(sent, 1)
+  assert.deepEqual(await wallet(), { balance: 998, reserved: 0 })
+
+  response = JSON.stringify({ ...JSON.parse(routerReply), output: 'unreadable' })
+  const broken = await buy(await quote())
+  const peer = discoveryRunner(app, { ...deps, aiOnly: true, supplier: () => undefined })
+  assert.deepEqual((await Promise.all([peer.step(broken.id), ai.step(broken.id)])).sort(), [false, true])
+  assert.equal(sent, 2)
+  assert.deepEqual(await wallet(), { balance: 998, reserved: 0 })
+  const costs = await cash.query(
+    `SELECT s.operator_only,s.cost_eur>0 AS paid,t.charged_cents,t.held_cents
+    FROM data.discovery_send s JOIN data.discovery_task t ON t.id=s.task_id WHERE t.id=$1`,
+    [broken.id],
+  )
+  assert.deepEqual(costs.rows, [{ operator_only: true, paid: true, charged_cents: 0, held_cents: 0 }])
+  const next = await buy(await quote())
+  // Another purchase uses the remaining loss allowance before the first question leaves.
+  await cash.query(
+    `WITH u AS (INSERT INTO app.provider_usage(id,kind,maximum_cents,created_at)
+       VALUES(gen_random_uuid(),'openrouter',100,$1) RETURNING id)
+     INSERT INTO jobs.company_brief(id,workspace_id,organization_id,customer_id,actor,automatic,source,
+       created_at,maximum_cents,price_version)
+     SELECT u.id,w.id,w.organization_id,w.customer_id,$2,false,'document',$1,150,2
+     FROM app.workspace w,u WHERE w.id=$3`,
+    [Date.now(), owner.subject, a],
+  )
+  assert.equal(await ai.step(next.id), true)
+  assert.equal(sent, 2)
+  assert.deepEqual(await wallet(), { balance: 998, reserved: 0 })
+  const refused = await cash.query('SELECT issue FROM data.discovery_task WHERE id=$1', [next.id])
+  assert.deepEqual(refused.rows, [{ issue: 'limit' }])
+  await cash.query(`CREATE OR REPLACE FUNCTION billing.unusable_text_limit() RETURNS integer
+    LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $$ SELECT 1 $$`)
+  const blocked = await quote()
+  assert.equal(await code(() => buy(blocked)), 'not_configured')
+  assert.equal(sent, 2)
+})
+
+await test('Google questions keep the Cloud receipt but charge only readable deliveries', async () => {
+  await using resources = new AsyncDisposableStack()
+  const cloud = await agreedCloud(resources)
+  const { app, worker, owner, a, profile, cash, wallet, hosted, paid } = cloud
+  await cloud.sell(true)
+  await cloud.agree()
+  const autocomplete = () => undefined
+  const shop = providerHub(app, undefined, { hosted: { scope: profile, supplier: hosted } })
+  const discovery = keywordDiscoveryService(app, {
+    profile: () => shop.profile(),
+    autocomplete,
+    meter: installationMeter(app),
+    channel: () => 'cloud',
+    hosted: shop.hosted,
+  })
+  const hub = providerHub(worker, undefined, { hosted: { scope: profile, supplier: paid } })
+  let proof = ''
+  let posts = 0
+  const dataforseo: Transport = (request) =>
+    new Promise<string>((resolve) => {
+      if (request.url.endsWith('/appendix/user_data')) return resolve(priceReply())
+      if (request.url.endsWith('/id_list')) return resolve(proof)
+      posts++
+      const reply = JSON.parse(overview(request, ['Was kostet ein Kran?'])) as Live
+      const task = reply.tasks[0]
+      proof = listing(task, task.id!)
+      if (posts === 1) task.result = [{}]
+      resolve(JSON.stringify(reply))
+    })
+  const runner = discoveryRunner(worker, {
+    profile: () => hub.profile(),
+    supplier: hub.supplier,
+    autocomplete,
+    meter: installationMeter(worker),
+    send: { dataforseo },
+    receiptDelays: [],
+  })
+  await discovery.create(owner, a, { seeds: ['Kran'], language: 'de', market: 'DE' })
+  const buy = async () => {
+    const quote = await discovery.quote(owner, a, 1, { kind: 'related', modes: ['questions'] })
+    assert.equal(quote.emptyCents, 2)
+    assert.equal(quote.maximumCents, 4)
+    await discovery.confirm(owner, a, 1, randomUUID(), {
+      id: quote.id,
+      maximumCents: quote.maximumCents,
+      priceVersion: quote.priceVersion,
+      confirmed: true,
+    })
+    await runner.step(quote.id)
+    return quote.id
+  }
+  const before = await wallet()
+  assert.ok(before)
+  const id = await buy()
+  assert.deepEqual(await wallet(), before)
+  const amounts = await cash.query(
+    'SELECT operator_only, cost_eur>0 AS paid FROM data.discovery_send WHERE task_id=$1',
+    [id],
+  )
+  assert.deepEqual(amounts.rows, [{ operator_only: true, paid: true }])
+  await buy()
+  assert.equal(posts, 2)
+  assert.equal((await wallet())?.balance, before.balance - 2)
+  const found = await discovery.candidates(owner, a, 1, { groupedQuestions: true })
+  assert.equal(found.rows[0]?.metrics?.volume, 100)
+  assert.equal(found.rows[0]?.provenance[0]?.group, 'questions')
 })

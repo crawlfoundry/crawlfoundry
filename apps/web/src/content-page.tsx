@@ -1,16 +1,28 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { AuditId, UrlId } from '@crawlfoundry/contracts/access'
 import { ScorePart, type Opportunity, type StepAction } from '@crawlfoundry/contracts/agent/content'
-import { ActionMenu, Button, Icon, Loading, Notice, PageHeader, urlPath } from '@crawlfoundry/ui'
-import { useContentActions, useContentRights } from './content-actions.ts'
+import {
+  ActionMenu,
+  Button,
+  Icon,
+  Loading,
+  Notice,
+  PageHeader,
+  Panel,
+  urlPath,
+  type Crumb,
+} from '@crawlfoundry/ui'
+import { plannable, useContentActions, useContentRights } from './content-actions.ts'
+import { useComparisonEntry } from './content-comparison-entry.ts'
 import { gone, useOpportunities, usePageScore } from './content-api.ts'
 import { useComparison } from './content-compare.tsx'
 import { Course, type Insight } from './content-course.tsx'
 import { Evidence } from './content-evidence.tsx'
 import { Hero } from './content-hero.tsx'
-import { useFigures } from './content-parts.tsx'
+import { nextText, useFigures } from './content-parts.tsx'
 import { PageQueries } from './content-queries.tsx'
 import { SearchProblem, useSearchSource } from './content-search-source.tsx'
+import { CurrentGoogleAiPage } from './search-ai.tsx'
 import { useSearchData } from './content-source.tsx'
 import { AgentStart, useAgentStart } from './content-start.tsx'
 import { StepsPanel } from './content-steps.tsx'
@@ -27,8 +39,9 @@ export const rememberTitle = (row: Opportunity) => {
   if (row.pageId && row.title) titles.set(row.pageId, row.title)
 }
 
-export function ContentPage({ pageId, back }: { pageId: UrlId; back: () => void }) {
+export function ContentPage({ pageId, area }: { pageId: UrlId; area: Crumb }) {
   const { t, site, search, path, href, go, openSite } = usePage()
+  const compareQuestion = useComparisonEntry()
   const { day } = useFigures()
   const { tasks, writes } = useContentRights()
   const start = useStartState()
@@ -51,6 +64,24 @@ export function ContentPage({ pageId, back }: { pageId: UrlId; back: () => void 
   const answer = insight?.page.status
   // An imported page has no answer to judge, but it was read.
   const dead = insight && (answer == null ? !insight.page.facts : answer >= 400)
+  function careStep() {
+    if (!row?.careAction || row.next || row.left) return null
+    return (
+      <Panel title={t('coSteps')}>
+        <div className="cx-fill cx-calm">
+          <b>{nextText(t, row)}</b>
+          {tasks && (
+            <Button
+              disabled={!plannable(row) || actions.command.pending}
+              onClick={() => actions.plan(pageId, row.careAction)}
+            >
+              {t('coPlan')}
+            </Button>
+          )}
+        </div>
+      </Panel>
+    )
+  }
   const stand = [
     score && t('coPagesAt', { date: day(score.at) }),
     list.data?.period && t('coClicksTo', { date: day(list.data.period.to) }),
@@ -59,16 +90,7 @@ export function ContentPage({ pageId, back }: { pageId: UrlId; back: () => void 
     <>
       <PageHeader<View>
         title={title}
-        lead={
-          <Button
-            variant="ghost"
-            icon="left"
-            className="icon-only"
-            title={t('coBack')}
-            aria-label={t('coBack')}
-            onClick={back}
-          />
-        }
+        trail={[area]}
         tabs={{
           label: t('coViews'),
           selected: view,
@@ -82,10 +104,9 @@ export function ContentPage({ pageId, back }: { pageId: UrlId; back: () => void 
         }}
         actions={
           <>
-            {writes && <AuditStart state={start} icon={t('coCheckPage')} />}
             {score && (
               <a
-                className="btn ghost icon-only"
+                className="btn icon-only"
                 href={score.url}
                 target="_blank"
                 rel="noreferrer"
@@ -95,17 +116,40 @@ export function ContentPage({ pageId, back }: { pageId: UrlId; back: () => void 
                 <Icon name="external" />
               </a>
             )}
+            {writes && <AuditStart state={start} icon={t('coCheckPage')} />}
             {score && (
               <ActionMenu
                 label={t('coMore')}
                 items={[
-                  ...(tasks && row?.next && !row.left
+                  ...(writes
+                    ? [
+                        {
+                          id: 'compare',
+                          label: t('cmOpen'),
+                          icon: 'checked' as const,
+                          act: () =>
+                            go(path, { site: site.workspaceId, coView: 'compare', url: pageId }),
+                        },
+                        ...(compareQuestion
+                          ? [
+                              {
+                                id: 'comparison',
+                                label: t('cvOpen'),
+                                icon: 'compare' as const,
+                                act: () =>
+                                  compareQuestion({ phrase: row?.keyword ?? '', own: score.url }),
+                              },
+                            ]
+                          : []),
+                      ]
+                    : []),
+                  ...(tasks && row && plannable(row)
                     ? [
                         {
                           id: 'plan',
                           label: t('coPlan'),
                           icon: 'plus' as const,
-                          act: () => actions.plan(pageId),
+                          act: () => actions.plan(pageId, row.careAction),
                         },
                       ]
                     : []),
@@ -141,7 +185,7 @@ export function ContentPage({ pageId, back }: { pageId: UrlId; back: () => void 
           title={t('notAvailable')}
           description={t('coPageGone')}
           tone="amber"
-          action={<Button onClick={back}>{t('coBack')}</Button>}
+          action={<Button onClick={area.open}>{t('coBack')}</Button>}
         />
       ) : scoreQuery.isError ? (
         <LoadProblem query={scoreQuery} />
@@ -150,6 +194,7 @@ export function ContentPage({ pageId, back }: { pageId: UrlId; back: () => void 
       ) : (
         <>
           <SearchProblem search={source} />
+          <CurrentGoogleAiPage state={source.state} address={score.url} />
           {dead && (
             <section className="panel cx-err" role="status">
               <Icon name="error" />
@@ -164,6 +209,7 @@ export function ContentPage({ pageId, back }: { pageId: UrlId; back: () => void 
               key={pageId + ' ' + score.at}
               {...{ score, row, title }}
               waiting={list.isPending}
+              care={careStep()}
               page={insight?.page ?? null}
             />
           ) : view === 'leistung' ? (
@@ -209,7 +255,8 @@ function Assessment({
   title,
   waiting,
   page,
-}: Shown & { title: string; waiting: boolean; page: Insight['page'] | null }) {
+  care,
+}: Shown & { title: string; waiting: boolean; page: Insight['page'] | null; care: ReactNode }) {
   const { search, go, path } = usePage()
   const agent = useAgentStart()
   const data = useStoredSearch()
@@ -228,7 +275,7 @@ function Assessment({
       />
       <div className="cx-cols wide">
         {proof && <Evidence {...{ score, page, row, data, compare, ask }} part={proof} />}
-        <StepsPanel {...{ score, row, title, chosen, choose, agent }} />
+        {care || <StepsPanel {...{ score, row, title, chosen, choose, agent }} />}
       </div>
       <AgentStart start={agent} />
     </>

@@ -5,20 +5,20 @@ Crawl Foundry reads clicks, impressions, search queries, pages, index and links 
 ## Before you start
 
 - Your website is verified in [Bing Webmaster Tools](https://www.bing.com/webmasters).
-- The operator has [set up Bing once](#for-operators). Otherwise the window says **Bing is still locked** and names the address to send to the operator. The operator sets up the access in the same window and then goes on with the website.
+- The operator has [set up Bing once](#for-operators). Otherwise the window says **Bing is not open yet** and names the address to send to the operator. The operator sets up the access in the same window and then goes on with the website.
 - You may manage the connections of the website.
 
 ## Connect
 
 1. Open the settings of the website, then **Connections**, and select **Connect Bing**.
-2. Select **Sign in at Bing** and sign in with the Microsoft account in which the website is verified.
+2. Select **Sign in to Bing** and sign in with the Microsoft account in which the website is verified.
 3. When you return, the window says whether Bing knows your website in this account, and fetches the first values.
 
 Crawl Foundry asks for read access only. If you share the sign-in with the managers of the organization, they connect further websites of the same account without a new sign-in.
 
 You can also start in **Overview → Search**: **Connect Bing** stands there beside Google, and you return to the same place after the sign-in.
 
-Afterwards new figures arrive once a day by themselves. **Fetch values** reads them right away, once a minute at most.
+Afterwards new figures arrive once a day by themselves. In the connection dialog, choose **Check now** to refresh the figures.
 
 ## Read Google and Bing together
 
@@ -38,9 +38,9 @@ If only Bing is connected, its figures stand alone. The export contains the figu
 
 The row of the connection names the reason and the next step. Stored values stay readable.
 
-- **The sign-in at Bing is no longer valid**: Select **Sign in again**. The automatic fetch waits until then. The new sign-in counts for every website that reads with it.
-- **Bing did not answer** or **takes no further requests**: Crawl Foundry tries three times within a good hour, and again the next day.
-- **Bing refused the access of this installation**: Only the operator can fix that.
+- If Bing refuses access, choose **Sign in again**. Your saved figures remain available. Automatic updates pause until you sign in again. This renews access for all websites using that account.
+- If Bing does not respond or its limit has been reached, wait and choose **Check again**.
+- If Bing rejects the installation itself, ask the operator to check the connection.
 
 Archived websites and websites without the module Search Console are left out. The fetch goes on within an hour after you bring them back.
 
@@ -53,7 +53,7 @@ Archived websites and websites without the module Search Console are left out. T
 | Queries and pages      | weekly       | 16 months, up to 1,000 rows with the most clicks per week and kind     |
 | Links                  | ongoing      | Latest state, linking pages only for the ten pages with the most links |
 
-Addresses with credentials and addresses of other websites are dropped. **Disconnect source** deletes every value from Bing for good. If no other website uses the sign-in, it is deleted too. You can also revoke the access in your Microsoft account.
+Addresses with credentials and addresses of other websites are dropped. **Disconnect** deletes every value from Bing for good. If no other website uses the sign-in, it is deleted too. You can also revoke the access in your Microsoft account.
 
 ## Read with programs
 

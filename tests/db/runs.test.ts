@@ -2,12 +2,18 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { OperationId } from '@crawlfoundry/contracts/access'
+import { OpenState } from '@crawlfoundry/contracts/orders'
+import { jobsPerPage } from '@crawlfoundry/contracts/audit'
 import { AgentRunId } from '@crawlfoundry/contracts/agents'
 import { AreaGridConfig } from '@crawlfoundry/contracts/documents'
 import { MarketSelection } from '@crawlfoundry/contracts/market-library'
-import { RunPage } from '@crawlfoundry/contracts/runs'
+import { cancellationReceipt, RunCancellation, RunPage } from '@crawlfoundry/contracts/runs'
 import {
   buyMarket,
+  dashboard,
+  dashboardStates,
+  ordersPage,
   exportService,
   exportSources,
   quoteMarket,
@@ -15,7 +21,9 @@ import {
   startAudit,
 } from '@crawlfoundry/core'
 import { schedulePass, type ModelGateway } from '@crawlfoundry/core/agent-loop'
-import { agents } from '@crawlfoundry/database'
+import { agents, sessionScope, type Database } from '@crawlfoundry/database'
+import { currentView } from '../../packages/core/src/audit.ts'
+import { agentServer } from '../agent.ts'
 import { pricing, schedulerStore } from '../../apps/worker/src/agent/store.ts'
 import { aiCheck } from '../capabilities/ai-visibility.ts'
 import { setup, standard } from '../setup.ts'
@@ -62,6 +70,8 @@ await test('crawls and research share one list, their own rules and one way to s
       crawls.slice(0, 2).toReversed(),
     )
     assert.deepEqual((await runs.list(owner, a, { origin: 'schedule' })).items, [])
+    const audits = await runs.list(owner, a, { q: 'audit' })
+    assert.deepEqual(audits.items, own.items)
     const named = await runs.organization.list(owner, org, { q: 'kaffeemaschine' })
     assert.ok(named.items.some((run) => run.id === order))
     assert.ok(named.items.every((run) => run.subject === 'Kaffeemaschine'))
@@ -106,6 +116,26 @@ await test('crawls and research share one list, their own rules and one way to s
       cancellable: true,
     })
     assert.equal((await runs.get(reader, a, order)).cancellable, false)
+    const { view } = await dashboard(t.app, reader)
+    assert.ok(view)
+    const hidden = { maximumCents: null, chargedCents: null, heldCents: null }
+    const receipt = OperationId.parse(order)
+    for (const filter of [{ kind: 'discovery' as const }, { receipt }]) {
+      const page = await ordersPage(t.app, reader, { view, workspaceId: a, ...filter })
+      assert.partialDeepStrictEqual(
+        page.rows.find((row) => row.operationId === receipt),
+        {
+          detail: hidden,
+          cancellable: false,
+        },
+      )
+    }
+    assert.deepEqual((await runs.get(reader, a, order)).cost, {
+      maximumCents: null,
+      chargedCents: null,
+      reservedCents: null,
+      supplierUsd: null,
+    })
   })
 
   await suite.test('strangers see and stop nothing', async () => {
@@ -121,8 +151,71 @@ await test('crawls and research share one list, their own rules and one way to s
     assert.equal(await code(() => runs.cancel(editor, a, order)), 'forbidden')
   })
 
+  await suite.test('each dashboard cell opens the same rows', async () => {
+    const { view } = await dashboard(t.app, owner)
+    assert.ok(view)
+    const { states } = await dashboardStates(t.app, owner, { view })
+    const matching = await ordersPage(t.app, owner, { view, term: 'audit' })
+    const audits = await ordersPage(t.app, owner, { view, kind: 'audit' })
+    assert.deepEqual(matching.rows, audits.rows)
+    assert.ok(
+      states.some((s) => s.workspaceId === a && s.service === 'rankings' && s.state === 'queued'),
+    )
+    for (const { workspaceId, service, state, count } of states) {
+      const page = await ordersPage(t.app, owner, { view, workspaceId, service, state })
+      assert.equal(page.total, count)
+      assert.ok(page.rows.every((row) => row.state === state))
+    }
+    const { createdAt: from } = await runs.get(owner, a, order)
+    const filter = { view, workspaceId: a, owned: 'yes', from } as const
+    const board = await dashboardStates(t.app, owner, filter)
+    const group = board.states.filter((row) => row.service === 'rankings')
+    let open = 0
+    for (const state of OpenState.options) {
+      const page = await ordersPage(t.app, owner, { ...filter, service: 'rankings', state })
+      assert.equal(page.total, group.find((row) => row.state === state)?.count ?? 0)
+      assert.ok(page.rows.every((row) => row.state === state && row.createdAt >= from))
+      open += page.total
+    }
+    assert.ok(open > 0)
+    assert.equal(
+      open,
+      group.reduce((n, row) => n + row.count, 0),
+    )
+    const { view: reading } = await dashboard(t.app, reader)
+    assert.ok(reading)
+    assert.equal((await ordersPage(t.app, reader, { view: reading, owned: 'yes' })).total, 0)
+    assert.deepEqual((await dashboardStates(t.app, reader, { view: reading, owned: 'yes' })).states, [])
+    const { view: foreign } = await dashboard(t.app, other)
+    assert.ok(foreign)
+    await assert.rejects(dashboardStates(t.app, other, { view: foreign, organizationId: org }), {
+      code: 'not_found',
+    })
+    await assert.rejects(ordersPage(t.app, other, { view: foreign, workspaceId: a, term: 'audit' }), {
+      code: 'not_found',
+    })
+    assert.deepEqual((await dashboardStates(t.app, other, { view: foreign })).states, [])
+    const createdAt = from
+    for (const kind of ['audit', 'discovery'] as const) {
+      const receipt = kind === 'audit' ? crawls[0] : OperationId.parse(order)
+      const before = await ordersPage(t.app, owner, { view, kind, receipt, to: createdAt })
+      assert.equal(before.total, 0)
+      assert.deepEqual(before.counts, {})
+      const after = await ordersPage(t.app, owner, { view, kind, from: createdAt })
+      assert.ok(after.rows.length > 0)
+      assert.ok(after.rows.every((row) => row.createdAt >= createdAt))
+    }
+    assert.deepEqual((await dashboardStates(t.app, owner, { view, to: 1 })).states, [])
+    await assert.rejects(ordersPage(t.app, owner, { view, from: 1, to: 1 }), { code: 'invalid_request' })
+  })
+
   await suite.test('stopping releases what was reserved and repeats without effect', async () => {
     const stopped = await runs.organization.cancel(owner, org, order)
+    assert.partialDeepStrictEqual(RunCancellation.parse(cancellationReceipt(stopped)), {
+      kind: 'discovery',
+      billing: 'answered_only',
+      sent: 0,
+    })
     assert.partialDeepStrictEqual(stopped, {
       state: 'cancelled',
       cost: { chargedCents: 0, reservedCents: 0 },
@@ -137,6 +230,77 @@ await test('crawls and research share one list, their own rules and one way to s
     assert.ok(stopping.state === 'cancelled' || stopping.stopping)
     assert.deepEqual(await runs.cancel(owner, a, crawls[0]), stopping)
   })
+
+  await suite.test('orders keep the same counts and cursor across sources and websites', async () => {
+    for (let i = 0; i < jobsPerPage; i++) await crawl(i % 2 ? a : b)
+    const { view } = await dashboard(t.app, owner)
+    assert.ok(view)
+    const first = await ordersPage(t.app, owner, { view })
+    assert.ok(first.next)
+    const second = await ordersPage(t.app, owner, { view, cursor: first.next })
+    assert.ok(second.previous)
+    assert.deepEqual(second.counts, first.counts)
+    assert.deepEqual(await ordersPage(t.app, owner, { view, cursor: second.previous }), first)
+    const rows = [...first.rows, ...second.rows]
+    assert.equal(new Set(rows.map((row) => row.operationId)).size, first.total)
+    assert.partialDeepStrictEqual(
+      rows.find((row) => row.operationId === String(order)),
+      {
+        kind: 'discovery',
+        target: { kind: 'discovery', id: 1 },
+        workspaceId: a,
+      },
+    )
+    await t.admin.query(
+      "UPDATE app.organization SET disabled_modules='{keywords}',modules_version=modules_version+1 WHERE id=$1",
+      [org],
+    )
+    const { view: current } = await dashboard(t.app, owner)
+    assert.ok(current)
+    assert.equal((await ordersPage(t.app, owner, { view: current, kind: 'discovery' })).total, 0)
+    assert.ok(
+      !(await dashboardStates(t.app, owner, { view: current })).states.some(
+        (s) => s.service === 'rankings',
+      ),
+    )
+  })
+})
+
+await test('a page of link checks skips old runs and follows the write right even for another starter', async () => {
+  await using t = await setup()
+  const { a, owner, reader, editor } = t.fixture
+  const size = 10_000
+  const start = Date.now() - size
+  await t.admin.query(
+    `INSERT INTO data.link_check(workspace_id,epoch,actor,domain,day,state,created_at,finished_at)
+     SELECT $1,$2,$3,'garten.example','2025-11-01',
+       CASE WHEN n=$4 THEN 'running' ELSE 'complete' END,
+       $5::bigint+n,CASE WHEN n<$4 THEN $5::bigint+n END
+     FROM generate_series(1,$4::integer) n`,
+    [a, t.epoch, owner.subject, size, start],
+  )
+  const { view } = await dashboard(t.app, editor)
+  assert.ok(view)
+  const filter = { view, workspaceId: a, kind: 'linkCheck' as const }
+  const from = start + size - jobsPerPage
+  const first = await ordersPage(t.app, editor, { ...filter, from })
+  assert.equal(first.total, jobsPerPage + 1)
+  assert.equal(first.rows.length, jobsPerPage)
+  assert.ok(first.next)
+  const last = await ordersPage(t.app, editor, { ...filter, from, cursor: first.next })
+  assert.equal(last.rows.length, 1)
+  assert.equal(last.rows[0]?.createdAt, from)
+  assert.equal(last.next, null)
+  const running = first.rows[0]
+  assert.ok(running && !running.mine && running.cancellable)
+  assert.equal((await ordersPage(t.app, editor, { ...filter, receipt: running.operationId })).total, 1)
+  const { states } = await dashboardStates(t.app, editor, { view, workspaceId: a })
+  assert.partialDeepStrictEqual(states, [{ service: 'backlinks', state: 'running', count: 1 }])
+  const runs = runService(t.app)
+  assert.equal((await runs.get(reader, a, running.operationId)).cancellable, false)
+  assert.equal(await code(() => runs.cancel(reader, a, running.operationId)), 'forbidden')
+  assert.equal((await runs.get(editor, a, running.operationId)).cancellable, true)
+  assert.equal((await runs.cancel(editor, a, running.operationId)).state, 'cancelled')
 })
 
 await test('a check of a domain belongs to the organization and stops there', async () => {
@@ -158,6 +322,28 @@ await test('a check of a domain belongs to the organization and stops there', as
     cost: { maximumCents: 25, chargedCents: null, reservedCents: 25 },
     cancellable: true,
   })
+  const { view } = await dashboard(s.t.app, owner)
+  assert.ok(view)
+  const checks = await ordersPage(s.t.app, owner, { view, organizationId: org, kind: 'domainCheck' })
+  assert.equal(checks.total, 1)
+  assert.partialDeepStrictEqual(checks.rows[0], {
+    workspaceId: null,
+    organizationId: org,
+    cancellable: true,
+    target: { kind: 'domainCheck', id: 1 },
+    detail: { sent: 1 },
+  })
+  assert.equal((await ordersPage(s.t.app, owner, { view, workspaceId: a })).total, 0)
+  const { states } = await dashboardStates(s.t.app, owner, { view, organizationId: org })
+  assert.deepEqual(states, [
+    { workspaceId: null, organizationId: org, service: 'reports', state: 'running', count: 1 },
+  ])
+  for (const { count, ...cell } of states) {
+    const page = await ordersPage(s.t.app, owner, { view, ...cell })
+    assert.equal(page.total, count)
+    assert.deepEqual(page.rows, checks.rows)
+  }
+  assert.deepEqual((await dashboardStates(s.t.app, owner, { view, workspaceId: a })).states, [])
   assert.deepEqual((await runs.list(owner, a)).items, [])
   assert.equal(await code(() => runs.organization.get(other, org, run.id)), 'not_found')
   // Who works on single websites does not see the checks of the organization.
@@ -166,6 +352,20 @@ await test('a check of a domain belongs to the organization and stops there', as
   assert.equal((await runs.organization.get(editor, org, run.id)).cancellable, false)
   for (const who of [reader, editor])
     assert.equal(await code(() => runs.organization.cancel(who, org, run.id)), 'forbidden')
+  await s.admin('UPDATE data.domain_check SET actor=$1 WHERE purchase_id=$2', [reader.subject, run.id])
+  await s.admin('UPDATE jobs.check_order SET actor=$1 WHERE id=$2', [reader.subject, run.id])
+  const { view: readView } = await dashboard(s.t.app, reader)
+  assert.ok(readView)
+  const own = await ordersPage(s.t.app, reader, {
+    view: readView,
+    workspaceId: null,
+    organizationId: org,
+  })
+  assert.partialDeepStrictEqual(own.rows[0], { mine: true, cancellable: false })
+  assert.equal((await runs.organization.get(reader, org, run.id)).cancellable, false)
+  assert.equal(await code(() => runs.organization.cancel(reader, org, run.id)), 'forbidden')
+  await s.admin('UPDATE jobs.check_order SET actor=$1 WHERE id=$2', [owner.subject, run.id])
+  await s.admin('UPDATE data.domain_check SET actor=$1 WHERE purchase_id=$2', [owner.subject, run.id])
   for (let i = 0; i < 2; i++)
     assert.partialDeepStrictEqual(await runs.organization.cancel(owner, org, run.id), {
       state: 'running',
@@ -224,6 +424,54 @@ await test('a purchase of domain data keeps its own rules', async () => {
   })
 })
 
+await test('texts of the lab and of a study keep the area they were bought in', async () => {
+  await using t = await setup()
+  await using server = await agentServer(t)
+  const { a, org, customerA, owner, reader } = t.fixture
+  const bought = { analysis: randomUUID(), study: randomUUID(), answer_lab: randomUUID() }
+  // Only the entries matter here, so the plans behind them are left out.
+  await t.admin.query('ALTER TABLE jobs.company_brief DISABLE TRIGGER USER')
+  for (const [source, id] of Object.entries(bought)) {
+    await t.admin.query(
+      `INSERT INTO app.provider_usage(id,kind,maximum_cents,cost_cents,created_at,settled_at)
+       VALUES($1,'openrouter',7,3,$2,$2)`,
+      [id, Date.now()],
+    )
+    await t.admin.query(
+      `INSERT INTO jobs.company_brief(id,workspace_id,organization_id,customer_id,actor,automatic,source,result,
+         created_at,maximum_cents,charged_cents,settled_at) VALUES($1,$2,$3,$4,$5,false,$6,'ready',$7,7,3,$7)`,
+      [id, a, org, customerA, owner.subject, source, Date.now()],
+    )
+  }
+  await t.admin.query('ALTER TABLE jobs.company_brief ENABLE TRIGGER USER')
+  const runs = runService(t.app)
+  const ids = async (filter: object) => (await runs.list(owner, a, filter)).items.map(({ id }) => id)
+  assert.deepEqual(new Set(await ids({})), new Set(Object.values(bought)))
+  assert.deepEqual(await ids({ kinds: ['answerLab'] }), [bought.answer_lab])
+  assert.deepEqual(await ids({ kinds: ['studyWording'] }), [bought.study])
+  assert.deepEqual(await ids({ q: 'Such-Labor' }), [bought.answer_lab])
+  assert.deepEqual(await ids({ q: 'Tiefenanalyse' }), [bought.study])
+  assert.deepEqual((await runs.list(reader, a)).items, [])
+
+  // A connection sees a purchase only with the right to its area, also by its ID.
+  const read = ['read' as const]
+  for (const [rights, own] of [
+    [{ knowledge: read }, [bought.analysis]],
+    [{ knowledge: read, competitors: read }, [bought.analysis, bought.study]],
+    [{ ai_visibility: read }, [bought.answer_lab]],
+  ] as const) {
+    const program = await server.connect('api', { rights })
+    const path = `/api/v1/sites/${a}/runs`
+    const { status, text } = await server.rest(program, 'GET', path)
+    assert.equal(status, 200, text)
+    for (const id of Object.values(bought)) {
+      const seen = own.some((entry) => entry === id)
+      assert.equal(text.includes(id), seen, JSON.stringify([rights, id]))
+      assert.equal((await server.rest(program, 'GET', path + '/' + id)).status, seen ? 200 : 404)
+    }
+  }
+})
+
 await test('a stopped grid measurement collects what was sent and buys nothing more', async () => {
   await using resources = new AsyncDisposableStack()
   const t = await selfhost(resources)
@@ -249,6 +497,7 @@ await test('a stopped grid measurement collects what was sent and buys nothing m
     stopping: true,
     cancellable: false,
   })
+  assert.equal(run.sent, 27)
   await runs.cancel(t.owner, t.a, run.id)
   t.supplier.ready = true
   await t.tick(5)
@@ -372,8 +621,47 @@ await test('an agent run can be stopped before its model is called', async () =>
   assert.ok(run)
   assert.partialDeepStrictEqual(run, { state: 'queued', mine: true, cancellable: true })
   assert.ok(run.cost.maximumCents && run.cost.reservedCents === run.cost.maximumCents)
+  const { view } = await dashboard(t.app, t.owner)
+  assert.ok(view && run.agentId)
+  const filter = { view, agent: 'agent:' + run.agentId }
+  const orders = await ordersPage(t.app, t.owner, filter)
+  assert.equal(orders.total, 1)
+  assert.partialDeepStrictEqual(orders.rows[0], {
+    kind: 'agent',
+    target: { kind: 'agent', id: run.id },
+    detail: { agentId: run.agentId },
+  })
+  assert.equal((await ordersPage(t.app, t.owner, { view, agent: 'agent:' + randomUUID() })).total, 0)
+  assert.equal((await runs.list(t.owner, t.a, { agentId: run.agentId })).items[0]?.id, run.id)
+  assert.deepEqual((await dashboardStates(t.app, t.owner, { view })).agents, {
+    running: 1,
+    waiting: 0,
+    completed: 0,
+  })
+  assert.equal((await ordersPage(t.app, t.owner, { view, agentState: 'running' })).total, 1)
+  const later = { view, from: run.createdAt + 1 }
+  assert.equal((await dashboardStates(t.app, t.owner, later)).agents.running, 0)
+  const live = await dashboardStates(t.app, t.owner, { ...later, currentAgents: 'yes' })
+  assert.equal(live.agents.running, orders.total)
+  assert.ok(!live.states.some((s) => s.service === 'agents'))
+  const owned = { ...later, owned: 'yes', currentAgents: 'yes', figures: '1' } as const
+  const current = await dashboardStates(t.app, t.owner, owned)
+  const matching = await ordersPage(t.app, t.owner, { view, owned: 'yes', agentState: 'running' })
+  assert.equal(current.agents.running, matching.total)
+  assert.equal(current.items?.find((row) => row.workspaceId === t.a)?.agents, undefined)
+  assert.equal(orders.ownAgents?.[0]?.id, run.agentId)
+  const { view: readOnly } = await dashboard(t.app, t.reader)
+  assert.ok(readOnly)
+  const seen = await ordersPage(t.app, t.reader, { ...filter, view: readOnly })
+  assert.equal(seen.rows[0]?.cancellable, false)
   assert.equal(await code(() => runs.cancel(t.reader, t.a, run.id)), 'forbidden')
   assert.partialDeepStrictEqual(await runs.cancel(t.owner, t.a, run.id), { cancellable: false })
+  const path = '/runs/' + run.id + '/cancel'
+  await t.post(path, { confirmed: true }, 403, t.reader)
+  assert.partialDeepStrictEqual(await t.post(path, { confirmed: true }), {
+    cancellable: false,
+    billing: 'sent_as_agreed',
+  })
   await runs.cancel(t.owner, t.a, run.id)
   assert.equal(
     await t.db.process((tx) => agents.claimRun(tx, AgentRunId.parse(run.id), Date.now())),
@@ -382,5 +670,102 @@ await test('an agent run can be stopped before its model is called', async () =>
   assert.partialDeepStrictEqual(await runs.get(t.owner, t.a, run.id), {
     state: 'cancelled',
     cost: { chargedCents: 0, reservedCents: 0 },
+  })
+  await t.admin.query(
+    "UPDATE app.membership SET level='customer' WHERE organization_id=$1 AND user_id=$2",
+    [t.org, t.reader.subject],
+  )
+  const { view: restricted } = await dashboard(t.app, t.reader)
+  assert.ok(restricted)
+  const privatePage = await ordersPage(t.app, t.reader, { ...filter, view: restricted })
+  assert.equal(privatePage.total, 0)
+  assert.equal(privatePage.ownAgents, undefined)
+  assert.deepEqual((await dashboardStates(t.app, t.reader, { view: restricted })).agents, {
+    running: 0,
+    waiting: 0,
+    completed: 0,
+  })
+  await t.admin.query(
+    "UPDATE app.organization SET disabled_modules='{agents}',modules_version=modules_version+1 WHERE id=$1",
+    [t.org],
+  )
+  const { view: hidden } = await dashboard(t.app, t.owner)
+  assert.ok(hidden)
+  assert.equal((await ordersPage(t.app, t.owner, { ...filter, view: hidden })).total, 0)
+})
+
+await test('one dashboard read per page of 200 sites, with current customer and module access', async () => {
+  await using t = await setup()
+  const { owner, editor, other, org, customerB, a, b, c } = t.fixture
+  await t.admin.query(
+    `INSERT INTO app.workspace(id,organization_id,customer_id,domain)
+     SELECT gen_random_uuid(),$1,$2,'batch-'||n||'.example' FROM generate_series(1,199) n`,
+    [org, customerB],
+  )
+  await t.admin.query(
+    "UPDATE app.organization SET disabled_modules='{backlinks}',modules_version=modules_version+1 WHERE id=$1",
+    [org],
+  )
+  const viewOf = (actor: typeof owner) =>
+    t.app.read(actor, async (tx) => currentView((await sessionScope(tx)).scopes))
+  let calls = 0
+  const counted: Database = {
+    ...t.app,
+    read: (actor, read) =>
+      t.app.read(actor, (tx) =>
+        read(
+          new Proxy(tx, {
+            get(target, key, receiver): unknown {
+              if (key === 'execute') calls++
+              return Reflect.get(target, key, receiver)
+            },
+          }),
+        ),
+      ),
+  }
+  const query = {
+    view: await viewOf(owner),
+    figures: '1',
+    organizationId: org,
+    from: Date.now() - 7 * 86_400_000,
+    currentAgents: 'yes',
+  } as const
+  const first = await dashboardStates(counted, owner, query)
+  assert.equal(first.items?.length, 200)
+  assert.ok(first.next)
+  assert.equal(calls, 3)
+  calls = 0
+  const last = await dashboardStates(counted, owner, { ...query, after: first.next })
+  assert.equal(calls, 3)
+  assert.equal(last.next, null)
+  const ids = new Set([...first.items, ...last.items!].map((row) => row.workspaceId))
+  assert.equal(ids.size, 201)
+  assert.ok(ids.has(a) && ids.has(b) && !ids.has(c))
+  await assert.rejects(dashboardStates(t.app, other, { ...query, view: await viewOf(other) }), {
+    code: 'not_found',
+  })
+  const customer = { ...query, view: await viewOf(editor) }
+  const { items } = await dashboardStates(t.app, editor, customer)
+  assert.deepEqual(
+    items?.map((row) => row.workspaceId),
+    [a],
+  )
+  assert.equal(items?.[0]?.agents, undefined)
+  assert.deepEqual(items?.[0]?.services.backlinks, { missing: 'module_off' })
+  assert.deepEqual(items?.[0]?.services.reports, { value: 0, previous: null, asOf: null })
+  await assert.rejects(dashboardStates(t.app, editor, { ...customer, workspaceId: b }), {
+    code: 'not_found',
+  })
+
+  // The customer assignment stays, but client view only allows shared reports.
+  await t.admin.query(
+    "UPDATE app.membership SET level='customer' WHERE organization_id=$1 AND user_id=$2",
+    [org, editor.subject],
+  )
+  await assert.rejects(dashboardStates(t.app, editor, customer), { code: 'conflict' })
+  const restricted = { ...query, view: await viewOf(editor) }
+  assert.deepEqual((await dashboardStates(t.app, editor, restricted)).items, [])
+  await assert.rejects(dashboardStates(t.app, editor, { ...restricted, workspaceId: a }), {
+    code: 'not_found',
   })
 })

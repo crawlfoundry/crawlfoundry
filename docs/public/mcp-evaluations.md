@@ -43,11 +43,13 @@ A program sees bought data only where the agreement with the data supplier cover
 
 Every check has a number and may have a name. A target is a domain or a page with its whole address, the same one twice counts once. A second check pays only for figures nobody has yet. A target the source does not know keeps empty figures and is not bought again. All figures except the visitors need the module for backlinks.
 
-Checks of the same name are one list. `checked` shows every target of all checks once, with the newest value of each figure. `measuredAt` is the day of the oldest value shown. `list` narrows it down to one list, a check without a name is called `#` and its number there. `marked` names domains remembered for link building. `competitors_save` with `gap_links` and `flag: important` sets that.
+Checks of the same name are one list. `checked` shows every target of all checks once, with the newest value of each figure. `measuredAt` is the day of the oldest value shown. Pass each address as a separate entry without line breaks. For `list`, copy the exact value of `lists[].name`. A name like `#1` stays separate from unnamed check 1. If both exist, select one of the returned values. `marked` names domains remembered for link building. `competitors_save` with `gap_links` and `flag: important` sets that.
 
 `candidates` reads domains the website knows already, by `source`. `count` says how often the source names them, `measuredAt` when they were checked last. If the program may not read an area, `missing` gives the reason `no_right`.
 
 ## Season
+
+If search counts for the same month disagree, the trend and average leave that month out. Without any reliable months, `average` is `null`.
 
 `season` compares every month with the average month, which is 100. Months above 120 are strong. The season is `mild` from 130 and `strong` from 170. The middle value of all whole years counts, so a single event makes no season. With less than two whole years it says `unknown`.
 
@@ -56,6 +58,12 @@ Checks of the same name are one list. `checked` shows every target of all checks
 The list counts under `counts` all phrases to prepare now or from next month on (`soon`) and those that grow compared with the year before (`growing`). The same names filter. `monthIndex` names the value of every calendar month, `plan` the stretches of the next twelve months to prepare and in season. `sort: urgency` puts running seasons on top, then what begins next. If the phrase is saved already, `keywordId` leads to its keyword.
 
 ## Reviews
+
+Use `local_site_read` with `view: answer` and `reviewId` or `GET /local/reviews/{reviewId}/answer` to read the latest reply draft for a visible review. If the measurement is in the trash, the draft stays hidden.
+
+With permission to buy, preview the price using `local_preview` with `action: reply` or `POST /local/reviews/{reviewId}/answer/preview`. Ordering requires a matching owner mandate. The reply remains unpublished.
+
+Cloud balance cannot pay for these drafts yet.
 
 `steps` lists what a profile needs, the most urgent first. `own` is its own figure, `having` of `compared` says how many other businesses have it, `average` and `examples` come from them too. `saturday` means that at least half of the others open on Saturdays, `attributes` names details they state and this profile does not. Without `against` it compares with the businesses rated most often. In `profiles`, `own` marks the business whose website belongs to this workspace.
 

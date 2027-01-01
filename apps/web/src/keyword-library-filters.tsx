@@ -9,6 +9,7 @@ import {
 } from '@crawlfoundry/ui'
 import {
   ClickCurrency,
+  SerpType,
   rangeFields,
   rangeSteps,
   type Intent,
@@ -17,7 +18,8 @@ import {
   type RangeField,
 } from '@crawlfoundry/contracts/keywords'
 import { DataSupplier, supplierNames } from '@crawlfoundry/contracts/data-suppliers'
-import { usePage, type Search } from './context.ts'
+import { serpNames } from '@crawlfoundry/contracts/shared-reports'
+import { searchSchema, usePage, type Search } from './context.ts'
 import { listOf } from './keyword-discovery-view.ts'
 import { intentKey } from './keyword-library-data.ts'
 import { useLibrary, useSpread } from './keyword-library-query.ts'
@@ -33,8 +35,9 @@ import {
   writeRange,
 } from './keyword-library-state.ts'
 import type { ShownTown } from './local-volume-cells.tsx'
-import type { Locale, Translate } from './messages.ts'
-import { manyAddress, readMany } from './rankings-data.ts'
+import type { Label, Locale, Translate } from './messages.ts'
+import { joinMany, manyValue, readMany } from './rankings-data.ts'
+import { filterPages } from './paged.tsx'
 
 export const intentTone = {
   informational: 'blue',
@@ -58,12 +61,14 @@ function valuesOf(search: Search, inTown: boolean): FilterValues {
   const values: FilterValues = {}
   const intents = listOf(search.kbIntent, intentValues)
   const priorities = listOf(search.kbPriority, priorityValues)
-  const topics = readMany(search.kbTopic).map((topic) => topic ?? '~')
+  const topics = readMany(search.kbTopic).map(manyValue)
   if (intents.length) values.intent = { kind: 'choice', values: intents }
   if (priorities.length) values.priority = { kind: 'choice', values: priorities }
   if (topics.length) values.topic = { kind: 'choice', values: topics }
   if (countryFilter(search)) values.region = { kind: 'choice', values: ['only'] }
   if (search.kbCurrency) values.currency = { kind: 'choice', values: [search.kbCurrency] }
+  if (search.kbQuestion) values.question = { kind: 'choice', values: [search.kbQuestion] }
+  if (search.kbSerp) values.serp = { kind: 'choice', values: [search.kbSerp] }
   if (search.kbSupplier) values.supplier = { kind: 'choice', values: [search.kbSupplier] }
   if (inTown && search.kbData) values.national = { kind: 'choice', values: ['missing'] }
   for (const field of rangeFields) {
@@ -79,10 +84,13 @@ function valuesOf(search: Search, inTown: boolean): FilterValues {
 }
 function searchOf(values: FilterValues, inTown: boolean): Search {
   const chosen = (value: FilterValue | undefined) => (value?.kind === 'choice' ? value.values : [])
+  const question = chosen(values.question)[0]
   const search: Search = {
+    kbQuestion: question === 'yes' || question === 'no' ? question : undefined,
+    kbSerp: searchSchema.shape.kbSerp.parse(chosen(values.serp)[0]),
     kbIntent: chosen(values.intent).join(',') || undefined,
     kbPriority: chosen(values.priority).join(',') || undefined,
-    kbTopic: manyAddress(chosen(values.topic)),
+    kbTopic: joinMany(chosen(values.topic)),
     kbCurrency: ClickCurrency.safeParse(chosen(values.currency)[0]).data,
     kbSupplier: DataSupplier.safeParse(chosen(values.supplier)[0]).data,
     // Without a town the quick filter above the table sets it.
@@ -165,6 +173,7 @@ function fieldsOf(
           label: t('lvVolume', { place: town.name }),
           kind: 'range',
           steps: stepsOf('local'),
+          max: 10_000_000_000,
           min: 0,
           presets: [from(10), from(100), from(1000)],
         },
@@ -198,10 +207,25 @@ function fieldsOf(
       missing: t('klPosUnranked'),
     },
     {
+      id: 'serp',
+      label: t('klSerp'),
+      kind: 'choice',
+      multiple: false,
+      find: t('klSerpFind'),
+      options: SerpType.options.flatMap((type) => {
+        const name = t(serpNames[type] ?? (`klSerp_${type}` as Label))
+        return [
+          { value: 'with-' + type, label: t('klSerpWith', { name }) },
+          { value: 'without-' + type, label: t('klSerpWithout', { name }) },
+        ]
+      }),
+    },
+    {
       id: 'volume',
       label: town ? t('lvVolume', { place: town.country }) : t('klVolume'),
       kind: 'range',
       steps: stepsOf('volume'),
+      max: 10_000_000_000,
       min: 0,
       presets: [from(100), from(1000), from(10000)],
     },
@@ -212,6 +236,14 @@ function fieldsOf(
       steps: stepsOf('potential'),
       min: 0,
       presets: [from(100), from(1000), from(10000)],
+    },
+    {
+      id: 'aiRequests',
+      label: t('kfAiRequests'),
+      kind: 'range',
+      steps: stepsOf('aiRequests'),
+      min: 0,
+      presets: [from(10), from(100), from(1000)],
     },
     {
       id: 'difficulty',
@@ -281,6 +313,17 @@ function fieldsOf(
       ],
     },
     {
+      id: 'question',
+      label: t('klQuestions'),
+      kind: 'choice',
+      single: true,
+      options: [
+        { value: '', label: t('klQuickAll') },
+        { value: 'yes', label: t('klQuestionsOnly') },
+        { value: 'no', label: t('klQuestionsOut') },
+      ],
+    },
+    {
       id: 'intent',
       label: t('klIntent'),
       kind: 'choice',
@@ -303,8 +346,8 @@ function fieldsOf(
       kind: 'choice',
       ...(topics.length > 8 && { find: t('klTopicFind') }),
       options: [
-        { value: '~', label: t('klNoTopic') },
-        ...topics.map((topic) => ({ value: topic, label: topic })),
+        { value: manyValue(null), label: t('klNoTopic') },
+        ...topics.map((topic) => ({ value: manyValue(topic), label: topic })),
       ],
     },
     ...missing,
@@ -365,6 +408,7 @@ export function LibraryFilters({
   )
   return (
     <TableFilters
+      pages={filterPages}
       compact
       lead={
         <span className="kl-search">

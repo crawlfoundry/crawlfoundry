@@ -1,9 +1,29 @@
 /* The window that buys market data, evaluation-purchase.tsx. */
+dialog:has(.ev-price) {
+  width: min(560px, calc(100vw - 28px));
+}
+/* With a list to choose from, the fields stand beside the price in the last step. */
+/* As wide on a phone, so a window that gets wider again finds its way back to two columns. */
+dialog:has(.ev-aside) {
+  width: min(920px, calc(100vw - 28px));
+}
+dialog:has(.ev-both) {
+  max-height: min(740px, 88dvh, 88%);
+}
+/* As high as a price with all its parts, so the window has its size before the price is there.
+   A longer price shows its parts one after the other (PurchaseFacts). */
+.ev-both {
+  display: grid;
+  min-height: min(548px, calc(88dvh - 190px));
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 24px;
+}
 .ev-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
   gap: 12px;
 }
+.ev-aside,
 .ev-side,
 .ev-price {
   display: grid;
@@ -14,40 +34,4 @@
 /* A price needs this much room, so the window has its size from the start. */
 .ev-price {
   min-height: 312px;
-}
-/* With two columns the choice stands on the left and its price on the right. How many lines a
-   price has depends on the choice, so the window keeps one height and its columns scroll. */
-dialog:has(.ev-wide) {
-  width: min(1040px, calc(100vw - 28px));
-}
-.ev-wide > .kd-buy-body {
-  grid-template-rows: minmax(0, 1fr);
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  gap: 24px;
-  height: min(712px, calc(100dvh - 170px));
-  overflow: hidden;
-}
-.ev-main {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  min-width: 0;
-  min-height: 0;
-}
-.ev-wide .ev-side {
-  /* Room for the focus ring of the fields. */
-  margin: -4px;
-  padding: 4px;
-  overflow-y: auto;
-  scrollbar-width: thin;
-}
-@media (max-width: 900px) {
-  .ev-wide > .kd-buy-body {
-    grid-template-rows: none;
-    grid-template-columns: minmax(0, 1fr);
-    overflow-y: auto;
-  }
-  .ev-wide .ev-side {
-    overflow: visible;
-  }
 }

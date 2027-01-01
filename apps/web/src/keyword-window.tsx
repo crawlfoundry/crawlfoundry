@@ -3,7 +3,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -13,6 +12,7 @@ import { Button, DataTable, Dialog, Field, Icon, type Column } from '@crawlfound
 import type { Market } from '@crawlfoundry/contracts/keywords'
 import { usePage } from './context.ts'
 import { useCommand } from './feature-state.tsx'
+import { Paged } from './paged.tsx'
 import { useSiteOptions } from './site-options.ts'
 import { adopt, canRevert, lookup, revert, type Adoption, type Target } from './keyword-window-adopt.ts'
 import { KeywordBar } from './keyword-window-bar.tsx'
@@ -223,8 +223,8 @@ export function KeywordWindow({
   )
 }
 
-// Rows drawn at first and with each step while scrolling.
-const step = 100
+// Rows a caller looks up at once, so turning a page rarely asks again.
+const near = 100
 
 export function WindowList<T>({
   id,
@@ -262,14 +262,9 @@ export function WindowList<T>({
   bar?: ((all: ReactNode) => ReactNode) | undefined
 }) {
   const { t, locale } = usePage()
-  const box = useRef<HTMLDivElement>(null)
   const [term, setTerm] = useKept('search:' + id, '')
   const [sort, setSort] = useKept('sort:' + id, fallback)
-  const [count, setCount] = useKept('rows:' + id, step)
-  const memory = useContext(Memory)
-  useLayoutEffect(() => {
-    if (box.current) box.current.scrollTop = Number(memory.get('place:' + id) ?? 0)
-  }, [id, memory])
+  const [first, turn] = useKept('place:' + id, 0)
   const needle = term.trim().toLowerCase()
   const hits = needle ? rows.filter((row) => text(row).toLowerCase().includes(needle)) : [...rows]
   const keys = hits.map(identify)
@@ -286,19 +281,15 @@ export function WindowList<T>({
           : String(x).localeCompare(String(y), locale)
       return sort.startsWith('-') ? -order : order
     })
-  const shown = hits.slice(0, count)
-  const signature = shown.map(identify).join('\n')
+  const from = Math.floor(first / near) * near
+  const looked = hits.slice(from, from + near)
+  const signature = looked.map(identify).join('\n')
   const report = useRef(shownRows)
   useEffect(() => {
     report.current = shownRows
   })
-  useEffect(() => report.current?.(shown), [signature])
+  useEffect(() => report.current?.(looked), [signature])
   const rest = chosen?.chosen.length ? keys.some((key) => !chosen.has(key)) : false
-  const toTop = () => {
-    if (box.current) box.current.scrollTop = 0
-    memory.set('place:' + id, 0)
-    setCount(step)
-  }
   return (
     <div className={'kw-body' + (chosen?.chosen.length ? ' kw-chosen' : '')}>
       <div className="kw-tools">
@@ -309,37 +300,38 @@ export function WindowList<T>({
           maxLength={64}
           change={(value) => {
             setTerm(value)
-            toTop()
+            turn(0)
           }}
         />
         {side && <div className="kw-side">{side}</div>}
       </div>
-      <div
-        className="dv-table kw-rows"
-        ref={box}
-        onScroll={(event) => {
-          const { scrollTop, clientHeight, scrollHeight } = event.currentTarget
-          memory.set('place:' + id, scrollTop)
-          if (shown.length < hits.length && scrollTop + 2 * clientHeight > scrollHeight)
-            setCount(count + step)
-        }}
+      <Paged
+        items={hits}
+        most={16}
+        of={[needle, sort, rows.length].join(' ')}
+        start={first}
+        turned={turn}
       >
-        <DataTable
-          caption={caption}
-          rows={shown}
-          columns={all}
-          identify={identify}
-          serverSort={{
-            column,
-            descending: sort.startsWith('-'),
-            change: (next, descending) => {
-              setSort((descending ? '-' : '') + next)
-              toTop()
-            },
-          }}
-          empty={<p className="sub dv-quiet">{needle ? t('kwNoMatch') : empty}</p>}
-        />
-      </div>
+        {(shown) => (
+          <div className="dv-table kw-rows">
+            <DataTable
+              caption={caption}
+              rows={[...shown]}
+              columns={all}
+              identify={identify}
+              serverSort={{
+                column,
+                descending: sort.startsWith('-'),
+                change: (next, descending) => {
+                  setSort((descending ? '-' : '') + next)
+                  turn(0)
+                },
+              }}
+              empty={<p className="sub dv-quiet">{needle ? t('kwNoMatch') : empty}</p>}
+            />
+          </div>
+        )}
+      </Paged>
       {bar?.(
         rest && chosen && chooseAll && (
           <Button variant="link" onClick={() => chosen.all(keys, true)}>
@@ -359,6 +351,7 @@ export function AdoptionBar({
   chosen,
   extra,
   compare,
+  task,
   share,
 }: {
   state: AdoptionState
@@ -369,11 +362,14 @@ export function AdoptionBar({
   extra?: ReactNode
   // Opens the comparison of one keyword.
   compare?: ((phrase: string) => void) | undefined
+  task?: { busy: boolean; run: () => void } | undefined
   // Opens the export with the ticked rows.
   share?: (() => void) | undefined
 }) {
   const { t, locale } = usePage()
-  if (!state.allowed || !chosen.chosen.length) return null
+  if (!state.allowed) return null
+  // In a window the bar has a place of its own, which says what it is for until a row is chosen.
+  if (!chosen.chosen.length) return <p className="sub kw-hint">{t('kwPickHint')}</p>
   const before = [...chosen.chosen]
   const add = (target: Target) =>
     state.add(phrases, target, { clear: chosen.clear, restore: () => chosen.replace(before) })
@@ -398,6 +394,18 @@ export function AdoptionBar({
           disabled: blocked,
           run: () => add({ type: 'track' }),
         },
+        ...(task
+          ? [
+              {
+                id: 'task',
+                label: t('cgTask'),
+                short: t('cgTaskShort'),
+                icon: 'jobs' as const,
+                priority: 1,
+                ...task,
+              },
+            ]
+          : []),
         ...(compare && phrases.length === 1 && only !== undefined
           ? [
               {

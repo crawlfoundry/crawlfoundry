@@ -529,6 +529,9 @@
 .kl-results .kl-empty > .btn {
   white-space: normal;
 }
+.kl-results .paged > .pager {
+  padding: 0 var(--pad) 10px;
+}
 .kl-results .kl-tools .sub {
   margin-left: auto;
 }

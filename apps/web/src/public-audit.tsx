@@ -138,7 +138,7 @@ function PublicDialog({
   const [filters, setFilters] = useState(unrestricted)
   const [sitemap, setSitemap] = useState(false)
   const [crawlFields, setCrawl] = useState(linksOnly)
-  const [assetsChosen, chooseAssets] = useState(false)
+  const [assetsChosen, chooseAssets] = useState(true)
   const [confirmed, confirm] = useState(false)
   const [revoking, revoke] = useState(false)
   const [starting, setBusy] = useState(false)
@@ -173,7 +173,7 @@ function PublicDialog({
     const chosen = Math.min(chosenLimit, planning ? seriesPageLimit : auditPageLimit)
     const renderLimit = Math.min(chosen, renderPageLimit)
     const pageLimit = render ? renderLimit : chosen
-    // Resource status is an explicit single-run choice. Series, rechecks, rendering and profiles never carry it.
+    // Rechecks and rendering do not request files.
     const canAssets = single && !render
     const assets = canAssets && assetsChosen
     const canStart =
@@ -466,7 +466,6 @@ function PublicDialog({
             disabled={busy || disabled}
             change={(value) => {
               select(value)
-              chooseAssets(false)
               resetApproval()
             }}
           />
@@ -537,7 +536,7 @@ function PublicDialog({
                 apply={(profile) => {
                   setLimit(profile.pageLimit)
                   select(profile.render === true)
-                  chooseAssets(false)
+                  chooseAssets(true)
                   setSitemap(profile.sitemap === true)
                   setFilters({
                     depth: String(profile.scope?.maxDepth ?? ''),

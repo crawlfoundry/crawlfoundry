@@ -14,6 +14,7 @@ import {
   type KeywordDataQuote,
   type SupplierOffer,
 } from '@crawlfoundry/contracts/data-suppliers'
+import { keywordIssue } from '@crawlfoundry/contracts/keywords'
 import type { BatchQuote } from '@crawlfoundry/contracts/keyword-orders'
 import {
   dataSuppliers as store,
@@ -28,7 +29,7 @@ import {
 } from '@crawlfoundry/database'
 import { Fault, requireBuyer, workspaceCommand, workspaceQuery } from './access.ts'
 import { eurOfUsd } from './amount.ts'
-import { blockingOf, budgetOf } from './keyword-discovery-quote.ts'
+import { purchaseRoom } from './keyword-discovery-quote.ts'
 import type { keywordBatches } from './keyword-order-batch.ts'
 import type { keywordOrderService } from './keyword-orders.ts'
 import { requireMarketService } from './market-service.ts'
@@ -72,7 +73,12 @@ export function dataSourceService(db: Database) {
       workspaceQuery(db, actor, site, DataSources, (tx, s) => store.sources(tx, s.site)),
     choose(actor: Principal, site: WorkspaceId, raw: unknown) {
       const choice = ChooseDataSource.parse(raw)
-      return workspaceCommand(db, operator(actor), site, async (tx, s) => {
+      if (
+        actor.kind !== 'session' &&
+        (actor.kind === 'own_agent' || actor.area !== 'sites' || actor.right !== 'write')
+      )
+        throw new Fault('forbidden')
+      return workspaceCommand(db, actor, site, async (tx, s) => {
         if ((await store.choose(tx, s.site, choice)) !== 'ok') throw new Fault('not_configured')
         return store.sources(tx, s.site)
       })
@@ -99,7 +105,7 @@ type Wish = {
 }
 
 // The part of the second supplier while nothing has to be bought from it.
-const unpriced = { second: null, blocked: null, remainingCents: null }
+const unpriced = { second: null, blocked: null, limit: null, remainingCents: null }
 
 // Search volumes and further figures of keywords from the leading supplier, and once from the
 // other one for what is missing. Each supplier keeps its own order and its own receipt.
@@ -142,7 +148,7 @@ export function keywordDataService(
       const source = seRankingSource(row.market)
       const own = name(source, row.normalized)
       const lasts = (row.known ? suppliedLasts.known : suppliedLasts.unknown) * day
-      if (row.local) counts.unsuited++
+      if (row.local || keywordIssue(row.phrase, 'metrics')) counts.unsuited++
       else if (waiting.has(own)) counts.pending++
       else if (row.asked_at !== null && now - row.asked_at < lasts && !(fresh && row.known))
         counts[row.known ? 'reused' : 'unknown']++
@@ -184,16 +190,15 @@ export function keywordDataService(
       priceVersion: binding.priceVersion,
       ...(sale && { channel: sale.channel, markupPercent: markupPercent[sale.channel] }),
     }
-    const budget = await budgetOf(tx, s)
+    const combined = Cents.parse(maximumCents + exposure(rateOf(s), first?.quotes ?? []))
+    const { budget, limit: cap, blocked: full } = await purchaseRoom(tx, s, combined)
     const remainingCents =
       available == null
         ? budget.remainingCents
         : Cents.parse(Math.max(0, Math.min(available, budget.remainingCents ?? available)))
     const blocked =
-      blockingOf(budget, maximumCents) || (remainingCents !== null && remainingCents < maximumCents)
-        ? ('limit' as const)
-        : null
-    return { counts, second, blocked, remainingCents }
+      full || (remainingCents !== null && remainingCents < maximumCents) ? ('limit' as const) : null
+    return { counts, second, blocked, limit: cap, remainingCents }
   }
 
   // Leaves out keywords without a volume of the first supplier that the second one knows.
@@ -242,7 +247,7 @@ export function keywordDataService(
           })
         : null
     const none = { reused: 0, unknown: 0, pending: 0, unsuited: 0, left: 0 }
-    const { rate, counts, second, blocked, remainingCents } = await moduleCommand(
+    const { rate, counts, second, blocked, limit, remainingCents } = await moduleCommand(
       'keywords',
       db,
       actor,
@@ -259,7 +264,8 @@ export function keywordDataService(
     const short = second?.channel && remainingCents !== null && maximumCents > remainingCents
     return {
       ...{ workspaceId: site, supplier, first, second, counts, remainingCents, maximumCents },
-      blocked: short ? 'limit' : blocked,
+      limit: limit ?? first?.limit ?? null,
+      blocked: first?.blocked ?? (short ? 'limit' : blocked),
       expiresAt: ends.length ? Math.min(...ends) : null,
     }
   }

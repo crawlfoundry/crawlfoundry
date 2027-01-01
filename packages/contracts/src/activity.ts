@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { PurchaseKind } from './runs.ts'
 import { Identity, WorkspaceId, OrganizationId, OperationId, PackageId } from './access.ts'
 import { Activity, activityKinds } from './organization.ts'
 import { AgentId, AgentName, AgentType } from './agent-configuration.ts'
@@ -8,7 +9,7 @@ import { Timezone } from './automation.ts'
 import { CheckKind } from './domain-checks.ts'
 import { DataSource } from './evidence.ts'
 import { Measurement, OrderState } from './keyword-orders.ts'
-import { OrderConnection, OrderCounts, OrderKind, OrderStatus } from './orders.ts'
+import { OrderConnection, OrderCounts, OrderStatus } from './orders.ts'
 import { ReportPeriod, reportDays } from './periods.ts'
 import { WebsiteDomain } from './settings.ts'
 
@@ -112,7 +113,7 @@ export type ActivityOverviewRequest = z.infer<typeof ActivityOverviewRequest>
 
 // Checks of any domain are purchases of the organization. They, keyword research and local
 // rankings are not in the list of jobs, each has a page of its own.
-export const ActivityJobKind = z.enum([...OrderKind.options, 'domainCheck', 'discovery', 'area'])
+export const ActivityJobKind = z.enum([...PurchaseKind.options, 'domainCheck', 'discovery', 'area'])
 export type ActivityJobKind = z.infer<typeof ActivityJobKind>
 
 const TaskEvent = z.enum(['created', 'applied', 'declined'])

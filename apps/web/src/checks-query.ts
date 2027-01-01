@@ -22,8 +22,8 @@ const termsOf = ({ api, key }: ReturnType<typeof scopeOf>, kind: CheckKind) =>
     queryFn: ({ signal }) => api.terms(kind, signal),
     retry: false,
   })
-export const useCheckTerms = (team: Organization, kind: CheckKind) =>
-  useQuery(termsOf(useScope(team), kind))
+export const useCheckTerms = (team: Organization, kind: CheckKind, enabled = true) =>
+  useQuery({ ...termsOf(useScope(team), kind), enabled })
 // The first of these organizations that may buy right now, asked one after the other.
 // null: none of them. undefined: not known yet.
 export function useBuyer(teams: Organization[], kind: CheckKind, enabled: boolean) {
@@ -50,9 +50,11 @@ export function useCheckList(
   kind: CheckKind,
   page: number,
   site: WorkspaceId | null,
+  enabled = true,
 ) {
   const { api, key } = useScope(team)
   return useQuery({
+    enabled,
     queryKey: [...key, 'list', kind, site, page],
     queryFn: ({ signal }) => api.list({ kind, page, site }, signal),
     placeholderData: (before) => before,

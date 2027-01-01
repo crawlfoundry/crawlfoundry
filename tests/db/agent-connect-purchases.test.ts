@@ -1,3 +1,4 @@
+import { answerLab } from '@crawlfoundry/core/answer-lab'
 // Programs on an installation that buys through Connect: price, purchase, reading and files.
 // What they may do follows the statement of Crawl Foundry about its agreement.
 // Two real databases, one relay on loopback, a simulated supplier.
@@ -5,8 +6,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
 import { agentContext, policy } from '@crawlfoundry/core'
-import type { Channel, Program } from '../agent.ts'
-import { hiddenAmounts, supplierAmounts } from '../purchases.ts'
+import type { Channel, Program, Reply } from '../agent.ts'
+import { hiddenAmounts, supplierAmounts, samePendingOrder } from '../purchases.ts'
+import { labId, labRows } from '../capabilities/ai-visibility.ts'
 import { base, closed, connectShop, refused } from '../connect-shop.ts'
 import { value } from './connect-link-fixture.ts'
 import { garbled, straight } from './connect-linked-fixture.ts'
@@ -23,6 +25,18 @@ for (const channel of ['api', 'mcp'] satisfies Channel[])
     const program = await t.program(channel)
     const ids = await t.add(['blumen', 'rosen'])
     const before = await linked.wallet()
+    // The request and the relay use different pools. Keep the failed response and never resend it.
+    async function inspectFailure(step: string, reply: Reply) {
+      if (reply.status !== 500) return
+      const pools = { installation: linked.own.admin, relay: linked.cloud.admin }
+      for (const [side, db] of Object.entries(pools)) {
+        const { rows } = await db.query(`
+          SELECT state,wait_event_type,count(*)::int AS connections
+          FROM pg_stat_activity WHERE datname=current_database() AND application_name='cf-app'
+          GROUP BY state,wait_event_type`)
+        suite.diagnostic(`${channel} ${step} ${side} ${JSON.stringify(rows)}`)
+      }
+    }
 
     await suite.test('keyword figures, in euros and once', async () => {
       const offer = t.data(PurchasePreview, await t.figures(program, ids))
@@ -30,7 +44,7 @@ for (const channel of ['api', 'mcp'] satisfies Channel[])
       assert.deepEqual(priced(offer), [['keyword_metrics', '0.000152', '0.01512']])
       const bought = await t.confirm(program, offer.previewId)
       assert.deepEqual([bought.state, bought.runs.length], ['accepted', 1])
-      assert.deepEqual(await t.confirm(program, offer.previewId), bought)
+      samePendingOrder(bought, await t.confirm(program, offer.previewId))
       const [order] = bought.runs
       assert.ok(order)
       assert.equal(await t.deliver(order), 'completed')
@@ -51,6 +65,28 @@ for (const channel of ['api', 'mcp'] satisfies Channel[])
       const again = t.data(PurchasePreview, await t.figures(program, ids))
       assert.deepEqual([again.state, again.reused.count], ['nothing_to_buy', 2])
     })
+    await suite.test('Connect excludes only unsupported losses from a mixed preview', async () => {
+      const losses = await t.area(program, 'domains', { parts: ['lost_keywords'] })
+      assert.deepEqual(refused(losses), [409, 'not_configured'])
+      const mixed = t.data(
+        PurchasePreview,
+        await t.area(program, 'domains', {
+          parts: ['keywords', 'lost_keywords'],
+          rows: 100,
+        }),
+      )
+      assert.deepEqual(mixed.unsuited, { count: 1, reason: 'not_configured', part: 'lost_keywords' })
+      assert.equal(mixed.state, 'ready')
+      assert.equal(mixed.payer, 'connect')
+      assert.equal(mixed.supplierUsd, null)
+      assert.deepEqual(
+        mixed.items.map(({ item }) => item),
+        ['keywords'],
+      )
+      assert.equal(mixed.maximumCents, mixed.items[0]?.cents)
+      assert.ok(mixed.previewId)
+    })
+
     await suite.test('positions, domains and links', async () => {
       const positions = t.data(PurchasePreview, await t.figures(program, ids, { data: 'positions' }))
       assert.deepEqual([positions.state, positions.payer], ['ready', 'connect'])
@@ -69,7 +105,9 @@ for (const channel of ['api', 'mcp'] satisfies Channel[])
       const { runs } = await t.confirm(program, offer.previewId)
       await t.deliverList(runs[0] ?? assert.fail())
       assert.deepEqual(t.bought, ['blumen.example'])
-      const known = t.data(PurchasePreview, await t.area(program, 'domains', wish))
+      const reuse = await t.area(program, 'domains', wish)
+      await inspectFailure('domain reuse', reuse)
+      const known = t.data(PurchasePreview, reuse)
       assert.deepEqual([known.state, known.reused.count], ['nothing_to_buy', 1])
     })
     await suite.test('and hands it on as a file', async () => {
@@ -78,6 +116,7 @@ for (const channel of ['api', 'mcp'] satisfies Channel[])
         channel === 'mcp'
           ? await t.server.call(program, 'exports_create', { view: 'file', ...input })
           : await t.send(program, '/exports', input)
+      await inspectFailure('file export', reply)
       assert.equal(reply.status, 200, reply.text)
       const { url } = reply.body.data as { url: string }
       const file = await t.server.request(new URL(url).pathname, { headers: { cookie: 'owner' } })
@@ -210,16 +249,45 @@ await test('every limit holds for a program that buys through Connect', async (s
   const { admin } = linked.own
   const ids = await t.add(['blumen', 'rosen'])
   const state = async (who: Program) => {
-    const { state, reason, previewId } = t.data(PurchasePreview, await t.figures(who, ids))
-    return { previewId, seen: [state, reason] }
+    const { state, reason, previewId, limit } = t.data(PurchasePreview, await t.figures(who, ids))
+    return { previewId, limit, seen: [state, reason] }
   }
 
+  await suite.test('the local website limit stops a sale before Connect', async () => {
+    const program = await t.program('api')
+    const { a } = linked.own.fixture
+    const before = await linked.wallet()
+    await admin.query(
+      "INSERT INTO billing.budget(id,kind,subject,unit,period,maximum) VALUES(gen_random_uuid(),'workspace',$1,'cents','monthly',0)",
+      [a],
+    )
+    try {
+      const offer = t.data(PurchasePreview, await t.figures(program, ids))
+      assert.equal(offer.state, 'limit_reached')
+      assert.equal(offer.limit?.scope, 'workspace')
+      assert.equal(offer.limit?.canRaise, false)
+      assert.deepEqual(t.asked, [])
+      assert.deepEqual(await linked.wallet(), before)
+    } finally {
+      await admin.query(
+        "UPDATE billing.budget SET maximum=2147483647 WHERE kind='workspace' AND subject=$1 AND unit='cents'",
+        [a],
+      )
+    }
+  })
   await suite.test('the budget of the connection', async () => {
     const program = await t.server.connect('mcp')
     assert.deepEqual((await state(program)).seen, ['needs_approval', 'no_budget'])
     await t.agree(program, { perPurchaseCents: 1, perPeriodCents: 5, totalCents: 5 })
-    const { previewId, seen } = await state(program)
+    const { previewId, seen, limit } = await state(program)
     assert.deepEqual(seen, ['needs_approval', 'per_purchase'])
+    assert.deepEqual(limit, {
+      scope: 'grant',
+      period: 'purchase',
+      remainingCents: 1,
+      canRaise: false,
+      raise: null,
+    })
     const asked = await t.confirm(program, previewId)
     assert.deepEqual([asked.state, asked.runs], ['waiting_approval', []])
   })
@@ -325,4 +393,23 @@ await test('a lost reply never buys twice', async () => {
   assert.equal(state, 'completed')
   assert.deepEqual(await linked.wallet(), { balance: before.balance - (charged ?? 0), reserved: 0 })
   assert.deepEqual(await t.volumes(program), [40, 41])
+})
+
+await test('Connect never relays lab purchases or reserves wallet money', async () => {
+  await using stack = new AsyncDisposableStack()
+  const t = await connectShop(stack, ['api', 'mcp', 'report', 'reuse'])
+  const { owner, a, org, customerA: customer } = t.fixture
+  await labRows({ app: t.app, admin: t.admin, owner, site: a, org, customer })
+  const before = await t.linked.wallet()
+  for (const purpose of ['answers', 'rewrite'] as const) {
+    const preview = await answerLab(t.app)(owner, a, 'preview', {
+      id: labId,
+      revision: 1,
+      purpose,
+      count: purpose === 'answers' ? 3 : 1,
+    })
+    assert.deepEqual([preview.unavailable, preview.previewId], ['closed', null])
+  }
+  assert.deepEqual(t.asked, [])
+  assert.deepEqual(await t.linked.wallet(), before)
 })

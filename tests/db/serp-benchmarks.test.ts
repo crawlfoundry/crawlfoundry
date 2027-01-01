@@ -10,7 +10,14 @@ import type {
   BenchmarkView,
 } from '@crawlfoundry/contracts/agent/serp-benchmarks'
 import type { Fetched, FetchJob, FetchPage } from '@crawlfoundry/contracts/fetch'
-import { Fault } from '@crawlfoundry/core'
+import { ComparisonJob, type Source } from '@crawlfoundry/contracts/content-comparison'
+import { changeModule, Fault } from '@crawlfoundry/core'
+import {
+  admitComparison,
+  contentComparison,
+  maintainComparisons,
+  runComparisonJob,
+} from '@crawlfoundry/core/content-comparison'
 import {
   comparisonTask,
   ownPages,
@@ -18,7 +25,7 @@ import {
   startComparison,
 } from '@crawlfoundry/core/result-comparison'
 import { readBenchmarkPage } from '@crawlfoundry/core/serp-benchmarks'
-import { serpBenchmarks, work } from '@crawlfoundry/database'
+import { contentComparison as comparisons, serpBenchmarks, work } from '@crawlfoundry/database'
 import { moduleCommand } from '../../packages/core/src/modules.ts'
 import { agentServer, without, type Reply } from '../agent.ts'
 import { setup } from '../setup.ts'
@@ -411,4 +418,303 @@ await test('an own page is compared with the first ten results', async (suite) =
     read(await server.rest(rest, 'POST', path + '/restore', {}))
     read(await server.rest(rest, 'GET', path))
   })
+})
+
+await test('content comparisons resume one generation at a time and preserve usable evidence', async () => {
+  await using t = await setup()
+  const { a, b, owner, reader, foreignOrg } = t.fixture
+  const worker = await t.worker()
+  await using end = new AsyncDisposableStack()
+  end.defer(() => worker.close())
+  await work.markSiteCrawl(worker, true)
+  const call = contentComparison(t.app)
+  const domain = 'garten.auditfixture'
+  await t.admin.query('UPDATE app.workspace SET domain=$1 WHERE id=$2', [domain, a])
+  const ownChoice = 'https://' + domain + '/gartenhaus'
+  const lookup = randomUUID()
+  const urls = Array.from({ length: 7 }, (_, i) =>
+    i === 6 ? ownChoice : 'https://platz' + (i + 1) + '.auditfixture/seite',
+  )
+  const value = {
+    depth: urls.length,
+    features: { ai: 'absent' },
+    results: urls.map((url, i) => ({ absolute: i + 1, organic: i + 1, url, title: null })),
+  }
+  await t.admin.query(
+    `INSERT INTO data.serp_lookup(id,workspace_id,order_id,kind,phrase,normalized,market,language,device,
+       measured_at,asked,depth,position,url,value,created_at)
+     VALUES($1,$2,$3,'page','gartenhaus','gartenhaus','DE','de','desktop',$4,10,7,7,$5,$6,$4)`,
+    [lookup, a, randomUUID(), Date.now() - 1000, ownChoice, JSON.stringify(value)],
+  )
+  const stored = {
+    state: 'stored',
+    sourceId: lookup,
+    reason: null,
+    orderRef: null,
+    sourceVersion: null,
+  } as const
+  const start = () =>
+    moduleCommand('content', t.app, owner, a, (tx, s, queue) =>
+      admitComparison(tx, s, queue, {
+        request: randomUUID(),
+        previewId: randomUUID(),
+        maximumCents: 0,
+        method: 'words',
+        action: {
+          action: 'start',
+          phrase: 'gartenhaus',
+          market: 'DE',
+          language: 'de',
+          device: 'desktop',
+          assistants: ['google_ai_overview', 'openai'],
+          location: null,
+          ownChoice,
+        },
+        parts: [
+          { ...stored, operationId: randomUUID(), kind: 'serp', provider: null },
+          { ...stored, operationId: randomUUID(), kind: 'answer', provider: 'google_ai_overview' },
+          {
+            ...stored,
+            operationId: randomUUID(),
+            kind: 'answer',
+            provider: 'openai',
+            state: 'skipped',
+            sourceId: null,
+            reason: 'supplier',
+          },
+        ],
+      }),
+    )
+  const jobOf = async (id: string) => {
+    const { rows } = await t.admin.query<{ job: unknown }>(
+      'SELECT jobs.comparison_job(r) AS job FROM data.content_comparison r WHERE workspace_id=$1 AND id=$2',
+      [a, id],
+    )
+    return ComparisonJob.parse(rows[0]!.job)
+  }
+  const seen: string[] = []
+  const fetch: FetchPage = async (job, _signal, permit) => {
+    assert.equal(await permit?.(), true)
+    assert.partialDeepStrictEqual(job.binding, { kind: 'public', workspaceId: a })
+    seen.push(job.origin + job.path)
+    if (job.origin === 'https://' + domain) return { ok: false, reason: 'robots' }
+    if (job.origin.includes('platz2.')) return html(30, [], 0, 200, '<meta name="noai">')
+    if (job.origin.includes('platz3.')) return { ok: false, reason: 'unreachable' }
+    return html(60, ['Was kostet der Aufbau?'])
+  }
+  const deliver = (job: ComparisonJob) => runComparisonJob(worker, job, fetch, never, false)
+  const { id } = await start()
+  const readRun = () => call(owner, a, 'read', { id })
+  await assert.rejects(call(reader, a, 'stop', { id }))
+  await assert.rejects(call(owner, b, 'stop', { id }))
+  const first = await jobOf(id)
+  await deliver({ ...first, organizationId: foreignOrg })
+  await deliver({ ...first, workspaceId: b })
+  assert.equal((await readRun()).state, 'queued')
+  await Promise.all([deliver(first), deliver(first)])
+  assert.equal((await readRun()).state, 'asking')
+  await deliver(first)
+  await deliver(await jobOf(id))
+  await deliver(await jobOf(id))
+  assert.equal((await readRun()).progress.total, urls.length)
+  assert.partialDeepStrictEqual((await readRun()).own, { url: ownChoice, how: 'chosen' })
+  const reading = await jobOf(id)
+  const before = await comparisons.step(worker, reading, 'claim', {})
+  assert.ok(before)
+  const lost = before.pages.find((p) => p.url === urls[0])!
+  assert.equal(await comparisons.step(worker, reading, 'take', { id: lost.id }), 1)
+  await deliver(reading)
+  assert.equal(seen.length, 0)
+  await t.admin.query('UPDATE data.content_comparison SET lease_until=0 WHERE id=$1', [id])
+  await t.admin.query('UPDATE jobs.content_comparison_page SET lease_until=0 WHERE id=$1', [lost.id])
+  for (let i = 0; i < 15 && !(await readRun()).finishedAt; i++) {
+    await t.admin.query(
+      `UPDATE jobs.content_comparison_page SET read_at=read_at-6000
+      WHERE comparison_id=$1 AND state='waiting' AND read_at IS NOT NULL`,
+      [id],
+    )
+    const job = await jobOf(id)
+    const count = seen.length
+    await deliver(job)
+    assert.ok(seen.length - count <= 5)
+    const after: number = seen.length
+    await deliver(job)
+    assert.equal(seen.length, after)
+  }
+  const view = await readRun()
+  assert.equal(view.state, 'partial')
+  assert.equal(view.chargedCents, null)
+  assert.deepEqual(seen.sort(), [...urls, urls[2]!, urls[2]!].sort())
+  assert.ok(view.result)
+  assert.deepEqual(view.result.own, { reason: 'blocked', nearest: [] })
+  assert.deepEqual(view.result.drafts, [])
+  assert.equal(view.result.answers.find((a) => a.provider === 'google_ai_overview')?.noOverview, true)
+  assert.equal(view.result.answers.find((a) => a.provider === 'openai')?.reason, 'supplier')
+  for (const [url, reason] of [
+    [ownChoice, 'robots'],
+    [urls[1], 'opt_out'],
+    [urls[2], 'status'],
+  ]) {
+    const source: Source | undefined = view.result.sources.find((s) => s.url === url)
+    assert.ok(source)
+    assert.equal(source.reason, reason)
+    assert.equal(source.whole, false)
+    for (const topic of view.result.topics)
+      assert.equal(topic.cells.find((cell) => cell.source === source.id)?.level, 'unread')
+  }
+  const { rows } = await t.admin.query<{ kept: number }>(
+    'SELECT count(*)::int AS kept FROM jobs.content_comparison_page WHERE comparison_id=$1 AND passages IS NOT NULL',
+    [id],
+  )
+  assert.equal(rows[0]!.kept, 0)
+
+  // An own-page change reads fresh passages. The same receipt still identifies the SERP.
+  const second = await moduleCommand('content', t.app, owner, a, (tx, s, queue) =>
+    admitComparison(tx, s, queue, {
+      request: randomUUID(),
+      previewId: randomUUID(),
+      maximumCents: 0,
+      method: 'words',
+      action: { action: 'own', id, url: 'https://' + domain + '/aufbau' },
+      parts: [
+        {
+          operationId: randomUUID(),
+          kind: 'text',
+          provider: null,
+          state: 'skipped',
+          sourceId: null,
+          sourceVersion: null,
+          orderRef: null,
+          reason: null,
+        },
+      ],
+    }),
+  )
+  assert.equal(second.id, id)
+  assert.equal((await readRun()).progress.total, 0)
+  await t.admin.query(
+    `UPDATE jobs.content_comparison_page SET read_at=read_at-6000
+    WHERE comparison_id=$1 AND starts_with(url_key,'old:')`,
+    [id],
+  )
+  const succeeding: FetchPage = async (_job, _signal, permit) => {
+    assert.equal(await permit?.(), true)
+    return html(60, ['Was kostet der Aufbau?'])
+  }
+  for (let i = 0; i < 10 && (await readRun()).state !== 'matching'; i++) {
+    await runComparisonJob(worker, await jobOf(id), succeeding, never, false)
+    await t.admin.query(
+      `UPDATE jobs.content_comparison_page SET read_at=read_at-6000
+      WHERE comparison_id=$1 AND host=$2 AND state='ready'`,
+      [id, domain],
+    )
+  }
+  assert.equal((await readRun()).state, 'matching')
+  await runComparisonJob(worker, await jobOf(id), succeeding, never, false)
+  const checkpoint = await readRun()
+  assert.equal(checkpoint.state, 'matching')
+  assert.ok(checkpoint.result)
+  assert.partialDeepStrictEqual(checkpoint.result.own, { url: 'https://' + domain + '/aufbau' })
+  const interrupted = await jobOf(id)
+  await call(owner, a, 'stop', { id })
+  await deliver(interrupted)
+  assert.equal((await readRun()).state, 'stopped')
+  assert.deepEqual((await readRun()).result, checkpoint.result)
+
+  const stopped = await start()
+  const expired = await start()
+  const third = await start()
+  await assert.rejects(start())
+  const stale = await jobOf(stopped.id)
+  await call(owner, a, 'stop', { id: stopped.id })
+  await deliver(stale)
+  assert.equal((await call(owner, a, 'read', { id: stopped.id })).state, 'stopped')
+  await t.admin.query('UPDATE data.content_comparison SET started_at=started_at-1800001 WHERE id=$1', [
+    expired.id,
+  ])
+  await maintainComparisons(worker)
+  assert.equal((await call(owner, a, 'read', { id: expired.id })).reason, 'timeout')
+  await call(owner, a, 'remove', { id: third.id })
+  await assert.rejects(call(owner, a, 'read', { id: third.id }))
+
+  const revoked = await start()
+  await deliver(await jobOf(revoked.id))
+  await deliver(await jobOf(revoked.id))
+  const beforeRevocation = seen.length
+  await changeModule(t.app, owner, a, {
+    feature: 'visibility',
+    level: 'organization',
+    version: 0,
+    enabled: false,
+  })
+  await deliver(await jobOf(revoked.id))
+  assert.equal(seen.length, beforeRevocation)
+  assert.equal((await call(owner, a, 'read', { id: revoked.id })).state, 'stopped')
+  const hidden = await readRun()
+  assert.equal(hidden.visibility, false)
+  assert.deepEqual(hidden.assistants, [])
+  assert.deepEqual(hidden.result?.answers, [])
+  assert.ok(hidden.result?.sources.every((s) => s.role !== 'answer' && s.provider === null))
+})
+
+await test('a comparison without a result or an answer never invents page gaps', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const worker = await t.worker()
+  await using end = new AsyncDisposableStack()
+  end.defer(() => worker.close())
+  await work.markSiteCrawl(worker, true)
+  const { id } = await moduleCommand('content', t.app, owner, a, (tx, s, queue) =>
+    admitComparison(tx, s, queue, {
+      request: randomUUID(),
+      previewId: randomUUID(),
+      maximumCents: 0,
+      method: 'words',
+      action: {
+        action: 'start',
+        phrase: 'gartenhaus',
+        market: 'DE',
+        language: 'de',
+        device: 'desktop',
+        assistants: [],
+        location: null,
+        ownChoice: null,
+      },
+      parts: [
+        {
+          operationId: randomUUID(),
+          kind: 'serp',
+          provider: null,
+          state: 'skipped',
+          sourceId: null,
+          sourceVersion: null,
+          orderRef: null,
+          reason: 'no_results',
+        },
+      ],
+    }),
+  )
+  const call = contentComparison(t.app)
+  const current = async () => {
+    const { rows } = await t.admin.query<{ job: unknown }>(
+      'SELECT jobs.comparison_job(r) AS job FROM data.content_comparison r WHERE workspace_id=$1 AND id=$2',
+      [a, id],
+    )
+    return ComparisonJob.parse(rows[0]!.job)
+  }
+  const first = await current()
+  const claimed = await comparisons.step(worker, first, 'claim', {})
+  assert.deepEqual(claimed?.selection?.candidates, [])
+  assert.equal((await call(owner, a, 'read', { id })).own, null)
+  assert.equal(await comparisons.step(worker, first, 'release', {}), true)
+  const neverFetch: FetchPage = () => assert.fail('Unexpected comparison fetch')
+  for (const state of ['asking', 'reading', 'matching', 'failed']) {
+    await runComparisonJob(worker, await current(), neverFetch, never, false)
+    assert.equal((await call(owner, a, 'read', { id })).state, state)
+  }
+  const result = await call(owner, a, 'read', { id })
+  assert.equal(result.reason, 'no_results')
+  assert.equal(result.result, null)
+  assert.equal(result.own, null)
+  assert.equal(result.chargedCents, null)
 })

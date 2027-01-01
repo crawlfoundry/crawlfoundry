@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ActivityChange, ActivityDay, ActivityOverview, Trigger } from '@crawlfoundry/contracts/activity'
+import { DataWorkPackage } from '@crawlfoundry/contracts/evidence'
+import { requesterOf, taskPages, taskSubject } from '@crawlfoundry/contracts/task-work'
 import { activityKinds, OrgView } from '@crawlfoundry/contracts/organization'
 import {
   addStates,
@@ -16,6 +18,7 @@ import {
   topicNote,
   triggerName,
 } from '../../apps/web/src/organization-activity.ts'
+import { sourceName } from '../../apps/web/src/agents-labels.ts'
 import { translator } from '../../apps/web/src/messages.ts'
 
 const t = translator('de')
@@ -134,6 +137,53 @@ await test('keyword research and local rankings have names of their own, one or 
   assert.equal(name('area', 2, 'de'), '2 lokale Messungen')
   assert.equal(name('discovery', 3, 'en'), '3 keyword idea requests')
   assert.equal(name('area', 1, 'en'), 'Local rankings')
+})
+
+await test('content comparisons name the job, question and retained target page', () => {
+  const question = 'Was kostet die Lieferung?'
+  const snapshot = { source: 'comparison', number: 2, topic: 'q1', question }
+  const task = (url: string | null) =>
+    DataWorkPackage.parse({
+      packageId: site,
+      workspaceId: site,
+      revision: 1,
+      createdAt: 1,
+      kind: 'data',
+      source: 'comparison',
+      state: 'open',
+      decision: null,
+      decidedAt: null,
+      after: null,
+      before: {
+        state: 'retained',
+        evidenceId: site,
+        expiresAt: 10,
+        checkedAt: 1,
+        outcome: 'baseline',
+        snapshot: { ...snapshot, url },
+      },
+    })
+  const work = task('https://shop.example/versand')
+  const en = translator('en')
+  assert.equal(jobLook.contentComparison[1], 'compare')
+  assert.equal(jobName(t, 'contentComparison'), 'Content-Vergleich')
+  assert.equal(en(jobLook.contentComparison[0], { count: 2 }), '2 content comparisons')
+  assert.equal(en(sourceName.comparison), 'Content comparison')
+  assert.equal(
+    subjectText(t, { from: 'data', source: 'comparison', detail: question }),
+    'Content-Vergleich · ' + question,
+  )
+  assert.deepEqual(requesterOf(work), { kind: 'source', source: 'comparison' })
+  assert.equal(taskSubject(work), question)
+  assert.deepEqual(taskPages(work, 'https://shop.example'), ['https://shop.example/versand'])
+  assert.equal(taskSubject(task(null)), question)
+  assert.deepEqual(taskPages(task(null), 'https://shop.example'), [])
+  const expired: DataWorkPackage = {
+    ...work,
+    before: { state: 'expired', evidenceId: site, expiresAt: 10 },
+  }
+  assert.equal(taskSubject(expired), null)
+  assert.deepEqual(taskPages(expired, 'https://shop.example'), [])
 })
 
 await test('a check without a website counts for the organization and names tool, amount and end', () => {

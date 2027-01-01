@@ -8,16 +8,12 @@ import {
   type PackageCents,
   type PaymentAccount,
   type PaymentBoard,
-  type PaymentMode,
-  type PaymentProviderKind,
   type PaymentSetup,
   type TransferPrice,
 } from '@crawlfoundry/contracts/payments'
 import {
   Button,
-  Check,
   DataTable,
-  Dialog,
   Field,
   Icon,
   Loading,
@@ -27,39 +23,26 @@ import {
   type Column,
 } from '@crawlfoundry/ui'
 import { Form } from './form-dialog.tsx'
-import { Row, Two } from './admin-parts.tsx'
+import { Row, Two, WaitingRow } from './admin-parts.tsx'
 import { useOrganizations, useSearch } from './admin-people.ts'
 import { errorLabel } from './api.ts'
 import { displayDate, useSessionPage } from './context.ts'
 import type { Label, Translate } from './messages.ts'
 import { euro } from './order-money.tsx'
 import { refused, transfers, usePaymentBoard, type Payments } from './payment-board.ts'
+import { accessReasons, paymentSource } from './payment-decisions.tsx'
 import type { PaymentGuideProps } from './payment-guide.tsx'
 import { PolarGuide } from './payment-guide-polar.tsx'
 import { StripeGuide } from './payment-guide-stripe.tsx'
 import { accountOf, messagesReady } from './payment-setup.tsx'
-import { paymentLinks } from './provider-links.ts'
 import { SellerGuide } from './seller-setup.tsx'
 import { setupWords, type PaymentSetupWord } from './setup-words.ts'
 import { sourceNames } from './top-up.tsx'
 
 type Line = { setup: PaymentSetup; account?: PaymentAccount | undefined }
-type Refund = PaymentBoard['refunds'][number]
-type Review = PaymentBoard['reviews'][number]
 type Payment = PaymentBoard['recent'][number]
-type Open =
-  | { kind: 'forget'; account: PaymentAccount }
-  | { kind: 'refund'; refund: Refund }
-  | { kind: 'review'; review: Review }
-  | { kind: 'approval' }
-  | { kind: 'transfer' }
-type Source = Payment['provider']
+type Open = { kind: 'forget'; account: PaymentAccount } | { kind: 'approval' } | { kind: 'transfer' }
 
-const accessReasons = {
-  invalid_key: 'payInvalidKey',
-  missing_refunds_read: 'payRefundRead',
-  missing_refunds_write: 'payRefundRight',
-} as const
 function accessReason({ testReason }: PaymentAccount) {
   if (
     testReason === 'invalid_key' ||
@@ -131,9 +114,6 @@ export function AdminPayments() {
       </Panel>
     )
   const euros = (cents: number) => euro(cents, locale)
-  const providerName = (kind: Source) => (kind === 'bank' ? t('payBank') : sourceNames[kind])
-  const source = (kind: Source, mode: PaymentMode) =>
-    providerName(kind) + (mode === 'test' ? ' · ' + t('payTest') : '')
   // The address names the open window, so a reload and the way back from the provider end here again.
   const word = setupWords.payments.find((item) => item === search.setup)
   const show = (setup?: PaymentSetupWord, sheet?: number, replace = true) =>
@@ -205,7 +185,7 @@ export function AdminPayments() {
       display: (item) => (
         <Two
           top={item.organization}
-          sub={displayDate(item.paidAt, locale) + ' · ' + source(item.provider, item.mode)}
+          sub={displayDate(item.paidAt, locale) + ' · ' + paymentSource(t, item)}
         />
       ),
     },
@@ -229,13 +209,14 @@ export function AdminPayments() {
     },
   ]
   const missing = !!live && !data.saleApproval
+  const waiting = data.refunds.length + data.reviews.length
   const { seller } = data
   // Only an own sale needs the details. Polar sells itself.
   const unnamed =
     !seller?.active && data.accounts.some((a) => a.provider === 'stripe' && !a.retiredAt && a.current)
   return (
     <>
-      {(missing || unnamed || data.refunds.length > 0 || data.reviews.length > 0) && (
+      {(missing || unnamed || waiting > 0) && (
         <Panel title={t('adTodo')} className="ad-list">
           <ul className="ad-rows ad-problems">
             {missing && (
@@ -258,26 +239,7 @@ export function AdminPayments() {
                 </span>
               </li>
             )}
-            {data.refunds.map((refund) => (
-              <li key={refund.id}>
-                <Icon name={refund.failed || refund.proof !== 'none' ? 'warning' : 'wallet'} />
-                <Two {...refundText(refund)} />
-                <span className="ad-end">
-                  <Button onClick={() => setOpen({ kind: 'refund', refund })}>
-                    {t(refund.proof === 'waiting' ? 'adOpen' : 'payDecide')}
-                  </Button>
-                </span>
-              </li>
-            ))}
-            {data.reviews.map((review) => (
-              <li key={review.id}>
-                <Icon name="warning" />
-                <Two {...reviewText(review)} />
-                <span className="ad-end">
-                  <Button onClick={() => setOpen({ kind: 'review', review })}>{t('adOpen')}</Button>
-                </span>
-              </li>
-            ))}
+            {waiting > 0 && <WaitingRow count={waiting} />}
           </ul>
         </Panel>
       )}
@@ -343,78 +305,8 @@ export function AdminPayments() {
       {open?.kind === 'forget' && <Forget board={board} account={open.account} close={close} />}
       {open?.kind === 'approval' && <Approval board={board} stored={data.saleApproval} close={close} />}
       {open?.kind === 'transfer' && <Transfer board={board} close={close} />}
-      {open?.kind === 'refund' && open.refund.proof === 'waiting' && (
-        <Dialog title={t('payDecideTitle')} close={close} closeLabel={t('close')}>
-          <div className="stack">
-            <Two {...refundText(open.refund)} />
-            <p>{waitText(open.refund)}</p>
-            <p className="sub">{t('payWaitingDo')}</p>
-            <div className="actions end">
-              <Button onClick={close}>{t('close')}</Button>
-              <RefundDashboard refund={open.refund} />
-            </div>
-          </div>
-        </Dialog>
-      )}
-      {open?.kind === 'refund' && open.refund.proof !== 'waiting' && (
-        <Decision board={board} refund={open.refund} text={refundText(open.refund)} close={close} />
-      )}
-      {open?.kind === 'review' && (
-        <Dialog title={t('payReviewTitle')} close={close} closeLabel={t('close')}>
-          <div className="stack">
-            <Two {...reviewText(open.review)} />
-            <p className="sub">{t('payReviewDo')}</p>
-            <div className="actions end">
-              <Button onClick={close}>{t('close')}</Button>
-              {open.review.provider !== 'bank' && (
-                <Dashboard provider={open.review.provider} mode={open.review.mode} />
-              )}
-            </div>
-          </div>
-        </Dialog>
-      )}
     </>
   )
-  function refundText(refund: Refund) {
-    const text = {
-      waiting: refund.decideAt === null ? 'payWantsEarlier' : 'payWantsWaiting',
-      confirm: 'payWantsUnclear',
-      none: refund.failed ? 'payWantsFailed' : 'payWantsText',
-    } as const
-    return {
-      top:
-        t('payWants', { name: refund.organization, amount: euros(refund.netCents) }) +
-        (refund.reason ? ' · ' + t(accessReasons[refund.reason]) : ''),
-      sub: t(text[refund.proof], {
-        amount: euros(refund.grossCents),
-        date: displayDate(refund.paidAt, locale),
-        provider: providerName(refund.provider),
-        source: source(refund.provider, refund.mode),
-        until: displayDate(refund.decideAt ?? undefined, locale),
-      }),
-    }
-  }
-  function waitText({ decideAt, provider }: Refund) {
-    const name = providerName(provider)
-    return decideAt === null
-      ? t('payWaitingEarlier', { provider: name })
-      : t('payWaiting', { provider: name, until: displayDate(decideAt, locale) })
-  }
-  function reviewText(review: Review) {
-    return {
-      top: t('payMismatch', {
-        amount: review.grossCents === null ? '–' : euros(review.grossCents),
-      }),
-      sub: [
-        review.organization,
-        source(review.provider, review.mode),
-        displayDate(review.at, locale),
-        t(review.credited ? 'payCredited' : 'payNotCredited'),
-      ]
-        .filter(Boolean)
-        .join(' · '),
-    }
-  }
 }
 
 function ApprovalPanel({ note, change }: { note: string | null; change: () => void }) {
@@ -429,46 +321,6 @@ function ApprovalPanel({ note, change }: { note: string | null; change: () => vo
         </ul>
       </Panel>
     )
-  )
-}
-
-function RefundDashboard({ refund, plain }: { refund: Refund; plain?: boolean }) {
-  const { t } = useSessionPage()
-  const { mode, paymentId, provider } = refund
-  if (provider === 'bank') return null
-  return (
-    <>
-      {provider === 'polar' && <span>{t('payPolarOrder', { id: paymentId })}</span>}
-      <Dashboard
-        provider={provider}
-        mode={mode}
-        path={provider === 'stripe' ? '/payments/' + encodeURIComponent(paymentId) : ''}
-        variant={plain ? 'plain' : 'primary'}
-      />
-    </>
-  )
-}
-
-function Dashboard({
-  provider,
-  mode,
-  path = '',
-  variant = 'primary',
-}: {
-  provider: PaymentProviderKind
-  mode: PaymentMode
-  path?: string
-  variant?: 'primary' | 'plain'
-}) {
-  const { t } = useSessionPage()
-  return (
-    <Button
-      variant={variant}
-      icon="external"
-      onClick={() => window.open(paymentLinks[provider][mode].account + path, '_blank', 'noopener')}
-    >
-      {t('payOpenAt', { provider: sourceNames[provider] })}
-    </Button>
   )
 }
 
@@ -546,117 +398,6 @@ function Approval({
         optional
       />
       {withdraw && <p className="sub">{t('payApprovalStops')}</p>}
-    </Form>
-  )
-}
-
-const choices = {
-  approve: 'payApproveRefund',
-  transfer: 'payTransferRefund',
-  reject: 'payRejectRefund',
-} as const
-type Choice = keyof typeof choices
-function Decision({
-  board: { api, run },
-  refund,
-  text,
-  close,
-}: {
-  board: Payments
-  refund: Refund
-  text: { top: string; sub: string }
-  close: () => void
-}) {
-  const { t } = useSessionPage()
-  const [note, setNote] = useState('')
-  const [choice, setChoice] = useState<Choice>('approve')
-  const [reference, setReference] = useState('')
-  const { id, version } = refund
-  const own = choice === 'transfer'
-  // Declining pays nothing out, so nobody needs to check with the provider.
-  const look = refund.proof === 'confirm' && choice !== 'reject'
-  const [checked, setChecked] = useState(false)
-  return (
-    <Form
-      title={t('payDecideTitle')}
-      label={t(choices[choice])}
-      ready={!!note.trim() && (!own || reference.trim().length >= 3) && (!look || checked)}
-      close={close}
-      run={() =>
-        run(
-          api.command(
-            own
-              ? {
-                  action: 'refundByTransfer',
-                  id,
-                  version,
-                  reference: reference.trim(),
-                  note: note.trim(),
-                  checked: look && checked,
-                }
-              : {
-                  action: 'decideRefund',
-                  id,
-                  version,
-                  approve: choice === 'approve',
-                  note: note.trim(),
-                  checked: look && checked,
-                },
-          ),
-        )
-      }
-      failure={refused}
-    >
-      <Two {...text} />
-      <div className="field">
-        <span>{t('payDecision')}</span>
-        <Select
-          label={t('payDecision')}
-          value={choice}
-          change={setChoice}
-          // Polar returns its own sales. A bank transfer already is one.
-          options={(refund.seller === 'operator' && refund.provider !== 'bank'
-            ? (['approve', 'transfer', 'reject'] as const)
-            : (['approve', 'reject'] as const)
-          ).map((value) => ({ value, label: t(choices[value]) }))}
-        />
-      </div>
-      {look && (
-        <>
-          <p>{t('payLook')}</p>
-          <RefundDashboard refund={refund} plain />
-          <Check label={t('payLooked')} checked={checked} change={setChecked} />
-        </>
-      )}
-      {own && (
-        <Field
-          type="text"
-          autoComplete="off"
-          label={t('payBankReference')}
-          value={reference}
-          change={setReference}
-          maxLength={200}
-        />
-      )}
-      <Field
-        type="text"
-        autoComplete="off"
-        label={t('payReason')}
-        value={note}
-        change={setNote}
-        maxLength={500}
-      />
-      <p className="sub">
-        {t(
-          choice === 'reject'
-            ? 'payRejectText'
-            : own
-              ? 'payTransferText'
-              : refund.provider === 'bank'
-                ? 'payApproveBankText'
-                : 'payApproveText',
-        )}
-      </p>
     </Form>
   )
 }

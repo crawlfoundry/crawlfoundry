@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { journey } from './journey-research.ts'
+
+await test('dashboard follows a filtered website from a new audit to its cancellation', async () => {
+  await using p = await journey()
+  const { page, main, click, accept, fits, visible } = p
+  await p.visit('/')
+  const sites = main.getByRole('region', { name: 'Deine Websites' })
+  const find = sites.getByLabel(/^Website( oder Kunde)? suchen$/)
+  await sites.getByText('garten.example', { exact: true }).waitFor()
+  await find.fill('unbekannt.example')
+  await sites.getByText('Keine Treffer', { exact: true }).waitFor()
+  await sites.getByRole('button', { name: 'Filter löschen' }).click()
+  await sites.getByText('radhaus.example', { exact: true }).waitFor()
+  await find.fill('garten.example')
+  await sites.getByText('radhaus.example', { exact: true }).waitFor({ state: 'hidden' })
+  await sites.getByRole('button', { name: 'Zum Site Audit' }).click()
+  await click('Beispiel prüfen')
+  await p.dialog.getByRole('button', { name: 'Prüfung starten' }).waitFor()
+  await fits('Prüfung starten')
+  await accept('Prüfung starten')
+  await visible('Wartet')
+
+  await p.visit('/')
+  await sites.getByRole('button', { name: 'Wartet', exact: true }).click()
+  await visible('1 Auftrag')
+  await page.reload()
+  await visible('1 Auftrag')
+  const chosen = main.getByRole('combobox', { name: 'Website filtern' })
+  assert.equal(await chosen.locator('option:checked').innerText(), 'garten.example')
+  await click('Lauf öffnen')
+  await click('Prüfung abbrechen')
+  await p.dialog.getByText('garten.example', { exact: true }).waitFor()
+  await fits('Prüfung abbrechen')
+  await accept('Prüfung abbrechen')
+  await visible('Abgebrochen')
+  await p.visit('/')
+  await sites.getByRole('button', { name: 'Abgebrochen', exact: true }).click()
+  await visible('1 Auftrag')
+  await main.getByRole('row').filter({ hasText: 'garten.example' }).getByText('Abgebrochen').waitFor()
+  p.clean()
+})

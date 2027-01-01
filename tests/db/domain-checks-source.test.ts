@@ -2,6 +2,7 @@
 // SEO data between the price and the click.
 import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
+import { connectShop } from './domain-checks-shop.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { domainCheckService } from '@crawlfoundry/core/domain-checks'
@@ -120,4 +121,55 @@ await test('an own account keeps its offers through edits, and a changed source 
   assert.equal((await buy(first)).number, number)
   await assert.rejects(buy(late), { code: 'conflict' })
   assert.deepEqual(await booked(), before)
+})
+
+await test('Connect checks follow the data product and ignore the own AI switch', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await connectShop(resources)
+  const terms = await t.checks.terms(t.actor, t.team, 'prompt')
+  assert.equal(terms.payer, 'connect')
+  assert.ok(terms.availableCents && terms.availableCents > 0)
+  const account = t.hub.checkAccount(t.team)
+  assert.ok(account?.relay && account.links && account.ai)
+  assert.equal(t.hub.profile().dataforseo?.settings.aiSearch, false)
+  assert.equal(account.scope, t.hub.checkAccount()?.scope)
+  const price = await t.quoteCheck(true)
+  await t.end()
+  assert.equal(t.hub.checkAccount(t.team), undefined)
+  await assert.rejects(t.buyCheck(price), { code: 'conflict' })
+  assert.equal(t.paths.length, 0)
+})
+
+await test('Google AI checks reject commands before quoting, but allow words ending in id', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await connectShop(resources)
+  const quote = (question: string) =>
+    t.checks.quote(t.actor, t.team, {
+      check: { kind: 'prompt', question, domain: null, brand: null, engines: ['aiMode', 'aiOverview'] },
+      place: { market: 'DE', language: 'de' },
+    })
+  for (const text of ['id:123', 'Suche,site:example.org', 'x%20site%3Aexample.org'])
+    await assert.rejects(quote(text), { code: 'invalid_request' })
+  assert.equal((await quote('Android: Welche App ist gut?')).state, 'offer')
+  assert.equal(t.paths.length, 0)
+})
+
+await test('a low Connect balance limits the preview and admission even with a large local share', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await connectShop(resources)
+  const price = await t.quoteCheck()
+  await t.own.admin.query(
+    "UPDATE billing.connect_local SET status=jsonb_set(status,'{availableCents}','1') WHERE grant_id=$1",
+    [t.link],
+  )
+  const terms = await t.checks.terms(t.actor, t.team, 'links')
+  assert.equal(terms.availableCents, 1)
+  const offer = await t.checks.quote(t.actor, t.team, {
+    check: { kind: 'links', domain: 'other.example', modules: [{ module: 'anchors', rows: 1000 }] },
+  })
+  assert.ok(offer.state === 'offer')
+  assert.equal(offer.quote.availableCents, 1)
+  assert.equal(offer.quote.affordable, false)
+  await assert.rejects(t.buyCheck(price), { code: 'limit_reached' })
+  assert.equal(t.paths.length, 0)
 })

@@ -34,7 +34,7 @@ await test('a function of one area refuses a program that works in another', asy
     ...{ frequency: 'weekly', weekdays: [1], timeOfDay: '04:00', timezone: 'Europe/Berlin' },
     startDate: new Date().toISOString().slice(0, 10),
   })
-  const audit = JSON.stringify({ kind: 'audit', pageLimit: 10 })
+  const audit = JSON.stringify({ kind: 'audit', mode: 'standard', maxPages: 10 })
   const plan = sql`jsonb_build_object('toolKind','audit','name','Fremd','scope',${audit}::jsonb,'rhythm',${rhythm}::jsonb)`
   const exception = JSON.stringify({ rule: 'title_missing', scope: 'site', reason: 'Gewollt so.' })
   const own: Record<string, { area: string; right: string; other: string; statement: SQL }> = {

@@ -37,12 +37,12 @@ import {
   type RetryRequest,
   type ViewArea,
 } from '@crawlfoundry/contracts/rankings'
-import { read } from './api.ts'
+import { budgets, read, write } from './api-response.ts'
 
 // Typed client of the rankings read model (docs/rankings-read.md).
 // Every list is paged, sorted and filtered on the server.
 export function rankingsApi(session: string, { workspaceId, accessRevision }: Site) {
-  const headers = { 'X-Crawl-Session': session, 'X-Crawl-Access': accessRevision }
+  const headers = { ...budgets, 'X-Crawl-Session': session, 'X-Crawl-Access': accessRevision }
   const route = hc<RankingApi>('/', { headers }).api.v1.workspaces[':workspaceId'].rankings
   const param = { workspaceId }
   const init = (signal?: AbortSignal) => ({ init: { signal: signal ?? null } })
@@ -115,15 +115,15 @@ export function rankingsApi(session: string, { workspaceId, accessRevision }: Si
     // Without id a new view. With id and version an update. 409 conflict for a
     // taken name, the 50 view limit or a stale version.
     saveView: (json: z.input<typeof SaveView>) =>
-      read(route.views.$put({ param, json: SaveView.parse(json) }), SavedViews),
-    removeView: (json: RemoveView) => read(route.views.$delete({ param, json }), SavedViews),
+      write(route.views.$put({ param, json: SaveView.parse(json) }), SavedViews),
+    removeView: (json: RemoveView) => write(route.views.$delete({ param, json }), SavedViews),
     fixedCompetitors: (signal?: AbortSignal) =>
       read(route.competitors.fixed.$get({ param }, init(signal)), FixedCompetitors),
     // Adds a competitor or changes its label. More than ten answers 409 limit_reached.
     addCompetitor: (json: z.input<typeof AddCompetitor>) =>
-      read(route.competitors.fixed.$put({ param, json: json as AddCompetitor }), FixedCompetitors),
+      write(route.competitors.fixed.$put({ param, json: json as AddCompetitor }), FixedCompetitors),
     removeCompetitor: (json: RemoveCompetitor) =>
-      read(route.competitors.fixed.$delete({ param, json }), FixedCompetitors),
+      write(route.competitors.fixed.$delete({ param, json }), FixedCompetitors),
   }
 }
 export type RankingsClient = ReturnType<typeof rankingsApi>

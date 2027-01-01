@@ -1,11 +1,12 @@
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
+import type { BacklinkTableName } from '@crawlfoundry/contracts/backlinks'
 import { DataSupplier } from '@crawlfoundry/contracts/data-suppliers'
 import { marketNames } from '@crawlfoundry/contracts/market-domain'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 import { Document, documents, named, observations } from './domain-profile.ts'
-export { alsoFirst, saveSupplierLinks, supplierPage } from './supplier-links.ts'
+export { alsoFirst, directLinkExport, saveSupplierLinks, supplierPage } from './supplier-links.ts'
 
 export type LinkDocument = Omit<Document, 'kind'> & {
   kind: 'linkReport' | 'marketLinks'
@@ -33,6 +34,18 @@ const nameList = (domain: string) =>
     marketNames(domain).map((name) => sql`${name}`),
     sql`,`,
   )
+export async function listVersion(
+  tx: Tx,
+  s: Scope,
+  domain: string,
+  day: string,
+  table: BacklinkTableName,
+) {
+  const { rows } = await tx.execute(
+    sql`SELECT data.backlink_version(${s.site},${s.org},ARRAY[${nameList(domain)}]::text[],${day},${table}) AS version`,
+  )
+  return z.string().parse(rows[0]?.version)
+}
 const others = ['anchors', 'referrers', 'lostLinks', 'bestLinks', 'sourceLinks']
 const linkModule = (module: string) => module.startsWith('link') || others.includes(module)
 

@@ -9,12 +9,23 @@ import {
 import type { RunInfo } from '@crawlfoundry/contracts/reader'
 import { LevelBadge, levelTone, useFindingActions } from './findings.tsx'
 import { Measurement, advice } from './evidence.tsx'
+import { GoogleAiPage } from './search-ai.tsx'
 import { useSearchData } from './content-source.tsx'
 import { useAuditMonitoring } from './audit-performance.tsx'
 import { VisitorMeasurements } from './visitor-vitals-page.tsx'
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import type { PageInsight } from '@crawlfoundry/contracts/audit-insights'
-import { Button, DataTable, Panel, Tabs, type Tone, Icon, State } from '@crawlfoundry/ui'
+import {
+  Button,
+  DataTable,
+  Panel,
+  Tabs,
+  Icon,
+  State,
+  ToolButton,
+  type Tone,
+  type ToolAnswer,
+} from '@crawlfoundry/ui'
 import { displayDate, usePage, type Search } from './context.ts'
 import { InspectionForPage } from './google-index-history.tsx'
 import { AuditFacts, FocusLinks, MarkupExplanation } from './audit-pages.tsx'
@@ -31,8 +42,10 @@ import { FocusLists } from './audit-link-explorer.tsx'
 import { indexTone } from './audit-page-explorer.tsx'
 import {
   agentBrief,
+  incomingCheck,
   indexability,
   pageChanges,
+  pageIssueComparison,
   severityCounts,
 } from '@crawlfoundry/contracts/audit-export'
 
@@ -41,6 +54,7 @@ function ClickPath({ data, partial }: { data: Insight<'page'>; partial: boolean 
   const { route, page, auditId } = data
   const graph = page.graph
   const authority = graph?.authority
+  const noSource = incomingCheck(page) === 'sample'
   return (
     <Panel
       className="ax-path"
@@ -81,7 +95,9 @@ function ClickPath({ data, partial }: { data: Insight<'page'>; partial: boolean 
           </ol>
         </div>
       ) : graph?.depth === null ? (
-        <p className="audit-foot sub">{t('auCrawlUnreachable')}</p>
+        <p className="audit-foot sub">
+          {t(partial || noSource ? 'axGap_sample' : 'auCrawlUnreachable')}
+        </p>
       ) : graph && graph.depth >= 24 ? (
         <p className="audit-foot sub">{t('auPathLimit')}</p>
       ) : null}
@@ -117,7 +133,13 @@ function ClickPath({ data, partial }: { data: Insight<'page'>; partial: boolean 
                     ? 'auReachNextOneSource'
                     : 'auReachPageFine',
               )
-            : t(graph.fromSitemap ? 'auReachPageSitemap' : 'auReachPageNone')}
+            : t(
+                noSource
+                  ? 'axNoSampleSource'
+                  : graph.fromSitemap
+                    ? 'auReachPageSitemap'
+                    : 'auReachPageNone',
+              )}
         </p>
       )}
       {/* The 0-100 internal authority always comes with what it means and what to do. */}
@@ -192,7 +214,11 @@ function EarlierPages({ data }: { data: Insight<'page'> }) {
             mobile: true,
             numeric: true,
             display: ({ page }) =>
-              page ? compare(page.issues.length, data.page.issues.length) : t('auUrlNotChecked'),
+              !page
+                ? t('auUrlNotChecked')
+                : pageIssueComparison(page, data.page).gap
+                  ? t('axNotComparable')
+                  : compare(page.issues.length, data.page.issues.length),
           },
           {
             id: 'words',
@@ -313,21 +339,21 @@ function CopyForAgent({
   checkedAt: number
 }) {
   const { t } = usePage()
-  const [state, setState] = useState<'idle' | 'done' | 'failed'>('idle')
+  const [answer, tell] = useState<ToolAnswer | null>(null)
   return (
-    <Button
+    <ToolButton
       icon="copy"
+      label={t('axCopyAgent')}
+      answer={answer}
       disabled={!page}
       onClick={() => {
         if (!page) return
         navigator.clipboard.writeText(agentBrief({ url, page, checkedAt })).then(
-          () => setState('done'),
-          () => setState('failed'),
+          () => tell({ good: true, text: t('axCopied') }),
+          () => tell({ good: false, text: t('axCopyFailed') }),
         )
       }}
-    >
-      {t(state === 'done' ? 'axCopied' : state === 'failed' ? 'axCopyFailed' : 'axCopyAgent')}
-    </Button>
+    />
   )
 }
 
@@ -346,7 +372,11 @@ function PageFigures({
   const { t, locale } = usePage()
   const { error, warning } = severityCounts(page.findings.map((item) => item.rule))
   const state = insight ? indexability(insight) : null
+  const minimum = insight?.facts?.links?.incomingMinimum
   const graph = insight?.graph
+  const incoming = insight && incomingCheck(insight)
+  const sources = insight?.facts?.links?.incoming
+  const complete = sources !== undefined && sources === graph?.sources
   const number = (value: number | null | undefined) =>
     value == null ? '–' : value.toLocaleString(locale)
   const items: [string, ReactNode, Tone, Detail][] = [
@@ -366,12 +396,17 @@ function PageFigures({
       'content',
     ],
     [t('auWords'), number(insight?.facts?.content?.words), 'neutral', 'content'],
-    [t('axIn'), number(page.incoming), page.incoming ? 'neutral' : 'amber', 'links'],
+    [
+      t('axIn'),
+      minimum === undefined ? number(page.incoming) : t('auIncomingAtLeast', { count: minimum }),
+      incoming === 'absent' ? 'amber' : 'neutral',
+      'links',
+    ],
     [t('axOut'), number(page.outgoing), 'neutral', 'links'],
     [
       t('axClickDepth'),
-      graph ? (graph.depth ?? t('auUnreachable')) : '–',
-      graph?.depth === null ? 'amber' : 'neutral',
+      graph ? (graph.depth ?? t(complete ? 'auUnreachable' : 'axNoChecks')) : '–',
+      complete && graph?.depth === null ? 'amber' : 'neutral',
       'links',
     ],
     [
@@ -412,13 +447,20 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
   const query = useInsights(auditId, { part: 'page', focus: page.urlId })
   const searchData = useSearchData(current && site.indicators?.search ? summary : undefined)
   const report = searchData.stale ? null : searchData.report
-  const clicks = report ? searchData.values(page.path).row?.clicks : undefined
+  const clicks = report && !page.host ? searchData.values(page.path).row?.clicks : undefined
   const insight = query.data?.page
   const facts = insight?.facts
   const origin = Rule.safeParse(search.rule).data
   const depth = search.auditMap === 'depth'
   const list: Search = depth
-    ? { ansicht: 'links', report: auditId, auditMap: 'depth', filter: search.filter, page: search.page }
+    ? {
+        ansicht: 'links',
+        report: auditId,
+        auditMap: 'depth',
+        auditFolder: search.auditFolder,
+        filter: search.filter,
+        page: search.page,
+      }
     : { ...search, report: auditId, url: undefined, auditDetail: undefined }
   const parent = origin
     ? {
@@ -426,7 +468,7 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
         to: { ansicht: 'findings' as const, report: auditId, rule: origin, cursor: search.cursor },
       }
     : depth
-      ? { name: t('auDepth'), to: list }
+      ? { name: t('fdStructure'), to: list }
       : { name: t(search.ansicht === 'daten' ? 'auStructured' : 'auditPages'), to: list }
   const go = (id: Detail) =>
     openSite(site, '/audit', {
@@ -440,8 +482,10 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
     </Panel>
   )
   // A public HTTPS crawl names its origin even when the workspace stores none.
-  const pageOrigin =
-    site.origin ?? (summary.source === 'http' && summary.publicHttps ? 'https://' + site.domain : null)
+  const pageOrigin = page.host
+    ? 'https://' + page.host
+    : (site.origin ??
+      (summary.source === 'http' && summary.publicHttps ? 'https://' + site.domain : null))
   const address = pageOrigin ? pageOrigin + page.path : page.path
   const previous = query.data?.prior.find((item) => item.page)?.page
   const changes = insight && previous ? pageChanges(previous, insight).length : undefined
@@ -453,12 +497,17 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
       <>
         {detail === 'performance' && (
           <>
-            {current && site.modules?.includes('monitoring') && <PageMeasurements path={page.path} />}
+            {current && !page.host && site.modules?.includes('monitoring') && (
+              <PageMeasurements path={page.path} />
+            )}
+            {page.host && facts?.relations?.assets && <p className="sub">{t('auOtherHostFiles')}</p>}
             {facts ? (
               <PageAssets
                 facts={facts}
                 origin={pageOrigin}
-                preview={{ workspaceId: site.workspaceId, auditId, urlId: page.urlId }}
+                preview={
+                  page.host ? undefined : { workspaceId: site.workspaceId, auditId, urlId: page.urlId }
+                }
               />
             ) : (
               missing
@@ -517,7 +566,7 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
               findings={page.findings}
               technical={tech}
               auditId={auditId}
-              version={run.ruleVersion}
+              version={run.normalization === 1 ? run.ruleVersion : null}
             />
           ) : (
             <Panel>
@@ -544,6 +593,7 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
           ))}
         {detail === 'overview' &&
           current &&
+          !page.host &&
           site.modules?.includes('googleSearch') &&
           site.indicators?.search?.management?.permitted === true && (
             <InspectionForPage path={page.path} />
@@ -579,6 +629,7 @@ export function PageObservations({ run, page }: { run: RunInfo; page: AuditDetai
         }
       />
       <PageFigures page={page} insight={insight} clicks={report ? clicks : undefined} go={go} />
+      {report && !page.host && <GoogleAiPage state={searchData.query.data} address={page.path} />}
       <Tabs<Detail>
         label={t('auUrlTabs')}
         selected={detail}

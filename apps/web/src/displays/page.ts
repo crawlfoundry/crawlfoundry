@@ -1,3 +1,4 @@
+import type { Compact } from '../display/compact.ts'
 import { bars } from '../display/charts.ts'
 import { h, type Child } from '../display/dom.ts'
 import {
@@ -308,7 +309,7 @@ const ranked = <
         },
       ],
       items,
-      { label, id: ({ id }) => id },
+      { label },
     ),
     items.some(moved) && h('p', { class: 'sub' }, t('changeSince', { date: f.day(period.from) })),
   ]
@@ -330,7 +331,7 @@ const lab = (view: V, title: string, measured: Lab | null) => {
           [t('shift'), shiftText(view, measured.cls)],
           [t('weight'), `${f.number(Math.round(measured.bytes / 1024))} kB`],
         ])
-      : h('p', { class: 'sub' }, t('whyNotMeasured')),
+      : h('p', { class: 'sub' }, t('why_not_measured')),
   )
 }
 // Up to where Google calls a value good, and from where poor.
@@ -396,7 +397,7 @@ const parts: { [K in Exclude<Name, 'summary' | 'findings'>]: Body<K> } = {
               },
             ],
             part.queries,
-            { label: t('query'), id: ({ query }) => query },
+            { label: t('query') },
           ),
       ]
     },
@@ -567,7 +568,7 @@ const parts: { [K in Exclude<Name, 'summary' | 'findings'>]: Body<K> } = {
           },
         ],
         runs,
-        { label: t('history'), id: ({ auditId }) => auditId },
+        { label: t('history') },
       )
     },
   },
@@ -639,7 +640,7 @@ function profile(view: V, first: Answer<Data>, go: Go): Paint {
   }
   const why = (name: Name) => {
     const gap = answer.missing?.find(({ fields }) => fields.includes('sections.' + name))
-    return gap ? reasonText(view, gap.reason) : t('whyNotMeasured')
+    return gap ? reasonText(view, gap.reason) : t('why_not_measured')
   }
   const rest = (name: Name, shown: number, total: number | null): Child =>
     total !== null &&
@@ -799,10 +800,36 @@ function profile(view: V, first: Answer<Data>, go: Go): Paint {
 }
 
 // Everything about one page in parts that fold, each with the most important value closed.
-export default display({
+export default /* @__PURE__ */ display({
   shows: ['page_details'],
   calls: ['page_details', 'audit_findings', taskTool, ...recheckTools],
   words,
   catalog,
   show: (first, view) => walk(first, view, (answer, view, go) => profile(view, typed(answer), go)),
 })
+
+export const compact: Compact = (answer, { t }) => {
+  const { page, sections } = typed<Data>(answer).data
+  const title = page?.path ?? t('page')
+  const summary = sections?.summary
+  const queries = sections?.search?.queries
+  if (queries?.length)
+    return {
+      title,
+      label: t('query'),
+      metric: t('clicks'),
+      rows: queries.map((row) => [row.query, row.clicks]),
+    }
+  return {
+    title,
+    label: t('page'),
+    metric: t('count'),
+    rows: summary
+      ? [
+          [t('errors'), summary.errors],
+          [t('warnings'), summary.warnings],
+          [t('linksIn'), summary.linksIn],
+        ]
+      : [],
+  }
+}

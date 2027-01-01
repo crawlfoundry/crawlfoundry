@@ -8,6 +8,16 @@ Kopiere die Archive vor dem Stoppen mit `backup-export --directory ORDNER` oder 
 
 ## Zur vorherigen Version zurückkehren
 
+**Fertige Images.** Wiederhole zuerst denselben [Update-Befehl](installation.md#fertige-images-aktualisieren). Musst du zurück, stoppe die Installation und behalte ihr Volume. Setze `IMAGE` auf die geprüfte Adresse des Installers von vor der Aktualisierung. Setze `FILE` auf den angezeigten Dateinamen mit der Endung `.cfb` ohne Ordner und `ARCHIVE` auf einen neuen vollständigen Dateipfad in einem privaten Ordner. Ersetze `crawlfoundry` durch den Namen deiner Installation. Kopiere die Sicherung in Bash aus dem Volume.
+
+```sh
+(umask 077 && set -C && docker run --rm --network none \
+  --mount type=volume,source=crawlfoundry,target=/source,readonly \
+  --entrypoint cat "$IMAGE" "/source/updates/$FILE" > "$ARCHIVE")
+```
+
+Fahre nur fort, wenn das Kopieren gelungen ist. Folge unten der Anleitung für Docker mit dem ursprünglichen Schlüssel und einem neuen Volume. Gib bei `--from` denselben Namen der Quelle an. Gleiche spätere Änderungen, Widerrufe und Käufe ab, bevor du die Kopie freigibst.
+
 Stoppe die aktualisierte Installation mit dem dazugehörigen Paket. Bewahre ihr Verzeichnis und ihre Daten für den Abgleich auf. Wechsle für die drei Befehle unten zum **alten Paket**. Setze `ARCHIVE` auf die geprüfte `.cfb`, die `update --archive` vor der Umstellung angelegt hat. Nach einem [Update aus dem Quellcode](installation.md#aus-dem-quellcode-aktualisieren) liegt die Sicherung im Ordner `backups` neben der Installation, und das Update hat den Pfad des alten Pakets genannt. Führe `restore` damit aus, ersetze also `dist/cf.mjs` durch `.build/packages/KENNUNG/cf.mjs`. Bei den Befehlen danach findet `dist/cf.mjs` das alte Paket selbst. Nutze den ursprünglichen Schlüssel und ein **neues Verzeichnis**. Starte die alte Anwendung nie mit der aktualisierten Datenbank. Spätere Änderungen fehlen in der Sicherung. Gleiche sie ab, bevor du die Quelle mit `resume --from` stilllegst. Verwende entweder `crawler --enable` oder `crawler --contact crawler@deine-domain.example` mit deiner eigenen Kontaktadresse.
 
 ## In ein neues Verzeichnis wiederherstellen
@@ -81,7 +91,9 @@ docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" autocomple
 docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" status --name recovered
 ```
 
-Richte nach `resume` den Mailversand neu ein und bestätige die Empfänger geplanter Berichte erneut. Das gilt auch für SMTP ohne Passwort. Die Wiederherstellung entfernt die alte Verbindung und die Empfängerlisten der Zeitpläne. Sie schließt ausstehende Nachrichten als fehlgeschlagen ab. Prüfe vor einem erneuten Versand die Versandbelege der Quelle. Manche Nachrichten können nach der Sicherung bereits zugestellt worden sein.
+Bei der Wiederherstellung verfallen ausstehende Codes. Bestätige Connect erneut oder richte deinen Mailserver ein. Fordere dann einen neuen Code an. Kommst du nicht mehr ins Konto, folge der [Anleitung für dein Konto](account.md).
+
+Richte nach `resume` deinen Mailserver neu ein und bestätige die Empfänger geplanter Berichte erneut. Das gilt auch für SMTP ohne Passwort. Die Wiederherstellung entfernt die alte Verbindung und die Empfängerlisten der Zeitpläne. Sie schließt ausstehende Nachrichten als fehlgeschlagen ab. Prüfe vor einem erneuten Versand die Versandbelege der Quelle. Manche Nachrichten können nach der Sicherung bereits zugestellt worden sein.
 
 Eine Sicherung enthält nie die Schlüssel der GitHub-App. Hat die Quelle GitHub genutzt, [richte es](repository-read.md#github-auf-deiner-installation-einrichten) auf der wiederhergestellten Installation neu ein, verbinde die Websites neu und lösche die alte App bei GitHub.
 

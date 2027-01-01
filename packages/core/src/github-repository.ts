@@ -5,6 +5,7 @@ import {
   RepositoryPaths,
   type RepositoryListing,
 } from '@crawlfoundry/contracts/repository-source'
+import type { ProjectHint } from '@crawlfoundry/contracts/repository'
 import { z } from 'zod'
 import { digest } from './digest.ts'
 import { id, sha, checked, requireEvidence, type GithubConnection, type Api } from './github-app.ts'
@@ -89,6 +90,52 @@ export async function readFiles(
   return checked(RepositoryFiles, files)
 }
 
+// Only the broker sees the manifest. No build file enters the agent's file list.
+const frameworks = [
+  ['Next.js', 'next', /^next\.config\.(?:[cm]?js|ts)$/],
+  ['Nuxt', 'nuxt', /^nuxt\.config\.(?:[cm]?js|ts)$/],
+  ['Astro', 'astro', /^astro\.config\.(?:[cm]?js|ts)$/],
+  ['SvelteKit', '@sveltejs/kit', /^svelte\.config\.[cm]?js$/],
+  ['Gatsby', 'gatsby', /^gatsby-config\.(?:js|ts)$/],
+  ['WordPress', '@wordpress/scripts', /^(?:wp-blog-header\.php|wp-includes\/version\.php)$/],
+  ['Drupal', null, /^core\/lib\/Drupal\.php$/],
+] as const
+
+export async function detectProject(api: Api, c: GithubConnection): Promise<ProjectHint | null> {
+  const base = await tip(api, c.baseBranch)
+  const entries = await tree(api, (await gitCommit(api, base)).tree.sha)
+  const prefix = c.root ? c.root + '/' : ''
+  const hints = new Map<ProjectHint['kind'], string>()
+  let html: string | undefined
+  let manifest: Entry | undefined
+  for (const entry of entries.values()) {
+    if (!entry.path.startsWith(prefix) || entry.type !== 'blob' || entry.mode !== '100644') continue
+    const name = entry.path.slice(prefix.length)
+    if (name === 'package.json') manifest = entry
+    if ((entry.size ?? Infinity) > 16_384 || !entry.size) continue
+    if (/^index\.html?$/.test(name)) html = entry.path
+    for (const [kind, , pattern] of frameworks) if (pattern.test(name)) hints.set(kind, entry.path)
+  }
+  if (manifest && (manifest.size ?? Infinity) <= 16_384) {
+    const deps = z.record(z.string(), z.string()).optional()
+    const { dependencies, devDependencies } = z
+      .object({ dependencies: deps, devDependencies: deps })
+      .parse(JSON.parse((await file(api, manifest)).content))
+    for (const [kind, dependency] of frameworks)
+      if (
+        dependency &&
+        !hints.has(kind) &&
+        (Object.hasOwn(dependencies ?? {}, dependency) ||
+          Object.hasOwn(devDependencies ?? {}, dependency))
+      )
+        hints.set(kind, manifest.path)
+  }
+  if (!manifest && !hints.size && html) hints.set('HTML', html)
+  const [hint] = hints
+  if (hints.size !== 1 || !hint || (await tip(api, c.baseBranch)) !== base) return null
+  return { kind: hint[0], file: hint[1] }
+}
+
 // Automation and build files are never offered and never accepted.
 const buildFiles =
   /(?:^|\/)(?:ci|build|deploy|jenkinsfile|dockerfile|gulpfile|gruntfile|makefile|lock|lockfile)(?:[._/-]|$)/i
@@ -126,7 +173,7 @@ export function normalizedPatch(base: string, head: string, versions: Repository
 
 // Only a single child commit can be proposed. An intermediate commit might
 // publish secrets or automation files even if removed from the final tree.
-export async function patchDigest(api: Api, c: GithubConnection, base: string, head: string) {
+export async function inspectedPatch(api: Api, c: GithubConnection, base: string, head: string) {
   requireEvidence(base !== head)
   const change = await gitCommit(api, head)
   requireEvidence(change.parents.length === 1 && change.parents[0]?.sha === base)
@@ -156,7 +203,7 @@ export async function patchDigest(api: Api, c: GithubConnection, base: string, h
     }
     versions.push(files.length ? checked(RepositoryFiles, files) : [])
   }
-  return normalizedPatch(base, head, versions)
+  return { diffDigest: normalizedPatch(base, head, versions), before: versions[0]!, files: versions[1]! }
 }
 
 export type Checks = 'passed' | 'pending' | 'blocked'

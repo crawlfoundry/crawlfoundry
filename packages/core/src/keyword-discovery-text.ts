@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { isQuestion, questionWord } from '@crawlfoundry/contracts/question-text'
+import { fold } from '@crawlfoundry/contracts/keyword-discovery'
 import { normalize, Phrase } from '@crawlfoundry/contracts/keywords'
 import type {
   DiscoveryLanguage,
@@ -8,23 +10,8 @@ import type {
 
 // Pure text rules of keyword discovery. Deterministic and free of I/O.
 
-const umlauts: Record<string, string> = { ä: 'ae', ö: 'oe', ü: 'ue', ß: 'ss', æ: 'ae', œ: 'oe' }
-// Identity of a candidate: normalized, umlauts and accents folded.
-export function fold(text: string) {
-  return normalize(text)
-    .replace(/[äöüßæœ]/gu, (c) => umlauts[c] ?? c)
-    .normalize('NFD')
-    .replace(/\p{M}+/gu, '')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim()
-}
+export { fold }
 
-export const questionWords: Record<DiscoveryLanguage, readonly string[]> = {
-  de: ['wie', 'was', 'warum', 'welche', 'wann', 'wo', 'wer', 'kann', 'ist', 'wieso'],
-  en: ['how', 'what', 'why', 'which', 'when', 'where', 'who', 'can', 'is', 'does'],
-  fr: ['comment', 'quoi', 'pourquoi', 'quel', 'quelle', 'quand', 'où', 'qui', 'est-ce'],
-  es: ['cómo', 'qué', 'por qué', 'cuál', 'cuándo', 'dónde', 'quién', 'puedo'],
-}
 // Words that start an autocomplete question lookup. A short list keeps requests low.
 const questionPrefixes: Record<DiscoveryLanguage, readonly string[]> = {
   de: ['wie', 'was', 'warum', 'welche', 'wann', 'wo'],
@@ -80,8 +67,7 @@ export function expansions(
     if (parsed.success && !out.some((e) => normalize(e.phrase) === normalize(parsed.data)))
       out.push({ phrase: parsed.data, group, seed })
   }
-  const first = fold(seed).split(' ')[0] ?? ''
-  const asks = questionWords[language].map(fold).includes(first)
+  const asks = isQuestion(seed, language)
   if (groups.includes('base')) add(seed, 'base')
   if (groups.includes('questions') && !asks)
     for (const word of questionPrefixes[language]) add(word + ' ' + seed, 'questions')
@@ -95,19 +81,18 @@ export function expansions(
 }
 export const defaultGroups: ExpansionGroup[] = ['base', 'questions', 'prepositions', 'modifiers']
 
-// The question word a phrase starts with, if any, in its folded form.
 export function questionOf(phrase: string, language: DiscoveryLanguage) {
-  const folded = fold(phrase)
-  for (const word of questionWords[language]) {
-    const w = fold(word)
-    if (folded === w || folded.startsWith(w + ' ')) return w
-  }
-  return null
+  const word = questionWord(phrase, language)
+  return word === '?' ? word : word && fold(word)
 }
 
 export type Rejection = 'empty' | 'numeric' | 'url' | 'length' | 'words' | 'secret'
 // Candidate cleaning before any purchase. Returns the clean phrase or a reason.
-export function clean(raw: string): { phrase: string; key: string } | { rejected: Rejection } {
+export function clean(
+  raw: string,
+  language?: DiscoveryLanguage,
+): { phrase: string; key: string } | { rejected: Rejection } {
+  if (raw.trim().length > 180) return { rejected: 'length' }
   const parsed = Phrase.safeParse(raw)
   if (!parsed.success) return { rejected: 'empty' }
   const phrase = parsed.data
@@ -124,11 +109,15 @@ export function clean(raw: string): { phrase: string; key: string } | { rejected
   // Tokens that look like credentials never become keywords.
   if (
     /\b(?:sk|pk|rk|key|token)[-_][A-Za-z0-9_-]{12,}/u.test(phrase) ||
-    /[A-Za-z0-9+/_-]{32,}/u.test(phrase)
+    phrase.split(' ').some((word) => /[A-Za-z0-9+/_-]{32,}/u.test(word) && !/^\p{L}+$/u.test(word))
   )
     return { rejected: 'secret' }
-  if (key.length < 2 || phrase.length > 80) return { rejected: 'length' }
-  if (key.split(' ').length > 10) return { rejected: 'words' }
+  const question = language
+    ? isQuestion(phrase, language)
+    : ['de', 'en', 'fr', 'es'].some((lang) => isQuestion(phrase, lang))
+  if (key.length < 2 || key.length > 512 || (!question && phrase.length > 80))
+    return { rejected: 'length' }
+  if (key.split(' ').length > (question ? 30 : 10)) return { rejected: 'words' }
   return { phrase, key }
 }
 
@@ -138,7 +127,7 @@ export type Found = {
 }
 export type Merged = { key: string; phrase: string; words: number; provenance: Found['provenance'][] }
 // Removes duplicates (umlaut folding included). Seed duplicates merge into the seed row.
-export function merge(seeds: readonly string[], found: readonly Found[]) {
+export function merge(seeds: readonly string[], found: readonly Found[], language?: DiscoveryLanguage) {
   const rows = new Map<string, Merged>()
   const rejected: Record<Rejection, number> = {
     empty: 0,
@@ -149,7 +138,7 @@ export function merge(seeds: readonly string[], found: readonly Found[]) {
     secret: 0,
   }
   const put = (phrase: string, provenance: Found['provenance']) => {
-    const result = clean(phrase)
+    const result = clean(phrase, language)
     if ('rejected' in result) {
       rejected[result.rejected]++
       return
@@ -157,7 +146,8 @@ export function merge(seeds: readonly string[], found: readonly Found[]) {
     const row = rows.get(result.key)
     if (row) {
       if (
-        row.provenance.length < 12 &&
+        (row.provenance.length < 12 ||
+          !row.provenance.some((p) => p.source === provenance.source && p.order === provenance.order)) &&
         !row.provenance.some((p) => JSON.stringify(p) === JSON.stringify(provenance))
       )
         row.provenance.push(provenance)
@@ -208,6 +198,7 @@ export function seedMatcher(seeds: readonly string[], language: DiscoveryLanguag
 // contains most of the seed written without spaces ("auto fotografie kurs",
 // "autofotograf hamburg").
 export function relatesToSeed(phrase: string, seed: string, language: DiscoveryLanguage) {
+  if ([...normalize(seed)].length <= 4) return fold(phrase).split(' ').includes(fold(seed))
   if (matchesSeed(phrase, seed, language)) return true
   const compact = (text: string) => fold(text).replaceAll(' ', '')
   const whole = compact(seed)

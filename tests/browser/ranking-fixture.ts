@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { BrowserContext, Page, Route } from 'playwright'
+import { problemBody } from '@crawlfoundry/contracts/errors'
 import { Detail, KeywordRow, Library } from '@crawlfoundry/contracts/keywords'
 import {
   BatchOrders,
@@ -217,7 +218,7 @@ function keywords(workspaceId: string, organizationId: string, release: string) 
     const cancel = /^orders\/([0-9a-f-]{36})\/cancel$/.exec(path)
     if (cancel && method === 'POST') {
       const stopped = fake.orders.find((o) => o.id === cancel[1])
-      if (!stopped) return route.fulfill({ status: 404, json: {} })
+      if (!stopped) return route.fulfill({ status: 404, json: problemBody('not_found', randomUUID()) })
       fake.cancelled.push(stopped.id)
       fake.orders = fake.orders.map((o) =>
         o === stopped
@@ -301,9 +302,10 @@ function keywords(workspaceId: string, organizationId: string, release: string) 
     // The keywords of a saved list: seven, two of them tracked, one without volume.
     if (path === 'search') {
       fake.searches.push(body)
-      const members = Array.from({ length: 7 }, (_, k) => {
+      // A device asks for what it watches: twelve keywords, three of them in the list.
+      const members = Array.from({ length: !body.device ? 7 : body.listId ? 3 : 12 }, (_, k) => {
         const entry = detail(20 + k).entry
-        return { ...entry, tracked: k < 2, metrics: k === 6 ? null : entry.metrics }
+        return { ...entry, tracked: !!body.device || k < 2, metrics: k === 6 ? null : entry.metrics }
       })
       const items = body.tracked === false ? members.filter((m) => !m.tracked) : members
       return json(
@@ -317,6 +319,7 @@ function keywords(workspaceId: string, organizationId: string, release: string) 
           topTen: 0,
           unconfirmed: 0,
           lists: ['Kern'],
+          ...(!!body.device && { tags: ['Frühling'] }),
           items,
           page: 1,
           costCents: 0,
@@ -335,11 +338,18 @@ function keywords(workspaceId: string, organizationId: string, release: string) 
     }
     if (path === 'bulk') {
       fake.bulk.push(body)
-      const selection = body.selection as { ids?: string[] }
+      const selection = body.selection as { ids?: string[]; expectedCount?: number }
+      const change = body.change as { type: string }
+      const ids =
+        change.type === 'watchOn'
+          ? Array.from({ length: selection.ids?.length ?? selection.expectedCount ?? 0 }, () =>
+              randomUUID(),
+            )
+          : (selection.ids ?? [])
       return json({
         workspaceId,
-        ids: selection.ids ?? [],
-        changed: selection.ids?.length ?? 0,
+        ids,
+        changed: ids.length,
         costCents: 0,
       })
     }

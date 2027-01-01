@@ -190,7 +190,7 @@ export function stripeSimulator() {
   const send: Transport = (request) => Promise.resolve().then(() => JSON.stringify(answer(request)))
 
   // ---------- What a buyer or a bank does ----------
-  type Way = 'paid' | 'processing' | 'bounced'
+  type Way = 'paid' | 'processing' | 'bounced' | 'cancelled'
   // A bank debit is first 'processing', then paid or 'bounced'.
   function pay(session: string, change: { amount?: number; currency?: string; way?: Way } = {}) {
     const row = found(sessions, session)
@@ -208,7 +208,12 @@ export function stripeSimulator() {
     intents.set(id, {
       id,
       created: stamp(),
-      status: { paid: 'succeeded', processing: 'processing', bounced: 'requires_payment_method' }[way],
+      status: {
+        paid: 'succeeded',
+        processing: 'processing',
+        bounced: 'requires_payment_method',
+        cancelled: 'canceled',
+      }[way],
       latest_charge: {
         id: name('ch'),
         created: stamp(),

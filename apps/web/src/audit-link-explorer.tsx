@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Badge, Button, DataTable, Panel } from '@crawlfoundry/ui'
 import type { AuditId, UrlId } from '@crawlfoundry/contracts/access'
 import type { LinkFilter, PageInsight } from '@crawlfoundry/contracts/audit-insights'
-import type { Placement } from '@crawlfoundry/contracts/evidence'
+import { pageAddress, type Placement } from '@crawlfoundry/contracts/evidence'
 import { usePage } from './context.ts'
 import { AuditSearch, useAuditSearch, useInsights } from './audit-state.tsx'
 import { LinkTable } from './audit-link-table.tsx'
@@ -176,10 +176,10 @@ function PagePicker({ auditId }: { auditId: AuditId }) {
                   <Button
                     variant="link"
                     className="audit-url"
-                    title={row.path}
+                    title={pageAddress(row)}
                     onClick={() => update({ url: row.urlId, auditSide: 'in', term: undefined })}
                   >
-                    <bdi>{row.path}</bdi>
+                    <bdi>{pageAddress(row)}</bdi>
                   </Button>
                   {row.facts?.title && <bdi className="sub">{row.facts.title}</bdi>}
                 </div>
@@ -234,8 +234,8 @@ function FocusHeader({ auditId, urlId }: { auditId: AuditId; urlId: UrlId }) {
   return (
     <section className="panel ax-focus-bar" aria-label={t('axPickPage')}>
       <div className="ax-focus-page">
-        <strong className="audit-url" title={page?.path}>
-          <bdi>{page?.path ?? '…'}</bdi>
+        <strong className="audit-url" title={page && pageAddress(page)}>
+          <bdi>{page ? pageAddress(page) : '…'}</bdi>
         </strong>
         {page?.facts?.title && <bdi className="sub">{page.facts.title}</bdi>}
       </div>

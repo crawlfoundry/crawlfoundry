@@ -103,15 +103,19 @@ await test('a run never holds more tabs than its share and a full queue answers 
   const signal = AbortSignal.timeout(10_000)
   let running = 0,
     peak = 0
+  const pair = Promise.withResolvers<void>()
+  const third = Promise.withResolvers<void>()
   const job = () => {
     peak = Math.max(peak, ++running)
-    return sleep(20).then(() => {
+    if (running === 2) pair.resolve()
+    if (running === 3) third.resolve()
+    return third.promise.then(() => {
       running--
       return ok
     })
   }
   const first = [pool.submit('a', job, signal), pool.submit('a', job, signal)]
-  await sleep(1)
+  await pair.promise
   const queued = [pool.submit('a', job, signal), pool.submit('a', job, signal)]
   const refused = await pool.submit('a', job, signal)
   assert.ok('busy' in refused && refused.retryAfter >= 1)
@@ -129,13 +133,15 @@ await test('a page that waits too long or whose caller left leaves the queue', a
     calm,
   )
   const signal = AbortSignal.timeout(10_000)
-  const running = pool.submit('a', later(100), signal)
+  const release = Promise.withResolvers<RenderResult>()
+  const running = pool.submit('a', () => release.promise, signal)
   const waited = await pool.submit('b', later(1), signal)
   assert.ok('busy' in waited)
   const leaving = new AbortController()
   const left = pool.submit('c', later(1), leaving.signal)
   leaving.abort()
   assert.deepEqual(await left, { ok: false, reason: 'timeout' })
+  release.resolve(ok)
   assert.deepEqual(await running, ok)
   assert.equal(pool.metrics().queued, 0)
 })
@@ -210,18 +216,22 @@ await test('memory pressure pauses new pages and replaces the browser', async ()
     () => ({ used, limit: 100 }),
   )
   const signal = AbortSignal.timeout(10_000)
+  const running = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<RenderResult>()
   let started = 0
   const job = () => {
     started++
-    return sleep(20).then(() => ok)
+    running.resolve()
+    return release.promise
   }
   const first = pool.submit('a', job, signal)
-  await sleep(1)
+  await running.promise
   used = 95
   const second = pool.submit('a', job, signal)
-  await sleep(5)
+  assert.equal(pool.metrics().queued, 1)
   // Above the pause share only the running page continues.
   assert.equal(started, 1)
+  release.resolve(ok)
   await first
   used = 50
   await second

@@ -1,6 +1,12 @@
 export const knowledgeMessages = {
   knTitle: ['Wissen', 'Knowledge'],
-  knBack: ['Zurück zu Wissen', 'Back to knowledge'],
+  knSourceEncrypted: ['Die Datei ist geschützt.', 'This file is protected.'],
+  knSourceNoText: [
+    'Kein lesbarer Text. Bei Scans musst du den Text abtippen.',
+    'No readable text. For scans, type the text yourself.',
+  ],
+  knSourceUnreadable: ['Die Datei lässt sich nicht lesen.', 'This file could not be read.'],
+  knSourceUnsupported: ['Wähle eine PDF-, Word- oder Textdatei.', 'Choose a PDF, Word or text file.'],
   knReview: ['Prüfung', 'Review'],
   knEmpty: ['Noch keine Notizen', 'No notes yet'],
   knEmptyEditor: [
@@ -23,7 +29,6 @@ export const knowledgeMessages = {
   knNoSource: ['Keine Quelle angegeben', 'No source provided'],
   knReviewed: ['Geprüft', 'Reviewed'],
   knOpen: ['Ungeprüft', 'Unreviewed'],
-  knNewNote: ['Notiz hinzufügen', 'Add note'],
   knBrand: ['Markenname', 'Brand name'],
   knAudience: ['Zielgruppe', 'Audience'],
   knAudienceHint: ['Wen möchtest du erreichen?', 'Who do you want to reach?'],
@@ -43,14 +48,14 @@ export const knowledgeMessages = {
     'Enter up to 12 distinct tags with no more than 60 characters each.',
   ],
   knCheck: ['Ich habe den Inhalt geprüft.', 'I have reviewed the content.'],
-  knFile: ['Textdatei auswählen', 'Choose text file'],
+  knFile: ['Datei auswählen', 'Choose file'],
   knFileHint: [
-    'Füge Text ein oder wähle eine TXT- oder Markdown-Datei. Prüfe den Text und die Quelle vor dem Speichern.',
-    'Paste text or choose a TXT or Markdown file. Review the text and source before saving.',
+    'Füge Text ein oder wähle eine PDF-, Word-, Text- oder Markdown-Datei bis 5 MB. Prüfe Text und Quelle vor dem Speichern.',
+    'Paste text or choose a PDF, Word, text or Markdown file up to 5 MB. Review the text and source before saving.',
   ],
   knFileError: [
-    'Wähle eine nicht leere UTF-8-Datei mit der Endung .txt oder .md und bis zu 150.000 Zeichen.',
-    'Choose a non-empty UTF-8 file ending in .txt or .md with up to 150,000 characters.',
+    'Kein lesbarer Text. Wähle eine Textdatei mit höchstens 150.000 Zeichen.',
+    'No readable text. Choose a text file with up to 150,000 characters.',
   ],
   knInvalid: [
     'Prüfe die Pflichtfelder und entferne ungültige Zeichen.',

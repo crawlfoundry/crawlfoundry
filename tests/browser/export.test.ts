@@ -48,9 +48,12 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
     const path = new URL(req.url()).pathname
     if (
       /\/(google|sources\/connect|sources\/googleSearch)(\/|$)/.test(path) ||
-      (req.method() === 'POST' && path.includes('/report-release'))
+      // Reading the answers of recipients releases nothing.
+      (req.method() === 'POST' &&
+        path.includes('/report-release') &&
+        !path.endsWith('/report-release/answers'))
     )
-      issues.push('Unexpected source or release request')
+      issues.push('Unexpected source or release request: ' + path)
     if (req.url().endsWith('/imports')) sent++
   })
   const button = (name: string) => page.getByRole('button', { name, exact: true }).first()
@@ -98,7 +101,9 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
     const start = again ? 'Nachprüfung starten' : 'Crawl starten'
     await button(again ? start : 'Neuer Crawl').click()
     const confirm = modal.getByRole('button', { name: start })
-    assert.ok(await confirm.isDisabled())
+    // The recheck chooses its files in a step of its own.
+    const leads = again ? modal.getByRole('button', { name: 'Weiter', exact: true }) : confirm
+    assert.ok(await leads.isDisabled())
     await modal.locator('input[type=file]').setInputFiles(root)
     await modal.getByText(/2 Seiten ausgewählt/).waitFor()
     assert.equal(sent, Number(again))
@@ -108,13 +113,14 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
       await button('Nur Startseite').click()
       await button('Auswahl prüfen').click()
       await modal.getByText(/Der ursprüngliche Lauf war vollständig/).waitFor()
-      assert.ok(await confirm.isDisabled())
+      assert.ok(await leads.isDisabled())
       assert.equal(sent, 1)
       await button('Seitenauswahl ändern').click()
       await button('Alle Treffer').click()
       await button('Auswahl prüfen').click()
       await modal.getByText(/2 Seiten ausgewählt/).waitFor()
-      assert.ok(await confirm.isEnabled())
+      await leads.click()
+      await confirm.click({ trial: true })
     }
     if (!again) {
       for (const width of [375, 768, 1024, 1440]) {
@@ -214,7 +220,8 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
   const title = 'Nachprüfung · Katalog'
   await page.getByLabel('Titel des Berichts').fill(title)
   await button('Bericht speichern').click()
-  await report.getByRole('heading', { name: title, level: 1 }).waitFor()
+  await page.waitForURL((url) => /\/reports\/\d+$/.test(url.pathname))
+  await report.getByRole('heading', { name: title, level: 2 }).waitFor()
   const savedReport = page.url()
   await checkReport()
   // An export site reruns through a new crawl with uploaded HTML.
@@ -260,7 +267,14 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
   await include.fill('/shop/1*, /news/')
   await exclude.fill('/shop/1.html')
   await modal.getByText(/12 von 40 HTML-Seiten/).waitFor()
-  await modal.getByRole('checkbox', { name: '/shop/12.html', exact: true }).uncheck()
+  // The list shows its matches in pages.
+  const listed = async (path: string) => {
+    const entry = modal.getByRole('checkbox', { name: path, exact: true })
+    const onward = modal.getByRole('button', { name: 'Nächste Seite' })
+    while (!(await entry.isVisible()) && (await onward.isEnabled())) await onward.click()
+    return entry
+  }
+  await (await listed('/shop/12.html')).uncheck()
   await modal.getByText(/11 von 40 HTML-Seiten/).waitFor()
   for (const width of [1440, 1024, 768, 375]) {
     await page.setViewportSize({ width, height: 920 })
@@ -274,10 +288,7 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
   await button('Seitenauswahl ändern').click()
   assert.ok(await submit.isDisabled())
   assert.equal(await include.inputValue(), '/shop/1*, /news/')
-  assert.equal(
-    await modal.getByRole('checkbox', { name: '/shop/12.html', exact: true }).isChecked(),
-    false,
-  )
+  assert.equal(await (await listed('/shop/12.html')).isChecked(), false)
   await check.click()
   await modal.getByText(/11 Seiten ausgewählt/).waitFor()
   assert.equal(sent, 2)
@@ -290,7 +301,35 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
   assert.match(payload, /shop\/10.html/)
   assert.doesNotMatch(payload, /shop\/(1|12|23)\.html|\.env|include|exclude|webkitRelativePath/)
   assert.equal(sent, 3)
-  await page.getByText('Ausschnitt', { exact: true }).first().waitFor()
+  await page
+    .getByText(/^Ausschnitt\b/)
+    .first()
+    .waitFor()
+  // A folder has no server, so nothing about its answers reads like a measurement.
+  const reason = 'Beim Import gibt es keine Serverantworten'
+  await page.getByText(reason, { exact: true }).waitFor()
+  const rows = page.locator('.as-breakdown li').and(page.getByTitle(reason))
+  assert.equal(await rows.count(), 8)
+  for (const row of await rows.allInnerTexts()) assert.match(row, /\D\s*–$/)
+  assert.match(await page.locator('.ahc-part').first().innerText(), /^Ohne HTTP-Fehler\s*–$/)
+  for (const width of [1440, 375]) {
+    await page.setViewportSize({ width, height: 940 })
+    await verifyLayout(page, 'Overview of an import ' + width)
+    // Made narrower while it is open, a title still breaks between words.
+    const trend = await page.getByRole('heading', { name: 'Fehler und Warnungen je Lauf' }).boundingBox()
+    assert.ok(trend && trend.height < 70, 'Trend title is ' + trend?.height + ' px high at ' + width)
+    await shot('site-import-overview-' + width)
+  }
+  await page.setViewportSize({ width: 1440, height: 940 })
+  const tabs = page.locator('.audit-screen nav.tabs')
+  await tabs.getByRole('button', { name: 'Statistiken', exact: true }).click()
+  const codes = page
+    .locator('.panel')
+    .filter({ has: page.getByRole('heading', { name: 'HTTP-Statuscodes' }) })
+  await codes.getByText('Ohne Messung').first().waitFor()
+  assert.equal(await codes.locator('.as-donut-figure strong').innerText(), '–')
+  assert.equal(await codes.getByText('2xx', { exact: false }).count(), 1)
+  await tabs.getByRole('button', { name: 'Übersicht', exact: true }).click()
   const endpoint = t.origin + '/api/v1/dashboard'
   const latest = (body: unknown) =>
     Dashboard.parse(body).sites.find((s) => s.domain === 'katalog.test')?.latest?.auditId
@@ -299,7 +338,8 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
     await input.setInputFiles(root)
     await include.fill('/shop/1*, /news/')
     await exclude.fill('/shop/1.html')
-    await modal.getByRole('checkbox', { name: skip, exact: true }).uncheck()
+    await modal.getByText(/12 von 40 HTML-Seiten/).waitFor()
+    await (await listed(skip)).uncheck()
     await modal.getByText(/11 von 40 HTML-Seiten/).waitFor()
     await check.click()
     const last = latest(await (await page.request.get(endpoint)).json())
@@ -350,7 +390,7 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
     .waitFor()
   assert.equal(sent, 5)
   await page.goto(savedReport)
-  await report.getByRole('heading', { name: title, level: 1 }).waitFor()
+  await report.getByRole('heading', { name: title, level: 2 }).waitFor()
   await checkReport()
   assert.deepEqual(issues, [])
   assert.doesNotMatch(

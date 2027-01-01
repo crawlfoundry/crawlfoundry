@@ -7,6 +7,7 @@ import { connect, modern } from '../client.ts'
 import { featureClient, ok } from '../features.ts'
 import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 await test('a key with imported evidence from before stays valid until it is revoked on mobile', async () => {
   await using p = await product()
@@ -61,8 +62,8 @@ await test('a key with imported evidence from before stays valid until it is rev
     const result = await client.callTool(request)
     assert.equal(MarketCatalogue.parse(result.structuredContent).items[0]?.id, id)
     await page.setViewportSize({ width: 1440, height: 940 })
-    await click('Sprache wechseln · EN')
-    await click('Dark theme')
+    await switchLanguage(page, 'EN')
+    await switchTheme(page, 'dark')
     await page.reload()
     await visible('Earlier access')
     await visible('Audits, work packages, imported rankings and backlinks')

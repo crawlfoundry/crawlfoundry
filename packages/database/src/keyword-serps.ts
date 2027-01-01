@@ -5,6 +5,7 @@ import type { BulkFilter, KeywordId, SerpType } from '@crawlfoundry/contracts/ke
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 import { hitsOf, newestPages, selected, term, type Paged } from './keyword-insights.ts'
+import { resultReadings } from './keyword-library.ts'
 import { ownSql } from './ranking-selection.ts'
 
 // Stored result pages of the saved keywords, the last one of each UTC day
@@ -25,6 +26,7 @@ export const Listed = z.object({
       position: z.int().nullable(),
       url: z.string().nullable(),
       types: z.array(z.string()),
+      unknown: z.array(z.int()).optional(),
     }),
   ),
 })
@@ -35,14 +37,22 @@ export async function list(
 ) {
   const base = await selected(tx, s, q.filter, term)
   const { rows } = await tx.execute(sql`${base},${newestPages(s)},
-    found AS MATERIALIZED (SELECT sel.id,sel.phrase,sel.normalized,sel.v AS volume,p.observed_at AS at,p.depth,p.position,
-        nullif(p.url,'') AS url,ARRAY(SELECT n.name FROM unnest(data.rank_serp_names()) WITH ORDINALITY n(name,i)
-          WHERE (p.serp>>(n.i-1)::int)&1=1 ORDER BY n.i) AS types
-      FROM sel JOIN page ON page.keyword_id=sel.id JOIN data.rank_point p ON p.workspace_id=${s.site}
-        AND p.keyword_id=page.keyword_id AND p.day=page.day AND p.profile=page.profile),
+    found AS MATERIALIZED (SELECT DISTINCT ON (sel.id) sel.id,sel.phrase,sel.normalized,sel.v AS volume,
+        p.at,p.depth,p.position,p.url,p.types,p.unknown
+      FROM sel JOIN (
+        SELECT r.keyword_id,r.observed_at AS at,r.depth,r.position,nullif(r.landing,'') AS url,
+          ARRAY(SELECT jsonb_array_elements_text(r.value->'types')) AS types,r.value->'unknown' AS unknown
+        FROM ${resultReadings(s)} r WHERE r.value ? 'unknown'
+        UNION ALL
+        SELECT p.keyword_id,p.observed_at,p.depth,p.position,nullif(p.url,''),
+          ARRAY(SELECT n.name FROM unnest(data.rank_serp_names()) WITH ORDINALITY n(name,i)
+            WHERE (p.serp>>(n.i-1)::int)&1=1 ORDER BY n.i),NULL
+        FROM page JOIN data.rank_point p ON p.workspace_id=${s.site}
+          AND p.keyword_id=page.keyword_id AND p.day=page.day AND p.profile=page.profile
+      ) p ON p.keyword_id=sel.id ORDER BY sel.id,p.at DESC,p.unknown NULLS LAST),
     hit AS (SELECT * FROM found WHERE ${q.type ?? null}::text IS NULL OR ${q.type ?? null}::text=ANY(types))
     SELECT (SELECT count(*)::int FROM sel) AS keywords,(SELECT count(*)::int FROM hit) AS total,
-      (SELECT coalesce(jsonb_agg(to_jsonb(x)-'normalized' ORDER BY x.volume DESC NULLS LAST,x.normalized,x.id),'[]') FROM (
+      (SELECT coalesce(jsonb_agg(to_jsonb(x)-'normalized'-CASE WHEN x.unknown IS NULL THEN 'unknown' ELSE '' END ORDER BY x.volume DESC NULLS LAST,x.normalized,x.id),'[]') FROM (
         SELECT * FROM hit ORDER BY volume DESC NULLS LAST,normalized,id LIMIT ${q.limit} OFFSET ${q.offset}) x) AS rows`)
   return Listed.parse(rows[0])
 }
@@ -52,6 +62,7 @@ export const Day = z.object({
   depth: z.int(),
   position: z.int().nullable(),
   url: z.string().nullable(),
+  unknown: z.array(z.int()).optional(),
   // Empty once the page behind the place is deleted. No url: only the host may be named.
   hits: z.array(z.object({ url: z.string().nullable(), host: z.string(), position: z.int() })),
 })
@@ -63,15 +74,23 @@ export async function days(
   id: KeywordId,
   q: { from?: number | undefined; until?: number | undefined; limit: number; top: number },
 ) {
-  const { rows } =
-    await tx.execute(sql`WITH point AS (SELECT DISTINCT ON (p.day) p.day,p.profile,p.observed_at,p.depth,p.position,
-        nullif(p.url,'') AS url FROM data.rank_point p WHERE p.workspace_id=${s.site} AND p.keyword_id=${id}
-        AND p.observed_at>=${q.from ?? 0} AND p.observed_at<${q.until ?? Number.MAX_SAFE_INTEGER}
-      ORDER BY p.day DESC,p.observed_at DESC,p.profile DESC LIMIT ${q.limit})
-    SELECT observed_at AS at,depth,position,url,(SELECT coalesce(jsonb_agg(jsonb_build_object('host',h.host,
+  const { rows } = await tx.execute(sql`WITH point AS (SELECT DISTINCT ON (p.day) p.* FROM (
+        SELECT day,profile,observed_at,depth,position,nullif(url,'') AS url,NULL::jsonb AS reading
+        FROM data.rank_point WHERE workspace_id=${s.site} AND keyword_id=${id}
+        UNION ALL
+        SELECT (observed_at/86400000)::int,profile,observed_at,depth,position,nullif(landing,''),value
+        FROM ${resultReadings(s)} r WHERE keyword_id=${id} AND value ? 'unknown'
+      ) p WHERE p.observed_at>=${q.from ?? 0} AND p.observed_at<${q.until ?? Number.MAX_SAFE_INTEGER}
+      ORDER BY p.day DESC,p.observed_at DESC,p.profile DESC,(p.reading IS NOT NULL) DESC LIMIT ${q.limit})
+    SELECT observed_at AS at,depth,position,url,coalesce(reading->'unknown','[]'::jsonb) AS unknown,
+      CASE WHEN reading IS NOT NULL THEN (SELECT coalesce(jsonb_agg(jsonb_build_object(
+        'host',data.rank_host(e->>'url'),'url',CASE WHEN NOT e ? 'cut' THEN e->>'url' END,
+        'position',e->'organic') ORDER BY (e->>'organic')::int),'[]')
+        FROM jsonb_array_elements(reading->'results') e WHERE (e->>'organic')::int<=${q.top})
+      ELSE (SELECT coalesce(jsonb_agg(jsonb_build_object('host',h.host,
         'url',CASE WHEN h.cut THEN NULL ELSE h.url END,'position',h.organic) ORDER BY h.organic),'[]') FROM data.rank_hit h
       WHERE h.workspace_id=${s.site} AND h.keyword_id=${id} AND h.day=point.day AND h.profile=point.profile
-        AND h.organic<=${q.top}) AS hits
+        AND h.organic<=${q.top}) END AS hits
     FROM point ORDER BY day DESC`)
   return z.array(Day).parse(rows)
 }

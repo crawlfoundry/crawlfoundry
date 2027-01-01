@@ -225,15 +225,17 @@ export function businessReviews(
   { sort, ...filter }: ReviewsInput,
   range: { limit: number; offset: number },
 ) {
-  const Found = own<{ total: number; rows: BusinessReview[]; withheld: boolean }>()
+  const Found = own<{ total: number; rows: BusinessReview[]; withheld: boolean; measured: boolean }>()
   return moduleQuery('keywords', db, actor, site, Found, async (tx, s) => {
     const names = new Map(
       (await localBusinesses.read(tx, s)).items.map(({ id, name }) => [id as string, name]),
     )
     if (filter.businessId && !names.has(filter.businessId)) throw new Fault('not_found')
-    const { total, rows } = await store.reviews(tx, s, filter, { ...range, ...(sort && { sort }) })
+    const result = await store.reviews(tx, s, filter, { ...range, ...(sort && { sort }) })
+    const { total, rows, measured } = result
     return {
       total,
+      measured,
       rows: rows.map((row) => ({ ...row, name: names.get(row.business) ?? '' })),
       withheld: !total && (await isWithheld(tx)),
     }

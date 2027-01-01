@@ -5,6 +5,7 @@ import { processAudit } from '@crawlfoundry/core/worker'
 import { samples } from '@crawlfoundry/worker/sample'
 import { publicGoogle, publicSite } from '../public-https.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 await test('Public HTTPS stays opt-in alongside HTML and shows its original source after revocation', async () => {
   const google = publicGoogle()
@@ -59,7 +60,7 @@ await test('Public HTTPS stays opt-in alongside HTML and shows its original sour
     .getByRole('table', { name: 'Crawl-Verlauf' })
     .getByText('Öffentliche Website über HTTPS', { exact: true })
     .waitFor()
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await click('Audit site over HTTPS')
   assert.ok(!(await dialog.getByRole('checkbox', { name: /I own this site/ }).isChecked()))
   await accept('Revoke approval')
@@ -80,6 +81,8 @@ await test('Public HTTPS stays opt-in alongside HTML and shows its original sour
   const begin = dialog.getByRole('button', { name: 'Start crawl' })
   assert.equal(await dialog.locator('input[type=file]').count(), 0)
   await dialog.getByRole('radio', { name: /Upload HTML files/ }).check()
+  // The files have a step of their own.
+  await accept('Next')
   const pick = async () => {
     await dialog.getByRole('combobox', { name: 'Source' }).selectOption('page')
     await dialog.locator('input[type=file]').setInputFiles({
@@ -92,8 +95,10 @@ await test('Public HTTPS stays opt-in alongside HTML and shows its original sour
   await pick()
   await screens('new-crawl-files')
   // Another answer drops the files, so no crawl starts with them.
+  await accept('Back')
   await dialog.getByRole('radio', { name: /Whole website/ }).check()
   await dialog.getByRole('radio', { name: /Upload HTML files/ }).check()
+  await accept('Next')
   assert.ok(await begin.isDisabled())
   await pick()
   const imported = page.waitForResponse('**/imports')

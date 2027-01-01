@@ -177,7 +177,7 @@ export const PageClicks = z.strictObject({
   missing: MissingReason.nullable(),
 })
 export type PageClicks = z.infer<typeof PageClicks>
-export const OpportunityReason = z.enum(['lost', 'near', 'stale', 'overlap', 'thin', 'missing'])
+export const OpportunityReason = z.enum(['gone', 'lost', 'near', 'stale', 'overlap', 'thin', 'missing'])
 export type OpportunityReason = z.infer<typeof OpportunityReason>
 export const OpportunityFilter = z.strictObject({
   reason: OpportunityReason.optional(),
@@ -190,8 +190,19 @@ export const OpportunityFilter = z.strictObject({
   path: z.string().startsWith('/').max(2048).optional(),
   maxScore: points.optional(),
   sort: z
-    .enum(['potential', 'score', 'clicks', 'position', 'change', 'title', 'volume', 'difficulty'])
-    .optional(),
+    .enum([
+      'potential',
+      'score',
+      'clicks',
+      'position',
+      'change',
+      'title',
+      'volume',
+      'difficulty',
+      'changed',
+    ])
+    .optional()
+    .describe('changed: pages whose text an audit saw changing, latest first.'),
   direction: z.enum(['asc', 'desc']).optional(),
 })
 export type OpportunityFilter = z.infer<typeof OpportunityFilter>
@@ -205,6 +216,7 @@ export const Opportunity = z.strictObject({
   ...trend,
   // Null: nothing found or left. Only with scope all.
   primary: OpportunityReason.nullable(),
+  careAction: z.enum(['redirect', 'remove']).optional(),
   // Somebody decided to leave the page as it is for now, so it is no opportunity.
   left: z.boolean(),
   values: z.record(ScorePart, points.nullable()),
@@ -235,6 +247,8 @@ export const Opportunity = z.strictObject({
   positionReason: MissingReason.nullable(),
   potentialReason: MissingReason.nullable(),
   next: step.shape.action.nullable(),
+  // When an audit saw the text change. Only with sort changed, and only if one did.
+  changedAt: Instant.optional(),
 })
 export type Opportunity = z.infer<typeof Opportunity>
 const perReason = <T extends z.ZodType>(value: T) => z.record(OpportunityReason, value)

@@ -161,7 +161,7 @@ function useSupplied(row: KeywordRow, values: SuppliedValues | undefined) {
     used?.value[field] == null ? (
       shown
     ) : (
-      <SourcedValue tip={tipOf(field, [used])} mark={!!values?.filled}>
+      <SourcedValue tip={tipOf(field, [used])} mark={!!values?.filled || field === 'cpc'}>
         {shown}
       </SourcedValue>
     )
@@ -317,7 +317,7 @@ function PriceCard({
   readings: Reading[]
   values: SuppliedValues | undefined
 }) {
-  const { t, locale } = usePage()
+  const { t, locale, site } = usePage()
   const scoped = useScope(row)
   const { sourced, second } = useSupplied(row, values)
   const value = row.metrics?.value
@@ -331,13 +331,13 @@ function PriceCard({
   return (
     <Card
       label={scoped(t('klCost'))}
-      value={cpc ? sourced('cpc', currency(cpc, locale)) : currency(value?.cpc, locale)}
+      value={cpc ? sourced('cpc', currency(cpc, locale, site.eurPerUsd)) : currency(value?.cpc, locale)}
       chart={
         cpc && (
           <CardChart
             title={t('klCost')}
             points={prices}
-            display={(v) => currency({ ...cpc, minor: Math.round(v * 100) }, locale)}
+            display={(v) => currency({ ...cpc, minor: Math.round(v * 100) }, locale, site.eurPerUsd)}
           />
         )
       }

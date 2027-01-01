@@ -1,7 +1,7 @@
 // AI answers from the balance at Crawl Foundry. The adapters of the suppliers stay unchanged and only
 // receive another transport. It also knows for certain when a request was never carried out.
 import { ProviderError } from '../fault.ts'
-import { apiRoot } from '../providers/dataforseo-products.ts'
+import { apiRoot, organicLiveMs, products } from '../providers/dataforseo-products.ts'
 import type { Transport } from '../providers/provider-http.ts'
 import { clientOf, LinkSecret, type Client } from './account.ts'
 import { chatUrl, RelayUnavailable } from './client.ts'
@@ -14,7 +14,7 @@ export type AnswerPlace = AnswerPart & { usd: string; maximumCents: number; pric
 // Nothing was bought. The receipt names the reason in the words of the run.
 type Unbought = { issue: 'unavailable' | 'invalid' | 'access'; receipt: Record<string, unknown> }
 
-// The run treats an answer as unresolved after two minutes. The reply is collected before that.
+// Leave time to store the answer before recovery.
 const patienceMs = 100_000
 
 const status = (httpStatus: number, issue: Unbought['issue'] = 'unavailable'): Unbought => ({
@@ -94,7 +94,7 @@ export function answerAccount(
     buy: (seller: AnswerSeller, place: AnswerPlace) =>
       line(async ({ path, body }) => {
         const { operation, part } = place
-        const until = clock() + patienceMs
+        const until = clock() + (path === products.liveSerp.path ? organicLiveMs + 30_000 : patienceMs)
         try {
           const refusal = opened.has(operation) ? null : await open(seller, place)
           if (refusal) return refusal

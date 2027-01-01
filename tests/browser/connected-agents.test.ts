@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { ConnectionTargets, CreatedConnection } from '@crawlfoundry/contracts/agent/connections'
 import { fits, looks, manySites, program, still } from './agents.ts'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 const agents = '/o/studio-nord/settings/agents'
 const local = 'http://127.0.0.1:43123/return'
@@ -38,7 +39,7 @@ await test('an owner connects a program with one command, changes and ends it', 
   const room = await still(page, ['dialog[open]', '.step-form > .actions', '.rc-rows'])
   await box.getByRole('radio', { name: /^Nur ausgewählte/ }).check()
   assert.ok(await box.getByRole('button', { name: 'Weiter' }).isDisabled())
-  await box.getByRole('switch', { name: 'Gartenbau Lindner' }).click()
+  await box.getByRole('switch', { name: 'gartenbau.example' }).click()
   await box.getByText('4 von 9 Websites an').waitFor()
   await box.getByRole('switch', { name: 'studio-nord.example' }).click()
   await box.getByText('5 von 9 Websites an').waitFor()
@@ -77,7 +78,7 @@ await test('an owner connects a program with one command, changes and ends it', 
     .waitFor()
   await box
     .getByText(
-      /^Claude Code darf bei Gartenbau Lindner \(Ganzer Kunde\) lesen und schreiben und in 30 Tagen höchstens 10\s€ ausgeben\.$/,
+      /^Claude Code darf bei gartenbau\.example \(Ganzer Kunde\) lesen und schreiben und in 30 Tagen höchstens 10\s€ ausgeben\.$/,
     )
     .waitFor()
   await box.getByText('Wartet auf Claude Code').waitFor()
@@ -95,7 +96,7 @@ await test('an owner connects a program with one command, changes and ends it', 
   const consent = asked.page
   await consent.getByRole('heading', { name: 'Claude Code mit Crawl Foundry verbinden' }).waitFor()
   await consent.getByText(/Das Programm läuft auf diesem Computer/).waitFor()
-  await consent.getByText('Alle Daten bei Gartenbau Lindner (Ganzer Kunde) lesen').waitFor()
+  await consent.getByText('Alle Daten bei gartenbau.example (Ganzer Kunde) lesen').waitFor()
   const allow = consent.getByRole('button', { name: /^Erlauben, bis 10\s€ in 30 Tagen$/ })
   await allow.waitFor()
   await looks(consent, 'consent')
@@ -436,8 +437,8 @@ await test('with a public address every program opens with everything filled in,
   }
   await dialog.getByRole('button', { name: 'Schließen' }).click()
   await page.waitForURL((url) => url.pathname === agents)
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await page.getByText('Connect your AI program').waitFor()
   await looks(page, 'empty-en-dark')
   await click('Connect an agent')

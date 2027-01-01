@@ -42,7 +42,13 @@ export async function furnished(t: TestSystem, use: AsyncDisposableStack) {
   for (const { prepare } of prepares) await prepare?.(prepared)
   const good = await server.connect('api')
   for (const { connected } of prepares)
-    await connected?.({ ...prepared, programFor: () => good, origin: server.origin, keywordRates })
+    await connected?.({
+      ...prepared,
+      worker: t.worker,
+      programFor: () => good,
+      origin: server.origin,
+      keywordRates,
+    })
   // Calls a capability with its own example for a website.
   function ask(program: Program, use: Capability, site: string) {
     const input: Record<string, unknown> = use.example

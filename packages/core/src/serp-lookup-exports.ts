@@ -28,6 +28,12 @@ export const columns = [
   column('location', ['Ort', 'Place'], 'text', (r) => r.location),
   column('measured_at', ['Gemessen am', 'Measured on'], 'date', (r) => r.at),
   column('own_position', ['Eigene Position', 'Own position'], 'number', (r) => r.position),
+  column(
+    'unknown',
+    ['Unbekannte Plätze', 'Unknown positions'],
+    'text',
+    (r) => r.unknown?.join(', ') ?? null,
+  ),
   column('types', ['Bestandteile', 'Parts of the page'], 'text', (r) => r.types.join(', ')),
   column('position', ['Position', 'Position'], 'number', (r) => r.hit?.position ?? null),
   column('host', ['Domain', 'Domain'], 'text', (r) => r.hit?.host ?? null),

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { publicSite } from '../public-https.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 await test('A priced HTTPS audit cannot use a free confirmation and the approval stays revocable', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
@@ -28,7 +29,7 @@ await test('A priced HTTPS audit cannot use a free confirmation and the approval
   assert.equal(await dialog.getByRole('checkbox').count(), 0)
   await dialog.getByText('Schließen', { exact: true }).click()
   await page.reload()
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await click('HTTPS approval')
   await dialog.getByText(/The crawl price has changed/).waitFor()
   assert.doesNotMatch(await dialog.innerText(), /\bfree\b|Start audit/i)

@@ -22,7 +22,8 @@ import { levelCounts } from '@crawlfoundry/contracts/audit-stats'
 import type { z } from 'zod'
 import type { UrlId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import { Period } from '@crawlfoundry/contracts/agent/common'
-import { ruleLevel, type Finding, type Rule } from '@crawlfoundry/contracts/evidence'
+import { Unmeasured } from '@crawlfoundry/contracts/agent/measurement'
+import { pageAddress, ruleLevel, type Finding, type Rule } from '@crawlfoundry/contracts/evidence'
 import type { Feature } from '@crawlfoundry/contracts/modules'
 import { rankingPageLimit, type RankingRow } from '@crawlfoundry/contracts/rankings'
 import {
@@ -115,7 +116,8 @@ const stored = {
       sameContent: content,
     }
   },
-  link_checks: ({ facts }: Page) => facts?.links ?? unmeasured,
+  link_checks: ({ facts }: Page) =>
+    facts?.links ? { ...facts.links, body: facts.links.body ?? null } : unmeasured,
   external_links: ({ facts }: Page) => facts?.external ?? unmeasured,
   redirects: ({ facts }: Page) =>
     facts?.relations ? { chains: facts.relations.redirects } : unmeasured,
@@ -196,7 +198,17 @@ async function pageRecord(
       const { images, emptyAlt, unsizedImages, lazyImages, scripts, stylesheets, mixed, forms } =
         technical
       return {
-        counts: { images, emptyAlt, unsizedImages, lazyImages, scripts, stylesheets, mixed, forms },
+        counts: {
+          images,
+          emptyAlt,
+          unsizedImages,
+          lazyImages,
+          scripts,
+          stylesheets,
+          mixed,
+          forms,
+          ...(technical.clipped && { clipped: technical.clipped }),
+        },
         html: (await measured())?.resources ?? null,
         assets: relations?.assets,
       }
@@ -217,7 +229,8 @@ async function pageRecord(
   }
   const sections: Record<string, unknown> = {}
   for (const section of include) sections[section] = await read[section](page)
-  return { page: { urlId, path: page.path }, sections: sections as PageRecordSections }
+  const address = { urlId, path: page.path, ...(page.host && { host: page.host }) }
+  return { page: address, sections: sections as PageRecordSections }
 }
 
 const isRecorded = (section: PageSection): section is RecordedSection =>
@@ -321,7 +334,8 @@ export async function pageDetails(
     const found = page && (await pageRecord(context, page.urlId, recorded, locale))
     return found ? { ...context.about, ...found } : undefined
   })
-  const { path } = details.page
+  const { host, path } = details.page
+  const missing = () => Promise.resolve({ ...unmeasured, source: null })
   const module =
     <K extends keyof typeof measuredSections>(
       area: MeasuredArea,
@@ -330,9 +344,12 @@ export async function pageDetails(
       read: (tx: Tx, s: Scope) => Promise<z.input<(typeof measuredSections)[K]>>,
     ) =>
     () =>
-      partOf(readers(area), (reader) =>
-        moduleQuery(feature, db, reader, site, measuredSections[section], read),
-      )
+      partOf(readers(area), async (reader) => {
+        // Keep the module checks even when the source only knows main-site paths.
+        if (host && section !== 'keywords')
+          return moduleQuery(feature, db, reader, site, Unmeasured, missing)
+        return moduleQuery(feature, db, reader, site, measuredSections[section], read)
+      })
   const measured = {
     search: module('search_console', 'googleSearch', 'search', (tx, s) => searchOfPage(tx, s, path)),
     index: module('search_console', 'googleSearch', 'index', (tx, s) => indexOf(tx, s, path)),
@@ -340,9 +357,15 @@ export async function pageDetails(
     behavior: module('visitors', 'monitoring', 'behavior', (tx, s) =>
       behaviorOfPage(tx, s, path, locale),
     ),
-    keywords: module('keywords', 'keywords', 'keywords', (tx, s) => keywordsOf(tx, s, path)),
-    rankings: () => partOf(readers('rankings'), (reader) => rankingsOf(db, reader, site, path)),
-    chrome_speed: () => chromeOfPage(db, actor, site, path),
+    keywords: module('keywords', 'keywords', 'keywords', (tx, s) =>
+      keywordsOf(tx, s, pageAddress(details.page)),
+    ),
+    rankings: () =>
+      partOf(readers('rankings'), async (reader) => {
+        if (host) return moduleQuery('keywords', db, reader, site, Unmeasured, missing)
+        return rankingsOf(db, reader, site, path)
+      }),
+    chrome_speed: () => (host ? missing() : chromeOfPage(db, actor, site, path)),
   }
   const sections: Record<string, unknown> = { ...details.sections }
   for (const section of include) if (!isRecorded(section)) sections[section] = await measured[section]()

@@ -3,6 +3,7 @@ import type { ComputerState } from '@crawlfoundry/contracts/computer'
 import type { computers } from '@crawlfoundry/database'
 
 type Record = NonNullable<computers.ComputerRecord['computer']>
+export const computerSubscriptions = (env: NodeJS.ProcessEnv) => env.CF_COMPUTER_SUBSCRIPTION !== '0'
 export const silentMs = 180_000
 export function computerState(c: Record, subscription: boolean, now: number): ComputerState {
   if (now - c.lastSeenAt > silentMs) return 'silent'

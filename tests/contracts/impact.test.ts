@@ -20,6 +20,7 @@ const Query = z.object({
   startDate: z.string(),
   endDate: z.string(),
   dataState: z.string().optional(),
+  scope: z.string().optional(),
   dimensions: z.array(z.string()),
   dimensionFilterGroups: z
     .array(z.object({ filters: z.array(z.object({ operator: z.string(), expression: z.string() })) }))
@@ -29,7 +30,8 @@ const Query = z.object({
 // The real server with its own background timer. Only the clock and Google are fixed.
 await test('from "done" to the result after 28 days without another click', async (suite) => {
   const { providers, property, url } = googleFixture()
-  let clock = Date.now()
+  // The report of the loss is from autumn. Around Christmas no comparison counts as a loss.
+  let clock = Date.parse('2026-11-18T16:00:00Z')
   // Days Google has delivered and the clicks of the page and the website per day.
   const google = { through: '9999-12-31', live: '9999-12-31', reads: 0, connected: false }
   const fixture = providers.externalSend
@@ -58,6 +60,12 @@ await test('from "done" to the result after 28 days without another click', asyn
     const rows = []
     for (let date = startDate; date <= endDate && date <= google.through; date = shiftDay(date, 1)) {
       const after = date > google.live
+      if (body.scope === 'generativeAi') {
+        assert.ok(page)
+        assert.deepEqual(dimensions, ['date'])
+        rows.push({ keys: [date], clicks: after ? 2 : 1, impressions: after ? 12 : 8 })
+        continue
+      }
       const clicks = page ? (after ? 6 : 4) : after ? 55 : 50
       rows.push({ keys: [date], clicks, impressions: clicks * 10, position: after ? 5 : 8 })
     }
@@ -210,8 +218,20 @@ await test('from "done" to the result after 28 days without another click', asyn
     clock = dueAt + day
     google.through = shiftDay(google.live, 29)
     const m = await until((x) => x.measurement?.state === 'done')
-    assert.deepEqual(m?.before, { clicks: 112, impressions: 1120, ctr: 0.1, position: 8 })
-    assert.deepEqual(m?.after, { clicks: 168, impressions: 1680, ctr: 0.1, position: 5 })
+    assert.deepEqual(m?.before, {
+      clicks: 112,
+      impressions: 1120,
+      ctr: 0.1,
+      position: 8,
+      searchAi: { clicks: 28, impressions: 224 },
+    })
+    assert.deepEqual(m?.after, {
+      clicks: 168,
+      impressions: 1680,
+      ctr: 0.1,
+      position: 5,
+      searchAi: { clicks: 56, impressions: 336 },
+    })
     assert.deepEqual(m?.context, {
       site: { before: 1400, after: 1540 },
       lastYear: { before: 112, after: 112 },

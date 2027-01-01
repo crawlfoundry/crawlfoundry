@@ -1,7 +1,7 @@
 import type { ComparisonRow } from './keywords.ts'
 
 // Standing of two domains in the same search results. An unobserved side stays open.
-export type ComparisonSnapshot = ComparisonRow['latest'] & { observed?: boolean[] }
+export type ComparisonSnapshot = ComparisonRow['latest']
 type Compared = Pick<ComparisonSnapshot, 'ranks' | 'observed'>
 export function standing({ ranks, observed }: Compared, rival: number, anchor = 0) {
   if (observed?.[anchor] === false || observed?.[rival] === false) return 'dmUncertain'

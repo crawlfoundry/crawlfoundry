@@ -38,6 +38,14 @@ function listBefore(pager: Element) {
   return null
 }
 
+// The box a list of a fixed height moves in, never one that also holds the page numbers.
+function frameOf(list: Element, pager: Element) {
+  for (let at = list.parentElement; at && !at.contains(pager); at = at.parentElement)
+    if (at.scrollHeight > at.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(at).overflowY))
+      return at
+  return null
+}
+
 // Real pages for every long table: the shown range, page numbers and the page
 // size. The caller keeps page and size in the address and loads one page.
 export function Pager({
@@ -66,11 +74,14 @@ export function Pager({
   const from = total ? (page - 1) * pageSize + 1 : 0
   const to = Math.min(total, page * pageSize)
   const nav = useRef<HTMLElement>(null)
-  // Other rows start with their first one. A list whose start is in view stays where it is.
+  // Other rows start with their first one. A list whose start is in view stays where it is, and
+  // a list in its own frame moves only there: the page around it never does.
   const turn: typeof change = (next) => {
     const list = nav.current && listBefore(nav.current)
+    const frame = list && nav.current && frameOf(list, nav.current)
     const edge = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0
-    if (list && list.getBoundingClientRect().top < edge) list.scrollIntoView({ block: 'start' })
+    if (frame) frame.scrollTop = 0
+    else if (list && list.getBoundingClientRect().top < edge) list.scrollIntoView({ block: 'start' })
     change(next)
   }
   const go = (n: number) => turn({ page: Math.min(pages, Math.max(1, n)), pageSize })

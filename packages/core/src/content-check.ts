@@ -2,11 +2,11 @@ import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   CheckAddress,
   CheckText,
-  ContentCheck,
+  ContentComparison,
   type RuleHint,
   type TextCheck,
 } from '@crawlfoundry/contracts/agent/content'
-import { assessPage, assessText, quoteAt, textBlocks } from '@crawlfoundry/contracts/content-signals'
+import { assessPage, assessText, textBlocks } from '@crawlfoundry/contracts/content-signals'
 import { ruleVersion, type Rule } from '@crawlfoundry/contracts/evidence'
 import {
   content,
@@ -18,8 +18,8 @@ import {
   type Tx,
 } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
+import { factConflicts, unprovenPlace, type Fact } from './content-facts.ts'
 import { optional } from './content.ts'
-import { factConflicts, type Fact } from './content-facts.ts'
 import { moduleQuery } from './modules.ts'
 import { readAddress } from './page-address.ts'
 
@@ -40,20 +40,24 @@ const names = {
   ctLinks: { check: 'link_texts', limit: null },
 } as const satisfies Record<string, { check: Check; limit: number | null }>
 
-async function confirmed(tx: Tx, s: Scope, keyword: string) {
-  const rows = await optional(tx, s, 'knowledge', (part) => knowledge.facts(part, s, 100, keyword))
+export async function confirmed(tx: Tx, s: Scope, keyword?: string) {
+  const rows = await optional(tx, s, 'knowledge', async (part) => ({
+    selected: await knowledge.facts(part, s, 100, keyword ?? ''),
+    count: keyword === undefined ? await knowledge.factCount(part, s) : undefined,
+  }))
   if (!rows) return undefined
   let brand: string | undefined
-  const facts = rows.value.flatMap(({ id, title, updatedAt, body }): Fact[] => {
+  const facts = rows.value.selected.flatMap(({ id, title, updatedAt, body }): Fact[] => {
     if (body.kind === 'note') return [{ documentId: id, title, updatedAt, text: body.content }]
     brand = body.brand
     const text = [body.brand, body.offer, body.audience, body.tone].filter(Boolean).join('\n')
-    return [{ documentId: id, title, updatedAt, text }]
+    return [{ documentId: id, title, updatedAt, text, words: body.words }]
   })
-  return { facts, brand }
+  return { facts, brand, count: rows.value.count }
 }
 
-const Assessed = ContentCheck.omit({ address: true, findings: true, rules: true })
+const Assessed = ContentComparison.omit({ address: true, findings: true, rules: true })
+const AddressCheck = ContentComparison.extend({ address: ContentComparison.shape.address.unwrap() })
 function assess(
   db: Database,
   actor: Principal,
@@ -80,15 +84,15 @@ function assess(
     }
     return {
       workspaceId: s.site,
+      paragraphs: blocks,
       words: result.count,
       passed: result.passed,
       total: result.total,
       checks,
       unmeasured,
-      unproven: result.unlinkedNumbers.slice(0, 50).map((paragraph) => {
-        const block = blocks[paragraph - 1] ?? ''
-        return { paragraph, quote: quoteAt(block, Math.max(0, block.search(/\p{N}/u))) }
-      }),
+      unproven: result.unlinkedNumbers
+        .slice(0, 50)
+        .map((paragraph) => unprovenPlace(blocks[paragraph - 1]!, paragraph)),
       conflicts: known ? factConflicts(blocks, known.facts, known.brand) : [],
       facts: known?.facts.length ?? null,
     }
@@ -105,7 +109,7 @@ export async function checkText(
 ) {
   const { text, title = '', keyword = '', language } = CheckText.parse(input)
   const result = await assess(db, actor, workspace, { text, title, keyword, language })
-  return ContentCheck.parse({
+  return ContentComparison.parse({
     ...result,
     address: null,
     findings: [],
@@ -131,7 +135,10 @@ export async function checkAddress(
         throw new Fault('invalid_request', { fields: [{ path: 'url', issue: 'other_website' }] })
     },
   })
-  if (!page?.text) throw new Fault('unavailable')
+  if (!page?.text)
+    throw new Fault('unavailable', {
+      fields: [{ path: 'url', issue: page ? 'no_readable_text' : 'page_unreachable' }],
+    })
   const issues: Rule[] = page.issues ?? []
   const result = await assess(db, actor, workspace, {
     ...{ text: page.text, title: page.title, keyword, language: undefined },
@@ -144,7 +151,7 @@ export async function checkAddress(
     ...(technical.checks ?? []).map((check) => ({ ...check, value: null, limit: null })),
     ...result.checks,
   ]
-  return ContentCheck.parse({
+  return AddressCheck.parse({
     ...result,
     address: { url: page.url, title: page.title || null, readAt: Date.now() },
     checks,

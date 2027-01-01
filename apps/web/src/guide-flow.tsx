@@ -74,6 +74,7 @@ export function Guide({
   overview,
   settled,
   first,
+  children,
   sheet = 1,
   turn,
   close,
@@ -89,6 +90,7 @@ export function Guide({
   settled?: boolean
   // Opens the change of this step at once, for whoever came for it.
   first?: string | undefined
+  children?: ReactNode
   // The page counted from the first open step, as the address names it.
   sheet?: number | undefined
   turn?: ((sheet: number | undefined) => void) | undefined
@@ -143,6 +145,7 @@ export function Guide({
         main={rest.main ?? { label: t('payFinish'), run: close, primary: true }}
       >
         {rest.body}
+        {children}
       </GuideDialog>
     )
   }
@@ -240,6 +243,7 @@ export function Guide({
         />
       )}
       {page.body?.(turnOf === 'body')}
+      {children}
     </GuideDialog>
   )
 

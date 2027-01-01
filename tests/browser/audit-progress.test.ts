@@ -7,6 +7,7 @@ import { samples } from '@crawlfoundry/worker/sample'
 import { publicSite } from '../public-https.ts'
 import { accessibility } from './checks.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 // Test fixture: a confirmed free public HTML audit measures the synthetic site,
 // saves its verified state and then loses the worker before completion.
@@ -98,7 +99,7 @@ await test('a saved state after a lost worker is a marked partial report and nev
   assert.equal(summary.pagesChecked, stored.pages_checked)
   await visible('Abgebrochen · Teilbericht')
   await click('Zum Site Audit')
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await page
     .getByRole('status')
     .filter({ hasText: 'Stopped · partial report' })

@@ -1,10 +1,14 @@
+import { adminMailMessages } from './admin-mail-messages.ts'
 import { adminMessages } from './admin-messages.ts'
 import { adminPeopleMessages } from './admin-people-messages.ts'
+import { operatorBoardMessages } from './operator-board-messages.ts'
 import { systemMessages } from './system-messages.ts'
 
 export const operatorMessages = {
+  ...adminMailMessages,
   ...adminMessages,
   ...adminPeopleMessages,
+  ...operatorBoardMessages,
   ...systemMessages,
   opBackup: ['Datensicherung', 'Backups'],
   opVerified: ['Geprüft', 'Verified'],
@@ -20,25 +24,21 @@ export const operatorMessages = {
   mailSender: ['Absenderadresse', 'Sender address'],
   mailSend: ['Testmail senden', 'Send test email'],
   mailRemoveConfirm: [
-    'SMTP-Konfiguration entfernen? Die Instanz versendet danach keine E-Mails mehr.',
-    'Remove SMTP settings? This instance will stop sending email.',
+    'Danach verschickt diese Installation keine E-Mails mehr. Neue Konten gibst du selbst frei.',
+    'This installation then stops sending email. You approve new accounts yourself.',
   ],
   mailViaConnect: ['Über Connect', 'Via Connect'],
   mailConnectOn: [
-    'Connect schickt nur Hinweise an das zahlende Konto. Codes und Einladungen brauchen deinen eigenen Mailserver.',
-    'Connect only sends notices to the paying account. Codes and invitations need your own mail server.',
+    'Connect verschickt schon für dich. Dein eigener Mailserver übernimmt dann alles, auch Kundenberichte, mit deiner Adresse.',
+    'Connect already sends for you. Your own mail server then takes over everything, client reports included, with your address.',
   ],
   mailConnectStandby: [
     'Bereit. Dein eigener Mailserver hat Vorrang.',
     'Available. Your own mail server takes priority.',
   ],
   mailConnectRemove: [
-    'Mailserver entfernen? Dann erhält nur das zahlende Konto Hinweise. Codes und Einladungen entfallen.',
-    'Remove your mail server? Only the paying account will receive notices. Codes and invitations will stop.',
-  ],
-  mailOff: [
-    'Nicht eingerichtet. Die Instanz versendet keine E-Mails.',
-    'Not set up. This instance sends no email.',
+    'Danach verschickt Connect, was es für dein Konto anbietet. Kundenberichte gehen dann nur noch als Link raus.',
+    'Connect then sends what it offers for your account. Client reports are only shared as a link.',
   ],
   mailConflict: [
     'Die Einstellungen wurden zwischenzeitlich geändert. Bitte prüfe sie erneut.',

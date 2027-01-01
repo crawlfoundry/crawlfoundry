@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import type { Client } from 'pg'
+import { keywordDiscovery as store } from '@crawlfoundry/database'
+import { setup } from '../setup.ts'
+import { fanout, world } from './keyword-discovery-fixture.ts'
 import { policy } from '@crawlfoundry/core'
 import { migrate, restore, validateHistory } from '@crawlfoundry/database/migrate'
 import { maintain } from '@crawlfoundry/database/operator'
@@ -252,4 +255,29 @@ await test('archiving a Discovery run preserves the handoff but a late operator 
     await original({ action: 'retire', targetEpoch: epoch, fingerprint: live.roles.fingerprint }),
     { retired: false },
   )
+})
+
+await test('a crash after the AI intent leaves one pending charge and never sends again', async () => {
+  await using t = await setup()
+  await using w = await world(t)
+  const { owner, a } = t.fixture
+  await w.start()
+  const quote = await w.discovery.quote(owner, a, 1, fanout)
+  const { id } = await w.confirm(owner, a, 1, quote)
+  const lease = randomUUID()
+  const first = await t.app.entry((tx) => store.claim(tx, lease, id, false, true))
+  assert.ok(first && first !== 'skipped' && first.kind === 'fanout')
+  assert.equal(
+    await t.app.entry((tx) => store.intent(tx, id, lease, 0, 0, quote.lines[0]!.unitPrice)),
+    'ok',
+  )
+  await w.expire(id)
+  assert.equal(await w.runner.step(id), true)
+  assert.equal(await w.runner.step(id), false)
+  assert.equal(await t.app.entry((tx) => store.bindLease(tx, id, lease)), false)
+  assert.equal(w.ai.length, 0)
+  const [order] = (await w.discovery.orders(owner, a, 1)).orders
+  assert.equal(order?.state, 'unresolved')
+  assert.equal(order.heldCents, quote.maximumCents)
+  assert.equal(order.chargedCents, 0)
 })

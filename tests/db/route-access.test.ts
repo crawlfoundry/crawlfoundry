@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { globSync, readFileSync } from 'node:fs'
+import { mkdir, mkdtempDisposable, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { starterPath } from '@crawlfoundry/contracts/computer'
 import { fakeSmtp } from '../smtp.ts'
 import { setup } from '../setup.ts'
 import { agentRequests, connectionRequests } from './route-access-agents.ts'
@@ -9,6 +13,7 @@ import { people, signIn, undoing, type Person } from './route-access-fixture.ts'
 import { routeObjects } from './route-access-objects.ts'
 import { requests, type RouteRequest } from './route-access-requests.ts'
 import { accessServer } from './route-access-server.ts'
+import { expiredComparisons } from './route-access-study.ts'
 import { gaps, table, unfinished } from './route-access-table.ts'
 
 // Every route the server registers, asked by everyone who can stand in front of it. The
@@ -24,10 +29,26 @@ const refused = (reply: Reply) => [401, 403, 404].includes(reply.status)
 // proves nothing and an error even less.
 const passed = (reply: Reply) => !refused(reply) && reply.status !== 400 && reply.status !== 500
 const show = (reply: Reply) => String(reply.status) + (reply.error && ' ' + reply.error)
-// The sample website has a reserved address, which no crawl accepts. Only people who may start
-// one get this far, everyone else has to be refused before.
+// The sample site is reserved. The public address for comparison belongs to another site.
+// Both checks run only after write access has been established.
 const reservedAddress = (key: string, reply: Reply) =>
-  key === 'POST site/crawls' && show(reply) === '400 invalid_request'
+  (key === 'POST site/crawls' || key === 'POST site/content/check-address') &&
+  show(reply) === '400 invalid_request'
+
+async function webFiles(servers: AsyncDisposableStack) {
+  const { path } = servers.use(await mkdtempDisposable(join(tmpdir(), 'cf-routes-')))
+  await mkdir(join(path, 'assets'))
+  await mkdir(join(path, 'displays', 'compact'), { recursive: true })
+  await writeFile(join(path, 'index.html'), 'shell')
+  await writeFile(join(path, starterPath.slice(1)), 'starter')
+  await writeFile(join(path, 'assets', 'app.js'), 'app')
+  const list = [{ name: 'chart', shows: [], calls: [] }]
+  await writeFile(join(path, 'displays', 'index.json'), JSON.stringify(list))
+  await writeFile(join(path, 'displays', 'chart.html'), 'full')
+  await writeFile(join(path, 'displays', 'compact', 'chart.html'), 'compact')
+  await writeFile(join(path, 'displays', 'compact', 'other.html'), 'unlisted')
+  return path
+}
 
 await test('access to every route', async (ctx) => {
   await using t = await setup()
@@ -35,9 +56,20 @@ await test('access to every route', async (ctx) => {
   const { db, state } = undoing(t.app)
   // Closed before the database, also after a failure. An open server keeps the process alive.
   await using servers = new AsyncDisposableStack()
-  const full = await accessServer(t, db, sessions, 'full')
+  const full = await accessServer(t, db, sessions, 'full', await webFiles(servers))
   servers.defer(() => full.close())
   const objects = await routeObjects(t, sessions, full.send)
+  // Chat is off by default. A switched-off chat would refuse everybody alike.
+  await t.admin.query('UPDATE app.installation SET local_chat=$1,local_chat_version=1', [
+    { endpoint: { host: '127.0.0.1', port: 11434, model: 'garden' }, contextTokens: 128000 },
+  ])
+  await t.admin.query('UPDATE app.organization SET chat_settings=$2 WHERE id=$1', [
+    t.fixture.org,
+    {
+      ...{ enabled: true, fast: 'local', deep: 'local', retentionDays: 90 },
+      ...{ conversationCents: 100, organizationMonthlyCents: 2000, version: 1, localVersion: 1 },
+    },
+  ])
   const connect = await accessServer(t, db, sessions, 'connect')
   servers.defer(() => connect.close())
   const cloud = await accessServer(t, db, sessions, 'cloud')
@@ -45,6 +77,7 @@ await test('access to every route', async (ctx) => {
   const profiles = [full, connect, cloud]
   await using smtp = await fakeSmtp()
   const samples = { ...agentRequests(), ...connectionRequests(objects), ...requests(objects, smtp.port) }
+  const offers = await expiredComparisons(t, sessions)
   const registered = new Set(profiles.flatMap((server) => server.routes))
   // Path parameters are taken by name from the prepared objects.
   const named = Object.fromEntries(
@@ -57,9 +90,35 @@ await test('access to every route', async (ctx) => {
     assert.ok(server, route)
     const sample = samples[key]
     const request = { ...sample, ...more, at: { ...named, ...sample?.at } }
+    const previewId = offers.get(who)
+    if (previewId && /^POST site\/documents\/comparisons\/(start|retry|own)$/.test(route))
+      request.body = { ...(request.body as object), previewId }
     // A user sees the first HTTP response. Do not retry a server error here.
     return server.ask(who, route, request)
   }
+
+  await ctx.test('public files serve the same static content and only listed displays', async () => {
+    for (const who of [null, sessions.foreign, sessions.owner]) {
+      for (const [url, content] of [
+        ['/', 'shell'],
+        ['/assets/app.js', 'app'],
+        [starterPath, 'starter'],
+        ['/displays/compact/chart', 'compact'],
+      ] as const) {
+        const reply = await full.send(who, 'GET', url)
+        assert.equal(reply.status, 200, url)
+        assert.equal(reply.text, content, url)
+      }
+      assert.equal((await full.send(who, 'GET', '/displays/compact/other')).status, 404)
+    }
+  })
+
+  await ctx.test('even the operator cannot use local chat in Cloud', async () => {
+    for (const method of ['GET', 'POST']) {
+      const key = method + ' /api/v1/operator/providers/local-chat'
+      assert.equal((await cloud.ask('operator', key, samples[key])).status, 403)
+    }
+  })
 
   await ctx.test('only Cloud exposes the extra path for the same managed script', async () => {
     const base = '/api/website-analytics/'

@@ -27,7 +27,7 @@ await test('every AI tool states its modules and the sum of its requests', () =>
     question: 'Wo?',
     engines: ['claude', 'chatgpt'],
   })
-  assert.equal(Number(prompt.maximum), 0.104)
+  assert.equal(Number(prompt.maximum), 0.124)
   assert.deepEqual(
     prompt.steps.map((s) => [s.page, s.engine]),
     [
@@ -40,7 +40,7 @@ await test('every AI tool states its modules and the sum of its requests', () =>
     ...brand,
     engines: ['chatgpt', 'gemini', 'aiMode', 'aiOverview', 'perplexity', 'claude'],
   })
-  assert.equal(Number(all.maximum), 0.634)
+  assert.equal(Number(all.maximum), 0.714)
   const named = [mentions, prompt, all].flatMap((p) => p.scope.modules.map((m) => m.module))
   assert.deepEqual(named.sort(), [...aiModules].sort())
 })

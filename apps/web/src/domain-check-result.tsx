@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { CheckResult } from '@crawlfoundry/contracts/domain-check-result'
-import { AiCheckerResult } from './ai-checker-result.tsx'
+import { AiCheckerResult, type Watch } from './ai-checker-result.tsx'
 import { BacklinkCheckResult } from './backlink-check-result.tsx'
 import { BrandCheckResult } from './brand-check-result.tsx'
 import { PromptResult } from './prompt-result.tsx'
@@ -14,6 +14,7 @@ export type CheckActions = {
   checkLost?: ReactNode
   // Opens the prompt explorer with this question. Nothing is bought by that.
   ask?: (question: string) => void
+  watch?: Watch
   task?: () => void
   track?: (() => void) | 'done'
 }
@@ -38,7 +39,12 @@ export function CheckResultView({
       )
     case 'mentions':
       return (
-        <AiCheckerResult report={result.data.report} domain={result.data.domain} {...(ask && { ask })} />
+        <AiCheckerResult
+          report={result.data.report}
+          domain={result.data.domain}
+          watch={actions.watch}
+          {...(ask && { ask })}
+        />
       )
     case 'brand':
       return <BrandCheckResult data={result.data} {...(task && { task })} />

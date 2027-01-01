@@ -3,7 +3,7 @@ import { UrlId } from '@crawlfoundry/contracts/access'
 import type { FindingRow, RunRef, TrafficBasis } from '@crawlfoundry/contracts/agent/audit'
 import type { Run } from '@crawlfoundry/contracts/agent/audit-api'
 import { instant } from '@crawlfoundry/contracts/agent/common'
-import { Rule } from '@crawlfoundry/contracts/evidence'
+import { Rule, fileRules } from '@crawlfoundry/contracts/evidence'
 import { addresses, auditRuns, runService } from '../index.ts'
 import { wrong } from './execute.ts'
 import { pages } from './paging.ts'
@@ -48,6 +48,7 @@ const occurrences = new Set([
   'render_script_error',
   'render_resource_blocked',
   'link_http_internal',
+  ...fileRules,
   'device_links_missing',
   'device_structured_missing',
   'title_multiple',
@@ -92,6 +93,7 @@ export const runOf = (run: RunRef): z.infer<typeof Run> => ({
   pageLimit: run.pageLimit,
   complete: run.coverage === 'complete',
   details: run.details,
+  ...(run.assets && { assets: run.assets }),
 })
 // Every answer about one run says when it was measured and opens the same view.
 export const about = (run: RunRef, ...view: string[]) => ({

@@ -1,7 +1,7 @@
 name: crawlfoundry-computer
 
 x-hardened: &hardened
-  image: ${CF_COMPUTER_IMAGE:-ghcr.io/crawlfoundry/computer:1.0.0}
+  image: ${CF_COMPUTER_IMAGE:?}
   read_only: true
   user: '1000:1000'
   cap_drop: [ALL]

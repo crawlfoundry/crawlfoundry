@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { Context } from 'hono'
+import { Fault } from '@crawlfoundry/core'
 import { ResourceNotFoundError, ResourceTemplate, type McpServer } from '@modelcontextprotocol/server'
 import { Built, type Display } from '@crawlfoundry/core/capabilities/displays'
 
@@ -23,6 +25,20 @@ export async function loadDisplays(webRoot?: string): Promise<Display[]> {
     }),
   )
 }
+// Only built pages. Their meta policy pins the script and stylesheet by hash.
+export function compactDisplay(webRoot: string, displays: Display[]) {
+  return async (c: Context) => {
+    const display = displays.find(({ name }) => name === c.req.param('name'))
+    if (!display) throw new Fault('not_found')
+    const file = join(webRoot, 'displays', 'compact', `${display.name}.html`)
+    const html = await readFile(file, 'utf8').catch(() => undefined)
+    if (!html) throw new Fault('not_found')
+    c.header('Content-Security-Policy', "frame-ancestors 'self'; sandbox allow-scripts")
+    c.header('Content-Type', 'text/html; charset=utf-8')
+    return c.body(html)
+  }
+}
+
 export function registerDisplays(server: McpServer, displays: Display[]) {
   if (!displays.length) return
   // An older conversation names an older version and gets the current page.

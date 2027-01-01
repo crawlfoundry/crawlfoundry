@@ -106,6 +106,7 @@ await test('a person sees why the plan waits, confirms their own text or refuses
       profile: null as { version: number } | null,
       goal: null as string | null,
       proposal: null as { id: string; changedSince: boolean; body: unknown } | null,
+      words: undefined as Profile['words'],
       rejectedAt: null as number | null,
       refuse: 0,
     }
@@ -165,7 +166,7 @@ await test('a person sees why the plan waits, confirms their own text or refuses
             createdAt: 1,
             updatedAt: 1,
             version: state.profile?.version ?? 0,
-            body: saved,
+            body: { ...saved, ...(state.words && { words: state.words }) },
           }),
         })
       if (path.endsWith('/agents'))
@@ -432,6 +433,34 @@ await test('a person sees why the plan waits, confirms their own text or refuses
     await answer('Ablehnen').click()
     await says('rejected')
     assert.deepEqual(sent, [{ decision: 'reject', proposalId: proposal.id, note: null }])
+
+    // Agents may wish for other words. A person sees what is new and what goes, and sends it all.
+    const kept = { avoid: 'günstig', use: 'preiswert' }
+    const wished = [kept, { avoid: 'Drahtesel', use: 'Fahrrad' }, { avoid: 'Testsieger', use: null }]
+    const list = {
+      ...proposal,
+      body: {
+        statements: [],
+        questions: [],
+        wordList: { words: wished, sources: first.statements[1]?.sources },
+      },
+    }
+    const words = [kept, { avoid: 'Bike', use: 'Rad' }]
+    const profile = () => sent[0]?.profile
+    await review({ profile: { version: 3 }, words, proposal: list })
+    await pane.getByText('Fällt weg', { exact: true }).waitFor()
+    const news = pane.locator('.kx-wished')
+    assert.deepEqual(await news.locator('del').allTextContents(), ['Drahtesel', 'Testsieger', 'Bike'])
+    await pane.getByText('Ein Wort bleibt unverändert.', { exact: true }).waitFor()
+    await screens('words')
+    await answer('Übernehmen').click()
+    await says('accepted')
+    assert.deepEqual(profile(), { ...saved, words: wished })
+    // Words that nobody asked about are left out. The server then keeps the ones it has.
+    await review({ profile: { version: 3 }, words, proposal: change })
+    await answer('Übernehmen').click()
+    await says('accepted')
+    assert.deepEqual(profile(), { ...saved, offer: 'Fahrräder und E-Bikes' })
 
     // Without the right to confirm the proposal can only be read.
     await review({ proposal, canManage: false })

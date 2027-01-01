@@ -2,13 +2,17 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@crawlfoundry/ui'
 import { longestAnswer, type AnswerOffer, type WrittenAnswer } from '@crawlfoundry/contracts/evaluations'
 import { errorLabel, RequestError } from './api.ts'
+import { personalPrice } from './ai-payer-api.ts'
+import { useAiText, type AiText } from './ai-text.tsx'
 import { connectTextPrice, textConsent } from './agents-labels.ts'
-import { usePage } from './context.ts'
+import { useAi } from './ai-display.ts'
+import type { Payer } from './ai-connect-state.ts'
+import { usePage, type Page } from './context.ts'
 import { useEvaluations } from './evaluations-api.ts'
 import { ProblemReference } from './evidence.tsx'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
 import type { Label } from './messages.ts'
-import { euro } from './order-money.tsx'
+import { euro, GooglePrice } from './order-money.tsx'
 import { TopUpButton } from './top-up.tsx'
 
 // The answer a person writes, with the texts it replaced, the newest last.
@@ -40,11 +44,16 @@ export function Suggestion({
   change: (next: (draft: Draft) => Draft) => void
 }) {
   const { t, locale } = usePage()
+  const on = useAi()
   const api = useEvaluations()
+  const [writing, setWriting] = useState(false)
+  const reread = useRef<() => unknown>(() => {})
+  const ai = useAiText({ busy: writing, changed: () => reread.current() })
+  const { payWith } = ai
   const query = useSiteQuery(
-    ['review-answer', { part: review }],
-    (signal) => api.answer(review, signal),
-    true,
+    ['review-answer', { part: review, payWith: payWith ?? null }],
+    (signal) => api.answer(review, signal, payWith),
+    on,
     (data) => data.open,
   )
   const command = useCommand('review-answer')
@@ -52,6 +61,9 @@ export function Suggestion({
   // The same one for a repeated click after a lost answer, so nothing is bought twice.
   const request = useRef<string>(crypto.randomUUID())
   const { data, refetch } = query
+  useEffect(() => {
+    reread.current = refetch
+  })
   const offer = data?.offer
   // The last suggestion at the time of the click, to tell a new one from it.
   const earlier = useRef<string | null>(null)
@@ -74,6 +86,9 @@ export function Suggestion({
       const result = await api.writeAnswer(review, {
         request: request.current,
         maximumCents,
+        way: offer?.way,
+        planStamp: offer?.planStamp,
+        ...(payWith && { payWith }),
         ...(offer?.connect && textConsent(offer.connect)),
       })
       if (result.status === 'ready') change((now) => replaced(now, result.text))
@@ -81,12 +96,13 @@ export function Suggestion({
       return result
     } finally {
       // The price, the balance or a limit may be another one now.
-      await refetch()
+      await Promise.all([refetch(), ai.ended()])
     }
   }
   const write = () => {
     if (!offer) return
     setState(undefined)
+    ai.begin()
     earlier.current = data.text
     command.run(
       () => send(offer.maximumCents),
@@ -95,6 +111,7 @@ export function Suggestion({
     )
   }
   const busy = command.pending || state === 'waiting' || data?.open === true
+  useEffect(() => setWriting(busy), [busy])
   const again = !!data?.text || state === 'taken'
   const last = data?.text && data.text !== draft.text ? data.text : undefined
   return (
@@ -118,23 +135,33 @@ export function Suggestion({
           })}
         </span>
       </div>
-      <div className="lp-suggest" aria-busy={busy || !data}>
-        <Button
-          icon={busy ? 'loading' : again ? 'refresh' : 'bot'}
-          disabled={busy || !offer || offer.short}
-          aria-describedby="lp-suggest-price"
-          onClick={write}
-        >
-          {t(offer?.connect ? 'abBuy' : again ? 'lpSuggestNew' : 'lpSuggest')}
-        </Button>
-        <Terms
-          data={data}
-          busy={busy}
-          state={state}
-          error={command.error ?? (query.isError ? query.error : undefined)}
-          retry={query.isError ? () => void refetch().catch(() => undefined) : undefined}
-        />
-      </div>
+      {on && (
+        <div className="lp-suggest" aria-busy={busy || !data}>
+          <Button
+            review={offer ? [offer.maximumCents, offer.google?.maximum].join(':') : undefined}
+            icon={busy ? 'loading' : again ? 'refresh' : 'bot'}
+            disabled={busy || !offer || offer.short || ai.stuck}
+            aria-describedby="lp-suggest-price"
+            onClick={write}
+          >
+            {t(offer?.connect ? 'abBuy' : again ? 'lpSuggestNew' : 'lpSuggest')}
+          </Button>
+          {ai.stuck && ai.payer && !busy ? (
+            <Stuck ai={ai} payer={ai.payer} failed={typeof state === 'object'} />
+          ) : (
+            <Terms
+              ai={ai}
+              data={data}
+              busy={busy}
+              state={state}
+              error={command.error ?? (query.isError ? query.error : undefined)}
+              renew={() => refetch()}
+              retry={query.isError ? () => void refetch().catch(() => undefined) : undefined}
+            />
+          )}
+        </div>
+      )}
+      {ai.window}
     </>
   )
 }
@@ -149,73 +176,35 @@ const reasons = {
 // The next step of the person who runs the installation.
 const operate = { setup: 'lpSuggestSetupOperator', account: 'lpSuggestAccountOperator' } as const
 
-// What it costs and who pays, and below that what happens or what is missing.
-function Terms({
-  data,
-  busy,
-  state,
-  error,
-  retry,
+function priceText(page: Page, offer: NonNullable<AnswerOffer['offer']>, name = '') {
+  const { t, locale } = page
+  if (offer.planStamp) return personalPrice(page, offer)
+  if (offer.connect) return connectTextPrice(t, locale, offer.connect)
+  const price = euro(offer.maximumCents, locale)
+  return t(offer.payer === 'balance' ? 'lpSuggestBalance' : 'lpSuggestAccount', { price, name })
+}
+
+type GoogleBill = NonNullable<AnswerOffer['offer']>['google']
+// The same two lines in every state.
+function Lines({
+  head,
+  line,
+  bad = false,
+  action,
+  reference,
+  google,
 }: {
-  data: AnswerOffer | undefined
-  busy: boolean
-  state: State | undefined
-  error: unknown
-  // Only the price itself is missing.
-  retry: (() => void) | undefined
+  head: string
+  line: string
+  bad?: boolean
+  action: ReactNode
+  reference?: ReactNode
+  google?: GoogleBill
 }) {
-  const page = usePage()
-  const { t, locale, site, data: session, href, go } = page
-  const team = session.directory?.organizations.find((o) => o.organizationId === site.organizationId)
-  const operator = !!session.directory?.operator
-  const offer = data?.offer
-  const missing = data?.missing
-  let head = ''
-  let line = ''
-  let bad = false
-  let action: ReactNode = null
-  let reference: ReactNode = null
-  if (offer)
-    head = offer.connect
-      ? connectTextPrice(t, locale, offer.connect)
-      : t(offer.payer === 'balance' ? 'lpSuggestBalance' : 'lpSuggestAccount', {
-          ...{ price: euro(offer.maximumCents, locale), name: team?.name ?? '' },
-        })
-  if (busy) line = t('lpSuggestBusy')
-  else if (missing) {
-    const [why, next] = reasons[missing]
-    head = t(why)
-    const own = operator && (missing === 'setup' || missing === 'account') ? operate[missing] : undefined
-    line = t(own ?? next)
-    action = own && (
-      <Button
-        href={href('/betreiber', { s: 'providers' })}
-        onClick={() => go('/betreiber', { s: 'providers' })}
-      >
-        {t('kdSetupOpen')}
-      </Button>
-    )
-  } else if (offer?.short) {
-    line = t('lpSuggestShort')
-    action = !offer.connect && team && <TopUpButton {...page} view={{ organization: team }} />
-  } else if (error !== undefined) {
-    const changed = error instanceof RequestError && error.code === 'conflict'
-    ;[line, bad] = [t(changed ? 'lpSuggestChanged' : errorLabel(error)), true]
-    action = retry && (
-      <Button icon="refresh" onClick={retry}>
-        {t('retry')}
-      </Button>
-    )
-    reference = !retry && <ProblemReference error={error} />
-  } else if (state === 'taken') line = t('lpSuggestTaken')
-  else if (typeof state === 'object') {
-    const why = t(state.status === 'little' ? 'lpSuggestLittle' : 'lpSuggestFailed')
-    ;[line, bad] = [why + ' ' + (state.free ? t('lpSuggestFree') : ''), true]
-  } else if (offer) line = t(offer.payer === 'balance' ? 'lpSuggestUsable' : 'lpSuggestEvery')
   return (
     <div className="lp-suggest-terms">
-      <strong id="lp-suggest-price" title={head}>
-        {head}
+      <strong id="lp-suggest-price" title={google ? undefined : head}>
+        <GooglePrice invoice={google}>{head}</GooglePrice>
       </strong>
       <div>
         <p>
@@ -227,5 +216,111 @@ function Terms({
         {action}
       </div>
     </div>
+  )
+}
+
+// The own AI is chosen and cannot write now. The person gets it going or asks for the balance.
+function Stuck({ ai, payer, failed }: { ai: AiText; payer: Payer; failed: boolean }) {
+  const { t } = usePage()
+  return (
+    <Lines
+      head={t(payer.who)}
+      line={(failed && ai.failed) || t(payer.state)}
+      action={
+        <span className="lp-suggest-ways">
+          {ai.other}
+          {ai.connect}
+        </span>
+      }
+    />
+  )
+}
+
+const ownStep = (missing: string) =>
+  missing === 'setup' || missing === 'account' ? operate[missing] : undefined
+// Without a model of the installation the own AI still writes.
+const ownWrites = (missing: string) => missing !== 'right' && missing !== 'limit'
+
+function Providers() {
+  const { t, href, go } = usePage()
+  const at = ['/betreiber', { s: 'providers' }] as const
+  return (
+    <Button href={href(...at)} onClick={() => go(...at)}>
+      {t('kdSetupOpen')}
+    </Button>
+  )
+}
+
+function outcomeText(t: Page['t'], state: Exclude<State, string>) {
+  if (state.status === 'model_price') return t('aiModelPrice')
+  const why = t(state.status === 'little' ? 'lpSuggestLittle' : 'lpSuggestFailed')
+  return why + ' ' + (state.free ? t('lpSuggestFree') : '')
+}
+
+// What it costs and who pays, and below that what happens or what is missing.
+function Terms({
+  ai,
+  data,
+  busy,
+  state,
+  error,
+  renew,
+  retry,
+}: {
+  ai: AiText
+  data: AnswerOffer | undefined
+  busy: boolean
+  state: State | undefined
+  error: unknown
+  renew: () => unknown
+  // Only the price itself is missing.
+  retry: (() => void) | undefined
+}) {
+  const page = usePage()
+  const { t, site, data: session } = page
+  const team = session.directory?.organizations.find((o) => o.organizationId === site.organizationId)
+  const operator = !!session.directory?.operator
+  const offer = data?.offer
+  const missing = data?.missing
+  let head = ''
+  let line = ''
+  let bad = false
+  let action: ReactNode = null
+  let reference: ReactNode = null
+  if (offer) head = priceText(page, offer, team?.name)
+  if (busy) {
+    line = ai.line ?? t('lpSuggestBusy')
+    action = ai.stop
+  } else if (missing) {
+    const [why, next] = reasons[missing]
+    head = t(why)
+    const own = operator ? ownStep(missing) : undefined
+    line = t(own ?? next)
+    action = own && <Providers />
+    if (ownWrites(missing)) action = ai.connect || action
+  } else if (offer?.short) {
+    line = t('lpSuggestShort')
+    action = !offer.connect && team && (
+      <TopUpButton {...page} view={{ organization: team }} renew={renew} />
+    )
+  } else if (error !== undefined) {
+    const changed = error instanceof RequestError && error.code === 'conflict'
+    ;[line, bad] = [t(changed ? 'lpSuggestChanged' : errorLabel(error)), true]
+    action = retry && (
+      <Button icon="refresh" onClick={retry}>
+        {t('retry')}
+      </Button>
+    )
+    reference = !retry && <ProblemReference error={error} />
+  } else if (state === 'taken') line = t('lpSuggestTaken')
+  else if (typeof state === 'object') {
+    line = (state.status === 'failed' && ai.failed) || outcomeText(t, state)
+    bad = true
+  } else if (offer && !offer.planStamp)
+    line = t(offer.payer === 'balance' ? 'lpSuggestUsable' : 'lpSuggestEvery')
+  else if (offer && ai.payer) line = t(ai.payer.state)
+  if (!busy) action ||= ai.other || ai.connect
+  return (
+    <Lines {...{ head, line, bad, action, reference }} google={missing ? undefined : offer?.google} />
   )
 }

@@ -8,6 +8,33 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 
 const socket = '/var/run/docker.sock'
 const volumeName = /^[a-z0-9][a-z0-9_.-]{0,62}$/
+const messages = {
+  de: {
+    start:
+      'Der Installer prüft deine Version. Bei einem Update prüft er deine Sicherung und startet die Dienste neu.',
+    failed:
+      'Die Aktualisierung ist fehlgeschlagen. Prüfe die Meldung und den Zustand deiner Installation.',
+    resume: 'Die Aktualisierung ist offen. Wiederhole sie mit derselben Version und demselben Namen.',
+    digest: 'Starte das geprüfte Paket mit seiner vollständigen Kennung.',
+  },
+  en: {
+    start:
+      'Checking your version. If an update is needed, the installer will check your backup and restart the services.',
+    failed: 'Update failed. Check the message and the status of your installation.',
+    resume: 'Update unfinished. Repeat it with the same version and installation name.',
+    digest: 'Start the verified installer using its full image identifier.',
+  },
+}
+
+function updateMessages(args) {
+  if (args[0]?.startsWith('-') && args.includes('update'))
+    throw new Error('Use update before its options.')
+  if (args[0] !== 'update') return
+  const index = args.indexOf('--lang')
+  const language = index === -1 ? 'en' : args.splice(index, 2)[1]
+  if (!['de', 'en'].includes(language)) throw new Error('Use --lang de or --lang en.')
+  return { ...messages[language], language }
+}
 
 function docker(args) {
   const result = spawnSync('docker', args, { encoding: 'utf8' })
@@ -52,10 +79,27 @@ function parse(args) {
   return { name, from, rest }
 }
 
-function main() {
-  const { name, from, rest } = parse(process.argv.slice(2))
+// The outer installer does not mount the installation volume.
+function interrupted(image, name) {
+  const result = docker([
+    'run',
+    '--rm',
+    '--pull=never',
+    '--network=none',
+    '--mount',
+    'type=volume,source=' + name + ',target=/check,readonly',
+    '--entrypoint=node',
+    image,
+    '-e',
+    "console.log(require('node:fs').existsSync('/check/instance/update.json'))",
+  ])
+  return result !== 'false'
+}
+
+function main({ name, from, rest }, update) {
   const controller = ['/srv/crawl/cf.mjs', ...rest]
   if (!rest.length || rest.includes('--help')) {
+    console.log('  crawlfoundry update [--name NAME] [--lang de|en] [--offline]')
     const env = { ...process.env, CRAWLFOUNDRY_IMAGE: 'help' }
     spawn('node', controller, { stdio: 'inherit', env })
     return
@@ -67,6 +111,8 @@ function main() {
   const system = docker(['info', '--format', '{{.OperatingSystem}}'])
   if (!system) throw new Error('The Docker engine does not answer on the mounted socket.')
   const self = currentContainer()
+  if (update && !/^ghcr\.io\/crawlfoundry\/crawlfoundry@sha256:[a-f0-9]{64}$/.test(self.name))
+    throw new Error(update.digest)
   if (['backup-auto', 'backup-export'].includes(rest[0])) {
     const index = controller.indexOf('--directory')
     if (controller.some((arg) => arg.startsWith('--directory=')))
@@ -92,6 +138,7 @@ function main() {
     mounts.push('--mount', 'type=volume,source=' + from + ',target=' + source)
     controller.push('--from', source + '/instance')
   }
+  if (update) console.log(update.start)
   const child = spawn(
     'docker',
     [
@@ -104,6 +151,8 @@ function main() {
       '--volumes-from=' + self.id,
       ...mounts,
       '--env=CRAWLFOUNDRY_IMAGE=' + self.image,
+      ...(process.env.CF_COMPUTER_SUBSCRIPTION === '0' ? ['--env=CF_COMPUTER_SUBSCRIPTION=0'] : []),
+      ...(update ? ['--env=CRAWLFOUNDRY_UPDATE_LANG=' + update.language] : []),
       ...(system === 'Docker Desktop' ? ['--env=CRAWLFOUNDRY_DESKTOP=1'] : []),
       '--entrypoint=node',
       self.image,
@@ -114,8 +163,13 @@ function main() {
     { stdio: 'inherit' },
   )
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal))
-  child.on('exit', (code) => {
+  function finish(code) {
     process.exitCode = code ?? 1
+    if (update && code !== 0) {
+      const resume = code === 2 || interrupted(self.image, name)
+      process.exitCode = resume ? 2 : 1
+      console.error(resume ? update.resume : update.failed)
+    }
     if (code === 0 && rest[0] === 'install')
       console.log(
         'Manage it with: docker run --rm -v ' +
@@ -127,12 +181,18 @@ function main() {
           ' status|stop|start' +
           (name === 'crawlfoundry' ? '' : ' --name ' + name),
       )
-  })
+  }
+  child.on('error', () => finish(null))
+  child.on('exit', finish)
 }
 
+let update
 try {
-  main()
+  const args = parse(process.argv.slice(2))
+  update = updateMessages(args.rest)
+  main(args, update)
 } catch (error) {
   console.error(error.message)
+  if (update) console.error(update.failed)
   process.exitCode = 1
 }

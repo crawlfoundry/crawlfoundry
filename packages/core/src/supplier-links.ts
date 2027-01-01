@@ -14,6 +14,10 @@ import {
   LinkData,
   LinkDataQuery,
   SuppliedAnchor,
+  type SuppliedFile,
+  type SuppliedRow,
+  compareSupplied,
+  suppliedText,
   SuppliedDomain,
   SuppliedHistory,
   SuppliedLink,
@@ -32,7 +36,7 @@ import {
 } from '@crawlfoundry/database'
 import { Fault, requireBuyer, workspaceCommand } from './access.ts'
 import { decimal, scale, units } from './amount.ts'
-import { blockingOf, budgetOf } from './keyword-discovery-quote.ts'
+import { purchaseRoom } from './keyword-discovery-quote.ts'
 import { LeaseLost } from './lease-lost.ts'
 import { requireMarketService } from './market-service.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
@@ -143,7 +147,7 @@ export function linkDataService(db: Database) {
         },
         now,
       )
-      const budget = await budgetOf(tx, s)
+      const { budget, limit: cap, blocked: full } = await purchaseRoom(tx, s, maximumCents)
       return LinkDataQuote.parse({
         id,
         supplier: 'seranking',
@@ -155,7 +159,8 @@ export function linkDataService(db: Database) {
         maximumCents,
         priceVersion,
         expiresAt,
-        blocked: blockingOf(budget, maximumCents) ? 'limit' : null,
+        purchase: { limit: cap },
+        blocked: full ? 'limit' : null,
         remainingCents: budget.remainingCents,
       })
     })
@@ -231,12 +236,19 @@ export function linkDataService(db: Database) {
     )
     return { data, withheld }
   }
-  function load(actor: Principal, site: WorkspaceId, raw: unknown) {
+  function load(actor: Principal, site: WorkspaceId, raw: unknown, file?: SuppliedFile['part']) {
     const { domain, limit, cursor } = LinkDataQuery.parse(raw)
     const skip = skipOf(cursor)
     return moduleQuery('backlinks', db, actor, site, LinkData, async (tx, s) => {
+      if (file) {
+        if (actor.kind === 'session') {
+          if (!(await backlinks.directLinkExport(tx))) throw new Fault('forbidden')
+        } else if ((await agentContext.withheldParts(tx, s, 'marketLinks', { domain })).includes(file))
+          throw new Fault('not_shared')
+      }
       const missing: LinkPart[] = []
       const page = async <T extends z.ZodType>(part: LinkPart, schema: T) => {
+        if (file && file !== part) return null
         const offset = part === 'summary' ? 0 : skip
         const saved = await backlinks.supplierPage(tx, s, domain, part, schema, offset, limit)
         if (!saved) {
@@ -247,7 +259,7 @@ export function linkDataService(db: Database) {
       }
       const totals = await page('summary', SuppliedSummary)
       const links = await page('links', SuppliedLink)
-      if (links) {
+      if (links && !file) {
         const matches = await backlinks.alsoFirst(tx, s, domain, links.rows)
         for (const [index, link] of links.rows.entries()) if (matches.has(index)) link.alsoFirst = true
       }
@@ -263,5 +275,51 @@ export function linkDataService(db: Database) {
       }
     })
   }
-  return { quote, confirm, list, read, shared }
+  async function file(actor: Principal, site: WorkspaceId, filter: SuppliedFile) {
+    const { domain, part, search, descending = true, sort } = filter
+    if (
+      (sort === 'rank' && part !== 'links') ||
+      (sort === 'links' && part !== 'domains' && part !== 'anchors') ||
+      (sort === 'first' && part !== 'links' && part !== 'domains') ||
+      (filter.descending !== undefined && !sort)
+    )
+      throw new Fault('invalid_request')
+    let listId = filter.listId
+    let total: number | undefined
+    let cursor: string | null = null
+    const rows: SuppliedRow[] = []
+    do {
+      const data: LinkData = await load(
+        actor,
+        site,
+        { domain, limit: 500, ...(cursor && { cursor }) },
+        part,
+      )
+      const batch = data[part]
+      if (!batch) throw new Fault(listId ? 'conflict' : 'not_found')
+      listId ??= batch.listId
+      total ??= batch.total
+      if (
+        batch.listId !== listId ||
+        batch.total !== total ||
+        batch.rows.length !== Math.min(500, total - rows.length)
+      )
+        throw new Fault('conflict')
+      rows.push(...batch.rows)
+      cursor = batch.nextCursor
+    } while (cursor)
+    if (rows.length !== total) throw new Fault('conflict')
+    const needle = search?.toLowerCase()
+    const found = needle ? rows.filter((row) => suppliedText(row).toLowerCase().includes(needle)) : rows
+    if (!sort) return { rows: found, listId }
+    const key = (row: SuppliedRow) => {
+      if (sort === 'first' && 'firstSeen' in row) return row.firstSeen ?? ''
+      if (sort === 'rank' && 'inlink_rank' in row) return row.inlink_rank ?? -1
+      if (sort === 'links' && 'backlinks' in row) return row.backlinks
+      return suppliedText(row)
+    }
+    found.sort((a, b) => compareSupplied(key(a), key(b), descending))
+    return { rows: found, listId }
+  }
+  return { quote, confirm, list, read, shared, file }
 }

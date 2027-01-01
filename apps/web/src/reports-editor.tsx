@@ -11,6 +11,7 @@ import {
   Panel,
   Select,
   TextArea,
+  ToolButton,
 } from '@crawlfoundry/ui'
 import { Window } from '@crawlfoundry/contracts/analytics'
 import { deadline } from '@crawlfoundry/contracts/task-work'
@@ -40,28 +41,10 @@ import { useReportReadings } from './reports-readings.tsx'
 import { useWorkPackage } from './agent-plans-package.ts'
 import { useExpired } from './evidence.tsx'
 import { ResultPanel } from './feature-state.tsx'
+import { useReportsTrail } from './reports-trail.ts'
 
 type Layout = NonNullable<Report['layout']>
 type Sources = ReturnType<typeof useReportReadings>
-
-export function ReportsBack({ disabled = false }: { disabled?: boolean }) {
-  const { t, site, openSite, search } = usePage()
-  const fromTask = search.entry === 'new' && search.task !== undefined
-  return (
-    <Button
-      icon="left"
-      variant="ghost"
-      disabled={disabled}
-      onClick={() =>
-        fromTask
-          ? openSite(site, '/action', { ...search, entry: undefined })
-          : openSite(site, '/berichte', { page: search.page, filter: search.filter })
-      }
-    >
-      {t(fromTask ? 'acOpenPackage' : 'rpBack')}
-    </Button>
-  )
-}
 
 function NoReadings() {
   const { site, t, openSite } = usePage()
@@ -163,14 +146,12 @@ function TaskReport() {
       )
     : undefined
   const [started, start] = useState(false)
+  const trail = useReportsTrail()
   if (!started && part) start(true)
   if (!started && !part)
     return (
       <div className="stack">
-        <div>
-          <ReportsBack />
-        </div>
-        <PageHeader title={t('rpCreate')} />
+        <PageHeader title={t('rpCreate')} trail={trail} />
         {target.success ? (
           <ResultPanel query={query}>{() => <Notice title={t('apReportMissing')} />}</ResultPanel>
         ) : (
@@ -234,15 +215,13 @@ function WebsiteReport() {
   // Keep the editor mounted while switching to another period or refreshing
   // a source so typed text survives a temporarily empty result.
   const [started, start] = useState(false)
+  const trail = useReportsTrail()
   const canPrepare = !!(available.length || sources.hasSnapshot || sources.rival || sources.rivalPage)
   if (!started && canPrepare) start(true)
   if (!started && !canPrepare)
     return (
       <div className="stack">
-        <div>
-          <ReportsBack />
-        </div>
-        <PageHeader title={t('rpCreate')} />
+        <PageHeader title={t('rpCreate')} trail={trail} />
         {sources.problems}
         {sources.hints}
         {sources.loading ? <Loading label={t('loading')} /> : <NoReadings />}
@@ -480,6 +459,7 @@ function Editor({
   })
   const { save, pending, retryable, problem } = useSave()
   const locked = pending || retryable
+  const trail = useReportsTrail()
   const translate = translator(language)
   const title =
     customTitle ??
@@ -513,39 +493,41 @@ function Editor({
   }
   return (
     <div className="stack rp-reader rp-builder">
-      <div>
-        <ReportsBack disabled={pending} />
-      </div>
       <PageHeader
         title={t(heading)}
+        // Nobody leaves while the report is being stored.
+        trail={trail.map((place) => ({ ...place, open: () => pending || place.open() }))}
         actions={
           <>
             {ready && (
-              <Button
+              <ToolButton
                 className="rp-jump"
-                variant="ghost"
                 icon="eye"
+                label={t('rpPreview')}
                 onClick={() => {
                   const title = document.querySelector<HTMLElement>('.rp-builder .rp-document h2')
                   title?.focus({ preventScroll: true })
                   title?.scrollIntoView({ block: 'center' })
                 }}
-              >
-                {t('rpPreview')}
-              </Button>
+              />
             )}
-            <Button icon="bookmark" disabled={!ready || locked} onClick={() => store(true)}>
-              {t('rpSaveDraft')}
-            </Button>
-            <Button
-              icon="check"
-              variant="primary"
+            <ToolButton
+              icon="bookmark"
+              label={t('rpSaveDraft')}
               disabled={!ready || locked}
-              onClick={() => store(false)}
-            >
-              {t(previous ? 'rpFinish' : 'rpSave')}
-            </Button>
+              onClick={() => store(true)}
+            />
           </>
+        }
+        main={
+          <Button
+            icon="check"
+            variant="primary"
+            disabled={!ready || locked}
+            onClick={() => store(false)}
+          >
+            {t(previous ? 'rpFinish' : 'rpSave')}
+          </Button>
         }
       />
       {problems}

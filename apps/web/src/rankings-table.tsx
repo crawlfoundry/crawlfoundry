@@ -36,7 +36,8 @@ import {
   deltaAddress,
   flagLabels,
   flagTone,
-  manyAddress,
+  joinMany,
+  manyValue,
   narrowed,
   pageSizes,
   readDelta,
@@ -51,6 +52,7 @@ import { priceText, type Price } from './rankings-measure.tsx'
 import { serpLabel } from './rankings-serp-types.ts'
 import { subjectSearch } from './result-pages-data.ts'
 import { OriginFigure } from './supplier-value.tsx'
+import { filterPages } from './paged.tsx'
 
 const features: [keyof RankingRow['features'], SymbolName, Label][] = [
   ['ai', 'bot', 'rkFeatureAi'],
@@ -485,6 +487,7 @@ export function RankingsTable({
   return (
     <section className="panel rk-table-panel" ref={fit}>
       <TableFilters
+        pages={filterPages}
         lead={<KeywordSearch />}
         end={
           layout && (
@@ -752,7 +755,7 @@ function filterSetup(
     )
     for (const value of chosen) if (!seen.has(value)) seen.set(value, 0)
     return [...seen].map(([value, count]) => ({
-      value: value ?? '~',
+      value: manyValue(value),
       label: label(value),
       ...(count === undefined ? {} : { count }),
     }))
@@ -772,7 +775,7 @@ function filterSetup(
     { id: 'phrase', label: t('rkKeyword'), kind: 'text' },
     { id: 'url', label: t('rkUrl'), kind: 'text' },
     { id: 'position', label: t('rkPositionShort'), kind: 'range', min: 1, max: 100 },
-    { id: 'volume', label: t('rkVolume'), kind: 'range', min: 0 },
+    { id: 'volume', label: t('rkVolume'), kind: 'range', min: 0, max: 2_000_000_000 },
     { id: 'change', label: t('rkChange'), kind: 'range', min: -99, max: 99 },
     {
       id: 'state',
@@ -841,7 +844,7 @@ function filterSetup(
   }
   const delta = readDelta(search.rkDelta)
   const many = (list: (string | null)[]): FilterValue | undefined =>
-    list.length ? { kind: 'choice', values: list.map((v) => v ?? '~') } : undefined
+    list.length ? { kind: 'choice', values: list.map(manyValue) } : undefined
   const entries: [string, FilterValue | undefined][] = [
     ['phrase', search.kwOut ? { kind: 'text', op: 'excludes', text: search.kwOut } : undefined],
     [
@@ -869,8 +872,7 @@ function filterSetup(
     v?.kind === 'text' && v.op === op ? v.text.trim().slice(0, 180) || undefined : undefined
   const ranged = (v: FilterValue | undefined) =>
     v?.kind === 'range' ? rangeAddress(v.from, v.to) : undefined
-  const listed = (v: FilterValue | undefined) =>
-    v?.kind === 'choice' ? manyAddress(v.values.map((x) => (x === '~' ? null : x))) : undefined
+  const listed = (v: FilterValue | undefined) => (v?.kind === 'choice' ? joinMany(v.values) : undefined)
   const change = (next: FilterValues) => {
     const picked = next.flag?.kind === 'choice' ? next.flag.values[0] : undefined
     const contains = text(next.phrase, 'contains')

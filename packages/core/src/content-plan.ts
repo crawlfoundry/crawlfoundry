@@ -155,6 +155,7 @@ export async function writingPlan(
     linkTargets,
     open,
     missingFacts: withheld ? null : unanswered,
+    ...(body.words && { words: body.words }),
     facts: facts.map(({ at, text, ...fact }) => ({
       ...fact,
       updatedAt: instant(at),

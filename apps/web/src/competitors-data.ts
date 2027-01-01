@@ -1,3 +1,4 @@
+import { metricUsd, supplierAmount } from './supplier-money.ts'
 import { useMemo } from 'react'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import {
@@ -60,7 +61,7 @@ export function useAnalysisScope(market: Market): Rankings {
     device,
     filter,
     baseline: 'start',
-    compare: false,
+    against: 'none',
   }
 }
 
@@ -145,10 +146,13 @@ export function roundTicks(values: number[], least: number) {
     }
 }
 
-// The shorter name of a host for dense cards: without the public suffix.
+// The shorter name of a host for dense cards: without the public suffix and never longer than a
+// card is wide. Where it stands alone, its title says the whole one.
+const longestHost = 24
 export function shortHost(host: string) {
   const parts = host.split('.')
-  return parts.length > 1 ? parts.slice(0, -1).join('.') : host
+  const name = parts.length > 1 ? parts.slice(0, -1).join('.') : host
+  return name.length > longestHost ? name.slice(0, longestHost - 1) + '…' : name
 }
 
 export function marketWindow(period: { from: string }) {
@@ -343,14 +347,10 @@ export function formats(locale: string, eurPerUsd: string | null) {
     return parts.map((p, i) => p.value + (i === last ? unit : '')).join('')
   }
   const big = (v: number | null | undefined) => (v == null ? '–' : short(v))
-  const rate = eurPerUsd === null ? null : Number(eurPerUsd)
-  // Supplier values arrive in US dollars. The operator rate shows them in euros.
   const money = (usd: number | null | undefined) =>
-    usd == null
-      ? '–'
-      : short(usd * (rate ?? 1), { style: 'currency', currency: rate === null ? 'USD' : 'EUR' })
+    usd == null ? '–' : supplierAmount(metricUsd(usd), locale.startsWith('de') ? 'de' : 'en', eurPerUsd)
   const pct = (v: number | null | undefined) => (v == null ? '–' : dec(v) + ' %')
   const signed = (v: number, digits = 0) =>
     (v > 0 ? '+' : v < 0 ? '−' : '') + (digits ? dec(Math.abs(v), digits) : int(Math.abs(v)))
-  return { int, dec, big, money, pct, signed, currency: rate === null ? 'USD' : 'EUR' }
+  return { int, dec, big, money, pct, signed, eurPerUsd, currency: eurPerUsd === null ? 'USD' : 'EUR' }
 }

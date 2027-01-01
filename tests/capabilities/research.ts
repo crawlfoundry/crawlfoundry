@@ -10,7 +10,6 @@ import type { PlainTexts, Prepared } from './prepared.ts'
 const [sent, asks] = ['what this call itself sent', 'a question word from a fixed list']
 const hosts = 'host names, which hold no sentence'
 export const plainTexts: PlainTexts = {
-  'research.models': { 'items.name': 'an AI model this installation offers' },
   'research.keywords': { 'items.question': asks },
   'research.keyword': { 'keyword.question': asks },
   'research.questions_by_word': { 'items.word': asks },

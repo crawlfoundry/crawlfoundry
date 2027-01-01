@@ -20,6 +20,7 @@ export function AreaImport({ close, saved }: Props) {
   const [reading, loading] = useState(false)
   const [warning, warn] = useState<string>()
   const [draft, review] = useState<SaveDocument>()
+  const [example, showExample] = useState(false)
   const { pending, run, problem, clear, retryable } = useCommand()
   const blocked = reading || pending
   const body = draft?.body.kind === 'areaMeasurement' ? draft.body : undefined
@@ -41,6 +42,10 @@ export function AreaImport({ close, saved }: Props) {
       { lat: null, lon: null, urls: null },
     ],
   }
+  // Each point and the market on one line, so the example fits the window.
+  const sample = JSON.stringify(template, null, 2).replace(/\{[^{}[\]]*\}|\[[^{}[\]]*\]/g, (part) =>
+    part.replace(/\s+/g, ' '),
+  )
   async function load(file: File) {
     setText('')
     warn(undefined)
@@ -130,14 +135,19 @@ export function AreaImport({ close, saved }: Props) {
             <p>{t('mkConfirm', { site: site.domain })}</p>
             {problem}
           </>
+        ) : example ? (
+          <>
+            <p className="sub">{t('arTemplateHelp')}</p>
+            <pre>{sample}</pre>
+          </>
         ) : (
           <>
-            <p>{t('arFormat')}</p>
-            <details>
-              <summary>{t('arTemplate')}</summary>
-              <p className="sub">{t('arTemplateHelp')}</p>
-              <pre>{JSON.stringify(template, null, 2)}</pre>
-            </details>
+            <p>
+              {t('arFormat')}{' '}
+              <Button variant="link" disabled={blocked} onClick={() => showExample(true)}>
+                {t('arTemplate')}
+              </Button>
+            </p>
             <FileField
               label={t('arFile')}
               accept=".json,application/json"
@@ -162,12 +172,13 @@ export function AreaImport({ close, saved }: Props) {
           </>
         )}
         <div className="feature-row split">
-          {draft ? (
+          {draft || example ? (
             <Button
               disabled={blocked}
               onClick={() => {
                 clear()
                 review(undefined)
+                showExample(false)
               }}
             >
               {t('mkBack')}
@@ -177,7 +188,7 @@ export function AreaImport({ close, saved }: Props) {
               {t('cancel')}
             </Button>
           )}
-          {!retryable && (
+          {!retryable && !example && (
             <Button icon="check" type="submit" disabled={blocked || !text.trim()}>
               {t(draft ? 'mkStore' : 'mkPreview')}
             </Button>

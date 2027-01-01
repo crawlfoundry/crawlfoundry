@@ -1,6 +1,5 @@
 import { linkRow, totalsRow as figureTotals, type Figures } from './competitor-figures.ts'
 import { platformHosts } from './competitors.ts'
-import type { DomainSegment } from './domain-report.ts'
 import { linkSummary, rivalRows, totalsRow, type Docs } from './domain-view.ts'
 import { belongsTo } from './market-snapshots.ts'
 
@@ -35,10 +34,7 @@ export function standing(field: FieldEntry[], pick: (e: FieldEntry) => number | 
     values: known.map((e) => ({ domain: e.domain, self: e.self, value: pick(e)! })),
   }
 }
-export function sharedTop10(s: DomainSegment | undefined) {
-  if (!s) return null
-  return (s.pos1 ?? 0) + (s.pos2_3 ?? 0) + (s.pos4_10 ?? 0)
-}
+export { sharedTop10 } from './competitor-figures.ts'
 
 // Hosts of competitors: platforms never count.
 export const sameSite = (a: string, b: string) => belongsTo(a, b) || belongsTo(b, a)

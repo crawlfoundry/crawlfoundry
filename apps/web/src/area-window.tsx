@@ -124,7 +124,7 @@ function PlanWindow({
   const repeats = draft.repeat !== 'once'
   const start = useStart({ terms, firstAt, already, old, repeats, asked: at === 2 })
   const { starts, consent } = start
-  const held = useRef<{ key: string } & Awaited<ReturnType<typeof storeGrid>>>(undefined)
+  const held = useRef<{ key: string; sent?: boolean } & Awaited<ReturnType<typeof storeGrid>>>(undefined)
 
   function finish() {
     if (!terms || (starts && !consent)) return
@@ -137,9 +137,13 @@ function PlanWindow({
           const next = await storeGrid(client, held.current?.item ?? old, terms)
           held.current = { key, item: next.item, settle: held.current?.settle ?? next.settle }
         }
-        const { item, settle } = held.current
+        const { item, settle, sent } = held.current
         result = item
-        if (starts && consent) {
+        // The answer to an earlier start may have got lost. Then the grid is no draft any more.
+        const begun = sent && (await client.areaNow({ grid: item.id }, AbortSignal.timeout(20_000))).grid
+        if (begun && begun.state !== 'draft') result = begun
+        else if (starts && consent) {
+          held.current.sent = true
           const { id, version } = item
           const started = await client.changeAreaSchedule({
             ...{ action: 'activate', id, version, firstAt, ...consent },
@@ -550,7 +554,7 @@ function PriceLine({
   later: boolean
   first: string | null
 }) {
-  const { t, linked } = usePage()
+  const { t } = usePage()
   const { state, quote, run, total, runs, own } = offer
   if (state === 'error')
     return (
@@ -620,9 +624,11 @@ function PriceLine({
           {!stored && repeats && t('lrRunsFor', { count: runs, price: total ?? '–' }) + ' '}
           {stored
             ? t('lrStoredOnly')
-            : viaConnect(quote.channel, linked)
-              ? t('lrConnectCharge')
-              : t(own ? 'lrOwnCharge' : 'lrChargedOnly')}
+            : quote.simulated
+              ? t('koSimulation')
+              : viaConnect(quote.channel, false)
+                ? t('lrConnectCharge')
+                : t(own ? 'lrOwnCharge' : 'lrChargedOnly')}
           {first && ' ' + t('lrFirstOn', { date: first })}
         </small>
       </span>

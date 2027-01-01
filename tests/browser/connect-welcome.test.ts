@@ -2,8 +2,11 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
+import { PaymentView } from '@crawlfoundry/contracts/payments'
+import { Funds, HeaderBalance } from '@crawlfoundry/contracts/funds'
 import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 await test('Connect owner chooses the organization for one welcome gift after the operator sets a ceiling', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
@@ -57,15 +60,64 @@ await test('Connect owner chooses the organization for one welcome gift after th
     const amount = page.locator('.pay-available')
     await amount.filter({ hasText: /Guthaben insgesamt\s*5,00\s*€/ }).waitFor()
     await amount.filter({ hasText: /Verfügbares Guthaben\s*2,00\s*€/ }).waitFor()
+    const breakdown = page.getByRole('table', { name: 'Guthaben nach Herkunft' })
+    await breakdown.getByRole('row', { name: /Startguthaben 5,00\s*€ 2,00\s*€/ }).waitFor()
     await page.reload()
-    await visible('5 € Startguthaben erhalten')
+    await visible('Weitere 5 € Bonus')
     assert.equal(await claims(), 1)
     assert.equal(await page.getByText(action).count(), 0)
     await verifyLayout(page, 'gift phone')
     await page.setViewportSize({ width: 1440, height: 940 })
-    await click('Sprache wechseln · EN')
-    await visible('€5 starting balance credited')
+    await switchLanguage(page, 'EN')
+    await visible('Get another €5')
     await verifyLayout(page, 'gift EN')
+    await switchLanguage(page, 'DE')
+    // A prior €5 payment does not reduce the minimum for a single top-up.
+    const wallet = { balanceCents: 1000, reservedCents: 0, availableCents: 700 }
+    await page.route('**/organizations/*/funds', async (route) => {
+      const response = await route.fetch()
+      const current = Funds.parse(await response.json())
+      await route.fulfill({ response, json: { ...current, wallet } })
+    })
+    await page.route('**/organizations/*/header-balance', async (route) => {
+      const response = await route.fetch()
+      const current = HeaderBalance.parse(await response.json())
+      await route.fulfill({
+        response,
+        json: { ...current, balance: { source: 'wallet', availableCents: 700 } },
+      })
+    })
+    const accountId = randomUUID()
+    await page.route('**/payments/page/1', async (route) => {
+      const response = await route.fetch()
+      const current = PaymentView.parse(await response.json())
+      assert.ok(current.credit)
+      await route.fulfill({
+        response,
+        json: {
+          ...current,
+          availableCents: 700,
+          accounts: [{ id: accountId, provider: 'polar', mode: 'live', seller: 'polar' }],
+          credit: {
+            ...current.credit,
+            sources: { ...current.credit.sources, paid: { balanceCents: 500, availableCents: 500 } },
+          },
+        },
+      })
+    })
+    await page.goto(site.origin + '/o/studio-nord/funds')
+    await amount.filter({ hasText: /Verfügbares Guthaben\s*7,00\s*€/ }).waitFor()
+    await breakdown.getByRole('row', { name: /Gekauft 5,00\s*€ 5,00\s*€/ }).waitFor()
+    await page.getByText(/Kleinere Zahlungen zählen nicht zusammen/).waitFor()
+    await page.getByText(/Noch keine Ausgaben|Noch kein Verbrauch/).waitFor()
+    await click('Guthaben aufladen')
+    await dialog.getByRole('radio', { name: /^5,00/ }).check()
+    await dialog.getByText(/Für den Bonus fehlen dieser Aufladung noch 5,00\s*€/).waitFor()
+    await page.setViewportSize({ width: 375, height: 820 })
+    await verifyLayout(page, 'bonus phone')
+    await dialog.getByRole('radio', { name: /^10,00/ }).check()
+    await dialog.getByText('Dieser Betrag reicht für den Bonus.').waitFor()
+    await dialog.getByRole('button', { name: 'Schließen', exact: true }).first().click()
     p.clean()
   } finally {
     await db.end()

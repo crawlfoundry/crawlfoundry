@@ -55,9 +55,9 @@ export function connectCloudService(db: Database) {
     decide: (actor: Principal, organizationId: OrganizationId, id: string, raw: unknown) =>
       db.write(session(actor), async (tx) => {
         const decision = PairDecision.parse(raw)
-        return PairOutcome.parse({
-          state: await store.decide(tx, await owned(tx, organizationId), id, decision),
-        })
+        const state = await store.decide(tx, await owned(tx, organizationId), id, decision)
+        if (state === 'limit_reached') throw new Fault(state)
+        return PairOutcome.parse({ state })
       }),
     list: (actor: Principal, organizationId: OrganizationId) =>
       db.read(session(actor), async (tx) => {

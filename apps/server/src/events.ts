@@ -29,11 +29,14 @@ export async function events(services: Services, options: { interval?: number; l
     }
   }
   type Batch = Map<string, ReturnType<typeof check>>
+  const chats = new Set<() => void>()
   const listeners = new Set<(batch: Batch) => void>()
   const close =
     options.listen === false
       ? async () => {}
-      : await services.db.listen(() => {
+      : await services.db.listen((payload) => {
+          for (const send of chats) send()
+          if (payload === 'chat') return
           change++
           // Share the read only across tabs of this session for this single
           // notification. Never reuse it for a heartbeat or a later change.
@@ -42,9 +45,15 @@ export async function events(services: Services, options: { interval?: number; l
         })
   return {
     close,
+    subscribeChat(send: () => void) {
+      chats.add(send)
+      return () => chats.delete(send)
+    },
     async stream(c: Context) {
       const actor = await services.actor(c.req.raw)
       if (actor.kind !== 'session') throw new Fault('forbidden')
+      // Only a reader of the body ends a stream, and HEAD never has one.
+      if (c.req.method === 'HEAD') return c.body(null, 200, { 'Content-Type': 'text/event-stream' })
       const key = JSON.stringify([actor.sessionId, actor.subject, actor.expectedAccess])
       c.header('X-Accel-Buffering', 'no')
       return streamSSE(c, async (stream) => {

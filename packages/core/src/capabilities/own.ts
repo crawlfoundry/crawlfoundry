@@ -24,7 +24,7 @@ export const ownForm = (entry: Capability) => ({
   input: inputOf(entry),
 })
 
-function listed(type: AgentType, areas: readonly AgentArea[]) {
+function listed(type: AgentType | 'chat', areas: readonly AgentArea[]) {
   return capabilities.areas.flatMap(({ area, capabilities: entries }) => {
     const queries = entries.filter((entry) => readable(type, areas, entry) && !covered.has(entry.id))
     const words = queries.map((entry) => {
@@ -38,7 +38,7 @@ function listed(type: AgentType, areas: readonly AgentArea[]) {
 
 // Every round pays for the offer again. So a query has only a few words in it, and its fields
 // come on request or with the refusal of a wrong input.
-export function ownTools(type: AgentType, areas: readonly AgentArea[]) {
+export function ownTools(type: AgentType | 'chat', areas: readonly AgentArea[]) {
   const lines = listed(type, areas)
   if (!lines.length) return []
   return [
@@ -80,7 +80,7 @@ export function ownTools(type: AgentType, areas: readonly AgentArea[]) {
 }
 
 const Asked = z.strictObject({ ids: z.array(z.string().max(100)).max(3) })
-export function ownForms(type: AgentType, areas: readonly AgentArea[], raw: unknown) {
+export function ownForms(type: AgentType | 'chat', areas: readonly AgentArea[], raw: unknown) {
   const { ids } = programInput(Asked, raw)
   if (!ids.length) return { queries: listed(type, areas) }
   return {

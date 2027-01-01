@@ -184,16 +184,22 @@ const workspaceOrders = `
       'channel',d.channel,'prior',d.prior_cents,'following',n.prior_cents,'maximum',d.maximum_cents,'version',r.price_version))
      FROM billing.agent_dispatch d LEFT JOIN billing.agent_receipt a ON a.ref=d.ref
      LEFT JOIN billing.agent_dispatch n ON n.run_id=d.run_id AND n.round=d.round+1
-     LEFT JOIN app.provider_usage u ON u.id=d.ref WHERE d.run_id=r.id)
+     LEFT JOIN app.provider_usage u ON u.id=d.ref WHERE d.run_id=r.id
+       -- A Cloud instruction reserves before the final send check. Keep the wallet order
+       -- but expect no supplier line if that reservation was cancelled at zero cost.
+       AND (r.state='cancelled' AND r.failure='stopped' AND r.settled_at IS NOT NULL AND r.charged_cents=0
+         AND d.channel='cloud' AND d.round=1 AND n.ref IS NULL
+         AND u.kind='openrouter' AND u.cost_cents=0 AND u.receipt IS NULL AND a.ref IS NULL
+         AND EXISTS(SELECT FROM billing.agent_instruction WHERE wake_id=r.wake_id)) IS NOT TRUE)
  FROM jobs.agent_run r
  WHERE r.organization_id=$1 AND r.workspace_id=$2 AND r.runner='platform'
    AND r.created_at>=$3 AND r.created_at<$4 AND (r.maximum_cents>0 OR EXISTS(
      SELECT FROM billing.agent_dispatch d WHERE d.run_id=r.id))
  UNION ALL
  -- Only scoped invoice fields survive research run cleanup.
- SELECT 'discovery',d.id,CASE WHEN app.service_mode()='cloud' AND d.kind<>'fanout' THEN d.maximum_cents ELSE 0 END,
-    CASE WHEN app.service_mode()='cloud' AND d.kind<>'fanout' AND d.held_cents>0 THEN NULL
-      WHEN app.service_mode()='cloud' AND d.kind<>'fanout' THEN d.charged_cents ELSE 0 END,d.pending,
+ SELECT 'discovery',d.id,CASE WHEN app.service_mode()='cloud' THEN d.maximum_cents ELSE 0 END,
+    CASE WHEN app.service_mode()='cloud' AND d.held_cents>0 THEN NULL
+      WHEN app.service_mode()='cloud' THEN d.charged_cents ELSE 0 END,d.pending,
     NULL,d.operator_cents,d.maximum_cents,NULL,d.valid,d.lines
  FROM billing.discovery_invoices d
  WHERE d.organization_id=$1 AND d.workspace_id=$2 AND d.accepted_at>=$3 AND d.accepted_at<$4
@@ -258,7 +264,8 @@ const relayOrders = `
      coalesce(bool_and(x.cost_usd<=x.maximum_usd AND x.cost_usd=(SELECT coalesce(sum((r->>'usd')::numeric),0)
        FROM jsonb_array_elements(x.receipts) r)) FILTER(WHERE x.state IN ('answered','failed')),true) matched
    FROM billing.connect_part x CROSS JOIN LATERAL (SELECT x.state='answered'
-     AND (x.served_at IS NOT NULL OR (s.supplier<>'seranking' AND (s.receipt->>'expired')::boolean IS NOT TRUE)) delivered) d
+     AND (x.served_at IS NOT NULL OR (s.supplier<>'seranking' AND s.product NOT IN ('text','agent')
+       AND (s.receipt->>'expired')::boolean IS NOT TRUE)) delivered) d
    WHERE x.sale_id=s.id) p
  WHERE s.grant_id=$2 AND s.product IS NOT NULL AND s.sent_at>=$3 AND s.sent_at<$4 AND s.state<>'denied'
    -- An order that ended without any cost has nothing to compare.

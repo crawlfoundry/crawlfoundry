@@ -11,6 +11,7 @@ import { analyticsFixture } from '../tracking.ts'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 import { accessibility, verifyLayout } from './checks.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 const label = 'Website oder Seite auswählen'
 const fetchPage = 'Seitenwerte abrufen'
@@ -85,8 +86,8 @@ await test('the user explicitly requests one measured path, can inspect its metr
   assert.equal(await desktop.locator('td').nth(1).innerText(), '0')
   assert.equal(await desktop.locator('td').nth(2).innerText(), '6')
   await screens('visitor-vitals-page')
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await visible('Loading time for real visitors · /see')
   await page.setViewportSize({ width: 1280, height: 940 })
   await page.evaluate(() => {
@@ -226,7 +227,7 @@ await test('a busy source is explained, and late responses cannot replace anothe
   try {
     await visible('Seitenwerte werden abgerufen')
     await arrived.promise
-    await click('Sprache wechseln · EN')
+    await switchLanguage(page, 'EN')
     await visible('Fetch page metrics')
     await click('Back to site view')
   } finally {
@@ -234,7 +235,7 @@ await test('a busy source is explained, and late responses cannot replace anothe
   }
   await visible('Loading time for real visitors')
   assert.doesNotMatch(await page.locator('.vv-summary h2').innerText(), /\/see/)
-  await click('Change language · DE')
+  await switchLanguage(page, 'DE')
   await page.getByRole('combobox', { name: label }).selectOption('/see')
   await page.route(
     base + 'vitals',

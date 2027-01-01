@@ -2,7 +2,8 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { Change, UrlRow, type UrlQuery } from '@crawlfoundry/contracts/reader'
 import { PackageId, Revision, UrlId, type AuditId } from '@crawlfoundry/contracts/access'
-import { GoogleReport } from '@crawlfoundry/contracts/monitoring'
+import { SearchValue } from '@crawlfoundry/contracts/analytics'
+import { GoogleReport, SearchResult } from '@crawlfoundry/contracts/monitoring'
 import {
   WorkAssignment,
   SearchWorkPackage,
@@ -212,6 +213,20 @@ export async function slice(
   )
   return z.array(row).parse(result.rows)
 }
+// One finding of the given pages, in their order.
+export async function observed(tx: Tx, s: Scope, id: AuditId, ids: UrlId[], rule: Rule) {
+  if (!ids.length) return []
+  const list = sql.join(
+    ids.map((urlId) => sql`${urlId}`),
+    sql`,`,
+  )
+  const { rows } = await tx.execute(
+    sql`SELECT f.item FROM unnest(ARRAY[${list}]::uuid[]) WITH ORDINALITY AS u(id,n)
+      CROSS JOIN LATERAL data.url_findings(${s.site},${id},u.id) f
+      WHERE f.item->>'rule'=${rule} ORDER BY u.n`,
+  )
+  return rows.map((row) => observation.parse(row.item))
+}
 const selected = z.union([
   PackageId,
   z.enum(['not_found', 'conflict', 'detail_expired', 'limit_reached']),
@@ -345,12 +360,13 @@ export async function actions(tx: Tx, s: Scope, task?: PackageId): Promise<Actio
   return { ...audits, packages: visible([...items.values()]) }
 }
 const dataRecord = DataWorkPackage.pick({
+  review: true,
   createdAt: true,
   decision: true,
   decidedAt: true,
   before: true,
   after: true,
-})
+}).extend({ targetPage: DataWorkPackage.shape.targetPage.nullable() })
 // Rows that no longer satisfy the public contract stay hidden instead of
 // failing the whole list.
 export async function dataWork(tx: Tx, s: Scope, task?: PackageId): Promise<DataWorkList> {
@@ -367,7 +383,8 @@ export async function dataWork(tx: Tx, s: Scope, task?: PackageId): Promise<Data
     const row = dataRecord.safeParse(record.item)
     const source = DataSource.safeParse(record.source)
     if (!row.success || !source.success) continue
-    const { before, after, decision } = row.data
+    const { targetPage, ...data } = row.data
+    const { before, after, decision } = data
     if (
       (before.state === 'retained' && before.snapshot.source !== source.data) ||
       (after?.state === 'retained' && after.snapshot.source !== source.data)
@@ -384,7 +401,8 @@ export async function dataWork(tx: Tx, s: Scope, task?: PackageId): Promise<Data
               ? 'waiting'
               : after.outcome
     items.push({
-      ...row.data,
+      ...data,
+      ...(targetPage && { targetPage }),
       kind: 'data',
       source: source.data,
       packageId: PackageId.parse(record.package_id),
@@ -395,11 +413,9 @@ export async function dataWork(tx: Tx, s: Scope, task?: PackageId): Promise<Data
   }
   return { workspaceId: s.site, revision: site.revision, packages: items }
 }
-// All stored findings become tasks, or only the named ones (data.task_suggestions).
-export async function deriveData(tx: Tx, s: Scope, refs?: readonly string[]) {
-  const chosen = refs
-    ? sql`ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(refs)}::jsonb))`
-    : sql`NULL::text[]`
+// The caller rechecks the selection under the workspace lock.
+export async function deriveData(tx: Tx, s: Scope, refs: readonly string[]) {
+  const chosen = sql`ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(refs)}::jsonb))`
   const result = await tx.execute(sql`SELECT data.derive_data_work(${s.site},${chosen}) AS created`)
   return z.int().nonnegative().parse(result.rows[0]?.created)
 }
@@ -420,35 +436,28 @@ export async function createSearch(tx: Tx, s: Scope, input: CreateSearchWork) {
   return selected.parse(result.rows[0]?.id)
 }
 
-const period = GoogleReport.shape.current.pick({ period: true, availableFrom: true, availableTo: true })
-const coverage = GoogleReport.pick({ limited: true, unavailable: true }).extend({
-  current: period,
-  previous: period,
+// A stored report may carry more than this version knows. Only what it knows decides.
+const Row = SearchResult.strip().safeExtend({ previous: SearchValue.strip().nullable() })
+const Coverage = GoogleReport.strip().extend({
+  groups: z.object({ page: z.array(Row).optional() }),
+  queryPages: z.array(Row.safeExtend({ page: z.string() })).optional(),
 })
-
-// save_search_work holds the measurement source FOR SHARE until commit.
-// Both a new snapshot and publish_period need its update lock. Read just
-// the coverage of the selected version while that lock is held.
+// The selected source remains locked until the command commits.
 export async function searchCoverage(tx: Tx, s: Scope, input: CreateSearchWork) {
   const { saved, snapshotAt } = input.selection
   const source = saved
     ? sql`data.read_period(${s.site},'googleSearch',${input.key},${saved.span},'{}'::jsonb)`
     : sql`data.source_status(${s.site},'googleSearch')`
-  const dates = (key: 'current' | 'previous') => sql`jsonb_strip_nulls(jsonb_build_object(
-    'period', data->${key}::text->'period',
-    'availableFrom', data->${key}::text->'availableFrom',
-    'availableTo', data->${key}::text->'availableTo'))`
   const result = await tx.execute(sql`
     WITH source AS MATERIALIZED (SELECT ${source} AS value),
     report AS (
       SELECT coalesce(value->'series',value->'snapshot') AS data FROM source
       WHERE value->>'fetchedAt'=${String(saved?.at ?? snapshotAt)}
     )
-    SELECT ${dates('current')} AS current, ${dates('previous')} AS previous,
-           coalesce(coalesce(data->'breakdown',data)->'limited','[]') AS limited,
-           coalesce(coalesce(data->'breakdown',data)->'unavailable','[]') AS unavailable
+    SELECT jsonb_build_object('kind','search','current',data->'current','previous',data->'previous')
+      || (coalesce(data->'breakdown',data)-ARRAY['kind','current','previous']) AS reading
     FROM report`)
-  return coverage.safeParse(result.rows[0]).data
+  return Coverage.safeParse(result.rows[0]?.reading).data
 }
 
 export async function changeWork(tx: Tx, s: Scope, task: PackageId, input: ManageWork | DecidePackage) {

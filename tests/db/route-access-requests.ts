@@ -1,23 +1,24 @@
 import { randomUUID } from 'node:crypto'
+import { chatTiers } from '@crawlfoundry/core/providers'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { RouteObjects } from './route-access-objects.ts'
+import { areaRequests } from './route-access-area.ts'
 import { auditRequests } from './route-access-audit.ts'
 import { automationRequests } from './route-access-automation.ts'
+import { chatRequests } from './route-access-chat.ts'
 import { companyRequests } from './route-access-company.ts'
 import { contentRequests } from './route-access-content.ts'
 import { evaluationRequests } from './route-access-evaluations.ts'
 import { indexRequests } from './route-access-index.ts'
 import { keywordPurchases } from './route-access-keywords.ts'
-import { signupRequests } from './route-access-signup.ts'
+import { boardRequests, signupRequests } from './route-access-signup.ts'
 import { reportRequests } from './route-access-reports.ts'
 import { resultRequests } from './route-access-results.ts'
+import { studyRequests } from './route-access-study.ts'
 import { taskRequests } from './route-access-tasks.ts'
 import { visibilityRequests } from './route-access-visibility.ts'
 
-// One valid request per route. `site` and `team` stand for the website and the
-// organization in the path. Other path parameters come from the prepared objects by their
-// name, `at` replaces them. The body has to be valid, so that the answer comes from
-// the access check and not from the schema.
+// Valid bodies reach the access check. `at` overrides path parameters from the fixture.
 export type RouteRequest = {
   at?: Record<string, string>
   // Another website of the organization, for routes that need another kind of website.
@@ -59,18 +60,6 @@ export function requests(x: RouteObjects, port = 587): Record<string, RouteReque
   const rules = { match: 'all', conditions: [{ field: 'phrase', operator: 'contains', value: 'beet' }] }
   const selection = { from: day(0), to: day(0), kind: 'domainSnapshot', domain, market, page: 1 }
   const suggestion = { language: 'de', market: 'DE', phrase: 'hochbeet', vertical: 'web' }
-  const area = {
-    location: 'Köln',
-    market: 'DE',
-    language: 'de',
-    engine: 'google',
-    center: { lat: 50.9, lon: 6.9 },
-    radiusM: 1000,
-    grid: '3x3',
-    keywords: ['hochbeet'],
-    devices: ['mobile'],
-    depth: 10,
-  }
   const reader = {
     role: 'member',
     level: 'read',
@@ -119,13 +108,27 @@ export function requests(x: RouteObjects, port = 587): Record<string, RouteReque
       state: 'x',
     }).toString()
   return {
+    'GET /displays/compact/:name': { at: { name: 'chart' } },
+    'GET /assets/*': { at: { '*': 'app.js' } },
+    'GET /*': { at: { '*': '' } },
     ...signupRequests(x),
+    ...boardRequests(),
     ...auditRequests(x),
     ...automationRequests(x),
     ...indexRequests(x),
     ...taskRequests(x),
     ...reportRequests(x, period),
     // Organization
+    'POST team/chat-settings': {
+      body: {
+        ...chatTiers,
+        revision: x.revision,
+        enabled: false,
+        retentionDays: 90,
+        conversationCents: 100,
+        organizationMonthlyCents: 2000,
+      },
+    },
     'POST team/connection-overview': { body: {} },
     'POST team/site-handovers': { body: { revision: x.revision, change: { action: 'list' } } },
     'POST team/billing-report': {
@@ -136,6 +139,7 @@ export function requests(x: RouteObjects, port = 587): Record<string, RouteReque
       body: { id: absent, version: 1, confirmed: true, action: 'requestRefund', netCents: 100 },
     },
     'POST team/spending': { body: { zone: 'UTC' } },
+    'POST team/spending/overview': { body: { zone: 'UTC', period, group: 'customer' } },
     'POST team/spending/jobs': {
       body: { zone: 'UTC', asOf: Date.now(), sort: 'time', descending: true, page: 1, size: 10 },
     },
@@ -233,6 +237,8 @@ export function requests(x: RouteObjects, port = 587): Record<string, RouteReque
     'POST /api/v1/access-requests/notices/read': { body: { ids: [absent] } },
     'POST team/shared-reports/browse': { body: { page: 1 } },
     'GET team/shared-reports/:key': { at: { key: x.sharedKey } },
+    'POST team/shared-reports/:key/reply': { at: { key: x.sharedKey }, body: { kind: 'approve' } },
+    'POST site/report-release/answers': { body: { ids: [x.reportId] } },
     'POST team/slug': { body: { slug: 'neue-adresse' } },
     // Reports
     'GET site/report-release/:id/preview': { at: doc },
@@ -265,6 +271,15 @@ export function requests(x: RouteObjects, port = 587): Record<string, RouteReque
     'POST site/report-delivery/plan/:id': { at: doc, body: { version: 0, recipients: [], note: null } },
     'POST /api/v1/public/reports': { body: { id: x.linkId, secret: x.publicSecret }, bare: true },
     // Addresses and account
+    'POST /api/v1/account/ai-payer': { body: { way: null } },
+    'POST /api/v1/account/gemini/connect': { body: { key: 'x'.repeat(32), model: 'gemini-invalid' } },
+    'POST /api/v1/account/gemini/disconnect': { body: {} },
+    'POST /api/v1/account/chatgpt/connect': { body: {} },
+    'POST /api/v1/account/chatgpt/disconnect': { body: {} },
+    'POST /api/v1/account/starter': { body: { action: 'remove', id: absent } },
+    'POST /api/v1/account/starter/code': { body: {} },
+    'POST /api/v1/starter/pair': { body: { platform: 'linux', release: 1, keyHash: '0'.repeat(64) } },
+    'POST /api/v1/starter/messages': { body: { op: 'wait', problem: null } },
     'GET /api/v1/resolve': { query: '?org=' + x.orgSlug },
     'POST site/slug': { body: { slug: 'neuer-garten' } },
     'POST /api/v1/account': { body: { action: 'profile', name: 'Neuer Name' } },
@@ -275,6 +290,9 @@ export function requests(x: RouteObjects, port = 587): Record<string, RouteReque
       bare: true,
     },
     // Audits and tasks from audits
+    'GET /api/v1/dashboard/states': { query: '?view=' + hex },
+    'POST site/runs/:runId/cancel': { at: { runId: x.operationId }, body: { confirmed: true } },
+    'POST team/runs/:runId/cancel': { at: { runId: x.operationId }, body: { confirmed: true } },
     'POST /api/v1/dashboard/jobs': { body: { view: hex, history: false } },
     'POST /api/v1/dashboard/orders': { body: { view: hex } },
     'POST /api/v1/dashboard/orders/attention': { body: { view: hex } },
@@ -405,6 +423,11 @@ export function requests(x: RouteObjects, port = 587): Record<string, RouteReque
         minimumDepth: 1,
       },
     },
+    ...chatRequests(absent),
+    'POST site/search': { body: { text: 'beet' } },
+    'POST site/search/pages': { body: { text: 'beet' } },
+    'POST site/search/open': { body: { kind: 'keyword', id: x.keywordId } },
+    'POST site/search/forget': { body: { all: true } },
     'POST site/keywords/search': { body: { page: 1, order: 'phrase', desc: false } },
     'POST site/keywords/matrix': { body: { filter: {}, axis: 'intent' } },
     'POST site/keywords/lists': { body: { mode: 'manual', name: 'Neue Liste' } },
@@ -484,6 +507,7 @@ export function requests(x: RouteObjects, port = 587): Record<string, RouteReque
     'POST site/keywords/orders/data/:orderId/cancel (own)': {
       at: { orderId: x.editorDiscoveryOrderId },
     },
+    'POST site/domains/lost-keywords': { body: { domain: 'rival.example' } },
     'GET site/domains/data': { query: '?domain=rival.example&market=DE' },
     'POST site/domains/quotes/data': {
       body: { domain: 'rival.example', market: 'DE', parts: ['overview'] },
@@ -493,6 +517,9 @@ export function requests(x: RouteObjects, port = 587): Record<string, RouteReque
       body: { ...x.domainQuote, confirmed: true },
     },
     'GET site/links/data': { query: '?domain=rival.example' },
+    'POST site/links/export': {
+      body: { domain: 'rival.example', part: 'links', listId: 'a'.repeat(64) },
+    },
     'POST site/links/quotes/data': {
       body: { domain: 'rival.example', parts: ['summary'], limit: 100 },
     },
@@ -513,6 +540,9 @@ export function requests(x: RouteObjects, port = 587): Record<string, RouteReque
     'GET site/keyword-discovery/runs/:number/topics': { at: discovery },
     ...evaluationRequests(x),
     'GET site/keyword-discovery/runs/:number/orders': { at: discovery },
+    'POST site/keyword-discovery/questions': {
+      body: { phrase: 'hochbeet', market: 'DE', language: 'de' },
+    },
     'POST site/keyword-discovery/suggest': {
       body: { phrase: 'hochbeet', market: 'DE', language: 'de' },
     },
@@ -557,6 +587,14 @@ export function requests(x: RouteObjects, port = 587): Record<string, RouteReque
     'PUT site/competitors/pool': { body: { domain: 'neu.example', state: 'confirmed' } },
     'DELETE site/competitors/pool': { body: { domain: rival } },
     'POST site/competitors/analysis': { body: { period } },
+    'POST site/competitors/gaps': { body: {} },
+    'POST site/competitors/gaps/change': {
+      body: { selection: { kind: 'phrases', phrases: ['rosen'] }, action: { do: 'hide' } },
+    },
+    'POST site/competitors/export': {
+      body: { kind: 'competitors.keywords', filter: { period } },
+      kept: true,
+    },
     'POST site/competitors/brand': { body: { domain: rival } },
     'POST site/competitors/duel': { body: { period, a: domain, b: rival } },
     'POST site/competitors/prices': { body: { domains: [rival], market, ...period } },
@@ -591,6 +629,7 @@ export function requests(x: RouteObjects, port = 587): Record<string, RouteReque
     'POST site/backlinks/merged': { body: {} },
     'POST site/domain-profile/export': { body: { kind: 'keywords' } },
     'POST site/domain-profile/latest': { body: { domain, group: 'keywords' } },
+    'POST site/domain-profile/recent': { body: { market } },
     'POST site/domain-profile/target': {
       body: { domain, group: 'keywords', market, target: { scope: 'folder', path: '/blog' } },
     },
@@ -689,10 +728,14 @@ export function requests(x: RouteObjects, port = 587): Record<string, RouteReque
     'POST /api/v1/public/github': { bare: true, body: { secret: x.customerSecret } },
     'POST /api/v1/public/github/start': { bare: true, body: {} },
     'POST /api/v1/operator/github': { body: {} },
+    'POST /api/v1/operator/github/setup': { body: { version: 0, secret: 'g'.repeat(32) } },
+    'POST /api/v1/github/webhook': { bare: true, body: {} },
     'GET /api/v1/github/callback': { bare: true, query: '?code=x&state=y' },
     'GET /api/v1/github/registered': { bare: true, query: '?code=x&state=y' },
     'GET /api/v1/github/installed': { bare: true },
     // Knowledge, reports and purchased data
+    ...studyRequests(x),
+    'POST site/keyword-discovery/search-console': { body: { market: 'DE', language: 'de' } },
     ...visibilityRequests(x, period),
     'POST site/documents/market-offers': { body: selection },
     'POST site/documents/quote-market': { body: { selection, refresh: true } },
@@ -703,43 +746,7 @@ export function requests(x: RouteObjects, port = 587): Record<string, RouteReque
     'POST site/documents/change-market-series': {
       body: { id: x.marketSeriesId, version: 1, action: 'end' },
     },
-    'POST site/documents/area-schedules': { body: { page: 1 } },
-    'POST site/documents/preview-area-schedule': {
-      body: { config: area, centerConfirmed: true, cadence: 'weekly', maximumRuns: 2 },
-    },
-    'POST site/documents/change-area-schedule': {
-      body: {
-        action: 'save',
-        config: area,
-        centerConfirmed: true,
-        cadence: 'weekly',
-        maximumRuns: 2,
-        firstAt: null,
-        capPerRunCents: null,
-        capTotalCents: null,
-      },
-    },
-    'POST site/documents/area-now': { body: { document: absent } },
-    'POST site/documents/preview-area-now': {
-      body: {
-        ...{ id: x.areaGridId, version: 1, keywords: ['hochbeet'], devices: ['mobile'] },
-        centerConfirmed: true,
-      },
-    },
-    'POST site/documents/local-overview': { body: { surface: 'organic' } },
-    'POST site/documents/local-days': {
-      body: { from: '2025-11-01', to: '2025-11-30', surface: 'organic' },
-    },
-    'POST site/documents/local-suggestions': { body: {} },
-    'POST site/documents/local-rivals': { body: { id: x.measurementId, band: 'all' } },
-    'POST site/documents/local-task': { body: { measurementId: x.measurementId } },
-    'POST site/documents/measure-area': {
-      body: {
-        ...{ id: x.areaGridId, version: 1, keywords: ['hochbeet'], devices: ['mobile'] },
-        ...{ offerId: absent, priceVersion: 1, maximumCents: 1, totalCents: 1 },
-        ...{ externalUsd: null, totalExternalUsd: null, confirmed: true },
-      },
-    },
+    ...areaRequests(x, absent),
     'POST site/documents/buy-market': { body: { ...x.marketQuote, confirmed: true } },
     'POST site/documents/market-orders/:orderId/cancel': { at: { orderId: x.marketOrderId } },
     'POST site/documents/market-orders/:orderId/cancel (own)': {
@@ -759,6 +766,7 @@ export function requests(x: RouteObjects, port = 587): Record<string, RouteReque
       },
     },
     'GET site/documents/:kind/:id': { at: { kind: 'report', id: x.reportId } },
+    'POST site/documents/read-source': { body: { name: 'beet.md', base64: 'QmVldA==' } },
     'POST site/documents/save': {
       body: {
         id: randomUUID(),
@@ -882,6 +890,7 @@ export function requests(x: RouteObjects, port = 587): Record<string, RouteReque
     'POST /api/v1/operator/providers/remove': {
       body: { kind: 'autocomplete', version: 1, confirmed: true },
     },
+    'POST /api/v1/operator/providers/local-chat': { body: { version: 0, endpoint: null } },
     'POST /api/v1/operator/providers/suggestions': { body: { enabled: false } },
     // Without a stored account it answers what is missing.
     'POST /api/v1/operator/providers/programs': {

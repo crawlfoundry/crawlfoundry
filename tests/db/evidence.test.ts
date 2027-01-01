@@ -228,7 +228,7 @@ await test('an HTTP failure is not an HTML diagnosis, partial coverage and chang
         redirects: 0,
         html:
           path === '/'
-            ? '<html lang="en"><title>Home</title><h1>Home</h1><meta name="description" content="Home">' +
+            ? '<html lang="en"><title>Home</title><meta name="description" content="Home"><h1>Home</h1>' +
               (lost ? '' : '<a href="/news">News</a>')
             : '',
       }),
@@ -319,7 +319,7 @@ await test('one comparison at a time, no success without evidence, original edge
         redirects: 0,
         status: path === '/target' ? status : 200,
         html:
-          '<html lang="de"><title>Page</title><h1>Page</h1><meta name="description" content="Home">' +
+          '<html lang="de"><title>Page</title><meta name="description" content="Home"><h1>Page</h1>' +
           (path === '/' ? start : path === '/target' ? '' : second),
       }),
     )

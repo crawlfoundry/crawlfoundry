@@ -127,6 +127,7 @@ function pending(open: store.OpenOrder[], run: store.RunRow, wish: Wish, own: st
   const orders = same.filter((order) => {
     const { domain, requests, prompts } = read(order)
     if (order.run !== run.id) return false
+    if (wish.kind === 'related' && wish.supplier) return order.plan.meter === wish.supplier
     if (wish.kind === 'competitor')
       return (
         domain === marketDomain(wish.domain) &&
@@ -150,7 +151,8 @@ async function measuredAt(tx: Tx, s: Scope, run: store.RunRow, wish: Wish) {
     )
   }
   if (wish.kind !== 'related') return []
-  const ideas = (await suppliesIdeas(tx, s)) ? 'supplier_ideas' : 'related'
+  const second = wish.supplier ? wish.supplier === 'seranking' : await suppliesIdeas(tx, s)
+  const ideas = second ? 'supplier_ideas' : 'related'
   return (await store.tasks(tx, site, run.id)).flatMap(({ kind, finished_at }) =>
     kind === ideas && finished_at !== null && finished_at >= since ? [finished_at] : [],
   )
@@ -176,7 +178,7 @@ export const researchData = ({ research }: PurchaseDeps) =>
           balance: number | null
         }>(),
         async (tx, s) => {
-          const run = await findRun(tx, s, number)
+          const run = await findRun(tx, s, number, false)
           return {
             open: pending(await store.openOrders(tx, s.site), run, wish, marketDomain(s.domain)),
             times: await measuredAt(tx, s, run, wish),
@@ -205,10 +207,16 @@ export const researchData = ({ research }: PurchaseDeps) =>
       if (open.all || (running.length && keys && !keys.length)) return free(0, usual)
       const service = keywordDiscoveryService(db, research)
       const quote = await service.quote(actor, site, number, keys ? { ...wish, keys } : wish)
-      const payer = quote.payer === 'wallet' ? 'wallet' : 'supplier'
-      if (!quote.purchased) return free(quote.reused, payer)
+      const payer = quote.connect ? 'connect' : quote.payer === 'wallet' ? 'wallet' : 'supplier'
+      const details = {
+        ...(quote.connect && { availableCents: quote.connect.availableCents }),
+        ...(quote.omitted && { omitted: quote.omitted }),
+        ...(quote.emptyCents !== undefined && { emptyCents: quote.emptyCents }),
+      }
+      if (!quote.purchased) return { ...free(quote.reused, payer), ...details }
       return {
         ...free(quote.reused, payer),
+        ...details,
         items: items(quote),
         maximumCents: quote.maximumCents,
         supplierUsd: quote.externalUsd,

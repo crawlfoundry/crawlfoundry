@@ -78,8 +78,13 @@ export function startAgent(
   launch = (args: string[]) => {
     compose(i, args)
   },
+  slots?: number,
 ) {
   checkAgent(i, 'start')
+  if (slots !== undefined && slots !== i.agentSlots) {
+    const { home, ...config } = i
+    configure(home, { ...config, agentSlots: slots })
+  }
   try {
     launch([
       '--profile',

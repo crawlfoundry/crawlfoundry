@@ -63,7 +63,7 @@ Je Host sind ein laufender Auftrag und bis zu 100 öffentliche Starts je UTC-Tag
 
 - **Klicktiefe und Pfade** grenzt eine Prüfung ein. **Nur Seiten unter diesen Pfaden** nimmt bis zu 50 Einträge, **Diese Pfade auslassen** bis zu 100, je einen pro Zeile ohne Domain, Parameter oder Platzhalter. Ausschlüsse haben Vorrang. `/blog` umfasst alles darunter, `/blogger` gehört nicht dazu.
 - Die Sitemap ist zunächst ausgeschaltet. Sie liefert Adressen innerhalb des Seitenlimits und erhöht es nie.
-- **Ressourcenstatus prüfen** fragt den HTTP-Status von bis zu 500 Bildern, Stylesheets und Skripten innerhalb von zehn Minuten ab. Das ergibt keine Befunde und ändert keine Bewertung. Ohne verwertbare Antwort zeigt der Bericht **Status nicht messbar**.
+- **Ressourcenstatus prüfen** fragt den HTTP-Status von bis zu 500 Bildern, Stylesheets und Skripten innerhalb von zehn Minuten ab. Bei neuen HTML-Prüfungen und neuen Serien ist die Dateiprüfung eingeschaltet. Bei einer Einzelprüfung mit JavaScript oder einer Nachprüfung entfällt sie. Bestehende Serien bleiben unverändert. Bei 401, 403, 429 und 503 bleibt die Datei ungeprüft. Bei anderen Fehlerantworten siehst du einen Befund. Meldet die Website für die Übertragung mehr als 1 MB, siehst du eine Warnung. Ohne verwertbare Antwort zeigt der Bericht **Status nicht messbar**.
 
 ### 5.001 bis 10.000 Seiten im Eigenbetrieb prüfen
 
@@ -77,11 +77,11 @@ Nur der Betreiber, dem auch die Organisation gehört, kann diesen Einzellauf fü
 
 Normale Crawls wiederholst du mit **Automatisieren** im Site Audit. Eine Serie mit Inhabernachweis braucht eine eigene Freigabe. Ergänze den Befehl um eine dieser Optionen.
 
-| Option            | Minuten     | Prüfungen |
-| ----------------- | ----------- | --------- |
-| `--repeat hourly` | 70–1440     | 2–7       |
-| `--repeat daily`  | 1450–10080  | 2–7       |
-| `--repeat weekly` | 10090–40320 | 2–4       |
+| Option            | Minuten         | Prüfungen |
+| ----------------- | --------------- | --------- |
+| `--repeat hourly` | 70 bis 1440     | 2 bis 7   |
+| `--repeat daily`  | 1450 bis 10080  | 2 bis 7   |
+| `--repeat weekly` | 10090 bis 40320 | 2 bis 4   |
 
 Übernimm das neue Profil in den Browserdienst und öffne **Site Audit → Prüfungen planen**. Wähle den ersten Termin in UTC, die Anzahl und das **Seitenlimit je Termin** mit höchstens 25 Seiten. Der letzte Termin muss mindestens fünf Minuten vor Ablauf liegen. Nach dem Speichern lassen sich die Einstellungen nicht mehr ändern. Eine Serie liest HTML ohne JavaScript.
 

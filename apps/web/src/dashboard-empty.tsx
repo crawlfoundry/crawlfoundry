@@ -63,7 +63,9 @@ export function DashboardEmpty() {
           close={() => setOpen(false)}
           closeLabel={t('close')}
         >
-          <ConnectionPanel />
+          <div className="dashboard-connect">
+            <ConnectionPanel />
+          </div>
         </Dialog>
       )}
     </>

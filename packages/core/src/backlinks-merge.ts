@@ -125,15 +125,18 @@ export function searchSource(imports: readonly SearchImport[]) {
   const ordered = imports.toSorted((a, b) => (a.day < b.day ? -1 : 1))
   for (const item of ordered) {
     const pages = new Map<string, number | null>()
+    const seen = new Set<string>()
     for (const site of item.sites) {
       const key = domainKey(site.domain)
-      if (!key) continue
+      const entry = site.domain.toLowerCase() + ':' + site.pages
+      if (!key || seen.has(entry)) continue
+      seen.add(entry)
       const before = pages.get(key)
       pages.set(key, site.pages === null ? (before ?? null) : (before ?? 0) + site.pages)
     }
     const counted = new Map<string, number>()
-    for (const link of item.links) {
-      const key = domainKey(link.from)
+    for (const from of new Set(item.links.map((link) => link.from))) {
+      const key = domainKey(from)
       if (key) counted.set(key, (counted.get(key) ?? 0) + 1)
     }
     for (const key of new Set([...pages.keys(), ...counted.keys()])) {

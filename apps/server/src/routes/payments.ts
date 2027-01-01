@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { OrganizationId, type Problem } from '@crawlfoundry/contracts/access'
 import {
   BankTransfer,
+  CheckPayment,
   CheckPaymentAccount,
   PaymentSetups,
   PaymentAccountResult,
@@ -63,7 +64,7 @@ export function paymentRoutes({ actor }: Services, payments: PaymentService) {
     // Asks the provider again. It never books by itself.
     .post(
       '/:id/check',
-      validator('json', (raw) => input(z.strictObject({}), raw)),
+      validator('json', (raw) => input(CheckPayment, raw)),
       async (c) =>
         respond(
           c,
@@ -73,6 +74,7 @@ export function paymentRoutes({ actor }: Services, payments: PaymentService) {
             organization(c.req.param('organizationId')),
             purchase(c.req.param('id')),
             true,
+            c.req.valid('json').claimCelebration,
           ),
           200,
         ),

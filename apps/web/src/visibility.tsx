@@ -1,10 +1,10 @@
-import { useState } from 'react'
-import { Button, HeadRoom, Loading, PageHeader } from '@crawlfoundry/ui'
+import { useState, type ReactNode } from 'react'
+import { Button, HeadRoom, HeldText, Loading, PageHeader, ToolButton } from '@crawlfoundry/ui'
 import { usePage, type Route, type Search } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
+import { Find } from './visibility-find.tsx'
 import { ExportAnswers } from './visibility-answer-export.tsx'
-import { AssistantsWindow, useAssistants, type Assistants } from './visibility-assistants.tsx'
-import { BuyButton, measureOrder, useBuy, type Buying } from './visibility-buy.tsx'
+import { MeasureWindow, useAssistants, type Assistants } from './visibility-assistants.tsx'
 import { rivalState } from './visibility-figures.ts'
 import {
   runningRun,
@@ -26,6 +26,7 @@ import { Spellings, type SpellingTab } from './visibility-spellings.tsx'
 import { Start, type Tab } from './visibility-start.tsx'
 import { TopicNote, type Note } from './visibility-topics-dialogs.tsx'
 import { Topics } from './visibility-topics.tsx'
+import { GoogleAi } from './search-ai.tsx'
 import './visibility-area.css'
 import './visibility-work.css'
 
@@ -38,7 +39,7 @@ const places: Record<Tab, readonly [Route, Search]> = {
 
 type Open =
   | { kind: 'ask'; asked: Asked }
-  | { kind: 'assistants' }
+  | { kind: 'measure' }
   | { kind: 'setup' }
   | { kind: 'runs'; tab: RunsTab }
   | { kind: 'spell'; tab: SpellingTab }
@@ -115,11 +116,7 @@ function Loaded({
     chosen ?? (search.ansicht === 'automation' ? { kind: 'runs', tab: 'schedule' } : undefined)
   const [note, say] = useState<Note>()
   const [exporting, setExporting] = useState(false)
-  const buying = useBuy(page, [measureOrder(page, providers)], () => undefined)
-  // Only questions nobody asks any more are still a list.
   const none = !page.questions.length
-  const paused = useQuestions({ tracked: false, size: 10 }, 'paused', none && tab === 'questions')
-  const listed = !none || !!paused.data?.total
   // A measurement without a single answer has nothing to show.
   const figures = measured.current !== null
   const running = runningRun(page)
@@ -129,7 +126,8 @@ function Loaded({
   }
   const ask = (asked: Asked = {}) => show({ kind: 'ask', asked })
   const tell = (text: string) => say({ text })
-  const start = <Start area={area} tab={tab} assistants={assistants} buying={buying} ask={ask} />
+  const measure = () => show({ kind: 'measure' })
+  const start = <Start area={area} tab={tab} assistants={assistants} measure={measure} ask={ask} />
   const waits = needsDecision(page)
   return (
     <>
@@ -140,67 +138,41 @@ function Loaded({
           <>
             {figures && (
               <HeadRoom on={tab === 'questions' || tab === 'sources'}>
-                {tab === 'sources' ? (
-                  <Button
-                    variant="ghost"
-                    icon="download"
-                    className="icon-only"
-                    aria-label={t('klExport')}
-                    title={t('klExport')}
-                    onClick={() => setExporting(true)}
-                  />
-                ) : (
-                  <ExportAnswers prompts={page.questions.map((row) => row.prompt)} />
-                )}
+                <ToolButton icon="download" label={t('klExport')} onClick={() => setExporting(true)} />
               </HeadRoom>
             )}
-            <Button
-              variant="ghost"
+            <ToolButton
               icon={waits ? 'warning' : 'history'}
-              className={'icon-only' + (waits ? ' kv-warn' : '')}
-              aria-label={t(waits ? 'kvPlanWaits' : 'kvRunsAndPlan')}
-              title={t(waits ? 'kvPlanWaits' : 'kvRunsAndPlan')}
+              className={waits ? 'kv-warn' : ''}
+              label={t(waits ? 'kvPlanWaits' : 'kvRunsAndPlan')}
               onClick={() => show({ kind: 'runs', tab: waits ? 'schedule' : 'runs' })}
             />
-            {page.canBuy && (
-              <Button
-                variant="ghost"
-                icon="sliders"
-                className="icon-only"
-                aria-label={t('kvChooseAssistants')}
-                title={t('kvChooseAssistants')}
-                onClick={() => show({ kind: 'assistants' })}
-              />
-            )}
             {site.canStart && !none && (
-              <Button
-                variant="ghost"
-                icon="plus"
-                className="icon-only"
-                aria-label={t('kvNew')}
-                title={t('kvNew')}
-                onClick={() => ask()}
-              />
-            )}
-            {/* Before the first figures the button stands in the middle of the page, only the
-                list of the questions leaves no room for it. */}
-            {!none && (
-              <HeadRoom on={figures || !!running || tab === 'questions'}>
-                <Measure
-                  area={area}
-                  buying={buying}
-                  run={running}
-                  open={() => show({ kind: 'runs', tab: 'runs' })}
-                />
-              </HeadRoom>
+              <ToolButton icon="plus" label={t('kvNew')} onClick={() => ask()} />
             )}
           </>
         }
+        main={
+          !none && (
+            <Measure
+              area={area}
+              run={running}
+              measure={measure}
+              // Before the first figures the main button stands in the middle of the page, only
+              // the list of the questions leaves no room for it.
+              quiet={!figures && tab !== 'questions'}
+              open={() => show({ kind: 'runs', tab: 'runs' })}
+            />
+          )
+        }
       />
-      {tab === 'questions' && none && paused.isPending ? (
-        <Loading label={t('loading')} />
-      ) : tab === 'questions' && listed ? (
-        <Questions area={area} say={tell} />
+      {tab === 'questions' ? (
+        <QuestionsTab
+          area={area}
+          start={start}
+          say={tell}
+          closeExport={exporting ? () => setExporting(false) : undefined}
+        />
       ) : !figures || none ? (
         start
       ) : tab === 'overview' ? (
@@ -220,7 +192,7 @@ function Loaded({
       ) : (
         <Sources area={area} say={tell} exporting={exporting} setExporting={setExporting} />
       )}
-      {buying.trouble}
+      {tab === 'overview' && <GoogleAi />}
       {open?.kind === 'ask' && (
         <NewQuestions
           asked={open.asked}
@@ -233,9 +205,7 @@ function Loaded({
           }}
         />
       )}
-      {open?.kind === 'assistants' && (
-        <AssistantsWindow page={page} assistants={assistants} cents={buying.cents} close={close} />
-      )}
+      {open?.kind === 'measure' && <MeasureWindow page={page} assistants={assistants} close={close} />}
       {open?.kind === 'runs' && (
         <RunsWindow
           page={page}
@@ -265,32 +235,71 @@ function Loaded({
           }}
         />
       )}
-      {note && <TopicNote note={note} raised={false} pending={false} undo={() => undefined} say={say} />}
+      {note && <TopicNote note={note} pending={false} undo={() => undefined} say={say} />}
     </>
   )
 }
 
-// The one button of the area. While answers arrive it says how many and opens the details.
+function QuestionsTab({
+  area,
+  start,
+  say,
+  closeExport,
+}: {
+  area: Area
+  start: ReactNode
+  say: (text: string) => void
+  closeExport: (() => void) | undefined
+}) {
+  const { t, search } = usePage()
+  const none = !area.page.questions.length
+  // Only questions nobody asks any more are still a list.
+  const paused = useQuestions({ tracked: false, size: 10 }, 'paused', none && !search.kfView)
+  if (search.kfView)
+    return (
+      <>
+        <Find page={area.page} say={say} />
+        {closeExport && <ExportAnswers prompts={[]} close={closeExport} />}
+      </>
+    )
+  if (none && paused.isPending) return <Loading label={t('loading')} />
+  return !none || paused.data?.total ? (
+    <Questions area={area} say={say} closeExport={closeExport} />
+  ) : (
+    start
+  )
+}
+
+// The one button of the area. It opens the window with the price. While answers arrive it says how
+// many and opens the details.
 function Measure({
   area: { page },
-  buying,
+  measure,
   run,
+  quiet,
   open,
 }: {
   area: Area
-  buying: Buying
+  measure: () => void
   run: ReturnType<typeof runningRun>
+  quiet: boolean
   open: () => void
 }) {
   const { t } = usePage()
+  // The running measurement and its end take the same place.
+  const room = [t('kvMeasureNow'), t('kvOfHere', { part: 888, whole: 888 })]
   if (run) {
     const { delivered, asked } = answerCount(run.lines)
     return (
       <Button icon="loading" onClick={open}>
-        {t('kvOfHere', { part: delivered, whole: asked })}
+        <HeldText room={room}>{t('kvOfHere', { part: delivered, whole: asked })}</HeldText>
       </Button>
     )
   }
   if (!page.canBuy || !page.offers.length) return null
-  return <BuyButton buying={buying} label={t('kvMeasureNow')} />
+  return (
+    <Button icon="refresh" variant={quiet ? 'plain' : 'primary'} onClick={measure}>
+      <HeldText room={room}>{t('kvMeasureNow')}</HeldText>
+    </Button>
+  )
 }

@@ -1,5 +1,7 @@
 import { z } from 'zod'
+import { visibleIssue, visibleText } from './whitespace.ts'
 import { WorkspaceId, AuditId, UrlId, Revision } from './access.ts'
+import { DocumentId } from './document-id.ts'
 import { WebsiteDomain } from './settings.ts'
 import {
   FeatureHosts,
@@ -40,7 +42,7 @@ import {
   bulkLimit,
   Market,
   Origin,
-  ImportOrigin,
+  importFields,
   KeywordInput,
   Intent,
   MatrixAxis,
@@ -48,6 +50,7 @@ import {
   ListRules,
   Filter,
   BulkFilter,
+  WatchOn,
   label,
   time,
   rankDepth,
@@ -74,6 +77,9 @@ export {
   KeywordStatus,
   defaultStages,
   type DefaultStage,
+  encodePhrase,
+  keywordIssue,
+  eligibleKeywords,
   stageLimit,
   TagName,
   tagLimit,
@@ -117,8 +123,7 @@ export {
   KeywordSpreadQuery,
 } from './keyword-filters.ts'
 
-// Link counts of a ranking page, or their average over the pages on a result
-// page. Ranks use the supplier's 0 to 1000 scale. Averages may be fractional.
+// Link counts of a ranking page, or their average over a result page. Ranks go from 0 to 1000.
 const amount = z.number().min(0).max(1e12)
 const scale = z.number().min(0).max(1000)
 export const LinkStrength = z.strictObject({
@@ -198,39 +203,38 @@ export const TargetPage = PublicPage.refine(
 export const Result = z.strictObject({
   absolute: z.int().min(1).max(250),
   organic: z.int().min(1).max(100).nullable(),
-  url: PublicPage.transform((value) => new URL(value).href).pipe(PublicPage),
+  url: PublicPage.overwrite((value) => URL.parse(value)?.href ?? value).pipe(PublicPage),
   title: label(200).nullable(),
   // The path may not be published: url names only the host and is no page.
   cut: z.literal(true).optional(),
 })
 export type Result = z.infer<typeof Result>
-const results = z.array(Result).min(1).max(100)
-// Public search phrases of the page: "people also ask" questions and related
-// searches. Readings before 2026-12 carry neither.
+// "People also ask" questions and related searches. Readings before 2026-12 carry neither.
 const serpPhrases = z.array(label(200)).max(20).optional()
-// What the search engine did with the phrase. adjusted: it changed the search in
-// a way we do not know, handled like a correction.
+// Treat an unexplained search adjustment like a correction.
 export const Searched = z.strictObject({
   kind: z.enum(['replaced', 'included', 'none', 'adjusted']),
   phrase: label(200).optional(),
 })
 export type Searched = z.infer<typeof Searched>
-// depth is the checked depth. Usually every organic position up to it is
-// listed. ended: the search engine had no more results, verified by the
-// provider (fewer pages crawled than ordered and settled at the lower cost),
-// so the list is complete up to depth with fewer organic results.
-// whole: every ordered page arrived, but with fewer organic results than places. The
-// list says nothing about the places after its last result.
-// unknown: organic places whose owner could not be read. They count as listed,
-// and nobody knows whether one of them is the own page.
+// Depth counts checked places. Ended means the supplier confirmed the end and billed fewer pages.
+// Whole means all ordered pages arrived, even with fewer results. Unknown places have no known owner.
 export const Results = z
   .strictObject({
     depth: z.int().min(1).max(100),
-    results,
+    results: z.array(Result).max(100),
     ended: z.literal(true).optional(),
     whole: z.literal(true).optional(),
-    unknown: z.array(z.int().min(1).max(100)).min(1).max(99).optional(),
+    unknown: z.array(z.int().min(1).max(100)).min(1).max(100).optional(),
     searched: Searched.optional(),
+    overview: z
+      .strictObject({
+        response: z.string().min(1).max(48000),
+        citations: z.array(PublicPage).max(50),
+        sources: z.array(PublicPage).max(50),
+        followUps: z.array(z.string().max(200)).max(25),
+      })
+      .optional(),
     features: SerpFeatures.optional(),
     // Every element type of the page and the hosts behind AI overview,
     // featured snippet and local pack. Readings before 2026-12-18 carry neither.
@@ -245,6 +249,7 @@ export const Results = z
     let organic = 0,
       absolute = 0
     const unknown = new Set(v.unknown)
+    if (!v.results.length && !unknown.size) return false
     if (unknown.size !== (v.unknown?.length ?? 0) || (v.ended && v.whole)) return false
     const skip = () => {
       while (unknown.delete(organic + 1)) organic++
@@ -282,24 +287,11 @@ export const Reading = z.discriminatedUnion('kind', [
   z.discriminatedUnion('source', [serp, serp.extend(provider)]),
 ])
 export type Reading = z.infer<typeof Reading>
-// Entries per import, typed, pasted or from a CSV file.
+// Entries per import and per request, including the free lookup.
+export const importRows = 10_000
 export const importLimit = 200
 export const ImportKeywords = Market.extend({
-  source: ImportOrigin,
-  list: ListName.nullable(),
-  tracked: z.boolean(),
-  // Stage of newly saved keywords. Existing keywords keep theirs.
-  status: KeywordStatus.optional(),
-  // Tags added to every imported keyword, new or existing.
-  tags: z
-    .array(TagName)
-    .max(tagLimit)
-    .refine((v) => new Set(v).size === v.length)
-    .optional(),
-  maximumCents: z.literal(0),
-  // Leaves out entries that cannot be saved and names them. Otherwise one such
-  // entry refuses the whole request.
-  skipRefused: z.literal(true).optional(),
+  ...importFields,
   entries: z
     .array(KeywordInput.extend({ metrics: metrics.optional() }))
     .min(1)
@@ -327,9 +319,12 @@ export const Keyword = Market.extend({
 })
 export type Keyword = z.infer<typeof Keyword>
 export const KeywordChange = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('add'), list: ListName }),
+  z.strictObject({ type: z.literal('add'), list: ListName.refine(visibleText, visibleIssue) }),
   z.strictObject({ type: z.literal('remove'), list: ListName }),
-  z.strictObject({ type: z.literal('topic'), topic: Description.nullable() }),
+  z.strictObject({
+    type: z.literal('topic'),
+    topic: Description.refine(visibleText, visibleIssue).nullable(),
+  }),
   z.strictObject({ type: z.literal('targetPage'), targetPage: TargetPage.nullable() }),
   z.strictObject({ type: z.literal('priority'), priority: Priority.nullable() }),
   z.strictObject({ type: z.literal('status'), status: KeywordStatus }),
@@ -337,14 +332,14 @@ export const KeywordChange = z.discriminatedUnion('type', [
   z
     .strictObject({
       type: z.literal('plan'),
-      topic: Description.nullable().optional(),
+      topic: Description.refine(visibleText, visibleIssue).nullable().optional(),
       targetPage: TargetPage.nullable().optional(),
       priority: Priority.nullable().optional(),
       status: KeywordStatus.optional(),
       note: KeywordNote.nullable().optional(),
     })
     .refine((v) => [v.topic, v.targetPage, v.priority, v.status, v.note].some((x) => x !== undefined)),
-  z.strictObject({ type: z.literal('tag'), tag: TagName }),
+  z.strictObject({ type: z.literal('tag'), tag: TagName.refine(visibleText, visibleIssue) }),
   z.strictObject({ type: z.literal('untag'), tag: TagName }),
   z.strictObject({ type: z.literal('track'), enabled: z.boolean() }),
   z.strictObject({ type: z.literal('delete'), confirmed: z.literal(true) }),
@@ -369,8 +364,7 @@ export const KeywordSelection = z.discriminatedUnion('kind', [
       .max(bulkLimit)
       .refine((ids) => new Set(ids).size === ids.length),
   }),
-  // Every match of the filter across all pages, minus the keywords a person
-  // unticked afterwards.
+  // Every match of the filter across all pages, minus the unticked keywords.
   z.strictObject({
     kind: z.literal('filter'),
     filter: BulkFilter,
@@ -383,19 +377,22 @@ export const KeywordSelection = z.discriminatedUnion('kind', [
   }),
 ])
 export type KeywordSelection = z.infer<typeof KeywordSelection>
-export const BulkKeywords = z.strictObject({ selection: KeywordSelection, change: KeywordChange })
+export const BulkKeywords = z.strictObject({
+  selection: KeywordSelection,
+  change: z.discriminatedUnion('type', [...KeywordChange.options, WatchOn]),
+})
 export type BulkKeywords = z.infer<typeof BulkKeywords>
 export const BulkResult = z.strictObject({
   workspaceId: WorkspaceId,
-  ids: z.array(KeywordId).max(importLimit),
+  // The first of them, or every keyword on the device of 'watchOn'.
+  ids: z.array(KeywordId).max(bulkLimit),
   changed: z.int().min(0).max(bulkLimit),
   costCents: z.literal(0),
   // After deleting: the entry of the trash that holds all of them.
   trash: z.uuid().optional(),
 })
 export type BulkResult = z.infer<typeof BulkResult>
-// Figures of one list. Most keywords arrive without metrics, so coverage
-// (withVolume of count) comes with every sum.
+// Figures of one list. The coverage (withVolume of count) comes with every sum.
 export const ListFigures = z.strictObject({
   withVolume: z.int().nonnegative(),
   // A sum, so it exceeds what one keyword can hold.
@@ -423,14 +420,15 @@ export const KeywordLists = z.strictObject({
 })
 export type KeywordLists = z.infer<typeof KeywordLists>
 const look = { color: LookColor.optional(), icon: ListIcon.optional() }
+const newList = { name: ListName.refine(visibleText, visibleIssue), ...look }
 export const CreateListInput = z.discriminatedUnion('mode', [
-  z.strictObject({ mode: z.literal('manual'), name: ListName, ...look }),
-  z.strictObject({ mode: z.literal('smart'), name: ListName, rules: ListRules, ...look }),
+  z.strictObject({ mode: z.literal('manual'), ...newList }),
+  z.strictObject({ mode: z.literal('smart'), ...newList, rules: ListRules }),
 ])
 export type CreateListInput = z.infer<typeof CreateListInput>
 export const UpdateListInput = z
   .strictObject({
-    name: ListName.optional(),
+    name: newList.name.optional(),
     rules: ListRules.optional(),
     ...look,
   })
@@ -478,11 +476,17 @@ export const KeywordTags = z.strictObject({
   tags: z.array(KeywordTag).max(tagCatalogLimit),
 })
 export type KeywordTags = z.infer<typeof KeywordTags>
-export const CreateTagInput = z.strictObject({ name: TagName, color: LookColor })
+export const CreateTagInput = z.strictObject({
+  name: TagName.refine(visibleText, visibleIssue),
+  color: LookColor,
+})
 export type CreateTagInput = z.infer<typeof CreateTagInput>
 // Renaming changes the tag on every keyword that carries it.
 export const UpdateTagInput = z
-  .strictObject({ name: TagName.optional(), color: LookColor.optional() })
+  .strictObject({
+    name: TagName.refine(visibleText, visibleIssue).optional(),
+    color: LookColor.optional(),
+  })
   .refine((v) => v.name !== undefined || v.color !== undefined)
 export type UpdateTagInput = z.infer<typeof UpdateTagInput>
 export const TagMutationResult = z.strictObject({ workspaceId: WorkspaceId, tag: KeywordTag })
@@ -592,8 +596,7 @@ export const KeywordScatter = z.strictObject({
   }),
 })
 export type KeywordScatter = z.infer<typeof KeywordScatter>
-// Movements on page 1 against the measurement before and the presence of each
-// host across the workspace's keywords (latest measurement per keyword, 30 days).
+// Movements on page 1 and the presence of each host (latest measurement per keyword, 30 days).
 export const SerpMovesQuery = z.strictObject({ id: KeywordId })
 export const SerpMoves = z.strictObject({
   workspaceId: WorkspaceId,
@@ -623,12 +626,12 @@ export type KeywordMatrixQuery = z.infer<typeof KeywordMatrixQuery>
 export const MatrixCell = z.strictObject({
   column: z.string(),
   count: z.int().nonnegative(),
-  volume: z.int().nonnegative(),
+  volume: z.int().nonnegative().nullable(),
 })
 export const MatrixRow = z.strictObject({
   topic: Description.nullable(),
   total: z.int().nonnegative(),
-  volume: z.int().nonnegative(),
+  volume: MatrixCell.shape.volume,
   cells: z.array(MatrixCell).max(10),
 })
 export const KeywordMatrix = z.strictObject({
@@ -636,7 +639,7 @@ export const KeywordMatrix = z.strictObject({
   axis: MatrixAxis,
   columns: z.array(z.string()).max(10),
   total: z.int().nonnegative(),
-  volume: z.int().nonnegative(),
+  volume: MatrixCell.shape.volume,
   rows: z.array(MatrixRow).max(200),
 })
 export type KeywordMatrix = z.infer<typeof KeywordMatrix>
@@ -703,7 +706,9 @@ export const KeywordTotals = z.strictObject({
   volume: z.int().nonnegative().nullable(),
   states: z.record(LocalVolumeState, count),
   // Twelve newest months, a shared value once.
-  demand: z.array(z.strictObject({ month: date, volume: count, counted: count })).max(12),
+  demand: z
+    .array(z.strictObject({ month: date, volume: z.int().nonnegative(), counted: count }))
+    .max(12),
   since: time.nullable(),
 })
 export type KeywordTotals = z.infer<typeof KeywordTotals>
@@ -724,7 +729,31 @@ const RowSuppliers = z.strictObject({
   other: Reading.options[0].nullable(),
   silentAt: time.nullable(),
 })
+export const questionMeasures = {
+  aiRequests: z
+    .strictObject({
+      engine: z.literal('chatgpt'),
+      estimate: z.int().min(0).max(10000000000),
+      observedAt: z.int().positive(),
+    })
+    .nullable()
+    .optional(),
+  aiRequestsReason: z.enum(['unknown', 'not_reported']).nullable().optional(),
+  citations: z
+    .array(
+      z.strictObject({
+        engine: z.enum(['google', 'chatgpt']),
+        place: z.int().min(1).max(2000),
+        observedAt: z.int().positive(),
+      }),
+    )
+    .max(2)
+    .optional(),
+}
+
 export const KeywordRow = Keyword.extend({
+  volume: Statistics.shape.volume.optional(),
+  ...questionMeasures,
   local: KeywordLocal.optional(),
   history: z.array(Position).max(12).optional(),
   // Latest reading per UTC day for the tracked keyword matrix.
@@ -813,10 +842,7 @@ export const Library = z.strictObject({
   intents: z.record(z.enum([...Intent.options, 'unknown']), count).optional(),
   // Summed monthly search volume of the selection over the last twelve months.
   // counted: keywords with a value in that month.
-  demand: z
-    .array(z.strictObject({ month: date, volume: count, counted: count }))
-    .max(12)
-    .optional(),
+  demand: KeywordTotals.shape.demand.optional(),
   // Only while two suppliers measured keywords of the website.
   suppliers: LibrarySuppliers.optional(),
   items: z.array(KeywordRow).max(largestPage),
@@ -825,7 +851,41 @@ export const Library = z.strictObject({
 })
 export type Library = z.infer<typeof Library>
 export const historyLimit = 5000
+export const KeywordLink = Keyword.pick({ id: true, lists: true })
+export const QuestionLink = z.strictObject({ id: DocumentId, lists: Keyword.shape.lists })
+export const FromQuestions = z.strictObject({
+  promptIds: z
+    .array(DocumentId)
+    .min(1)
+    .max(importLimit)
+    .describe('Watched questions from ai_prompts_list.'),
+  list: ListName.nullable()
+    .optional()
+    .describe('Existing or new manual list. Omit to save without a list.'),
+})
+export type FromQuestions = z.infer<typeof FromQuestions>
+export const QuestionsSaved = z.strictObject({
+  saved: z.int().nonnegative(),
+  refused: z
+    .array(
+      z.strictObject({
+        promptId: DocumentId,
+        reason: z.enum([
+          'missing',
+          'not_watched',
+          'too_long',
+          'duplicate',
+          'invalid_request',
+          'limit_reached',
+          'conflict',
+        ]),
+      }),
+    )
+    .max(importLimit),
+})
+export type QuestionsSaved = z.infer<typeof QuestionsSaved>
 export const Detail = z.strictObject({
+  question: QuestionLink.optional(),
   workspaceId: WorkspaceId,
   revision: Revision,
   entry: KeywordRow,
@@ -872,6 +932,7 @@ export type KeywordResults = z.infer<typeof KeywordResults>
 export const comparisonLimit = 200
 // Comparisons read saved results only. Paid lookups per domain stay separately confirmed.
 export const rivalLimit = 20
+const domainCount = rivalLimit + 1
 export const ComparisonQuery = Market.pick({
   market: true,
   language: true,
@@ -892,20 +953,20 @@ const reading = z
     observedAt: time,
     depth: Results.shape.depth,
     source: readingSource,
-    ranks: z
-      .array(Position.shape.organic)
-      .min(1)
-      .max(rivalLimit + 1),
+    observed: z.array(z.boolean()).max(domainCount).optional(),
+    ranks: z.array(Position.shape.organic).min(1).max(domainCount),
     urls: z.array(Position.shape.url).optional(),
     absolute: z.array(Position.shape.absolute).optional(),
   })
-  .refine(({ ranks, urls, absolute }) =>
-    [urls, absolute].every(
-      (values) =>
-        !values ||
-        (values.length === ranks.length &&
-          values.every((value, i) => (value === null) === (ranks[i] === null))),
-    ),
+  .refine(
+    ({ ranks, urls, absolute, observed }) =>
+      (!observed || observed.length === ranks.length) &&
+      [urls, absolute].every(
+        (values) =>
+          !values ||
+          (values.length === ranks.length &&
+            values.every((value, i) => (value === null) === (ranks[i] === null))),
+      ),
   )
 export const ComparisonRow = z.strictObject({
   id: KeywordId,
@@ -928,10 +989,7 @@ export type ComparisonRow = z.infer<typeof ComparisonRow>
 export const Comparison = z.strictObject({
   workspaceId: WorkspaceId,
   total: z.int().nonnegative(),
-  domains: z
-    .array(WebsiteDomain)
-    .min(1)
-    .max(rivalLimit + 1),
+  domains: z.array(WebsiteDomain).min(1).max(domainCount),
   rows: z.array(ComparisonRow).max(comparisonLimit),
   suggestions: z
     .array(

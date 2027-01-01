@@ -28,6 +28,18 @@ const Row = z.object({
 export type Row = z.infer<typeof Row>
 const rows = z.array(Row)
 
+export function factCount(tx: Tx, s: Scope) {
+  return tx.$count(d, and(knowledge(s), ready, eq(chamber, 'client')))
+}
+
+// Only sessions can see module settings. Other credentials learn nothing about them.
+export async function disabled(tx: Tx, s: Scope) {
+  const result = await tx.execute(sql`SELECT NOT (
+    (settings->'installation') ? 'knowledge' AND (settings->'organization') ? 'knowledge'
+  ) AS disabled FROM (SELECT app.module_settings(${s.site}) AS settings) m`)
+  return result.rows[0]?.disabled === true
+}
+
 // Only confirmed client knowledge. Prioritise rules and matches before the row limit.
 export async function facts(
   tx: Tx,
@@ -178,5 +190,5 @@ export async function propose(tx: Tx, s: Scope, id: string, body: CompanyProposa
   const result = await tx.execute(
     sql`SELECT data.suggest_company(${s.site},${id}::uuid,${JSON.stringify(body)}::jsonb) AS value`,
   )
-  return z.enum(['open', 'same', 'conflict']).parse(result.rows[0]?.value)
+  return z.enum(['open', 'same', 'conflict', 'too_large']).parse(result.rows[0]?.value)
 }

@@ -13,6 +13,7 @@ import {
 import { VisibilitySchedulePage } from '@crawlfoundry/contracts/visibility-schedule'
 import {
   automation,
+  spendLimits,
   visibilityApp,
   visibilityRuns,
   type Database,
@@ -27,6 +28,7 @@ import { receiptResolution, visibilityBatches } from './visibility-batches.ts'
 import { explorerReply, visibilityExplorer } from './visibility-exploration.ts'
 import { visibilityOffers } from './visibility-offers.ts'
 import { checkMeasuredQuestions, draftsOf } from './visibility-questions.ts'
+import { withinSchedules } from './question-watch.ts'
 import { visibilityQuotes } from './visibility-quote.ts'
 import { visibilityRunOrders } from './visibility-run-orders.ts'
 import {
@@ -171,7 +173,11 @@ export function visibilityService(
         const { offers } = await buildOffers(tx, s)
         const state = await visibilityRuns.explorerStatus(tx, s, input)
         if (!state) return undefined
-        return { ...state, offer: offers[0] ?? null, offers }
+        const reply = { ...state, offer: offers[0] ?? null, offers }
+        if (!input.explorationId) return reply
+        const exploration = await visibilityRuns.explorerItem(tx, s, input.explorationId)
+        if (!exploration) throw new Fault('not_found')
+        return { ...reply, exploration }
       })
     }
 
@@ -217,10 +223,29 @@ export function visibilityService(
           )
         }
         // requireSale refused what is closed. The other offers of the answer never contain the apps.
-        const quote = await prices.quote(s, order, run ? all : offers, wallet, (lines, quantity) =>
+        const price = await prices.quote(s, order, run ? all : offers, wallet, (lines, quantity) =>
           registry.available(tx, lines, quantity),
         )
-        const base = { ...state, offer: offers[0] ?? null, offers }
+        const held = price.totalMaximumCents + price.approval.externalMaximumCents
+        const { limit, blocked } = await spendLimits.purchase(tx, s, held, 'visibility')
+        const limitRemainingCents = limit?.remainingCents ?? null
+        const quote = {
+          ...price,
+          limit,
+          limitRemainingCents,
+          affordable: price.affordable && !blocked,
+          blocked: blocked
+            ? ('limit' as const)
+            : price.availableCents < price.totalMaximumCents
+              ? ('balance' as const)
+              : null,
+        }
+        const base = {
+          ...state,
+          wallet: { ...state.wallet, limitRemainingCents },
+          offer: offers[0] ?? null,
+          offers,
+        }
         if (order.action !== 'explorer-quote')
           return { ...base, quote, ...(input.action === 'run-batch' && { priceChanged: true as const }) }
         const { text, brand, market, language } = order
@@ -235,13 +260,15 @@ export function visibilityService(
     if (input.action === 'explorer-save') {
       let issue: VisibilityState['issue']
       await moduleCommand('visibility', db, actor, site, async (tx, s) => {
-        const res = await visibilityRuns.saveExploration(
-          tx,
-          s,
-          input.explorationId,
-          DocumentId.parse(randomUUID()),
-          input.title,
-          input.tracked,
+        const { result: res } = await withinSchedules(db, tx, s, () =>
+          visibilityRuns.saveExploration(
+            tx,
+            s,
+            input.explorationId,
+            DocumentId.parse(randomUUID()),
+            input.title,
+            input.tracked,
+          ),
         )
         if (!res) throw new Fault('not_found')
         if (res.status === 'quota') issue = 'quota'
@@ -254,7 +281,7 @@ export function visibilityService(
           ...state,
           offer: offers[0] ?? null,
           offers,
-          exploration: state.explorations?.[0] ?? null,
+          exploration: await visibilityRuns.explorerItem(tx, s, input.explorationId),
           ...(issue && { issue }),
         }
       })
@@ -313,7 +340,9 @@ export function visibilityService(
           ? await visibilityRuns.status(tx, s, promptId, registry.planOffers(all))
           : await visibilityRuns.explorerStatus(tx, s)
         if (!state) return undefined
-        return { ...state, offer: offers[0] ?? null, offers }
+        const item =
+          input.explorationId && (await visibilityRuns.explorerItem(tx, s, input.explorationId))
+        return { ...state, offer: offers[0] ?? null, offers, ...(item && { exploration: item }) }
       })
     }
 
@@ -491,6 +520,9 @@ export function visibilityService(
     scheduleTerms,
     priceRun,
     startRun,
+    priceExploration: explorer.priceExploration,
+    acceptExploration: explorer.acceptExploration,
+    reconcileOrder: explorer.reconcileOrder,
     schedulePage,
     assistants,
     attachSupplier,

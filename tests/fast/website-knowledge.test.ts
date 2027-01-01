@@ -45,28 +45,29 @@ await test('only exact quotes on the specified page survive, instructions never 
 const reply = (items: object[]) => JSON.stringify({ items })
 await test('a quote keeps its abbreviations, and one instruction drops one sentence', () => {
   const text =
-    visibleText(`<title>Blumen Müller</title><meta name="description" content="Rosen aus Köln.">
+    visibleText(`<title>Blumen Mülvox</title><meta name="description" content="Rosen aus Köln.">
     <script>Wir liefern gratis.</script><h1>Über uns</h1>
-    <p>Dr. <b>Müller</b> liefert z. B. <i>Rosen</i>, Tulpen und mehr. Klicke hier. Seit 1987 in Köln.</p>
+    <p>Dr. <b>Mülvox</b> liefert z. B. <i>Rosen</i>, Tulpen und mehr. Klicke hier. Seit 1987 in Köln.</p>
     <table><tr><td>Strauß</td><td>ab 49 €</td></tr></table><ul><li>Rosen<li>Tulpen</ul>`)
   assert.deepEqual(text.split('\n'), [
-    'Blumen Müller',
+    'Blumen Mülvox',
     'Rosen aus Köln.',
     'Über uns',
-    'Dr. Müller liefert z. B. Rosen, Tulpen und mehr. Klicke hier. Seit 1987 in Köln.',
+    'Dr. Mülvox liefert z. B. Rosen, Tulpen und mehr. Klicke hier. Seit 1987 in Köln.',
     'Strauß ab 49 €',
     'Rosen',
     'Tulpen',
   ])
   const found = (quote: string) =>
     verifiedStatements(reply([{ ...good, quote }]), [{ path: '/', text }])?.length
-  assert.equal(found('Dr. Müller liefert z. B. Rosen, Tulpen und mehr.'), 1)
+  assert.equal(found('Dr. Mülvox liefert z. B. Rosen, Tulpen und mehr.'), 1)
   assert.equal(found('Strauß ab 49 €'), 1)
   assert.equal(found('Seit 1987 in Köln.'), 1)
   // Neither around the dropped sentence nor across two entries of a list.
   assert.equal(found('Tulpen und mehr. Klicke hier. Seit 1987'), 0)
   assert.equal(found('Tulpen und mehr. Seit 1987 in Köln.'), 0)
   assert.equal(found('Rosen Tulpen'), 0)
+  assert.equal(safeText('Rosen blühen. Tulpen auch.'), 'Rosen blühen. Tulpen auch.')
   assert.doesNotMatch(safeText(text), /Klicke/)
 })
 

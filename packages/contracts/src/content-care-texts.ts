@@ -10,12 +10,12 @@ export const careTexts = {
   remove: ['Links entfernen', 'Remove links'],
   leave: ['In Ruhe lassen', 'Leave as is'],
   gone_but_linked: [
-    'Die Seite meldet HTTP 410. Prüfe die eingehenden Links und entferne veraltete Verweise.',
-    'This page returned HTTP 410. Review the incoming links and remove outdated references.',
+    'Die Seite wurde entfernt. Prüfe, wo du noch auf sie verlinkst.',
+    'The page was removed. Check which pages still link to it.',
   ],
   missing_with_clicks: [
-    'Diese Seite hatte Suchklicks und meldet HTTP 404. Prüfe, ob es ein passendes Ersatzziel gibt.',
-    'This page received search clicks and returned HTTP 404. Check for a relevant replacement page.',
+    'Diese Seite hatte Suchklicks und fehlt jetzt. Prüfe, ob du Besucher weiterleiten kannst.',
+    'This page received search clicks and is now missing. Check for a relevant replacement page.',
   ],
   shared_queries: [
     'Die Suchleistung sinkt und mehrere Seiten erscheinen für dieselbe Suchanfrage. Vergleiche ihre Suchabsicht. Eine Überschneidung allein belegt keinen Verlust.',
@@ -25,9 +25,13 @@ export const careTexts = {
     'Vergleiche Suchanfragen und Impressionen beider Zeiträume, bevor du den Inhalt änderst.',
     'Compare queries and impressions in both periods before changing the page.',
   ],
+  seasonal: [
+    'Feiertage oder die Saison können die Zahlen verändern. Vergleiche zuerst mit dem Vorjahr.',
+    'Holidays or seasonal demand can change the figures. Compare with last year first.',
+  ],
   lower_position: [
-    'Die durchschnittliche Position ist gesunken. Vergleiche die Suchanfragen und Impressionen beider Zeiträume.',
-    'The average position dropped. Compare the queries and impressions in both periods.',
+    'Bei denselben Suchanfragen ist die Position gesunken. Vergleiche die Suchanfragen und Impressionen beider Zeiträume.',
+    'Rank fell for the same queries. Compare the queries and impressions in both periods.',
   ],
   long_sentences: [
     'Teile lange Sätze an Stellen, an denen ein neuer Gedanke beginnt.',

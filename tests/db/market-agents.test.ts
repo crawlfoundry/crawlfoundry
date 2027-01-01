@@ -8,8 +8,11 @@ import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { sample as links } from '@crawlfoundry/contracts/agent/backlinks'
 import { sample as pool } from '@crawlfoundry/contracts/agent/competitors'
 import { sample as domains } from '@crawlfoundry/contracts/agent/domains'
+import { FileReady } from '@crawlfoundry/contracts/agent/items'
+import { DocumentId } from '@crawlfoundry/contracts/documents'
 import { digest } from '@crawlfoundry/core'
 import { capabilities } from '@crawlfoundry/core/capabilities'
+import { addStatement } from '@crawlfoundry/core/website-knowledge'
 import {
   agentServer,
   everyRight,
@@ -20,7 +23,7 @@ import {
   type Program,
 } from '../agent.ts'
 import { prepare as prepareBacklinks } from '../capabilities/backlinks.ts'
-import { prepare as prepareCompetitors } from '../capabilities/competitors.ts'
+import { connected as prepareStudy, prepare as prepareCompetitors } from '../capabilities/competitors.ts'
 import { prepare as prepareDomains } from '../capabilities/domains.ts'
 import { prepare as prepareKeywords } from '../capabilities/keywords.ts'
 import { setup, type TestSystem } from '../setup.ts'
@@ -33,12 +36,19 @@ async function filled(t: TestSystem) {
   for (const prepare of [prepareKeywords, prepareDomains, prepareCompetitors, prepareBacklinks])
     await prepare({ admin: t.admin, app: t.app, owner, site: a, org, customer: customerA })
 }
+// A program only gets gaps that fit what the website offers.
+const offer = ({ app, fixture: { a, owner } }: TestSystem) =>
+  addStatement(app, owner, a, {
+    id: DocumentId.parse(randomUUID()),
+    area: 'offer',
+    text: 'Rasen mähen im Abo.',
+  })
 const ways = new Map(
   capabilities.tools.flatMap((tool) =>
     [...tool.uses].map(([way, use]) => [use.id, { tool, way }] as const),
   ),
 )
-// One capability on the way of the connection. Without a tool of its own there is only REST.
+// MCP uses the shared file tool for competitor exports.
 function ask(
   t: TestSystem,
   server: AgentServer,
@@ -48,6 +58,17 @@ function ask(
   site: WorkspaceId = t.fixture.a,
 ) {
   if (program.channel === 'mcp') {
+    if (use.id === 'competitors.export') {
+      const { type, format, ...filter } = input
+      assert.equal(type, 'keyword_gaps')
+      return server.call(program, 'exports_create', {
+        site,
+        view: 'file',
+        kind: 'competitors.keyword_gaps',
+        format,
+        filter,
+      })
+    }
     const { tool, way } = ways.get(use.id) ?? assert.fail(use.id)
     return server.call(program, tool.name, {
       ...(use.reach === 'site' && { site }),
@@ -72,7 +93,9 @@ for (const channel of ['api', 'mcp'] satisfies Channel[])
     await using t = await setup()
     await using server = await agentServer(t)
     await filled(t)
-    const { org } = t.fixture
+    const { a, org, customerA: customer, owner } = t.fixture
+    // A study of bought lists: what was worked out from them needs the same agreement.
+    await prepareStudy({ ...t, site: a, org, customer, owner })
     const program = await server.connect(channel)
     const reads = capabilities.capabilities.filter(
       ({ id, area, right }) =>
@@ -80,7 +103,7 @@ for (const channel of ['api', 'mcp'] satisfies Channel[])
         right === 'read' &&
         // The second supplier has a consent of its own (supplier-consent.test.ts).
         !id.endsWith('.second_source') &&
-        (channel === 'api' || ways.has(id)),
+        (channel === 'api' || ways.has(id) || id === 'competitors.export'),
     )
     // The IDs of files and what changes with the clock.
     const stable = (body: Record<string, unknown>) =>
@@ -122,15 +145,21 @@ for (const channel of ['api', 'mcp'] satisfies Channel[])
     }
     // Words that only the bought lists contain.
     const secrets =
-      /gartenbank|rasen s|sonnenschirm|hochbeet|zeitung\.example|alt\.example|verzeichnis\.example|gartentipps/
+      /gartenbank|rasen s|rasen-\d|rasen pflegen|sonnenschirm|hochbeet|zeitung\.example|alt\.example|verzeichnis\.example|gartentipps/
     const closed = async (answering = server) => {
       const refused: string[] = []
       for (const use of reads) {
         const { status, body, text } = await ask(t, answering, program, use)
         assert.doesNotMatch(text, secrets, use.id)
+        if (use.id === 'competitors.export') assert.equal(body.data, undefined)
         if (status !== 200) {
-          // A list that is kept back is as unknown as its ID.
-          const list = ['domains.snapshot', 'backlinks.check'].includes(use.id)
+          // A list that is kept back is as unknown as its ID, and so is a study of such lists.
+          const list = [
+            'domains.snapshot',
+            'backlinks.check',
+            'competitors.study_detail',
+            'competitors.study_pages',
+          ].includes(use.id)
           assert.deepEqual(
             [status, body.error],
             list ? [404, 'not_found'] : [403, 'not_shared'],
@@ -139,6 +168,7 @@ for (const channel of ['api', 'mcp'] satisfies Channel[])
           refused.push(use.id)
         } else if (stable(body) !== released.get(use.id)) assert.match(text, /not_shared/, use.id)
       }
+      assert.ok(refused.includes('competitors.export'))
       return refused
     }
     await suite.test('without an agreement nothing bought leaves', async () => {
@@ -148,6 +178,8 @@ for (const channel of ['api', 'mcp'] satisfies Channel[])
         'domains.snapshot',
         'backlinks.overview',
         'backlinks.domains',
+        'competitors.study_detail',
+        'competitors.study_pages',
       ])
         assert.ok(refused.includes(id), id)
       if (channel === 'api')
@@ -187,6 +219,11 @@ for (const channel of ['api', 'mcp'] satisfies Channel[])
           if (use.id.includes('domain_check')) continue
           assert.equal(status, 200, use.id + text)
           assert.equal(stable(body), released.get(use.id), use.id)
+          if (use.id === 'competitors.export') {
+            const file = FileReady.parse(body.data)
+            assert.equal(file.rows, 2)
+            assert.deepEqual(file.missingLists, [pool.removable, pool.studyHost])
+          }
         }
         await revoke()
         // Another server counts the requests of this minute from the start.
@@ -194,6 +231,23 @@ for (const channel of ['api', 'mcp'] satisfies Channel[])
         await closed(next)
       },
     )
+    await suite.test('a disabled Action Center refuses gap tasks even with both rights', async () => {
+      await using next = await agentServer(t)
+      await agree(channel)
+      await offer(t)
+      const task = () =>
+        ask(t, next, program, named('competitors.save_keyword_gaps'), {
+          change: 'task',
+          phrases: [pool.gap],
+        })
+      assert.deepEqual((await task()).body.data, { matched: 1, changed: 1, known: 0 })
+      await t.admin.query(
+        "UPDATE app.organization SET modules_version=modules_version+1,disabled_modules='{agents}' WHERE id=$1",
+        [org],
+      )
+      const { status, body } = await task()
+      assert.deepEqual([status, body.error], [403, 'forbidden'])
+    })
   })
 
 await test('checks of other domains belong to one customer', async (suite) => {
@@ -278,6 +332,7 @@ await test('what a program changes stays in its website and can be sent twice', 
       [a, save.phrases],
     )
     assert.equal(rows[0]?.n, 2)
+    await offer(t)
     const task = { action: 'gap_keywords', change: 'task', phrases: [pool.gap] }
     assert.deepEqual(await data('competitors_save', task), { matched: 1, changed: 1, known: 0 })
     assert.deepEqual(await data('competitors_save', task), { matched: 1, changed: 0, known: 1 })

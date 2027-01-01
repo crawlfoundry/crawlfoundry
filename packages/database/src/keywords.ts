@@ -18,6 +18,7 @@ import * as trash from './trash.ts'
 
 export {
   library,
+  questionSql,
   rankingsForPage,
   spellings,
   detail,
@@ -30,7 +31,7 @@ export {
 } from './keyword-library.ts'
 export { serpMoves } from './keyword-serp-moves.ts'
 export { volumeCandidates } from './keyword-candidates.ts'
-export { discoveryExportKeys, rankingExportAllowed } from './keyword-export.ts'
+export { discoveryExportKeys, rankingExportAllowed, exportingQuestions } from './keyword-export.ts'
 export * from './keyword-lists.ts'
 export * from './keyword-catalog.ts'
 
@@ -94,6 +95,28 @@ export async function byPhrase(
     ORDER BY normalized,tracked DESC,(device='desktop' AND location='') DESC,created_at,id`)
   const found = z.array(z.object({ key: z.string(), id: KeywordId })).parse(rows)
   return new Map(found.map(({ key, id }) => [key, id]))
+}
+// Same preference as byPhrase, across spelling variants and markets in a single batch.
+export async function forQuestions(tx: Tx, s: Scope, keys: string[]) {
+  const key = sql`rtrim(ltrim(normalized,'¿ '),'?¿？ ')`
+  const { rows } = await tx.execute(sql`SELECT DISTINCT ON (market,language,${key})
+    id,phrase,lists,market,language,engine,device,nullif(location,'') AS location
+    FROM data.keyword WHERE workspace_id=${s.site} AND ${key}=ANY(${sql.param(keys)}::text[])
+    ORDER BY market,language,${key},tracked DESC,(device='desktop' AND location='') DESC,created_at,id`)
+  return z
+    .array(
+      Keyword.pick({
+        id: true,
+        phrase: true,
+        lists: true,
+        market: true,
+        language: true,
+        engine: true,
+        device: true,
+        location: true,
+      }),
+    )
+    .parse(rows)
 }
 // Saves new keywords in one statement and returns their ids in the order of the entries.
 export async function add(

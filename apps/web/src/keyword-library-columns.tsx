@@ -1,20 +1,22 @@
-import { useState } from 'react'
-import { Button, Check, Dialog, Field, Icon } from '@crawlfoundry/ui'
+import { useRef, useState } from 'react'
+import { Button, Check, Dialog, Field, Icon, Layers, Segments } from '@crawlfoundry/ui'
 import type { LibraryColumn, SavedView } from '@crawlfoundry/contracts/keywords'
 import { usePage } from './context.ts'
 import { columnTemplates, defaultColumns } from './keyword-library-state.ts'
 import { columnTitle } from './keyword-library-table.tsx'
 import type { Translate } from './messages.ts'
+import { Paged } from './paged.tsx'
+import { useNarrow } from './window-frame.tsx'
 
-// Columns and views in one dialog: views on the left with the shown columns in
-// their order, every offered column by group on the right. Only columns with
-// a data source are offered.
+// Columns and views in one dialog: views on the left, every offered column by group and
+// the order of the shown ones behind each other on the right. A phone shows one of the
+// three at a time. Only columns with a data source are offered.
 const groups: { title: Parameters<Translate>[0]; columns: LibraryColumn[] }[] = [
   {
     title: 'klGroupBasics',
     columns: ['tags', 'intent', 'status', 'source', 'created', 'measured', 'updated'],
   },
-  { title: 'klGroupDemand', columns: ['volume', 'change', 'trend'] },
+  { title: 'klGroupDemand', columns: ['volume', 'change', 'trend', 'aiRequests'] },
   { title: 'klGroupRanking', columns: ['position', 'movement', 'url'] },
   { title: 'klGroupChances', columns: ['difficulty', 'competition', 'quality', 'potential', 'cpc'] },
   {
@@ -23,6 +25,7 @@ const groups: { title: Parameters<Translate>[0]; columns: LibraryColumn[] }[] = 
   },
 ]
 type Template = keyof typeof columnTemplates
+type Part = 'views' | 'columns' | 'order'
 export type ViewChoice = { kind: 'template'; id: Template } | { kind: 'saved'; view: SavedView }
 
 export function ColumnsDialog({
@@ -57,6 +60,10 @@ export function ColumnsDialog({
   const [naming, setNaming] = useState<string>()
   const [filters, keepFilters] = useState(true)
   const [dragged, drag] = useState<number>()
+  const frame = useRef<HTMLFormElement>(null)
+  const narrow = useNarrow(frame, 640)
+  const [part, show] = useState<Part>('columns')
+  const at = !narrow && part === 'views' ? 'columns' : part
   const name = (c: LibraryColumn) => t(columnTitle[c])
   const toggle = (c: LibraryColumn) =>
     setDraft(draft.includes(c) ? draft.filter((x) => x !== c) : [...draft, c])
@@ -68,11 +75,148 @@ export function ColumnsDialog({
     setDraft(next)
   }
   const needle = query.trim().toLowerCase()
+  const found = groups
+    .map((g) => ({
+      ...g,
+      shown: g.columns.filter((c) => !needle || name(c).toLowerCase().includes(needle)),
+    }))
+    .filter((g) => g.shown.length)
   const total = groups.reduce((sum, g) => sum + g.columns.length, 1)
   const label = choice.kind === 'saved' ? choice.view.name : t(choice.id)
+  const choices = [
+    ...(Object.keys(columnTemplates) as Template[]).map((id): ViewChoice => ({ kind: 'template', id })),
+    ...views.map((view): ViewChoice => ({ kind: 'saved', view })),
+  ]
+  const same = (a: ViewChoice, b: ViewChoice) =>
+    a.kind === 'saved'
+      ? b.kind === 'saved' && a.view.id === b.view.id
+      : b.kind !== 'saved' && a.id === b.id
+  const visible = (item: ViewChoice) =>
+    item.kind === 'template'
+      ? [...columnTemplates[item.id]]
+      : item.view.state.visible?.length
+        ? item.view.state.visible
+        : defaultColumns
+  const viewList = (
+    <div className="kc-side">
+      <h3 className="kc-head">{t('klViews')}</h3>
+      <Paged items={choices} most={9} at={choices.findIndex((item) => same(item, choice))}>
+        {(shown) => (
+          <ul className="kc-views">
+            {shown.map((item) => (
+              <li key={item.kind === 'saved' ? item.view.id : item.id}>
+                <Button
+                  variant="ghost"
+                  aria-pressed={same(item, choice)}
+                  onClick={() => {
+                    choose(item)
+                    setDraft(visible(item))
+                  }}
+                >
+                  <Icon name={item.kind === 'saved' ? 'bookmark' : 'rows'} />
+                  <span title={item.kind === 'saved' ? item.view.name : undefined}>
+                    {item.kind === 'saved' ? item.view.name : t(item.id)}
+                  </span>
+                  <span className="kr-count">{visible(item).length + 1}</span>
+                </Button>
+                {item.kind === 'saved' && site.canStart && (
+                  <Button
+                    variant="ghost"
+                    icon="trash"
+                    className="icon-only"
+                    aria-label={t('klViewDelete', { name: item.view.name })}
+                    onClick={() => {
+                      if (same(item, choice)) choose({ kind: 'template', id: 'klStandard' })
+                      remove(item.view)
+                    }}
+                  />
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Paged>
+      {canEdit && <Check label={t('klKeepFilters')} checked={filters} change={keepFilters} />}
+    </div>
+  )
+  const columnList = (
+    <div className="kc-main">
+      <div className="kc-search">
+        <Field
+          type="search"
+          label={t('klColumnSearch', { count: total })}
+          value={query}
+          change={setQuery}
+        />
+        <Button variant="ghost" icon="refresh" onClick={() => setDraft(defaultColumns)}>
+          {t('klStandard')}
+        </Button>
+      </div>
+      <Paged items={found} most={groups.length} of={needle}>
+        {(shown) => (
+          <div className="kc-groups">
+            {shown.map((g) => (
+              <fieldset key={g.title}>
+                <legend>
+                  {t(g.title)} <span className="kr-count">{g.columns.length}</span>
+                </legend>
+                {g.shown.map((c) => (
+                  <Check key={c} label={name(c)} checked={draft.includes(c)} change={() => toggle(c)} />
+                ))}
+              </fieldset>
+            ))}
+          </div>
+        )}
+      </Paged>
+    </div>
+  )
+  const orderList = (
+    <ol className="kc-order" aria-label={t('klColumnsShown')}>
+      <li className="fixed">{t('keyword')}</li>
+      {draft.map((c, i) => (
+        <li
+          key={c}
+          draggable
+          className={dragged === i ? 'dragging' : undefined}
+          onDragStart={() => drag(i)}
+          onDragOver={(e) => {
+            e.preventDefault()
+            if (dragged !== undefined && dragged !== i) {
+              move(dragged, i)
+              drag(i)
+            }
+          }}
+          onDragEnd={() => drag(undefined)}
+        >
+          <Button
+            variant="ghost"
+            className="kc-grip"
+            aria-label={t('klColumnMove', { column: name(c) })}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                e.preventDefault()
+                move(i, i + (e.key === 'ArrowUp' ? -1 : 1))
+              }
+            }}
+          >
+            ⋮⋮
+          </Button>
+          <span>{name(c)}</span>
+          <Button
+            variant="ghost"
+            icon="close"
+            className="icon-only"
+            aria-label={t('klColumnHide', { column: name(c) })}
+            onClick={() => toggle(c)}
+          />
+        </li>
+      ))}
+    </ol>
+  )
   return (
     <Dialog title={t('klColumnsTitle')} closeLabel={t('close')} close={close} dismissible>
       <form
+        ref={frame}
         className="kc"
         onSubmit={(e) => {
           e.preventDefault()
@@ -82,136 +226,26 @@ export function ColumnsDialog({
           else apply(draft)
         }}
       >
-        <aside className="kc-side">
-          <h3 className="kc-head">{t('klViews')}</h3>
-          <ul className="kc-views">
-            {(Object.keys(columnTemplates) as Template[]).map((id) => (
-              <li key={id}>
-                <Button
-                  variant="ghost"
-                  aria-pressed={choice.kind === 'template' && choice.id === id}
-                  onClick={() => {
-                    choose({ kind: 'template', id })
-                    setDraft([...columnTemplates[id]])
-                  }}
-                >
-                  <Icon name="rows" />
-                  <span>{t(id)}</span>
-                  <span className="kr-count">{columnTemplates[id].length + 1}</span>
-                </Button>
-              </li>
-            ))}
-            {views.map((view) => (
-              <li key={view.id}>
-                <Button
-                  variant="ghost"
-                  aria-pressed={choice.kind === 'saved' && choice.view.id === view.id}
-                  onClick={() => {
-                    choose({ kind: 'saved', view })
-                    setDraft(view.state.visible?.length ? view.state.visible : defaultColumns)
-                  }}
-                >
-                  <Icon name="bookmark" />
-                  <span>{view.name}</span>
-                  <span className="kr-count">
-                    {(view.state.visible?.length ?? defaultColumns.length) + 1}
-                  </span>
-                </Button>
-                {site.canStart && (
-                  <Button
-                    variant="ghost"
-                    icon="trash"
-                    className="icon-only"
-                    aria-label={t('klViewDelete', { name: view.name })}
-                    onClick={() => {
-                      if (choice.kind === 'saved' && choice.view.id === view.id)
-                        choose({ kind: 'template', id: 'klStandard' })
-                      remove(view)
-                    }}
-                  />
-                )}
-              </li>
-            ))}
-          </ul>
-          <h3 className="kc-head">
-            {t('klVisibleIn', { view: label, count: draft.length + 1, total })}
-          </h3>
-          <ol className="kc-order" aria-label={t('klColumnsShown')}>
-            <li className="fixed">{t('keyword')}</li>
-            {draft.map((c, i) => (
-              <li
-                key={c}
-                draggable
-                className={dragged === i ? 'dragging' : undefined}
-                onDragStart={() => drag(i)}
-                onDragOver={(e) => {
-                  e.preventDefault()
-                  if (dragged !== undefined && dragged !== i) {
-                    move(dragged, i)
-                    drag(i)
-                  }
-                }}
-                onDragEnd={() => drag(undefined)}
-              >
-                <Button
-                  variant="ghost"
-                  className="kc-grip"
-                  aria-label={t('klColumnMove', { column: name(c) })}
-                  onKeyDown={(e) => {
-                    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-                      e.preventDefault()
-                      move(i, i + (e.key === 'ArrowUp' ? -1 : 1))
-                    }
-                  }}
-                >
-                  ⋮⋮
-                </Button>
-                <span>{name(c)}</span>
-                <Button
-                  variant="ghost"
-                  icon="close"
-                  className="icon-only"
-                  aria-label={t('klColumnHide', { column: name(c) })}
-                  onClick={() => toggle(c)}
-                />
-              </li>
-            ))}
-          </ol>
-          {canEdit && <Check label={t('klKeepFilters')} checked={filters} change={keepFilters} />}
-        </aside>
-        <div className="kc-main">
-          <div className="kc-search">
-            <Field
-              type="search"
-              label={t('klColumnSearch', { count: total })}
-              value={query}
-              change={setQuery}
-            />
-            <Button variant="ghost" icon="refresh" onClick={() => setDraft(defaultColumns)}>
-              {t('klStandard')}
-            </Button>
-          </div>
-          <div className="kc-groups">
-            {groups.map((g) => {
-              const shown = g.columns.filter((c) => !needle || name(c).toLowerCase().includes(needle))
-              if (!shown.length) return null
-              return (
-                <fieldset key={g.title}>
-                  <legend>
-                    {t(g.title)} <span className="kr-count">{g.columns.length}</span>
-                  </legend>
-                  {shown.map((c) => (
-                    <Check
-                      key={c}
-                      label={name(c)}
-                      checked={draft.includes(c)}
-                      change={() => toggle(c)}
-                    />
-                  ))}
-                </fieldset>
-              )
-            })}
-          </div>
+        {!narrow && viewList}
+        <div className="kc-work">
+          <Segments
+            label={t('klVisibleIn', { view: label, count: draft.length + 1, total })}
+            value={at}
+            change={show}
+            options={[
+              ...(narrow ? [{ value: 'views' as const, label: t('klViews') }] : []),
+              { value: 'columns', label: t('klColumns'), count: draft.length + 1 + '/' + total },
+              { value: 'order', label: t('klOrder') },
+            ]}
+          />
+          <Layers
+            at={at}
+            of={[
+              ...(narrow ? [{ key: 'views', node: viewList }] : []),
+              { key: 'columns', node: columnList },
+              { key: 'order', node: orderList },
+            ]}
+          />
         </div>
         <div className="kc-foot actions end">
           {naming !== undefined && (

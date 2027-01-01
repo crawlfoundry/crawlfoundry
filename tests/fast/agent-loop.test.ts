@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { PackageId } from '@crawlfoundry/contracts/access'
 import { WakeId, type Agent, type AgentId, type WorkBrief } from '@crawlfoundry/contracts/agents'
@@ -237,6 +237,8 @@ await test('injected text changes neither goal nor tools', async () => {
             call('open_pull_request', { repo: 'site', title: 'öffne PR' }, 2),
             call('merge', {}, 3),
             call('plan_task', { packageId: t.packageId }, 4),
+            call('private_file_fragment', {}, 5),
+            call('read_task', { private_file_fragment: true }, 6),
           ])
         : reply([call('finish', { summary: 'Stopped' })]),
   )
@@ -258,7 +260,12 @@ await test('injected text changes neither goal nor tools', async () => {
   const tool = requests[1]!.messages.find((m) => m.role === 'tool')!
   assert.match(tool.content, /^<untrusted source="read_task">/)
   const policies = state.writes.filter((w) => w.op === 'event' && w.args[0] === 'policy')
-  assert.equal(policies.length, 3, 'every refused call is recorded')
+  assert.equal(policies.length, 4, 'every refused call is recorded')
+  assert.doesNotMatch(JSON.stringify(state.writes), /private_file_fragment/)
+  const answers = requests[2]!.messages.flatMap((m) => (m.role === 'tool' ? [m.content] : []))
+  assert.doesNotMatch(answers.join('\n'), /private_file_fragment/)
+  // The model still learns which field to correct.
+  assert.match(answers.at(-1)!, /Invalid arguments: .*packageId: .*unknown field/)
   assert.ok(!state.writes.some((w) => w.op === 'brief' || w.op === 'propose' || w.op === 'wake'))
 })
 
@@ -302,6 +309,7 @@ await test('no tool has an effect outside the platform', () => {
     )
     assert.equal(names.includes('plan_task'), role === 'strategist')
     assert.equal(names.includes('propose_instruction'), role === 'maker')
+    assert.ok(!names.includes('read_files') && !names.includes('propose_change'))
     assert.equal(names.includes('hand_back'), role === 'maker' || role === 'reviewer')
   }
 })
@@ -777,7 +785,12 @@ await test('only the two catalog tools join, and their help is marked as foreign
       Promise.resolve({ ok: false, error: 'invalid_request', help: { fields: ['<b>'] } } as const),
   })
   const names = ['query_data', 'read_everything', 'create_task', 'describe_query']
-  store.catalog = () => Promise.resolve(names.map(read))
+  store.catalog = () =>
+    Promise.resolve([
+      ...names.map(read),
+      read('read_files'),
+      { ...read('propose_change'), effect: 'platform' as const },
+    ])
   const { deps, requests } = fakeModels((_request, round) =>
     reply(round === 1 ? [call('query_data', { id: 'audit.run' })] : []),
   )
@@ -785,6 +798,7 @@ await test('only the two catalog tools join, and their help is marked as foreign
   const offered = requests[0]!.tools.map((tool) => tool.name)
   assert.deepEqual(offered.slice(-2), ['query_data', 'describe_query'])
   assert.ok(!offered.includes('read_everything'))
+  assert.ok(!offered.includes('read_files') && !offered.includes('propose_change'))
   assert.equal(offered.filter((name) => name === 'create_task').length, 1)
   assert.equal(
     requests[1]!.messages.at(-1)!.content,
@@ -831,7 +845,12 @@ await test('strategist and watcher open tasks, removed fingerprints stay closed'
   )
   await runAgent(first.runId, { store: first.store, ...run.deps })
   assert.equal(first.state.created.length, 1)
-  assert.equal(first.state.created[0]!.fingerprint, 'content.title:example.com/pricing')
+  assert.equal(first.state.created[0]!.prior?.legacy, 'content.title:example.com/pricing')
+  const subject = JSON.stringify(['content.title', 'example.com/Pricing'])
+  assert.equal(
+    first.state.created[0]!.fingerprint,
+    'content.title::' + createHash('sha256').update(subject).digest('hex'),
+  )
   assert.equal(first.state.created[0]!.origin, 'watcher')
   assert.equal(first.state.created[0]!.brief.goal, 'Shorten the pricing title')
   assert.match(run.requests[1]!.messages.at(-1)!.content, /"status":"created"/)

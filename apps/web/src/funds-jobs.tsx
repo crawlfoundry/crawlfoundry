@@ -42,7 +42,7 @@ import {
 } from './funds-data.ts'
 import { orgApi } from './organization-api.ts'
 import type { OrganizationPage } from './organization-context.ts'
-import { euro, usd } from './order-money.tsx'
+import { euro, Price, SupplierAmount, supplierAmount } from './order-money.tsx'
 
 type Money = 'cents' | 'usd'
 type Props = OrganizationPage & {
@@ -108,9 +108,12 @@ export function SpendingJobList(page: Props) {
     }
   }
 
+  const billed = (value: string) => (
+    <SupplierAmount value={value} rate={report.eurPerUsd} workspaceId={null} />
+  )
   const cost = (job: SpendingJob, unit: Money) => {
     const value = job[unit]
-    if (value !== null) return unit === 'usd' ? usd(String(value), locale) : euro(Number(value), locale)
+    if (value !== null) return unit === 'usd' ? billed(String(value)) : euro(Number(value), locale)
     if (unit === 'cents' && job.heldCents) return t('fundsUpTo', { amount: euro(job.heldCents, locale) })
     return job.result === 'running' ? t('fundsPending') : '–'
   }
@@ -262,20 +265,24 @@ export function SpendingJobList(page: Props) {
   const facts = (job: SpendingJob): [string, ReactNode][] => [
     [t('fundsWebsite'), site(job)],
     [t('fundsResult'), result(job)],
-    ...(main ? [[t(both ? 'fundsFromBalance' : 'fundsCost'), cost(job, main)] as [string, string]] : []),
-    ...(both ? [[t('fundsSuppliers'), cost(job, 'usd')] as [string, string]] : []),
+    ...(main
+      ? [[t(both ? 'fundsFromBalance' : 'fundsCost'), cost(job, main)] as [string, ReactNode]]
+      : []),
+    ...(both ? [[t('fundsSuppliers'), cost(job, 'usd')] as [string, ReactNode]] : []),
     ...(Number(job.undeliveredUsd) > 0
-      ? [[t('fundsUndelivered'), usd(job.undeliveredUsd!, locale)] as [string, string]]
+      ? [[t('fundsUndelivered'), billed(job.undeliveredUsd!)] as [string, ReactNode]]
       : []),
     ...(Number(job.openUsd) > 0
       ? [
           [
             t('fundsOpenPart'),
             <Fragment key="open">
-              {t('fundsPartOpen', {
-                amount: usd(job.usd ?? '0', locale),
-                open: usd(job.openUsd!, locale),
-              })}
+              <Price invoice={{ usd: job.openUsd, rate: report.eurPerUsd }}>
+                {t('fundsPartOpen', {
+                  amount: supplierAmount(job.usd ?? '0', locale, report.eurPerUsd),
+                  open: supplierAmount(job.openUsd!, locale, report.eurPerUsd, true),
+                })}
+              </Price>
               <div className="sub">{t(page.linked ? 'fundsOpenLinked' : 'fundsOpenOwn')}</div>
             </Fragment>,
           ] as [string, ReactNode],
@@ -302,15 +309,15 @@ export function SpendingJobList(page: Props) {
           {filter.day ? t('fundsJobsOn', { day: dayText(filter.day, locale, 'long') }) : t('fundsJobs')}
           {total && (
             <span className="fd-sum" role="status">
-              {[
-                show(total, 'jobs', locale),
-                ...(main ? [show(total, main, locale)] : []),
-                ...(both ? [show(total, 'usd', locale)] : []),
-                // A partial job costs more than its part without a result.
-                ...(filter.result === 'undelivered'
-                  ? [t('fundsUndelivered') + ' ' + usd(total.undeliveredUsd, locale)]
-                  : []),
-              ].join(' · ')}
+              {show(total, 'jobs', locale)}
+              {main === 'cents' && <> · {show(total, main, locale)}</>}
+              {(main === 'usd' || both) && <> · {billed(total.usd)}</>}
+              {filter.result === 'undelivered' && (
+                <>
+                  {' '}
+                  · {t('fundsUndelivered')} {billed(total.undeliveredUsd)}
+                </>
+              )}
             </span>
           )}
         </>

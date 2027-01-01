@@ -4,8 +4,10 @@ import { useQuery } from '@tanstack/react-query'
 import type { HeaderBalance as Reply } from '@crawlfoundry/contracts/funds'
 import type { Organization } from '@crawlfoundry/contracts/organization'
 import { Button, Icon } from '@crawlfoundry/ui'
+import { useLiftedBalance } from './balance-lift.ts'
 import { useSessionPage } from './context.ts'
 import { balanceAmount, balanceLabel } from './header-balance-data.ts'
+import { euro } from './order-money-data.ts'
 import { orgApi } from './organization-api.ts'
 
 // Whether this organization showed an amount before. Only then does a loading
@@ -37,7 +39,12 @@ export function HeaderBalance({ org, showName = false }: { org: Organization; sh
   if (hidden) balance = { source: 'unknown', reason: 'none' }
   else if (query.isError) balance = { source: 'unknown', reason: 'unavailable' }
   else if (query.data?.organizationId === org.organizationId) balance = query.data.balance
-  const amount = balanceAmount(balance, locale)
+  const settledAmount = balanceAmount(balance, locale)
+  const lift = useLiftedBalance(
+    org.organizationId,
+    balance?.source === 'wallet' ? balance.availableCents : undefined,
+  )
+  const amount = lift ? euro(lift.cents, locale) : settledAmount
   const pending = !balance && sessionStorage.getItem(roomKey(org)) !== '0'
   const settled = balance && (amount ? '1' : '0')
   useEffect(() => {
@@ -50,7 +57,7 @@ export function HeaderBalance({ org, showName = false }: { org: Organization; sh
   const title = setup ? label + ' · ' + t('esProviderSetUp') : label
   return (
     <Button
-      className="header-funds"
+      className={lift?.rising ? 'header-funds counting' : 'header-funds'}
       variant="ghost"
       title={title}
       href={href(path, params)}
@@ -64,7 +71,11 @@ export function HeaderBalance({ org, showName = false }: { org: Organization; sh
       )}
       <Icon name={setup ? 'plug' : 'wallet'} />
       {(amount ?? pending) && (
-        <strong aria-hidden="true" data-pending={amount ? undefined : ''}>
+        <strong
+          aria-hidden="true"
+          data-pending={amount ? undefined : ''}
+          data-room={lift && settledAmount}
+        >
           {amount}
         </strong>
       )}

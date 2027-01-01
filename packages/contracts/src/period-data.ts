@@ -10,6 +10,20 @@ export const isAfter = (day: string, other: string) => Date.parse(day) > Date.pa
 export const windowDays = (period: { from: string; to: string }) =>
   1 + (Date.parse(period.to) - Date.parse(period.from)) / day
 
+// The same day n months earlier, or the last day of a shorter month.
+export function monthsBefore(day: string, n: number) {
+  const [year = 0, month = 1, date = 1] = day.split('-').map(Number)
+  const last = new Date(Date.UTC(year, month - n, 0)).getUTCDate()
+  return calendarDay(Date.UTC(year, month - 1 - n, Math.min(date, last)))
+}
+
+// Start on the same calendar date and keep the number of days across leap years.
+export function previousYear(current: { from: string; to: string }) {
+  const from = monthsBefore(current.from, 12)
+  return { from, to: shiftDay(from, windowDays(current) - 1) }
+}
+export const yearLimit = 90
+
 // A missing date is a gap. It must not be plotted as a measured zero.
 export function dailyReadings<T extends { date: string }>(days: T[], from: string, size: number) {
   const values = new Map<string, T | undefined>()

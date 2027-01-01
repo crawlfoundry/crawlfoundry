@@ -8,7 +8,11 @@ import { featureClient, ok } from '../features.ts'
 import { expectProblem } from '../client.ts'
 
 await test('answer evidence is scoped, immutable and distinguished from a brand mention', async () => {
-  await using t = await local({ worker: false })
+  await using t = await local({
+    worker: false,
+    autocomplete: { direct: 'google-web' },
+    discovery: { send: { autocomplete: () => assert.fail('No lookup before access checks') } },
+  })
   const { a, b, c } = t.fixture
   const manager = await featureClient(t, 'owner')
   const editor = await featureClient(t, 'editor')
@@ -16,6 +20,10 @@ await test('answer evidence is scoped, immutable and distinguished from a brand 
   const stranger = await featureClient(t, 'other')
   const site = manager.data.sites.find((s) => s.workspaceId === a)
   assert.ok(site)
+  const suggestions = 'keyword-discovery/questions'
+  const topic = { phrase: 'Rosen', market: 'DE', language: 'de' }
+  await expectProblem(await reader.call(suggestions, topic), 403)
+  await expectProblem(await stranger.call(suggestions, topic, a), 404)
   const save = 'documents/save',
     view = 'documents/visibility',
     remove = 'documents/remove'

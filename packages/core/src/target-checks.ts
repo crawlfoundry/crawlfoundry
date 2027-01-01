@@ -4,7 +4,10 @@ import {
   BulkKind,
   bulkKinds,
   bulkLimit,
+  checkNumber,
+  checkTag,
   isLinkFigure,
+  nameTag,
   type BulkInput,
   type BulkOrder,
   type BulkState,
@@ -181,6 +184,18 @@ const rounded = <T extends store.TargetFigures>({ traffic, ...rest }: T) => ({
   ...rest,
   traffic: traffic === null ? null : Math.round(traffic),
 })
+// A legacy #number can select a named list or a single unnamed check, never both.
+export function resolveCheckList(list: string, names: Set<string>) {
+  if (!checkNumber.test(list)) return list
+  const named = nameTag + list
+  const unnamed = checkTag + list
+  if (!names.has(named)) return unnamed
+  if (names.has(unnamed))
+    throw new Fault('invalid_request', {
+      fields: [{ path: 'list', issue: 'use_name_from_lists', allowed: [named, unnamed] }],
+    })
+  return named
+}
 // Every target of all checks once, with its newest figures.
 export function checkedTargets(
   db: Database,
@@ -199,11 +214,19 @@ export function checkedTargets(
     withheld: string[]
   }>()
   return moduleQuery('keywords', db, actor, site, Found, async (tx, s) => {
-    const found = await store.checked(tx, s, filter, { ...range, sort: sorted(sort) })
     const { lists, total: all } = await store.lists(tx, s)
+    const names = new Set(lists.map(({ name }) => name))
+    const selected = filter.list ? { ...filter, list: resolveCheckList(filter.list, names) } : filter
+    const found = await store.checked(tx, s, selected, { ...range, sort: sorted(sort) })
+    const key = (name: string) => {
+      if (!name.startsWith(checkTag)) return name
+      const number = name.slice(checkTag.length)
+      return names.has(nameTag + number) ? name : number
+    }
     return {
-      ...{ total: found.total, all, newest: found.newest, lists },
-      rows: found.rows.map(rounded),
+      ...{ total: found.total, all, newest: found.newest },
+      lists: lists.map((list) => ({ ...list, name: key(list.name) })),
+      rows: found.rows.map((row) => ({ ...rounded(row), lists: row.lists.map(key) })),
       withheld: await keywordDiscovery.withheldParts(tx),
     }
   })

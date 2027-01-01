@@ -6,12 +6,88 @@ import { asJson, type Transport } from './provider-http.ts'
 import { mapsResponse, response } from './keyword-data-protocol.ts'
 import { units } from '../amount.ts'
 import {
+  apiRoot,
+  appPosts,
   mapsResultRoot,
   products,
-  receiptUrl,
+  type receiptUrl,
   resultRoot,
   type PurchasePath,
 } from './dataforseo-products.ts'
+
+export const toolPaths = {
+  storedAnswers: 'ai_optimization/llm_mentions/search_mentions/live',
+  brandJudgement: 'ai_optimization/chat_gpt/llm_responses/live',
+  perplexity: 'ai_optimization/perplexity/llm_responses/live',
+  claude: 'ai_optimization/claude/llm_responses/live',
+  chatgpt: 'ai_optimization/chat_gpt/llm_scraper/live/advanced',
+  gemini: 'ai_optimization/gemini/llm_scraper/live/advanced',
+  webMood: 'content_analysis/summary/live',
+  aiMode: 'serp/google/ai_mode/live/advanced',
+} as const
+type ToolPath = (typeof toolPaths)[keyof typeof toolPaths]
+type ReceiptPath = PurchasePath | (typeof appPosts)[number]['post'] | ToolPath
+type Api = Parameters<typeof receiptUrl>[0] | 'ai_optimization' | 'content_analysis'
+function expectedTool(path: ToolPath) {
+  switch (path) {
+    case toolPaths.aiMode:
+      return { ...products.liveSerp.metadata, se_type: 'ai_mode' }
+    case toolPaths.webMood:
+      return { api: 'content_analysis', function: 'summary' } as const
+    case toolPaths.storedAnswers:
+      return { api: 'ai_optimization', function: 'search_mentions' } as const
+    case toolPaths.brandJudgement:
+    case toolPaths.perplexity:
+    case toolPaths.claude:
+      return { api: 'ai_optimization', function: 'llm_responses' } as const
+    case toolPaths.chatgpt:
+    case toolPaths.gemini:
+      return { api: 'ai_optimization', function: 'llm_scraper' } as const
+  }
+}
+const isToolPath = (path: ReceiptPath): path is ToolPath =>
+  Object.values(toolPaths).some((tool) => tool === path)
+
+function expectedFor(path: ReceiptPath) {
+  if (isToolPath(path)) return expectedTool(path)
+  switch (path) {
+    case 'ai_optimization/chat_gpt/llm_scraper/task_post':
+    case 'ai_optimization/gemini/llm_scraper/task_post':
+      return { api: 'ai_optimization', function: 'llm_scraper' } as const
+    case products.domainSnapshot.path:
+    case products.marketLinks.path:
+    case products.metrics.path:
+    case products.serp.path:
+    case products.maps.path:
+    case products.totals.path:
+    case products.history.path:
+    case products.pages.path:
+    case products.rivals.path:
+    case products.gap.path:
+    case products.linkTotals.path:
+    case products.anchors.path:
+    case products.referrers.path:
+    case products.linkPages.path:
+    case products.linkHistory.path:
+    case products.linkChanges.path:
+    case products.linkGap.path:
+    case products.relatedKeywords.path:
+    case products.keywordSuggestions.path:
+    case products.keywordIdeas.path:
+    case products.liveSerp.path:
+    case products.historicalSerps.path:
+    case products.bulkTraffic.path:
+    case products.bulkRanks.path:
+    case products.bulkReferrers.path:
+    case products.bulkLinks.path:
+    case products.bulkSpam.path:
+    case products.searchHistory.path:
+    case products.businessProfile.path:
+    case products.businessReviews.path:
+    case products.localKeywordMetrics.path:
+      return Object.values(products).find((p) => p.path === path)?.metadata
+  }
+}
 const limit = 1000
 const tagSchema = z.union([keywordTag, z.uuid()])
 const listed = z.string().regex(/^(?:0|[1-9]\d{0,17})(?:\.\d{1,24})?$/)
@@ -70,7 +146,8 @@ export function listedAmountMatches(value: string, confirmed: string) {
 async function amount(send: Transport, line: Receipt) {
   const valid = DecimalAmount.safeParse(line.costUsd)
   if (valid.success) return valid.data
-  if (line.metadata.api !== 'serp' || line.status !== '20000') return null
+  if (line.metadata.api !== 'serp' || line.metadata.function !== 'task_post' || line.status !== '20000')
+    return null
   const maps = line.metadata.se_type === 'maps'
   const raw = await send({ method: 'GET', url: (maps ? mapsResultRoot : resultRoot) + line.id })
   const bill = maps ? mapsResponse(raw) : response(raw)
@@ -106,9 +183,20 @@ function utc(ms: number) {
 
 // After retrieval, id_list may show the result path instead of task_post.
 // It must still be a successful order with the full POST identity.
-function listedPath(path: PurchasePath, url: string, status: string) {
+function listedPath(path: ReceiptPath, url: string, status: string) {
+  const app = appPosts.find((entry) => entry.post === path)
+  if (app)
+    return (
+      (url === 'v3/' + path || url === 'v3/' + app.path + '/task_get/advanced') &&
+      ['20100', '20000', '40601', '40602', '40102', '40106'].includes(status)
+    )
+  if (path.startsWith('ai_optimization/') || path === toolPaths.webMood)
+    return url === 'v3/' + path && ['20000', '40102'].includes(status)
+  if (path === products.localKeywordMetrics.path && !['20000', '40102', '40106'].includes(status))
+    return false
   return (
     url === 'v3/' + path ||
+    (path === products.liveSerp.path && url === 'v3/serp/google/organic/advanced/live') ||
     (path === products.tracking.path &&
       status === '20000' &&
       url === 'v3/serp/google/organic/task_get/advanced') ||
@@ -120,15 +208,10 @@ function listedPath(path: PurchasePath, url: string, status: string) {
 }
 
 // One page of the list. A full page cannot prove that a tag is missing or unique.
-async function readPage(
-  send: Transport,
-  api: Parameters<typeof receiptUrl>[0],
-  datetime_from: string,
-  datetime_to: string,
-) {
+async function readPage(send: Transport, api: Api, datetime_from: string, datetime_to: string) {
   const raw = await send({
     method: 'POST',
-    url: receiptUrl(api),
+    url: apiRoot + api + '/id_list',
     ...asJson([{ datetime_from, datetime_to, limit, include_metadata: true }]),
   }).catch(() => null)
   if (raw === null) return 'unavailable'
@@ -141,12 +224,12 @@ async function readPage(
 // Null when a row contradicts the order or a task or tag appears twice.
 function assign(
   lines: readonly (Line | Pick<Line, 'id'>)[],
-  path: PurchasePath,
+  path: ReceiptPath,
   wanted: ReadonlySet<string>,
   from: string,
   until: string,
 ) {
-  const expected = Object.values(products).find((p) => p.path === path)?.metadata
+  const expected = expectedFor(path)
   if (!expected) return null
   const ids = new Set<string>()
   const found = new Map<string, Receipt>()
@@ -160,7 +243,7 @@ function assign(
     if (
       found.has(tag) ||
       !listedPath(path, url, status) ||
-      Object.entries(expected).some(([key, value]) => metadata[key] !== value) ||
+      !matchesMetadata(path, expected, metadata) ||
       datetime_posted < from ||
       datetime_posted > until ||
       datetime_posted !== utc(Date.parse(datetime_posted))
@@ -169,6 +252,22 @@ function assign(
     found.set(tag, { id, tag, status, costUsd: line.cost, metadata })
   }
   return found
+}
+
+function matchesMetadata(
+  path: ReceiptPath,
+  expected: Record<string, string>,
+  metadata: Record<string, unknown>,
+) {
+  // The queue and the finished review task use different names.
+  if (path === products.businessReviews.path && metadata.api === 'reviews')
+    return metadata.function === 'task_post' && metadata.se === 'google'
+  if (appPosts.some((app) => app.post === path) && metadata.se === undefined) return false
+  if (expected.api === 'ai_optimization' && metadata.se !== undefined) {
+    const engine = path.split('/')[1]
+    if (metadata.se !== engine && !(engine === 'chat_gpt' && metadata.se === 'chatgpt')) return false
+  }
+  return Object.entries(expected).every(([key, value]) => metadata[key] === value)
 }
 
 async function priced(send: Transport, receipts: Receipt[]) {
@@ -196,7 +295,7 @@ const wantedTags = (tags: readonly string[], sentAt: number) => {
 // Labs/Backlinks Live payload. A full page cannot prove uniqueness.
 export async function findReceipts(
   send: Transport,
-  path: PurchasePath,
+  path: ReceiptPath,
   tags: readonly string[],
   sentAt: number,
   purpose: 'delivery' | 'settlement' = 'delivery',
@@ -204,7 +303,7 @@ export async function findReceipts(
 ): Promise<Receipt[] | null> {
   try {
     const wanted = wantedTags(tags, sentAt)
-    const expected = Object.values(products).find((p) => p.path === path)?.metadata
+    const expected = expectedFor(path)
     if (!wanted || !expected) return null
     const now = Date.now()
     const datetime_from = utc(sentAt - 120_000)

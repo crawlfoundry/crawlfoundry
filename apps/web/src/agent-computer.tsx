@@ -1,6 +1,6 @@
 import './agent-computer.css'
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { Button, ChoiceCard, Dialog, Icon, Notice, type SymbolName } from '@crawlfoundry/ui'
+import { Button, Check, ChoiceCard, Dialog, Icon, Notice, type SymbolName } from '@crawlfoundry/ui'
 import {
   names,
   ProgramId,
@@ -269,7 +269,31 @@ export function ComputerPanel({
   )
 }
 
-function Connect({ program, children }: { program: ProgramId; children: ReactNode }) {
+type ConnectProps = { program: ProgramId; children: ReactNode }
+
+function Connect({ subscription, ...props }: ConnectProps & { subscription: boolean }) {
+  const { t } = usePage()
+  const [allowScheduled, allow] = useState(false)
+  const [confirmed, confirm] = useState(false)
+  if (!subscription || !programs[props.program].plan)
+    return <PairingCommand {...props} allowScheduled={false} />
+  if (confirmed) return <PairingCommand {...props} allowScheduled={allowScheduled} />
+  return (
+    <>
+      <Check label={t('pcSchedule')} checked={allowScheduled} change={allow} />
+      <p className="sub pc-text">{t('pcScheduleHint')}</p>
+      <Button variant="primary" onClick={() => confirm(true)}>
+        {t('pcShowCommand')}
+      </Button>
+    </>
+  )
+}
+
+function PairingCommand({
+  program,
+  allowScheduled,
+  children,
+}: ConnectProps & { allowScheduled: boolean }) {
   const { t, locale } = usePage()
   const { issue } = useComputerCommands()
   const [round, again] = useState(0)
@@ -279,7 +303,8 @@ function Connect({ program, children }: { program: ProgramId; children: ReactNod
   useEffect(() => {
     const abort = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
-    issue({ program, language: locale }, abort.signal).then(
+    const body = { program, language: locale, ...(allowScheduled && { allowScheduled }) }
+    issue(body, abort.signal).then(
       (issued) => {
         if (abort.signal.aborted) return
         set({ round, issued })
@@ -294,7 +319,7 @@ function Connect({ program, children }: { program: ProgramId; children: ReactNod
       clearTimeout(timer)
     }
     // One code per opened dialog and per press on the button, never per render.
-  }, [program, round])
+  }, [program, round, allowScheduled])
   if (now?.error !== undefined)
     return (
       <>
@@ -455,7 +480,13 @@ export function ComputerDialog({ close }: { close: () => void }) {
         ) : connecting ? (
           <>
             {!computer ? (
-              <Connect program={program}>{progress}</Connect>
+              <Connect
+                key={view.organizationId + program}
+                program={program}
+                subscription={view.subscription}
+              >
+                {progress}
+              </Connect>
             ) : usable ? (
               <Notice
                 icon="check"

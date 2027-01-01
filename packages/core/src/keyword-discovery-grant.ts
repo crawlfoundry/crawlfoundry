@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { runLimits } from '@crawlfoundry/contracts/keyword-discovery'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
-import type { keywordDiscovery as store } from '@crawlfoundry/database'
+import { keywordDiscovery as store } from '@crawlfoundry/database'
 import { Fault } from './fault.ts'
 import { workspaceSupplier, type DataForSeoProfile } from './provider-settings.ts'
 import { installationAccount } from './providers/dataforseo-config.ts'
@@ -46,7 +46,13 @@ const request: z.ZodType<PaidRequest> = z.discriminatedUnion('product', [
     product: z.literal('metrics'),
     keywords: z.array(keyword).min(1).max(runLimits.metricsPerOrder),
   }),
-  z.strictObject({ product: z.enum(['relatedKeywords', 'keywordSuggestions']), keyword, limit }),
+  z.strictObject({ product: z.literal('relatedKeywords'), keyword, limit }),
+  z.strictObject({
+    product: z.literal('keywordSuggestions'),
+    keyword,
+    limit,
+    questions: z.enum(['pattern', 'volume']).optional(),
+  }),
   z.strictObject({
     product: z.literal('keywordIdeas'),
     keywords: z.array(keyword).min(1).max(20),
@@ -56,6 +62,7 @@ const request: z.ZodType<PaidRequest> = z.discriminatedUnion('product', [
   z.strictObject({ product: z.literal('gap'), domain: WebsiteDomain, own: WebsiteDomain, limit }),
 ])
 const supplierPlan = z.object({
+  relayParts: store.RelayParts.optional(),
   requests: z.array(request).min(1),
   keys: z.array(z.string()).optional(),
 })
@@ -75,7 +82,12 @@ export function expansionNames(plan: store.TaskRow['plan']) {
     JSON.stringify([plan.market, plan.language, product, subject])
   return parsed.data.requests.flatMap((r) => {
     if (r.product === 'relatedKeywords' || r.product === 'keywordSuggestions')
-      return [name(r.product, fold(r.keyword))]
+      return [
+        name(
+          r.product === 'keywordSuggestions' && r.questions ? 'questions' : r.product,
+          fold(r.keyword),
+        ),
+      ]
     if (r.product === 'keywordIdeas') return r.keywords.map((keyword) => name(r.product, fold(keyword)))
     if (r.product === 'domainSnapshot' || r.product === 'gap') return [name(r.product, r.domain)]
     return []
@@ -97,7 +109,11 @@ export function discoverySupplier(
       ? former
       : deps.profile().dataforseo
   const own =
-    profile?.opened && profile.settings.keywords && profile.validUntil > Date.now() ? profile : null
+    profile?.opened &&
+    (profile.settings.keywords || task.plan.relayParts) &&
+    profile.validUntil > Date.now()
+      ? profile
+      : null
   const market = own && own === former ? workspaceSupplier(own, scope) : deps.supplier(scope)
   const binding = task.plan.channel === 'cloud' ? hostedBinding(market) : own && discoveryBinding(own)
   if (!market || !binding) return null

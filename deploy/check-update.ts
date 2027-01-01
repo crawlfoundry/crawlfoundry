@@ -15,7 +15,7 @@ import { capturing, stopFirst } from './wal-session.ts'
 
 import { signedPredecessor } from './release-predecessor.ts'
 import { matchesSource, sourceInstructions, type SourceProbe } from './source-release.ts'
-import { definitionMode, optionalFiles, type OptionalServices } from './optional-services.ts'
+import { definitionMode, labFiles, optionalFiles, type OptionalServices } from './optional-services.ts'
 
 export { Notes }
 
@@ -93,8 +93,10 @@ export function serviceFileMatches(
     )
   if (name === 'agent.yaml')
     return (
-      target === '1cc6b9523f7ac09a3da653f4369aa121d4dced624ea9a59b905294ea184e1b5f' &&
-      hash === '70ff56f5d4a893633eed775013bd6f5b8901575f333a28c169ca2faf7c1acf6f'
+      target === '4249c15ffbe92c2134c4ffa263a0e0abc8c61abc5032ecfa57d3f61815860314' &&
+      (hash === 'b2276301e4943f4610c9eefd5c83e641efe0194d3e4f8a0727bd2a129c4f0073' ||
+        hash === '1cc6b9523f7ac09a3da653f4369aa121d4dced624ea9a59b905294ea184e1b5f' ||
+        hash === '70ff56f5d4a893633eed775013bd6f5b8901575f333a28c169ca2faf7c1acf6f')
     )
   if (name === 'renderer.yaml')
     return (
@@ -103,10 +105,12 @@ export function serviceFileMatches(
     )
   return (
     name === 'compose.yaml' &&
-    target === '53ce2045c66ad02f57d52ec4f7adca65125f435280183008ab0f04a07f892cd7' &&
-    // Schema 641, then backups before the renderer state.
-    (hash === 'ea56743ffbb69da2d51e6d74748e70b15fb0a4ede4b23e9d6dac8f4774feee0f' ||
-      hash === 'ec4b4d2f9f5585f11ee372a6006536918330a0eb005df86e46848cf60092e6b1')
+    target === 'd44b5fd0eb80c7b24fc08023371252b631c79a9be52d66ad7758483efed0a3ff' &&
+    // Schema 641, backups, renderer state, then computer support.
+    (hash === 'c8c09954b307ea2bddc63475fde71e2ce96afda29e64d88f4c55cf6b732501b2' ||
+      hash === 'ea56743ffbb69da2d51e6d74748e70b15fb0a4ede4b23e9d6dac8f4774feee0f' ||
+      hash === 'ec4b4d2f9f5585f11ee372a6006536918330a0eb005df86e46848cf60092e6b1' ||
+      hash === '53ce2045c66ad02f57d52ec4f7adca65125f435280183008ab0f04a07f892cd7')
   )
 }
 const serviceFiles = (i: Services) => [
@@ -118,8 +122,14 @@ const serviceFiles = (i: Services) => [
 const startFiles = (i: Services) => (i.fastStart ? ['start.yaml'] : [])
 // Whether an update would leave every service file as it is.
 export function currentServices(i: Services, templates: string) {
-  const names = [...serviceFiles(i), ...startFiles(i), ...(i.siteCrawl ? ['site-crawl.yaml'] : [])]
+  const names = [
+    ...serviceFiles(i),
+    ...(i.lab ? labFiles(i) : []),
+    ...startFiles(i),
+    ...(i.siteCrawl ? ['site-crawl.yaml'] : []),
+  ]
   return names.every((name) => {
+    if (!lstatSync(join(i.home, name), { throwIfNoEntry: false })?.isFile()) return false
     const [installed, next] = [i.home, templates].map((dir) => readFileSync(join(dir, name), 'utf8'))
     return installed === next
   })
@@ -146,6 +156,7 @@ export function renewDelivered(home: string, templates: string, delivered: Deliv
   for (const [name, digest] of Object.entries(delivered)) {
     const [installed, next] = [home, templates].map((dir) => join(dir, name))
     if (!installed || !next || !existsSync(installed) || !existsSync(next)) continue
+    if (!lstatSync(installed).isFile()) continue
     const [before, after] = [installed, next].map((file) => readFileSync(file, 'utf8'))
     if (before !== after && serviceDigest(String(before)) === digest)
       atomicFile(installed, String(after), definitionMode(name))
@@ -163,6 +174,10 @@ export function upgradeServices(i: Services, templates: string, delivered: Deliv
   replace('compose.yaml')
   if (i.mode === 'nginx') replace('nginx.yaml')
   if (i.renderer) replace('renderer.yaml')
+  if (i.lab)
+    for (const name of labFiles(i)) {
+      if (!existsSync(join(i.home, name))) replace(name)
+    }
   if (i.agentKeyMode) replace('agent.yaml')
   // A disabled suggestions service can leave a shipped file in the installation.
   const name = 'suggestions.yaml'

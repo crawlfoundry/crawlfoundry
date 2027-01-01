@@ -1,6 +1,6 @@
 import { sameMarket } from './documents.ts'
 import { AnyLinkReportDocument, DomainReportDocument } from './market-reports.ts'
-import type { DomainReport, DomainSegment } from './domain-report.ts'
+import { strictSum, type DomainReport, type DomainSegment } from './domain-report.ts'
 import type { AnyLinkReport, LinkReport } from './link-report.ts'
 import type { Market } from './keywords.ts'
 
@@ -103,16 +103,7 @@ export function rivalRows(figures: Figures | undefined) {
 }
 // Rank bands 1–3, 4–10, 11–20, 21–50 and 51–100 of the organic market keywords.
 export function marketBands(figures: Figures | undefined) {
-  const o = totalsRow(figures)?.organic
-  if (!o) return undefined
-  const v = (x: number | undefined) => x ?? 0
-  return [
-    v(o.pos1) + v(o.pos2_3),
-    v(o.pos4_10),
-    v(o.pos11_20),
-    v(o.pos21_30) + v(o.pos31_40) + v(o.pos41_50),
-    v(o.pos51_100),
-  ]
+  return segmentBands(totalsRow(figures)?.organic)
 }
 
 // Saved keyword or link gaps of a domain: the newest module per rival.
@@ -201,18 +192,25 @@ export function monthSeries(figures: Figures | undefined, metric: MonthMetric) {
   }
   return values
 }
-// Rank bands 1–3, 4–10, 11–20, 21–50 and 51–100 of a market row.
-export function bandsOf(row: MarketRow | undefined) {
-  const o = row?.organic
-  if (!o || o.keywords === undefined || o.pos1 === undefined) return undefined
-  const v = (x: number | undefined) => x ?? 0
-  return [
-    v(o.pos1) + v(o.pos2_3),
-    v(o.pos4_10),
-    v(o.pos11_20),
-    v(o.pos21_30) + v(o.pos31_40) + v(o.pos41_50),
-    v(o.pos51_100),
+export function topThree(o: DomainSegment | undefined) {
+  return strictSum(o, ['pos1', 'pos2_3']) ?? null
+}
+export function sharedTop10(o: DomainSegment | undefined) {
+  return strictSum(o, ['pos1', 'pos2_3', 'pos4_10']) ?? null
+}
+// Rank bands 1–3, 4–10, 11–20, 21–50 and 51–100 require all parts.
+export function segmentBands(o: DomainSegment | undefined) {
+  const bands = [
+    topThree(o),
+    o?.pos4_10,
+    o?.pos11_20,
+    strictSum(o, ['pos21_30', 'pos31_40', 'pos41_50']),
+    o?.pos51_100,
   ]
+  return bands.every((value) => value != null) ? bands : undefined
+}
+export function bandsOf(row: MarketRow | undefined) {
+  return row?.organic?.keywords == null ? undefined : segmentBands(row.organic)
 }
 
 // Days of the period over the days of an average month: monthly supplier

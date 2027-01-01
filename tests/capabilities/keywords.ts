@@ -11,6 +11,7 @@ export const plainTexts: PlainTexts = {
 
 const phrases = [
   [sample.keyword, 'laufschuhe damen', 'Laufschuhe'],
+  [sample.question, 'Womit pflege ich Rosen', null],
   [sample.planned, 'laufschuhe herren', 'Laufschuhe'],
   [sample.measured, 'wanderschuhe', 'Altes Thema'],
   // The examples delete one and bring the other back.

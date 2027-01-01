@@ -2,16 +2,11 @@
 .header-funds [data-pending] {
   min-width: 8ch;
 }
-/* Language, display and signing out. */
-.top-session {
-  display: contents;
-}
 /* A phone has no room beside the website name. The links still name the amount
    and their page. */
 @container (max-width:560px) {
   .header-funds strong,
-  .top-label,
-  .top-session {
+  .top-label {
     display: none;
   }
   .session-shell .top {
@@ -22,7 +17,7 @@
     padding-inline: 6px;
   }
   .session-shell .utilities {
-    flex: 1;
+    flex: 0 1 auto;
     min-width: 0;
     flex-wrap: nowrap;
   }
@@ -39,4 +34,104 @@
 .account-choice > :first-child {
   flex: 1;
   min-width: 0;
+}
+/* What became of a change stands beside its box. The place is kept, so no row ever grows. */
+.account-mark {
+  flex: none;
+  width: 142px;
+  font-size: 13px;
+}
+.account-mark > div,
+.account-mark .btn.pop-face {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  color: inherit;
+  white-space: nowrap;
+}
+.account-mark .btn.pop-face {
+  margin: -8px -6px -8px 0;
+  padding-inline: 6px;
+  font-size: inherit;
+}
+.account-mark svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.account-why {
+  margin: 0;
+  padding: 12px 14px;
+  color: var(--fg);
+  white-space: normal;
+}
+/* A phone keeps the sign, its words are still read out. */
+@container (max-width:560px) {
+  .account-choice {
+    gap: 8px;
+  }
+  .account-mark {
+    width: 28px;
+  }
+  .account-mark :is([role='status'], .pop-face) > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+/* After a top-up the amount counts up. The final one already has its room, so nothing beside
+   it moves. */
+.header-funds strong[data-room] {
+  justify-items: end;
+  font-variant-numeric: tabular-nums;
+}
+@container (min-width:561px) {
+  .header-funds strong[data-room] {
+    display: inline-grid;
+  }
+}
+.header-funds strong[data-room]::after {
+  content: attr(data-room);
+  height: 0;
+  visibility: hidden;
+}
+.header-funds.counting {
+  position: relative;
+  color: var(--primary);
+}
+/* A phone shows only the wallet. The amount appears beside it while it counts. */
+@container (max-width:560px) {
+  .header-funds.counting strong {
+    display: inline-grid;
+    position: absolute;
+    z-index: 2;
+    right: 100%;
+    padding: 4px 0 4px 20px;
+    background: linear-gradient(90deg, transparent, var(--surface) 18px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .header-funds.counting::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border: 2px solid var(--primary);
+    border-radius: var(--control);
+    pointer-events: none;
+    animation: balance-rise 1.6s ease-out both;
+  }
+}
+@keyframes balance-rise {
+  from {
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
 }

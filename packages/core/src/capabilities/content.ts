@@ -76,15 +76,13 @@ import {
 } from '../index.ts'
 import { samePageTasks } from '../task-work.ts'
 import type { z } from 'zod'
+import { comparisonCapabilities } from './content-comparison.ts'
 import { clicks, fact, opportunities, score, steps, task } from './content-scores.ts'
 import { wrong } from './execute.ts'
 import { refused } from './overview.ts'
 import { asFile, fromTrash, toTrash } from './items.ts'
 import { nextPage, offset } from './paging.ts'
 import { area, capability, tool, type Answer, type Call } from './registry.ts'
-
-// Content of the own website: what to work on, what to check, what to link and what a
-// writer needs to know. The agent writes, nothing here generates or publishes a text.
 
 const link = addresses.sitePaths.content
 const searchFields = ['clicks', 'clicksBefore', 'impressions', 'position']
@@ -376,8 +374,8 @@ const check = capability({
   outward: true,
   title: { de: 'Text oder Seite prüfen', en: 'Check a text or page' },
   text: {
-    de: 'Prüft einen Text oder eine Seite der Website auf Aufbau, Lesbarkeit, Keyword, Zahlen ohne Beleg und Widersprüche zu geprüften Fakten des Kunden. Seine Regeln und Entscheidungen stehen ungeprüft in clientRules, vergleiche den Text selbst damit. Speichert nichts.',
-    en: 'Checks a text or a page of the website for structure, readability, keyword, figures without proof and conflicts with reviewed facts of the client. The rules and decisions of the client come unchecked in clientRules, compare the text with them yourself. Stores nothing.',
+    de: 'Prüft einen Text oder eine Seite der Website auf Aufbau, Lesbarkeit, Keyword, Zahlen ohne Beleg, unerwünschte Wörter und Widersprüche zu geprüften Fakten des Kunden. Seine Regeln und Entscheidungen stehen ungeprüft in clientRules, vergleiche den Text selbst damit. Speichert nichts.',
+    en: 'Checks a text or a page of the website for structure, readability, keyword, figures without proof, words to avoid and conflicts with reviewed facts of the client. The rules and decisions of the client come unchecked in clientRules, compare the text with them yourself. Stores nothing.',
   },
   input: CheckInput,
   output: Checked,
@@ -680,6 +678,7 @@ function shorten(body: ContentBriefBody, include: Part[] | undefined): ContentBr
     questions: wants('questions') ? body.questions : null,
     related: wants('results') ? body.related.slice(0, 20) : [],
     results: wants('results') ? body.results : null,
+    words: wants('facts') ? body.words : undefined,
     facts: !wants('facts')
       ? []
       : body.facts.map((fact) => {
@@ -710,6 +709,7 @@ function briefOf(body: ContentBriefBody, include?: Part[]): Brief {
     intent: intent && { value: intent.value, ...read(intent) },
     volume: volume && { value: volume.value, ...read(volume) },
     notes: own.notes,
+    ...(own.words && { words: own.words }),
     outline: own.outline,
     questions: questions && { items: questions.items, ...read(questions) },
     related,
@@ -745,6 +745,7 @@ const briefTexts = [
   'brief.related',
   'brief.results',
   'brief.facts',
+  'brief.words',
   'brief.linkTargets',
   'brief.overlaps',
 ]
@@ -760,7 +761,7 @@ const plan = capability({
   input: BriefSaveInput,
   output: WritingPlan,
   rest: { method: 'POST', path: '/content/plan' },
-  untrusted: ['goal', 'outline', 'pageOne.topics', 'facts', 'missingFacts', 'linkTargets'],
+  untrusted: ['goal', 'outline', 'pageOne.topics', 'facts', 'words', 'missingFacts', 'linkTargets'],
   example: { keyword: 'rosen pflegen' },
   async run({ db, actor, site }, input) {
     const data = await writingPlan(db, actor, site.id, request(input))
@@ -936,6 +937,7 @@ export const content = area(
   { de: 'Content', en: 'Content' },
   {
     tools: [
+      ...comparisonCapabilities,
       tool(
         {
           name: 'content_inventory',

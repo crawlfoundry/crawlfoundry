@@ -1,3 +1,4 @@
+import { contentGate } from './content-gate.ts'
 import { z } from 'zod'
 import { PackageId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
@@ -10,6 +11,9 @@ import {
 } from '@crawlfoundry/contracts/agents'
 import type { Window } from '@crawlfoundry/contracts/analytics'
 import { findingTitle, ruleText, type RuleLocale } from '@crawlfoundry/contracts/audit-export'
+import { isDeepStrictEqual } from 'node:util'
+import { recommendations } from './action-evidence.ts'
+import { keywordView } from './keyword-orders.ts'
 import { WorkTeam } from '@crawlfoundry/contracts/evidence'
 import { calendarDay } from '@crawlfoundry/contracts/monitoring'
 import {
@@ -64,13 +68,15 @@ import {
 } from '@crawlfoundry/database'
 import { Fault, digest } from './access.ts'
 import { companyFacts } from './agent-company.ts'
+import { briefPage, freeKey, plainPage } from './task-keys.ts'
 import { uuidFrom } from './agent-tools.ts'
 import { openSearchWork } from './evidence.ts'
 import { selected } from './selected-work.ts'
-import { findingWords, type FindingReaders } from './finding-words.ts'
+import { findingWords, repairWords, type FindingReaders } from './finding-words.ts'
 import { localeOf } from './market-access.ts'
 import {
   suggestionGoal,
+  suggestionTitle,
   suggestionWords,
   taskSuggestions,
   type SuggestionReaders,
@@ -88,6 +94,8 @@ const refusals = {
   invalid: 'invalid_request',
   not_found: 'not_found',
   // Reading the task again shows who works on it and what is new.
+  claim_required: 'conflict',
+  question_pending: 'conflict',
   busy: 'conflict',
   outdated: 'conflict',
   conflict: 'conflict',
@@ -95,6 +103,8 @@ const refusals = {
   limit_reached: 'limit_reached',
 } as const satisfies Record<taskWork.Refused, string>
 function accepted<T extends { status: string }>(result: T) {
+  if (result.status === 'claim_required' || result.status === 'question_pending')
+    throw new Fault('conflict', { reason: result.status })
   if (Object.hasOwn(refusals, result.status))
     throw new Fault(refusals[result.status as taskWork.Refused])
   return result as Exclude<T, { status: taskWork.Refused }>
@@ -108,9 +118,20 @@ function findingOf(task: AnyTask) {
   const found = 'workspaceId' in task && task.before.state === 'retained' && task.before.snapshot
   return found && 'rule' in found ? found : null
 }
+function groupWords(task: AnyTask, locale: RuleLocale) {
+  if (!('workspaceId' in task) || task.before.state !== 'retained' || !('group' in task.before)) return
+  const { group, snapshot } = task.before
+  return group && snapshot
+    ? repairWords(group, locale, ruleText(snapshot.rule, locale).title, snapshot.rule)
+    : undefined
+}
 function taskTitle(task: AnyTask, locale: RuleLocale) {
   const found = findingOf(task)
-  return found ? findingTitle(found, locale) : taskSubject(task)
+  if (found) return groupWords(task, locale)?.title ?? findingTitle(found, locale)
+  const measured = 'workspaceId' in task && task.kind === 'data' && task.before
+  return measured && measured.state === 'retained'
+    ? suggestionTitle(measured.snapshot, locale)
+    : taskSubject(task)
 }
 // Every task of the website with its column. The three kinds of evidence keep
 // their own storage, tasks without evidence come from their brief.
@@ -157,15 +178,6 @@ async function entries(tx: Tx, s: Scope, actor: Principal, only?: PackageId): Pr
   })
 }
 
-// The same page with or without scheme, www and closing slash.
-const plainPage = (url: string) =>
-  url
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\//, '')
-    .replace(/^www\./, '')
-    .replace(/[?#].*$/, '')
-    .replace(/\/+$/, '')
 type Choice = Pick<z.output<typeof TaskQuery>, 'source' | 'priority' | 'page'>
 function chosen(item: TaskItem, by: Choice, domain: string) {
   const page = by.page && plainPage(by.page.startsWith('/') ? domain + by.page : by.page)
@@ -298,8 +310,11 @@ export function readTask(db: Database, actor: Principal, site: WorkspaceId, task
     const detail: TaskDetail = await readDetail(tx, s, actor, record, Date.now())
     const found = findingOf(entry.task)
     const language = await localeOf(tx, s)
+    const group = groupWords(entry.task, language)
     const measured = 'kind' in entry.task && entry.task.kind === 'data' ? entry.task : null
     // The words of the task repeat its evidence. A program reads them only as long as the evidence.
+    if (measured?.source === 'study' && measured.before.state !== 'retained')
+      throw new Fault('not_found')
     const closed = measured && actor.kind !== 'session' && measured.before.state !== 'retained'
     return {
       item: entry.item,
@@ -308,8 +323,8 @@ export function readTask(db: Database, actor: Principal, site: WorkspaceId, task
       constraints: record.brief?.body.constraints ?? [],
       finding: entry.task,
       fix: found
-        ? ruleText(found.rule, language).fix
-        : measured && suggestionGoal(measured.source, language),
+        ? [group?.goal, ruleText(found.rule, language).fix].filter(Boolean).join(' ')
+        : measured && suggestionGoal(measured.source, language, measured.targetPage),
       company: profile && companyFacts(profile),
       claim: (await taskWork.claims(tx, s)).find((held) => held.packageId === id) ?? null,
       lastStep: record.steps.at(-1)?.seq ?? 0,
@@ -375,29 +390,17 @@ export function claimWork(
 export function claimNext(db: Database, actor: Principal, site: WorkspaceId, raw: ClaimNext) {
   const input = ClaimNext.parse(raw)
   return moduleCommand('agents', db, actor, WorkspaceId.parse(site), async (tx, s) => {
-    const before = new Set((await taskWork.claims(tx, s)).map((claim) => claim.packageId))
     const open = (await entries(tx, s, actor))
-      .filter(
-        ({ item }) =>
-          chosen(item, input, s.domain) &&
-          item.deferredUntil === null &&
-          (before.has(item.packageId) || item.free),
-      )
+      .filter(({ item }) => item.free && chosen(item, input, s.domain))
       .map((entry) => entry.item)
-      .sort(
-        (a, b) =>
-          Number(before.has(b.packageId)) - Number(before.has(a.packageId)) ||
-          rank[a.priority] - rank[b.priority] ||
-          a.createdAt - b.createdAt,
-      )
-    for (const { packageId } of open) {
-      // One key per task, so a lost answer finds its claim again.
-      const key = uuidFrom(digest(JSON.stringify(['cf/claim-next/v1', input.key, packageId])))
-      const result = await taskWork.claim(tx, s, packageId, { ...input, key })
-      if (result.status === 'claimed') return WorkClaimed.parse({ packageId, ...result })
-      if (result.status === 'limit') throw new Fault('limit_reached')
-    }
-    return null
+      .sort((a, b) => rank[a.priority] - rank[b.priority] || a.createdAt - b.createdAt)
+    const result = await taskWork.claimNext(
+      tx,
+      s,
+      input,
+      open.map((item) => item.packageId),
+    )
+    return result && accepted(result)
   })
 }
 // held is the run or the task of the own claim.
@@ -464,7 +467,8 @@ export async function submitResult(
     )
     // A file outside the connection takes the whole result back.
     if (connection && files) allowedFiles(connection, files)
-    return ResultSubmitted.parse(result)
+    const { content } = await contentGate(tx, s, input.body.pages, files)
+    return ResultSubmitted.parse({ ...result, content })
   })
 }
 export function withdrawResult(
@@ -505,7 +509,7 @@ export function unlinkTask(
 
 // Opening and changing ---------------------------------------------------------------
 
-export { taskSuggestions }
+export { suggestionTitle, taskSuggestions }
 // A domain that links to rivals and not to this website, as a task.
 export function linkGapTask(
   gap: Pick<z.input<typeof FreeTaskInput>, 'evidence' | 'measuredAt'> & {
@@ -541,13 +545,17 @@ export async function suggestTaskPages(...args: Parameters<typeof findTaskPages>
 
 // The same subject, or the same goal for the same pages, is the same task.
 function freeTask(input: z.output<typeof FreeTaskInput>) {
-  const goal = input.goal.toLowerCase().replace(/\s+/g, ' ')
-  const pages = [...new Set(input.pages.map(plainPage))].sort()
+  const { fingerprint, ...lookup } = freeKey(input)
   const body: Partial<WorkBrief> = {
     goal: input.goal,
     rationale: input.rationale,
     affected: input.pages.length
-      ? [{ group: 'Pages', items: [...new Set(input.pages)].map((target) => ({ target })) }]
+      ? [
+          {
+            group: 'Pages',
+            items: [...new Set(input.pages.map(briefPage))].map((target) => ({ target })),
+          },
+        ]
       : [],
     evidence: input.evidence.map(({ label, value, url }, i) => ({
       source: 'stated',
@@ -558,18 +566,24 @@ function freeTask(input: z.output<typeof FreeTaskInput>) {
     })),
     acceptance: input.acceptance,
   }
-  return { fingerprint: 'free:' + digest(input.subject ?? JSON.stringify([goal, pages])), body }
+  return { fingerprint, body: { ...body, ...lookup } }
 }
 // Inside the transaction of another area, which opens the module "agents" itself. Say when the data
 // was read (measuredAt), or a matter that comes back after its task was done stays closed.
-export async function openTask(tx: Tx, s: Scope, raw: CreateTask, words?: taskWork.TaskWords) {
+export async function openTask(
+  tx: Tx,
+  s: Scope,
+  raw: CreateTask,
+  words?: taskWork.TaskWords,
+  findingKey?: string,
+) {
   const input = CreateTask.parse(raw)
   const opened = async () => {
     switch (input.from) {
       case 'free': {
         const { fingerprint, body } = freeTask(input.task)
         const { measuredAt = null } = input.task
-        return taskWork.create(tx, s, fingerprint, body, input.priority, measuredAt)
+        return taskWork.create(tx, s, fingerprint, { ...body, findingKey }, input.priority, measuredAt)
       }
       case 'finding': {
         const task = selected(await evidence.create(tx, s, input.finding))
@@ -581,6 +595,9 @@ export async function openTask(tx: Tx, s: Scope, raw: CreateTask, words?: taskWo
         return taskWork.opened(tx, s, { task }, input.priority)
       }
       case 'suggestion':
+        if (!/^[a-f0-9]{64}$/.test(input.ref)) throw new Fault('not_found')
+        if (!words || !(await recommendations(tx, s)).some((row) => row.ref === input.ref))
+          return taskWork.opened(tx, s, { ref: input.ref }, input.priority)
         await evidence.deriveData(tx, s, [input.ref])
         if (words) await taskWork.describe(tx, s, { ref: input.ref }, words)
         return taskWork.opened(tx, s, { ref: input.ref }, input.priority)
@@ -596,11 +613,17 @@ async function wordsOf(
   site: WorkspaceId,
   input: z.output<typeof CreateTask>,
 ) {
-  if (input.from === 'finding') return findingWords(db, actor, readers, site, input.finding)
+  if (input.from === 'finding')
+    return { words: await findingWords(db, actor, readers, site, input.finding), expected: undefined }
   if (input.from !== 'suggestion') return undefined
   const found = (await taskSuggestions(db, actor, site)).find(({ ref }) => ref === input.ref)
-  return found && suggestionWords(db, actor, readers, site, found)
+  if (!found) return undefined
+  return {
+    words: await suggestionWords(db, actor, readers, site, found),
+    expected: found,
+  }
 }
+
 // readers name who may read what a task from stored evidence tells. For a person all are the same.
 type Readers = FindingReaders & SuggestionReaders
 export async function createTask(
@@ -611,10 +634,21 @@ export async function createTask(
   readers: Readers = { audit: actor, search: actor, rankings: actor },
 ) {
   const input = CreateTask.parse(raw)
-  const words = await wordsOf(db, actor, readers, WorkspaceId.parse(site), input)
-  return moduleCommand('agents', db, actor, WorkspaceId.parse(site), (tx, s) =>
-    openTask(tx, s, input, words),
-  )
+  const view = input.from === 'suggestion' ? keywordView(db) : db
+  const prepared = await wordsOf(view, actor, readers, WorkspaceId.parse(site), input)
+  return moduleCommand('agents', view, actor, WorkspaceId.parse(site), async (tx, s) => {
+    if (input.from === 'suggestion' && prepared?.expected) {
+      const match = (await recommendations(tx, s)).find((candidate) => candidate.ref === input.ref)
+      if (!match)
+        return TaskCreated.parse(
+          accepted(await taskWork.opened(tx, s, { ref: input.ref }, input.priority)),
+        )
+      if (!isDeepStrictEqual(match, prepared.expected)) throw new Fault('conflict')
+      if (match.finding.source === 'study' && new URL(match.finding.url).hostname !== s.domain)
+        throw new Fault('conflict')
+    }
+    return openTask(tx, s, input, prepared?.words)
+  })
 }
 const changed = (packageId: PackageId, status: string) =>
   TaskChanged.parse({ packageId, ...accepted({ status }) })

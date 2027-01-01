@@ -10,6 +10,12 @@ Archiving closes something without losing data. Deleting puts it in the trash. N
 | How long          | As long as you like.                                                       | Until you restore it. The final deletion is switched off. |
 | Who may do it     | Whoever manages the website or client. The organization only by its owner. | Owner and admins. The organization only by its owner.     |
 
+An invitation pauses while the organization or a client or website named in it is archived. It works again after restoration if it is still valid.
+
+Moving a client or website to the trash removes it from open invitations for good. If you delete a client with its websites, those websites are removed too. The same link still works for the other clients or websites until it expires. If none remain or you delete the organization, the invitation ends.
+
+When you [transfer a website](site-transfer.md), open invitations lose access to that website even if you restore it later. They never grant access to the copy in the new organization.
+
 ## Restore something
 
 1. Open **Settings → Organization → Archive and trash**.
@@ -32,7 +38,7 @@ It is switched off for now, automatically and by hand. When it is switched on, 3
 If you delete a keyword, a list, a report, a knowledge entry or a schedule, it stays in the trash of the website for 30 days. After that it is gone for good.
 
 - Right after deleting, **Undo** brings it back.
-- Later you open the trash with the icon at the top of the page of that area. It shows who deleted something, also when it was a connected program, and how many days are left.
+- To find deleted items later, open **Trash** in the same area. It shows who deleted something, also when it was a connected program, and how many days are left.
 - What was deleted together stands together and comes back with one click.
 - Schedules and agents stay paused after that until you start them.
 - If something cannot come back, for example because its name is in use again, the reason and the next step stand beside it.

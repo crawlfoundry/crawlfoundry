@@ -1,6 +1,27 @@
 import { auditRemedyMessages } from './audit-remedy-messages.ts'
 
 export const auditProofMessages = {
+  auOutsideTitle: ['Titel außerhalb des Seitenkopfs', 'Titles outside the page head'],
+  auOutsideDescription: ['Beschreibung außerhalb des Seitenkopfs', 'Descriptions outside the page head'],
+  auNoWidth: ['Breite fehlt', 'Width missing'],
+  auBadWidth: ['Breite ungültig', 'Invalid width'],
+  auBadRefresh: ['Zeit oder Ziel ungültig', 'Invalid delay or destination'],
+  auClickOnly: ['Klickbare Links ohne Adresse', 'Clickable links without an address'],
+  auWithoutMain: [
+    'Kein Hauptbereich angegeben. Wir vergleichen den sichtbaren Seitentext.',
+    'No main area declared. We compare visible page text.',
+  ],
+  auOtherHostFiles: [
+    'Dateien auf dieser Subdomain bleiben ungeprüft.',
+    'Files on this additional host remain unchecked.',
+  ],
+  auWordsUncertain: ['Wortzahl unsicher', 'Word count uncertain'],
+  auIncomingAtLeast: ['Mindestens {count, number}', 'At least {count, number}'],
+  auFallbackImages: ['Davon Ersatzbilder', 'Of which fallback images'],
+  auImageCandidate: ['Mögliche Bildquelle', 'Possible image source'],
+  auFileVariant: ['Variante ungeprüft', 'Variant not checked'],
+  auFilesIncomplete: ['Die Dateiliste ist unvollständig.', 'The file list is incomplete.'],
+  auBrowserElements: ['Elemente vor und nach dem Laden', 'Elements before and after loading'],
   auOtherContent: ['Weitere Seiten mit gleichem Haupttext', 'Other pages with identical main text'],
   auProofContent: ['Haupttext', 'Main text'],
   auProofMatching: ['Gleiche Inhalte auf anderen Seiten', 'Matching content on other pages'],
@@ -31,13 +52,30 @@ export const auditProofMessages = {
     'Die Angaben stammen aus dem HTML. Die Dateien wurden dafür nicht abgerufen. Ein Strich steht für eine fehlende oder nicht auswertbare Größenangabe.',
     'These details come from the HTML. No files were fetched for this check. A dash indicates a missing or unusable dimension.',
   ],
+  auFileType_image: ['Bild', 'Image'],
+  auFileType_script: ['Skript', 'Script'],
+  auFileType_style: ['Stilvorlage', 'Stylesheet'],
+  auFileType_html: ['Webseite', 'Web page'],
+  auFileType_text: ['Text', 'Text'],
+  auFileType_json: ['Daten', 'Data'],
+  auFileType_pdf: ['PDF', 'PDF'],
+  auFileTypeUnknown: ['Dateityp –', 'File type –'],
+  auFileCache: ['Speichern geregelt', 'Cache instructions present'],
   auProofSourceMeasured: [
-    'Bildmaße, Alt-Text und Ladeart stammen aus dem HTML. Der Statuscode stammt aus der HTTP-Antwort. Ein Strich steht für eine fehlende oder nicht auswertbare Größenangabe.',
-    'Image dimensions, alt text and loading behavior come from the HTML. The status code comes from the HTTP response. A dash indicates a missing or unusable dimension.',
+    'Bildmaße, Alt-Text und Ladeart stammen aus dem HTML. Der Statuscode stammt aus der HTTP-Antwort. Die Zeit gilt bis zum Antwortbeginn. Ein Strich steht für fehlende oder unklare Angaben.',
+    'Image dimensions, alt text and loading behavior come from the HTML. The status code comes from the HTTP response. Timing ends when the site starts responding. A dash indicates missing or ambiguous information.',
+  ],
+  auFileCoverage: [
+    '{checked} Dateien geprüft, {unchecked} ungeprüft. {limit} wegen der Grenze, {robots} durch robots.txt gesperrt, {throttled} gebremst, {restricted} mit beschränktem Zugang, {unreachable} nicht erreichbar.',
+    '{checked} files checked, {unchecked} unchecked. Of those, {limit} exceeded the limit, {robots} were blocked by robots.txt, {throttled} were rate limited, {restricted} had restricted access and {unreachable} were unreachable.',
+  ],
+  auFileLimit: [
+    'Pro Lauf prüfen wir bis zu {limit} Dateien. Die Größe siehst du, wenn die Website sie angibt.',
+    'We check up to {limit} files per run. Sizes appear when the website reports them.',
   ],
   auProofStatusCount: [
-    'Status gemessen bei {measured, number} von {total, plural, one {# Beispiel} other {# Beispielen}} · {errors, plural, one {# Fehlerantwort} other {# Fehlerantworten}} (4xx/5xx)',
-    'Status measured for {measured, number} of {total, plural, one {# example} other {# examples}} · {errors, plural, one {# error response} other {# error responses}} (4xx/5xx)',
+    'Status gemessen bei {measured, number} von {total, plural, one {# Beispiel} other {# Beispielen}} · {errors, plural, one {# Fehlerantwort} other {# Fehlerantworten}}',
+    'Status measured for {measured, number} of {total, plural, one {# example} other {# examples}} · {errors, plural, one {# error response} other {# error responses}}',
   ],
   auProofStatusNone: [
     'Für die gezeigten Beispiele liegt keine verwertbare HTTP-Antwort vor.',

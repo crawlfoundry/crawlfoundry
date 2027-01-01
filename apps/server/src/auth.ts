@@ -189,13 +189,13 @@ function guardKey(actor: Extract<Principal, { kind: 'api' | 'mcp' }>) {
 // use is written at most once a minute per key.
 export function readerGuard(
   db: Database,
-  { limit = 300, window = 60000, now = Date.now, touch = touchReader } = {},
+  { limit = 300, window = 60000, now = Date.now, touch = touchReader, sessions = false } = {},
 ) {
   const keys = new Map<string, { start: number; count: number; touched: number }>()
   return async (actor: Principal) => {
-    if (actor.kind === 'own_agent') throw new Fault('forbidden')
-    if (actor.kind === 'session') return actor
-    const key = guardKey(actor)
+    if (actor.kind === 'own_agent' || actor.kind === 'chat') throw new Fault('forbidden')
+    if (actor.kind === 'session' && !sessions) return actor
+    const key = actor.kind === 'session' ? digest(actor.sessionId) : guardKey(actor)
     const time = now()
     const prior = keys.get(key)
     const entry =
@@ -206,7 +206,7 @@ export function readerGuard(
       throw new Fault('rate_limited', {
         retryAfter: Math.max(1, Math.ceil((entry.start + window - time) / 1000)),
       })
-    if (time - entry.touched >= window) {
+    if (actor.kind !== 'session' && time - entry.touched >= window) {
       try {
         await touch(db, actor)
       } catch (error) {

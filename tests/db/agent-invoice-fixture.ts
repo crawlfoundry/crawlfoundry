@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { digest } from '@crawlfoundry/core'
 import { compareInvoice, Invoice } from '@crawlfoundry/core/invoice'
 import { maintain } from '@crawlfoundry/database/operator'
 
@@ -30,4 +31,10 @@ export async function checkAgentInvoice(
     report.orders.reduce((sum, o) => sum + o.walletCapturedCents, 0),
     captured,
   )
+  const extra = { provider: 'openrouter', externalId: 'unmatched-call', amountUsd: '0.01' }
+  const extended = Invoice.parse({ ...file, totalUsd: '0.04', items: [...items, extra] })
+  assert.deepEqual(compareInvoice(extended, evidence).findings, [
+    { issue: 'missing_receipt', receipt: 'openrouter:' + digest(extra.externalId) },
+  ])
+  return report.orders
 }

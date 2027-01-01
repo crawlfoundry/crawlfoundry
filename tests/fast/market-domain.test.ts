@@ -58,7 +58,7 @@ const scope: Scope = {
   customer: config.customerId,
   writable: true,
   revision: 1,
-  domain: 'www.x-trem1.de',
+  domain: 'www.rad-werk1.example',
   organization: 'Shop',
 }
 const raw = (domain: string, kind: 'domainSnapshot' | 'marketLinks' = 'domainSnapshot') => ({
@@ -72,14 +72,14 @@ const raw = (domain: string, kind: 'domainSnapshot' | 'marketLinks' = 'domainSna
 
 await test('www is left out only when a website remains', () => {
   for (const [host, expected] of [
-    ['www.x-trem1.de', 'x-trem1.de'],
-    ['x-trem1.de', 'x-trem1.de'],
+    ['www.rad-werk1.example', 'rad-werk1.example'],
+    ['rad-werk1.example', 'rad-werk1.example'],
     ['www.shop.co.uk', 'shop.co.uk'],
-    ['www.shop.x-trem1.de', 'shop.x-trem1.de'],
-    ['shop.x-trem1.de', 'shop.x-trem1.de'],
-    ['www.xn--mller-kva.de', 'xn--mller-kva.de'],
-    ['www2.shop.de', 'www2.shop.de'],
-    ['wwwshop.de', 'wwwshop.de'],
+    ['www.shop.rad-werk1.example', 'shop.rad-werk1.example'],
+    ['shop.rad-werk1.example', 'shop.rad-werk1.example'],
+    ['www.xn--bcher-kva.example', 'xn--bcher-kva.example'],
+    ['www2.shop.example', 'www2.shop.example'],
+    ['wwwshop.example', 'wwwshop.example'],
     // Nothing that is a website of its own would remain.
     ['www.de', 'www.de'],
     ['www.co.uk', 'www.co.uk'],
@@ -89,39 +89,42 @@ await test('www is left out only when a website remains', () => {
 })
 
 await test('requests for market data share one target, the website keeps its name', () => {
-  assert.equal(BacklinkQuery.parse({ domain: 'WWW.X-Trem1.de', span: 30 }).domain, 'x-trem1.de')
   assert.equal(
-    StatusQuery.parse({ domain: 'www.x-trem1.de', group: 'keywords', market }).domain,
-    'x-trem1.de',
+    BacklinkQuery.parse({ domain: 'WWW.Rad-Werk1.example', span: 30 }).domain,
+    'rad-werk1.example',
   )
   assert.equal(
-    OpenSurface.parse({ domain: 'www.x-trem1.de', surface: 'backlinks' }).domain,
-    'x-trem1.de',
+    StatusQuery.parse({ domain: 'www.rad-werk1.example', group: 'keywords', market }).domain,
+    'rad-werk1.example',
+  )
+  assert.equal(
+    OpenSurface.parse({ domain: 'www.rad-werk1.example', surface: 'backlinks' }).domain,
+    'rad-werk1.example',
   )
   assert.deepEqual(
-    ModulesQuery.parse({ domains: ['www.x-trem1.de'], group: 'keywords', market }).domains,
-    ['x-trem1.de'],
+    ModulesQuery.parse({ domains: ['www.rad-werk1.example'], group: 'keywords', market }).domains,
+    ['rad-werk1.example'],
   )
   const prices = PriceQuery.parse({
-    domains: ['www.x-trem1.de'],
-    gaps: [{ domain: 'www.x-trem1.de', rival: 'www.rivale.de' }],
+    domains: ['www.rad-werk1.example'],
+    gaps: [{ domain: 'www.rad-werk1.example', rival: 'www.rivale.example' }],
     market,
     from: day,
     to: day,
   })
-  assert.deepEqual([prices.domains[0], prices.gaps[0]?.rival], ['x-trem1.de', 'rivale.de'])
+  assert.deepEqual([prices.domains[0], prices.gaps[0]?.rival], ['rad-werk1.example', 'rivale.example'])
   const series = { cadence: 'weekly', maximumRuns: 2, firstAt: null }
   assert.equal(
-    QuoteMarketSeries.parse({ selection: raw('www.x-trem1.de'), ...series }).selection.domain,
-    'x-trem1.de',
+    QuoteMarketSeries.parse({ selection: raw('www.rad-werk1.example'), ...series }).selection.domain,
+    'rad-werk1.example',
   )
   // Saved plans, saved fetches and the website itself keep their spelling.
-  assert.equal(MarketSelection.parse(raw('www.x-trem1.de')).domain, 'www.x-trem1.de')
+  assert.equal(MarketSelection.parse(raw('www.rad-werk1.example')).domain, 'www.rad-werk1.example')
   assert.equal(
-    BacklinkCheckRemoval.parse({ domain: 'www.x-trem1.de', date: day }).domain,
-    'www.x-trem1.de',
+    BacklinkCheckRemoval.parse({ domain: 'www.rad-werk1.example', date: day }).domain,
+    'www.rad-werk1.example',
   )
-  assert.equal(RegisterSite.shape.domain.parse('www.x-trem1.de'), 'www.x-trem1.de')
+  assert.equal(RegisterSite.shape.domain.parse('www.rad-werk1.example'), 'www.rad-werk1.example')
 })
 
 await test('both spellings get a price and the same purchase key', () => {
@@ -134,34 +137,37 @@ await test('both spellings get a price and the same purchase key', () => {
     assert.ok(previewMarket(scope, request, config))
     return terms(request, config)
   }
-  assert.deepEqual(plan('www.x-trem1.de'), plan('x-trem1.de'))
+  assert.deepEqual(plan('www.rad-werk1.example'), plan('rad-werk1.example'))
   assert.equal(
-    plan('www.x-trem1.de', { type: 'gap', rival: 'www.rivale.de' }).key,
-    plan('x-trem1.de', { type: 'gap', rival: 'rivale.de' }).key,
+    plan('www.rad-werk1.example', { type: 'gap', rival: 'www.rivale.example' }).key,
+    plan('rad-werk1.example', { type: 'gap', rival: 'rivale.example' }).key,
   )
   // A pool filter stays sorted and free of duplicates after www is left out.
-  const filter = (domains: string[]) => plan('x-trem1.de', { type: 'rivals', domains })
+  const filter = (domains: string[]) => plan('rad-werk1.example', { type: 'rivals', domains })
   assert.deepEqual(filter(['a.example', 'b.example', 'www.a.example']).report?.domains, [
     'a.example',
     'b.example',
   ])
   assert.equal(filter(['b.example', 'www.a.example']).key, filter(['a.example', 'b.example']).key)
-  assert.notEqual(plan('shop.x-trem1.de').key, plan('x-trem1.de').key)
+  assert.notEqual(plan('shop.rad-werk1.example').key, plan('rad-werk1.example').key)
   // A saved plan is read as it was bought.
-  const saved = { ...plan('x-trem1.de'), selection: raw('www.x-trem1.de') }
-  assert.equal(MarketPlan.parse(saved).selection.domain, 'www.x-trem1.de')
+  const saved = { ...plan('rad-werk1.example'), selection: raw('www.rad-werk1.example') }
+  assert.equal(MarketPlan.parse(saved).selection.domain, 'www.rad-werk1.example')
 })
 
 await test('data and purchases under the earlier www name stay reachable', () => {
-  assert.deepEqual(marketNames('x-trem1.de'), ['x-trem1.de', 'www.x-trem1.de'])
-  assert.deepEqual(marketNames('www.x-trem1.de'), ['x-trem1.de', 'www.x-trem1.de'])
-  assert.deepEqual(marketNames('shop.x-trem1.de'), ['shop.x-trem1.de', 'www.shop.x-trem1.de'])
+  assert.deepEqual(marketNames('rad-werk1.example'), ['rad-werk1.example', 'www.rad-werk1.example'])
+  assert.deepEqual(marketNames('www.rad-werk1.example'), ['rad-werk1.example', 'www.rad-werk1.example'])
+  assert.deepEqual(marketNames('shop.rad-werk1.example'), [
+    'shop.rad-werk1.example',
+    'www.shop.rad-werk1.example',
+  ])
   // www.de is a website itself and shares nothing with the registry behind it.
   assert.ok(!marketNames('www.de').includes('de'))
   const keys = (domain: string) => receiptKeys(MarketSelection.parse(raw(domain)), config)
-  assert.deepEqual(keys('x-trem1.de'), keys('www.x-trem1.de'))
-  const earlier = { selection: MarketSelection.parse(raw('www.x-trem1.de')), refresh: true }
-  assert.equal(keys('x-trem1.de')[1], terms(earlier, config).key)
+  assert.deepEqual(keys('rad-werk1.example'), keys('www.rad-werk1.example'))
+  const earlier = { selection: MarketSelection.parse(raw('www.rad-werk1.example')), refresh: true }
+  assert.equal(keys('rad-werk1.example')[1], terms(earlier, config).key)
 })
 
 await test('a name without a website behind www stays refused with its own reason', () => {
@@ -175,8 +181,8 @@ await test('a name without a website behind www stays refused with its own reaso
 await test('scheduled link checks of a www website order the shared target', () => {
   const plan = (domain: string) =>
     linkTerms(scope, { domain, market: 'DE', language: 'de' }, () => config)
-  assert.equal(plan('x-trem1.de')?.selection.domain, 'x-trem1.de')
-  assert.deepEqual(plan('www.x-trem1.de'), plan('x-trem1.de'))
+  assert.equal(plan('rad-werk1.example')?.selection.domain, 'rad-werk1.example')
+  assert.deepEqual(plan('www.rad-werk1.example'), plan('rad-werk1.example'))
   // Nothing can be bought for a name without a website behind www.
   assert.equal(plan('www.de'), null)
 })
@@ -184,7 +190,7 @@ await test('scheduled link checks of a www website order the shared target', () 
 await test('a missing first fetch names its real reason', () => {
   const price = { rows: 1, maximumCents: 5 }
   const view = {
-    domain: 'x-trem1.de',
+    domain: 'rad-werk1.example',
     market,
     groups: ['keywords', 'backlinks'] as const,
     canBuy: false,
@@ -218,28 +224,30 @@ await test('a missing first fetch names its real reason', () => {
     undefined,
   )
   const offer = { canManage: true, offered: false }
-  assert.equal(priceBlock({ ...offer, canManage: false }, 'x-trem1.de', market), 'rights')
-  assert.equal(priceBlock({ ...offer, offered: true }, 'x-trem1.de', mobile), undefined)
-  assert.equal(priceBlock(offer, 'x-trem1.de', mobile), 'device')
-  assert.equal(priceBlock(offer, 'x-trem1.de', mobile, false), 'provider')
-  assert.equal(marketObstacle(raw('x-trem1.de')), undefined)
+  assert.equal(priceBlock({ ...offer, canManage: false }, 'rad-werk1.example', market), 'rights')
+  assert.equal(priceBlock({ ...offer, offered: true }, 'rad-werk1.example', mobile), undefined)
+  assert.equal(priceBlock(offer, 'rad-werk1.example', mobile), 'device')
+  assert.equal(priceBlock(offer, 'rad-werk1.example', mobile, false), 'provider')
+  assert.equal(marketObstacle(raw('rad-werk1.example')), undefined)
   assert.deepEqual(Object.keys(blockNote).sort(), ['area', 'device', 'domain', 'offer'])
 })
 
 await test('the pages ask for and recognize the same target', () => {
-  assert.equal(backlinkDomain('https://www.x-trem1.de/seite'), 'x-trem1.de')
+  assert.equal(backlinkDomain('https://www.rad-werk1.example/seite'), 'rad-werk1.example')
   assert.equal(backlinkDomain('kein name'), undefined)
-  assert.equal(seriesSelection({ domain: 'www.x-trem1.de', market }).domain, 'x-trem1.de')
-  assert.ok(sameTarget({ domain: 'www.x-trem1.de', market }, { domain: 'x-trem1.de', market }))
+  assert.equal(seriesSelection({ domain: 'www.rad-werk1.example', market }).domain, 'rad-werk1.example')
+  assert.ok(
+    sameTarget({ domain: 'www.rad-werk1.example', market }, { domain: 'rad-werk1.example', market }),
+  )
   const info = {
-    domain: 'www.x-trem1.de',
+    domain: 'www.rad-werk1.example',
     date: day,
     market,
     partial: false,
     source: 'Import',
     origin: 'snapshot' as const,
   }
-  const target = { kind: 'domainSnapshot' as const, domain: 'x-trem1.de', market }
+  const target = { kind: 'domainSnapshot' as const, domain: 'rad-werk1.example', market }
   assert.ok(inScope(info, target, day, day))
-  assert.ok(!inScope({ ...info, domain: 'shop.x-trem1.de' }, target, day, day))
+  assert.ok(!inScope({ ...info, domain: 'shop.rad-werk1.example' }, target, day, day))
 })

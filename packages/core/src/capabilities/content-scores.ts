@@ -35,8 +35,8 @@ export const opportunities = capability({
   usual: 5,
   title: { de: 'Chancen finden', en: 'Find opportunities' },
   text: {
-    de: 'Seiten mit Handlungsbedarf und fehlende Seiten. Mögliche Klicks sind aus eigenen Daten geschätzt.',
-    en: 'Pages to improve and missing pages. Potential clicks are estimates from your own data.',
+    de: 'Zeigt Chancen für Seiten und Keywords. Bei gone zeigt careAction, ob du Links entfernen oder eine Weiterleitung prüfen solltest. Mögliche Klicks sind aus eigenen Daten geschätzt.',
+    en: 'Find opportunities for pages and keywords. For gone pages, careAction suggests removing links or checking a redirect. Potential clicks are estimates from your own data.',
   },
   input: OpportunityFilter,
   output: Opportunities,

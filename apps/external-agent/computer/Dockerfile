@@ -1,6 +1,7 @@
 # Contains only our own code. The program of the provider is loaded at setup,
 # unchanged, from its official source.
-FROM __NODE_IMAGE__
+ARG BASE=__NODE_IMAGE__
+FROM ${BASE}
 RUN mkdir -p /srv /link /programs /login /work /etc/claude-code /etc/codex /etc/gemini-cli \
   && chown 1000:1000 /link /programs /login /work && chmod 700 /link /login
 COPY claude-managed-settings.json /etc/claude-code/managed-settings.json

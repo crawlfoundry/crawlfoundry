@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AttentionQuery,
@@ -6,14 +6,13 @@ import {
   type AttentionGroup,
   type OrderAttention,
 } from '@crawlfoundry/contracts/order-attention'
-import { crawlConsent, type WorkspaceOverview } from '@crawlfoundry/contracts/audit'
-import { sumUsd } from '@crawlfoundry/contracts/order-money'
-import { Button, Dialog, Icon, Loading, Notice, type SymbolName } from '@crawlfoundry/ui'
+import { crawlConsent } from '@crawlfoundry/contracts/audit'
+import { Button, Dialog, Icon, Notice, type SymbolName } from '@crawlfoundry/ui'
 import { api, RequestError, workspaceApi } from './api.ts'
 import { displayDate, usePage } from './context.ts'
 import { useCommand } from './feature-state.tsx'
 import { reportNames } from './market-report-data.ts'
-import type { Label, Locale, Translate } from './messages.ts'
+import type { Label, Locale } from './messages.ts'
 import {
   buyMissing,
   measureMissing,
@@ -22,10 +21,13 @@ import {
   type Outcome,
   type RankingOffer,
 } from './order-attention-buy.ts'
+import { channelPayer, payerText } from './balance-wording.ts'
 import { orderKindLabel } from './order-details.tsx'
-import { euro, usd, usdCeiling } from './order-money.tsx'
+import { Balance, MissingCosts, MissingList, type MissingEntry } from './order-missing.tsx'
+import { ceiling, euro, inEuro, Price, shareTexts, supplierAmount } from './order-money.tsx'
 import { lineLabels } from './purchase-preview.tsx'
-import { offerLines } from './rankings-price.ts'
+import { offerBudget, offerLines, remainingQuotes } from './rankings-price.ts'
+import { Paged } from './paged.tsx'
 import { OwnLimit } from './team-spending-request.tsx'
 
 const icons = { reports: 'document', rankings: 'trend', crawls: 'audit' } as const satisfies Record<
@@ -54,16 +56,39 @@ function groupReason({ cause, crawls }: AttentionGroup): Label {
   const [first] = reasons
   return first && reasons.size === 1 ? first : 'oaWhyCrawls'
 }
-const chargedAmount = ({ charged }: AttentionGroup, locale: Locale) =>
-  [
-    ...(charged && charged.cents > 0 ? [euro(charged.cents, locale)] : []),
-    ...(charged && /[1-9]/.test(charged.usd) ? [usd(charged.usd, locale)] : []),
+// A group may include wallet and supplier charges.
+const chargedAmount = ({ charged }: AttentionGroup, locale: Locale, rate?: string) => {
+  if (!charged) return ''
+  const { cents, usd: dollars, usdCents } = charged
+  const euros = cents + (usdCents ?? 0)
+  return [
+    ...(euros > 0 ? [euro(euros, locale)] : []),
+    ...(usdCents === undefined && /[1-9]/.test(dollars) ? [supplierAmount(dollars, locale, rate)] : []),
   ].join(' + ')
-function chargedText(group: AttentionGroup, t: Translate, locale: Locale) {
-  if (group.cause === 'crawl') return t('oaFree')
+}
+// Use a fallback only if it applies to the whole group.
+function useGroupRate(group: AttentionGroup) {
+  const siteOf = useSites()
+  const rates = new Set(
+    [...group.reports, ...group.rankings].map((item) => siteOf(item.workspaceId)?.eurPerUsd),
+  )
+  return rates.size === 1 ? [...rates][0] : undefined
+}
+
+function Charged({ group, short = false }: { group: AttentionGroup; short?: boolean }) {
+  const { t, locale } = usePage()
+  const rate = useGroupRate(group)
+  const amount = chargedAmount(group, locale, rate)
+  if (short && group.cause === 'crawl') return t('oaFree')
   if (!group.charged) return t('oaUnclear')
-  const amount = chargedAmount(group, locale)
-  return amount ? t('oaCharged', { amount }) : t('oaNothing')
+  if (!amount) return t(short ? 'oaNothing' : 'omNothing')
+  const { usd, usdCents } = group.charged
+  const invoice = { usd, charged: true, rate: usdCents === undefined ? rate : undefined }
+  return (
+    <Price invoice={/[1-9]/.test(usd) ? invoice : undefined}>
+      {short ? t('oaCharged', { amount }) : amount}
+    </Price>
+  )
 }
 function Tile({ icon, running }: { icon: SymbolName; running: boolean }) {
   return (
@@ -242,9 +267,11 @@ function Row({ group, show }: { group: AttentionGroup; show: () => void }) {
           </span>
         </div>
         <span className="db-missing-cost">
-          {!open && part === 'reports' && price > 0
-            ? t('oaAtMost', { amount: euro(price, locale) })
-            : chargedText(group, t, locale)}
+          {!open && part === 'reports' && price > 0 ? (
+            t('oaAtMost', { amount: euro(price, locale) })
+          ) : (
+            <Charged group={group} short />
+          )}
         </span>
         <div className="db-missing-action">{action()}</div>
       </div>
@@ -253,67 +280,85 @@ function Row({ group, show }: { group: AttentionGroup; show: () => void }) {
   )
 }
 
-function Sites({ group }: { group: AttentionGroup }) {
+function useEntries(group: AttentionGroup): MissingEntry[] {
   const { t, locale } = usePage()
   const siteOf = useSites()
-  const name = (site: WorkspaceOverview | undefined) => site?.displayName ?? site?.domain ?? ''
-  const entries = [
+  const name = (id: string) => siteOf(id)?.displayName ?? siteOf(id)?.domain ?? ''
+  // One row for each missing part, so the list counts what the title counts.
+  return [
     ...group.reports
       .filter((item) => item.state !== 'done')
       .map(({ workspaceId, request: { selection, report } }) => ({
-        workspaceId,
-        about: selection.domain,
-        text:
+        site: name(workspaceId),
+        what: selection.domain,
+        detail:
           t(report ? reportNames[report.type] : orderKindLabel(selection.kind)) +
           (report?.rival ? ' (' + t('mrGapFor', { rival: report.rival }) + ')' : ''),
       })),
-    ...group.rankings.map((item) => ({
-      workspaceId: item.workspaceId,
-      about: displayDate(item.at, locale),
-      text: item.phrases.join(', '),
-    })),
+    ...group.rankings.flatMap((item) =>
+      item.phrases.map((phrase) => ({
+        site: name(item.workspaceId),
+        what: phrase,
+        detail: displayDate(item.at, locale),
+      })),
+    ),
     ...group.crawls.map((item) => ({
-      workspaceId: item.workspaceId,
-      about: displayDate(item.at, locale),
-      text: t(crawlReason(item)),
+      site: name(item.workspaceId),
+      what: t(crawlReason(item)),
+      detail: displayDate(item.at, locale),
     })),
   ]
-  return (
-    <div className="db-missing-list">
-      {[...Map.groupBy(entries, (entry) => entry.workspaceId)].map(([id, list]) => (
-        <section key={id}>
-          <h3>{name(siteOf(id))}</h3>
-          <dl>
-            {[...Map.groupBy(list, (entry) => entry.about)].map(([about, items]) => (
-              <div key={about}>
-                <dt>{about}</dt>
-                <dd>{items.map((item) => item.text).join(', ')}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-      ))}
-    </div>
-  )
 }
 
-function Details({ group, close }: { group: AttentionGroup; close: () => void }) {
+// How much of what was ordered is there. Unknown for a crawl and for an order without its size.
+function balance(group: AttentionGroup) {
+  const { done, running, open } = group
+  if (group.reports.length) return { done, running, total: done + running + open }
+  // One order may be listed twice, with its open and with its running keywords.
+  const orders = new Map(group.rankings.map((item) => [item.workspaceId + ' ' + item.at, item.ordered]))
+  let total = 0
+  for (const ordered of orders.values()) {
+    if (ordered === undefined) return undefined
+    total += ordered
+  }
+  return total >= open + running && total > 0
+    ? { done: total - open - running, running, total }
+    : undefined
+}
+
+export function Details({ group, close }: { group: AttentionGroup; close: () => void }) {
   const { t, locale } = usePage()
   const part = partOf(group)
-  const amount = chargedAmount(group, locale)
+  const entries = useEntries(group)
+  const held = balance(group)
   const title = group.open
     ? t(titles[part], { count: group.open })
     : t(moving[part], { count: group.running })
   return (
     <Dialog title={title} close={close} closeLabel={t('close')}>
       <div className="stack">
+        {held && (
+          <Balance
+            title={t(part === 'reports' ? 'omReportsThere' : 'omKeywordsThere', {
+              done: held.done,
+              total: held.total,
+            })}
+            {...held}
+          />
+        )}
         <p>{t(groupReason(group))}</p>
-        <Sites group={group} />
-        {amount && group.open > 0 && <p>{t('oaAgain', { amount })}</p>}
+        <Paged items={entries} most={6}>
+          {(shown) => <MissingList entries={shown} />}
+        </Paged>
         {/* Stays mounted while it orders: the fresh list says that nothing is open
             before the last answer has closed the dialog. */}
         {part === 'reports' ? (
-          <BuyReports group={group} close={close} />
+          <BuyReports
+            group={group}
+            before={<Charged group={group} />}
+            charged={!!chargedAmount(group, locale)}
+            close={close}
+          />
         ) : part === 'rankings' ? (
           <BuyRankings group={group} close={close} />
         ) : (
@@ -346,10 +391,18 @@ function useMounted() {
 function Stopped({ outcome, total }: { outcome: Outcome | undefined; total: number }) {
   const { t } = usePage()
   const siteOf = useSites()
+  // After raising a budget the person buys again with a click of its own.
+  const [raised, raise] = useState<Outcome>()
   if (!outcome?.stop) return null
   const { workspaceId, ...limit } = outcome.limit ?? {}
   return (
-    <OwnLimit organizationId={workspaceId && siteOf(workspaceId)?.organizationId} {...limit}>
+    <OwnLimit
+      organizationId={workspaceId && siteOf(workspaceId)?.organizationId}
+      workspaceId={workspaceId}
+      raised={() => raise(outcome)}
+      fits={raised === outcome}
+      {...limit}
+    >
       <Notice
         alert
         tone="amber"
@@ -363,9 +416,15 @@ function Stopped({ outcome, total }: { outcome: Outcome | undefined; total: numb
 type Part = { group: AttentionGroup; close: () => void }
 export function BuyReports({
   group,
+  before,
+  charged,
   close,
 }: {
   group: Pick<AttentionGroup, 'open' | 'reports'>
+  // What the orders cost so far.
+  before: ReactNode
+  // Whether that was anything.
+  charged: boolean
   close: () => void
 }) {
   const { t, locale } = usePage()
@@ -399,6 +458,9 @@ export function BuyReports({
   if (!group.open && !pending) return null
   return (
     <>
+      {items.length > 0 && (
+        <MissingCosts before={before} next={euro(maximumCents, locale)} extra={charged} />
+      )}
       {rest > 0 && (
         <p className="sub">{items.length ? t('oaPart', { count: rest }) : t('oaUnavailable')}</p>
       )}
@@ -414,7 +476,13 @@ export function BuyReports({
           {t('close')}
         </Button>
         {items.length > 0 && (
-          <Button variant="primary" icon="download" disabled={pending} onClick={buy}>
+          <Button
+            review={maximumCents}
+            variant="primary"
+            icon="download"
+            disabled={pending}
+            onClick={buy}
+          >
             {t('oaConfirm', { amount: euro(maximumCents, locale) })}
           </Button>
         )}
@@ -430,7 +498,10 @@ function BuyRankings({ group, close }: Part) {
   const qc = useQueryClient()
   const { run, pending, problem } = useCommand()
   const [result, record] = useState<{ outcome: Outcome; total: number }>()
+  const siteOf = useSites()
+  const fallbackRate = useGroupRate(group)
   const open = group.rankings.filter((item) => item.state === 'open')
+  const organization = open[0] && siteOf(open[0].workspaceId)?.organization
   const total = open.reduce((sum, item) => sum + item.phrases.length, 0)
   const offers = useQuery({
     queryKey: ['ranking-offers', generation, data.identity.session, open.map((item) => item.request)],
@@ -449,7 +520,6 @@ function BuyRankings({ group, close }: Part) {
     refetchOnWindowFocus: false,
   })
   if (!open.length) return null
-  if (offers.isPending) return <Loading label={t('loading')} />
   if (offers.isError)
     return (
       <Notice
@@ -467,19 +537,33 @@ function BuyRankings({ group, close }: Part) {
         }
       />
     )
-  const quotes = offers.data.map((offer) => offer.quote)
-  const cents = quotes.reduce((sum, quote) => sum + quote.maximumCents, 0)
-  const external = sumUsd(quotes.flatMap((quote) => quote.externalUsd ?? []))
-  const amount = [
-    ...(cents > 0 || !/[1-9]/.test(external) ? [euro(cents, locale)] : []),
-    ...(/[1-9]/.test(external) ? [usdCeiling(external, locale)] : []),
-  ].join(' + ')
+  // The frame stands while the price is on its way, so nothing moves when it arrives.
+  const quotes = offers.data?.map((offer) => offer.quote) ?? []
+  const offer = remainingQuotes(quotes)
+  const { channel } = quotes[0] ?? {}
+  const linked = channel !== 'selfhost'
+  const rate = offerBudget(offer)?.eurPerUsd ?? fallbackRate
+  const amount = offer.operatorCost
+    ? ceiling(offer.operatorCost.cents, offer.operatorCost.usd, locale, rate)
+    : euro(offer.maximumCents, locale)
+  const lines = offerLines(quotes)
+  const own = lines.flatMap((line) => line.usd ?? [])
+  const cents = offer.operatorCost?.cents ?? undefined
+  const shares =
+    own.length === lines.length && lines.length
+      ? shareTexts(
+          rate ? own.map((value) => inEuro(value, rate)) : own,
+          cents,
+          locale,
+          rate || cents !== undefined ? 'EUR' : 'USD',
+        )
+      : undefined
   const buy = () => {
     record(undefined)
     run(
       async () => {
         try {
-          return await measureMissing(offers.data, client, active)
+          return await measureMissing(offers.data ?? [], client, active)
         } finally {
           await qc.invalidateQueries({ queryKey: ['orders'] })
         }
@@ -495,30 +579,57 @@ function BuyRankings({ group, close }: Part) {
     <>
       {result && <Stopped {...result} />}
       {problem}
-      <dl className="rk-add-facts">
-        {offerLines(quotes).map((line) => (
-          <div key={line.id}>
-            <dt>
-              {t(line.id === 'recheck' ? 'ppLineCountUpTo' : 'ppLineCount', {
-                label: t(lineLabels[line.id]),
-                count: line.quantity,
-              })}
-            </dt>
-            <dd className="rk-num">
-              {line.usd !== null
-                ? usdCeiling(line.usd, locale)
-                : line.cents !== null && euro(line.cents, locale)}
-            </dd>
+      <MissingCosts
+        before={<Charged group={group} />}
+        next={
+          offers.data && (
+            <Price
+              invoice={offer.operatorCost && !linked ? { usd: offer.operatorCost.usd, rate } : undefined}
+            >
+              {amount}
+            </Price>
+          )
+        }
+        extra={!!chargedAmount(group, locale)}
+      />
+      {channel && (
+        <dl className="rk-add-facts">
+          {lines.map((line, index) => (
+            <div key={line.id}>
+              <dt>
+                {t(line.id === 'recheck' ? 'ppLineCountUpTo' : 'ppLineCount', {
+                  label: t(lineLabels[line.id]),
+                  count: line.quantity,
+                })}
+              </dt>
+              <dd className="rk-num">
+                <Price
+                  invoice={shares && { usd: line.usd, unit: line.unit, quantity: line.quantity, rate }}
+                >
+                  {shares?.[index] ?? (line.cents === null ? '–' : euro(line.cents, locale))}
+                </Price>
+              </dd>
+            </div>
+          ))}
+          <div>
+            <dt>{t('ppPayer')}</dt>
+            <dd>{payerText(t, channelPayer[channel], organization ?? '', quotes[0]?.simulated)}</dd>
           </div>
-        ))}
-      </dl>
+        </dl>
+      )}
       {quotes.some((quote) => quote.recheck) && <p className="sub">{t('ppRecheckNote')}</p>}
       <div className="actions end">
         <Button disabled={pending} onClick={close}>
           {t('close')}
         </Button>
-        <Button variant="primary" icon="refresh" disabled={pending || offers.isFetching} onClick={buy}>
-          {t('oaConfirmMeasure', { amount })}
+        <Button
+          review={amount}
+          variant="primary"
+          icon="refresh"
+          disabled={pending || !offers.data || offers.isFetching}
+          onClick={buy}
+        >
+          {t('oaConfirmMeasure', { amount: offers.data ? amount : '–' })}
         </Button>
       </div>
     </>
@@ -532,6 +643,7 @@ function Restart({ group, close }: Part) {
   return (
     <>
       {problem}
+      <MissingCosts before={t('oaFree')} next={t('oaFree')} free />
       <div className="actions end">
         <Button disabled={pending} onClick={close}>
           {t('close')}

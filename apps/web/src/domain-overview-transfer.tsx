@@ -15,7 +15,7 @@ import {
   type Picks,
 } from './domain-overview-picks.ts'
 import { RankingTable } from './domain-overview-table.tsx'
-import { AddKeywords } from './keyword-dialogs.tsx'
+import { AddKeywords } from './keyword-add.tsx'
 import { importedTarget } from './keyword-region.ts'
 
 // The selection outlives filters, searches, groups and pages within one scope.

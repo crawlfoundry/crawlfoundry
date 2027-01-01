@@ -1,17 +1,11 @@
 import { PeriodPicker, useSince } from './audit-period.tsx'
 import { useEffect, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import type { AuditId, OperationId } from '@crawlfoundry/contracts/access'
+import type { OperationId } from '@crawlfoundry/contracts/access'
 import type { AuditSummary, CrawlExtent, Operation } from '@crawlfoundry/contracts/audit'
-import type {
-  AuditCrawlLog,
-  CrawlLogQuery,
-  CrawlPoint,
-  CrawlTimeline,
-} from '@crawlfoundry/contracts/audit-crawl-log'
-import { Badge, Button, DataTable, Panel, Part, State } from '@crawlfoundry/ui'
+import type { CrawlPoint, CrawlTimeline } from '@crawlfoundry/contracts/audit-crawl-log'
+import { Badge, Button, DataTable, HeldText, Panel, Part } from '@crawlfoundry/ui'
 import { elapsed, usePage } from './context.ts'
-import { RequestError } from './api.ts'
+import { clock, RequestLog, useCrawlLog, type Log } from './audit-crawl-log.tsx'
 import { CancelAuditAction } from './cancel-audit.tsx'
 import {
   Change,
@@ -23,10 +17,11 @@ import {
   type Slice,
   type Tone,
 } from './audit-statistics-charts.tsx'
-import { duration, size } from './audit-performance-charts.tsx'
+import { duration } from './audit-performance-charts.tsx'
 import { QueryState } from './audit-performance-lab.tsx'
 import { comparison, healthNote, useAuditStats } from './audit-statistics-data.tsx'
 import {
+  completeComparison,
   levelCounts,
   runHealth,
   type LevelCounts,
@@ -34,47 +29,26 @@ import {
 } from '@crawlfoundry/contracts/audit-stats'
 import { queryVariantLimit } from '@crawlfoundry/contracts/fetch'
 import { RenderRun } from './audit-page-render.tsx'
+import { ListFrame } from './audit-frame.tsx'
 
-type Log<K extends AuditCrawlLog['part']> = Extract<AuditCrawlLog, { part: K }>
-
-export function useCrawlLog<Q extends CrawlLogQuery>(
-  query: Q,
-  { enabled = true, every }: { enabled?: boolean; every?: number } = {},
-) {
-  const { client, site, generation } = usePage()
-  return useQuery({
-    queryKey: [
-      'feature',
-      generation,
-      site.workspaceId,
-      site.accessRevision,
-      ...(every ? [] : [site.revision]),
-      'audit-crawl-log',
-      query,
-    ],
-    queryFn: async ({ signal }) => {
-      const value = await client.crawlLog(query, signal)
-      if (value.workspaceId !== site.workspaceId || value.part !== query.part)
-        throw new RequestError('not_found')
-      return value as Log<Q['part']>
-    },
-    enabled,
-    gcTime: 0,
-    retry: false,
-    ...(every ? { refetchInterval: every } : {}),
-  })
-}
+export { useCrawlLog }
 
 // Why a run ended, readable: "Seitenlimit 500 erreicht", "Vollständig · 514 Seiten".
 export function runEnd(
   extent: CrawlExtent,
   t: ReturnType<typeof usePage>['t'],
   locale: string,
+  coverage: AuditSummary['coverage'],
 ): { text: string; tone: Tone } {
   const { code, value } = extent.end
-  const count = (
-    value ?? (code === 'page_limit' ? extent.pageLimit : extent.pagesChecked)
-  ).toLocaleString(locale)
+  if (coverage === 'partial' && code === 'pages_skipped')
+    return { text: t('crEnd_skipped'), tone: 'amber' }
+  const count =
+    code === 'rate_limited' && value === undefined
+      ? '–'
+      : (value ?? (code === 'page_limit' ? extent.pageLimit : extent.pagesChecked)).toLocaleString(
+          locale,
+        )
   const tone: Tone =
     code === 'site_complete'
       ? 'teal'
@@ -95,12 +69,6 @@ const shortSpan = (times: number[]) =>
 // Whole run time: seconds below a minute, then minutes and seconds.
 export const span = (ms: number | null | undefined, locale: string) =>
   ms == null ? '–' : elapsed(0, ms, locale)
-const clock = (time: number, locale: string, seconds = true) =>
-  new Intl.DateTimeFormat(locale, {
-    hour: '2-digit',
-    minute: '2-digit',
-    ...(seconds ? { second: '2-digit' } : {}),
-  }).format(time)
 
 type Figure = [string, string, Tone?, string?, { value: number; total: number }?]
 function Figures({ items }: { items: Figure[] }) {
@@ -124,20 +92,29 @@ const externalText = (external: { checked: number; total: number }, locale: stri
 // Development over all runs: pages, errors, warnings and score, oldest left.
 // The stored run figures keep these cards equal to the overview and the run table.
 export function CrawlTrends() {
-  const { t, locale, site, openSite } = usePage()
-  const since = useSince()
   const series = useAuditStats({ part: 'series' })
   if (!series.data) return series.status ?? null
   const runs = series.data.runs.toSorted((a, b) => a.checkedAt - b.checkedAt)
   const latest = runs.at(-1)
   if (!latest) return null
+  return <TrendCards runs={runs} latest={latest} />
+}
+
+function TrendCards({ runs, latest }: { runs: RunPoint[]; latest: RunPoint }) {
+  const { t, locale, site, openSite } = usePage()
+  const since = useSince()
   const before = runs.at(-2)
+  const checked = useAuditStats(
+    { part: 'compare', before: before?.auditId ?? latest.auditId, after: latest.auditId },
+    !!before?.details && latest.details,
+  )
+  const measured = completeComparison(checked.data)
   // Errors and warnings compare only rules the runs checked alike (comparison).
   const trend = comparison(
-    runs.filter((run) => run.checkedAt >= since),
+    runs.filter((run) => run.checkedAt >= since && run.ruleVersion === latest.ruleVersion),
     latest,
   )
-  const pair = before && comparison([before, latest], latest)
+  const pair = measured && before && comparison([before, latest], latest)
   const notices = latest.stats?.rules ? levelCounts(latest.stats.rules).notice : 0
   const own = {
     error: latest.findingCount - latest.warningCount,
@@ -208,13 +185,14 @@ export function CrawlTrends() {
           ? pair && before
             ? pair.levels(latest)[level] - pair.levels(before)[level]
             : null
-          : before && current !== null
+          : before && current !== null && (!health || measured)
             ? (() => {
                 const previous = card.value(before)
                 return previous === null ? null : current - previous
               })()
             : null
         const points = runs.flatMap((run, i) => {
+          if (level && run.ruleVersion !== latest.ruleVersion) return []
           const value = level ? trend.levels(run)[level] : card.value(run)
           return value === null || run.checkedAt < since
             ? []
@@ -380,7 +358,10 @@ function Timeline({ data, run }: { data: CrawlTimeline; run: AuditSummary }) {
                 [
                   t('crEnd'),
                   ...(run.extent
-                    ? [runEnd(run.extent, t, locale).text, runEnd(run.extent, t, locale).tone]
+                    ? [
+                        runEnd(run.extent, t, locale, run.coverage).text,
+                        runEnd(run.extent, t, locale, run.coverage).tone,
+                      ]
                     : [
                         crawl.stop === 'limit'
                           ? t('crEnd_limit', { limit: run.pageLimit.toLocaleString(locale) })
@@ -389,8 +370,9 @@ function Timeline({ data, run }: { data: CrawlTimeline; run: AuditSummary }) {
                       ]),
                   [
                     t(`crMode_${crawl.mode}`),
-                    crawl.throttled > 0 ? t('crThrottled', { count: crawl.throttled }) : '',
-                    crawl.paused > 0 ? t('crPaused', { time: span(crawl.paused, locale) }) : '',
+                    crawl.throttled === null ? t('crThrottleUnknown') : '',
+                    crawl.throttled ? t('crThrottled', { count: crawl.throttled }) : '',
+                    crawl.paused ? t('crPaused', { time: span(crawl.paused, locale) }) : '',
                     crawl.blocked > 0
                       ? t('crBlocked', { count: crawl.blocked }) +
                         (crawl.blockedPaths.length ? ' · ' + crawl.blockedPaths.join(', ') : '')
@@ -484,147 +466,7 @@ function Timeline({ data, run }: { data: CrawlTimeline; run: AuditSummary }) {
           </Panel>
         </div>
       )}
-      {crawl?.failedPages && crawl.failedPages.length > 0 && (
-        <Panel
-          className="audit-table cr-failed"
-          title={t('crUnreachable')}
-          tools={
-            <span className="as-tools sub">
-              {(crawl.failed ?? crawl.failedPages.length).toLocaleString(locale)}
-            </span>
-          }
-        >
-          <ul className="ax-asset-list">
-            {crawl.failedPages.map((page) => (
-              <li key={page.path}>
-                <Badge tone="red">{t(`crFail_${page.reason}`)}</Badge>
-                <div className="ax-asset-main">
-                  <bdi className="ax-asset-path">{page.path}</bdi>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </Panel>
-      )}
     </>
-  )
-}
-
-function RequestTable({ auditId }: { auditId: AuditId }) {
-  const { t, locale, site, openSite } = usePage()
-  const [order, setOrder] = useState<'asc' | 'desc'>('asc')
-  const [cursors, setCursors] = useState<string[]>([])
-  const cursor = cursors.at(-1)
-  const query = useCrawlLog({ part: 'pages', auditId, order, ...(cursor ? { cursor } : {}) })
-  const data = query.data
-  return (
-    <Panel
-      className="table-panel audit-table cr-log"
-      title={t('crLog')}
-      tools={
-        data && <span className="sub">{t('crLogged', { logged: data.logged, total: data.total })}</span>
-      }
-    >
-      {!data ? (
-        <QueryState query={query} />
-      ) : (
-        <DataTable
-          caption={t('crLog')}
-          rows={data.rows}
-          identify={(row) => row.ordinal + '/' + row.urlId}
-          empty={<State title={t('noHits')} />}
-          serverSort={{
-            column: 'time',
-            descending: order === 'desc',
-            change: (_, descending) => {
-              setOrder(descending ? 'desc' : 'asc')
-              setCursors([])
-            },
-          }}
-          columns={[
-            {
-              id: 'time',
-              title: t('crTime'),
-              mobile: true,
-              sort: () => 0,
-              display: (row) => (row.fetchedAt ? clock(row.fetchedAt, locale) : '#' + (row.ordinal + 1)),
-            },
-            {
-              id: 'path',
-              title: 'URL',
-              mobile: true,
-              display: (row) => (
-                <Button
-                  variant="link"
-                  className="audit-url"
-                  title={row.path}
-                  onClick={() =>
-                    openSite(site, '/audit', { ansicht: 'urls', report: auditId, url: row.urlId })
-                  }
-                >
-                  <bdi>{row.path}</bdi>
-                </Button>
-              ),
-            },
-            {
-              id: 'status',
-              title: t('status'),
-              mobile: true,
-              display: (row) => (
-                <Badge
-                  tone={
-                    row.status >= 500 ? 'red' : row.status >= 400 ? 'amber' : row.hops ? 'blue' : 'teal'
-                  }
-                >
-                  {row.status}
-                </Badge>
-              ),
-            },
-            {
-              id: 'ms',
-              title: t('crMs'),
-              numeric: true,
-              mobile: true,
-              display: (row) => duration(row.ms, locale),
-            },
-            {
-              id: 'bytes',
-              title: t('pfSize'),
-              numeric: true,
-              display: (row) => size(row.bytes, locale),
-            },
-            { id: 'depth', title: t('crDepth'), numeric: true, display: (row) => row.depth ?? '–' },
-            {
-              id: 'tries',
-              title: t('crTries'),
-              numeric: true,
-              display: (row) =>
-                row.tries == null
-                  ? '–'
-                  : row.tries + (row.hops ? ' · ' + t('crHops', { count: row.hops }) : ''),
-            },
-          ]}
-        />
-      )}
-      {(cursors.length > 0 || data?.next) && (
-        <div className="toolbar audit-pagination">
-          <Button
-            icon="left"
-            disabled={!cursors.length}
-            onClick={() => setCursors(cursors.slice(0, -1))}
-          >
-            {t('back')}
-          </Button>
-          <Button
-            icon="right"
-            disabled={!data?.next}
-            onClick={() => data?.next && setCursors([...cursors, data.next])}
-          >
-            {t('next')}
-          </Button>
-        </div>
-      )}
-    </Panel>
   )
 }
 
@@ -643,8 +485,11 @@ export function CrawlRun({ result }: { operation: Operation; result: AuditSummar
       ) : (
         <>
           <Timeline data={timeline.data} run={result} />
-          {result.render && <RenderRun summary={result.render} />}
-          <RequestTable auditId={result.auditId} />
+          {/* Both frames are equally high, a run without rendering gives the log the full width. */}
+          <div className="ax-frames">
+            {result.render && <RenderRun summary={result.render} />}
+            <RequestLog auditId={result.auditId} crawl={timeline.data.crawl} />
+          </div>
         </>
       )}
     </div>
@@ -766,6 +611,7 @@ export function CrawlLive({ operationId, job }: { operationId: OperationId; job?
           ],
         ]}
       />
+      {/* Requests come and go every two seconds. Both lists keep their height meanwhile. */}
       <div className="as-grid wide as-root">
         <Panel
           className="as-distribution cr-flow"
@@ -820,10 +666,10 @@ export function CrawlLive({ operationId, job }: { operationId: OperationId; job?
             </span>
           </div>
         </Panel>
-        <Panel
-          className="as-distribution audit-table cr-active"
+        <ListFrame
+          className="cr-active"
           title={t('crActive')}
-          tools={<span className="as-tools sub">{active.length.toLocaleString(locale)}</span>}
+          tools={<span className="sub">{active.length.toLocaleString(locale)}</span>}
         >
           {live.active === null ? (
             <p className="as-empty sub">{t('crWaiting')}</p>
@@ -862,9 +708,9 @@ export function CrawlLive({ operationId, job }: { operationId: OperationId; job?
               ]}
             />
           )}
-        </Panel>
+        </ListFrame>
       </div>
-      <Panel className="table-panel audit-table cr-log" title={t('crRecent')}>
+      <ListFrame className="cr-log" title={t('crRecent')}>
         <DataTable
           caption={t('crRecent')}
           rows={live.recent}
@@ -914,7 +760,7 @@ export function CrawlLive({ operationId, job }: { operationId: OperationId; job?
             { id: 'hops', title: t('crRedirects'), numeric: true, display: (row) => row.hops ?? '–' },
           ]}
         />
-      </Panel>
+      </ListFrame>
     </div>
   )
 }
@@ -969,14 +815,22 @@ export function RunCounter({ job }: { job: Operation }) {
       : job.status === 'running' && job.progress
         ? job.progress.checked + ' / ' + job.progress.planned
         : t(job.status)
+  const said = job.cancelRequested ? t('cancellingAudit') : text
   return (
     <span className="audit-run-counter">
       <Button
         icon="loading"
         title={t('crOpenLive')}
+        // Without room only the icon is left, its name stays.
+        aria-label={said}
         onClick={() => openSite(site, '/lauf', { job: job.operationId, from: 'history' })}
       >
-        {job.cancelRequested ? t('cancellingAudit') : text}
+        {/* Counting up moves nothing beside it. */}
+        <HeldText
+          room={[(8888).toLocaleString(locale) + ' / ' + (8888).toLocaleString(locale), t('running')]}
+        >
+          {said}
+        </HeldText>
       </Button>
       {!job.cancelRequested && <CancelAuditAction key={job.operationId} job={job} compact />}
     </span>

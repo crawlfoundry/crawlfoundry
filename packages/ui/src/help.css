@@ -165,7 +165,7 @@ dialog:has(.hp-tour) .dialog-heading h2 {
 }
 .sp-toast {
   position: fixed;
-  left: 50%;
+  left: calc(50% - var(--dock, 0px) / 2);
   bottom: 84px;
   transform: translateX(-50%);
   background: var(--fg);

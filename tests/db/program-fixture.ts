@@ -50,7 +50,10 @@ export async function filledProgram(t: TestSystem) {
   let room = 200
   const first = program
   for (const { connected } of parts)
-    await connected?.({ ...prepared, programFor: () => first, origin: server.origin, keywordRates })
+    await connected?.({
+      ...{ ...prepared, worker: t.worker, programFor: () => first },
+      ...{ origin: server.origin, keywordRates },
+    })
   async function call(name: string, args: object) {
     if (room-- === 0) [program, room] = [await server.connect('mcp'), 200]
     return server.call(program, name, args)

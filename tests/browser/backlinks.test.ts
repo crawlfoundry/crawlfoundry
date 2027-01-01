@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 import { periodPicker } from './period.ts'
+import { switchLanguage } from './language.ts'
 
 await test('backlinks start with a real check and keep website history, filters, details and exports', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
@@ -21,7 +22,7 @@ await test('backlinks start with a real check and keep website history, filters,
   await page.goto(site.origin + '/#/tools?tool=links')
   // Any domain needs a supplier. The lists of the own websites need none.
   await visible('Prüfungen sind hier noch nicht möglich')
-  assert.equal(await page.getByText('radsport-verband.de', { exact: true }).count(), 0)
+  assert.equal(await page.getByText(/^radsport-verband\.|^radverein\./, { exact: true }).count(), 0)
   await screens('backlinks-tool')
   const owner = await featureClient(site, 'owner')
   const source = 'https://rosen.example/empfehlung'
@@ -87,7 +88,7 @@ await test('backlinks start with a real check and keep website history, filters,
   ])
   // One month is 30 days up to and including the list date.
   await visible('2. März 2025 bis 31. März 2025')
-  assert.equal(await page.getByText('Beispieldaten · alpenrad.de').count(), 0)
+  assert.equal(await page.getByText(/Beispieldaten · alpenrad\./).count(), 0)
   await screens('backlinks-website')
   await period.choose(7)
   await visible('25. März 2025 bis 31. März 2025')
@@ -160,7 +161,7 @@ await test('backlinks start with a real check and keep website history, filters,
   await page.getByRole('searchbox', { name: 'Quelle, Ziel oder Linktext suchen' }).fill('artikel-15')
   await visible('1 von 21 Links')
   await visible('https://verein.example/artikel-15')
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await visible('Individual links')
   await screens('backlinks-english')
   await ok(

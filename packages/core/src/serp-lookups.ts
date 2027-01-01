@@ -78,7 +78,8 @@ export const lookupFilter = ({ search, ...rest }: LookupsInput): store.LookupFil
   ...rest,
   ...(search !== undefined && { q: normalize(search) }),
 })
-export const lookupRow = ({ location, types, ...rest }: store.LookupRow) => ({
+export const lookupRow = ({ location, types, unreadable, ...rest }: store.LookupRow) => ({
+  ...(unreadable && { unknown: unreadable }),
   ...rest,
   location: location || null,
   types: z.array(SerpType).parse(types),
@@ -198,7 +199,7 @@ export async function lookupDays(
     const first = hits
       .filter(({ position }) => position <= 10)
       .map(({ position, url, host }) => ({ position, url, host }))
-    return [{ at, depth, ...own, hits: first, archive: false }]
+    return [{ at, depth, ...own, hits: first, unknown: page.unknown, archive: false }]
   })
   return [...pages, ...months.values()].sort((a, b) => b.at - a.at)
 }

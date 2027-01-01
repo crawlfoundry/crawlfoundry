@@ -1,17 +1,20 @@
 import { z } from 'zod'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { DocumentId } from '@crawlfoundry/contracts/documents'
+import { SharedExploration } from '@crawlfoundry/contracts/visibility'
 import { NamedRivals } from '@crawlfoundry/contracts/visibility-export'
 import type { AnswerPeriod } from '@crawlfoundry/contracts/visibility-summary'
 import {
   documents,
   visibilityBrand,
   visibilityQuestions,
+  visibilityRuns,
   visibilityResults,
   visibilitySummary,
   type Database,
   type Principal,
 } from '@crawlfoundry/database'
+import { keywordOfQuestion } from './question-links.ts'
 import { moduleQuery } from './modules.ts'
 import { displayedExploration } from './visibility-runs.ts'
 import { rivalsOf } from './visibility-summary.ts'
@@ -37,7 +40,26 @@ export function listQuestions(
 }
 export async function readQuestion(db: Database, actor: Principal, site: WorkspaceId, id: DocumentId) {
   const page = { by: 'created', desc: true, limit: 1, offset: 0 } as const
-  return (await listQuestions(db, actor, site, { ids: [id] }, page)).items[0]
+  type Linked = visibilityQuestions.Question & Awaited<ReturnType<typeof keywordOfQuestion>>
+  const result = await moduleQuery(
+    'visibility',
+    db,
+    actor,
+    site,
+    plain<Linked | null>(),
+    async (tx, s) => {
+      const [row] = await visibilityQuestions.list(tx, s, { ids: [id] }, page)
+      return row
+        ? {
+            ...row,
+            ...(actor.kind !== 'own_agent' &&
+              actor.kind !== 'chat' &&
+              (await keywordOfQuestion(tx, s, row.body))),
+          }
+        : null
+    },
+  )
+  return result ?? undefined
 }
 // The newest answers of one question and its course, whether it is watched or not.
 export function readQuestionCourse(
@@ -98,6 +120,13 @@ export function withheldAnswers(
   return moduleQuery('visibility', db, actor, site, plain<Found>(), async (tx, s) => {
     const { since = null, until = null } = period ? await visibilitySummary.reader(tx, s, period) : {}
     return visibilityQuestions.withheld(tx, s, since, until, only)
+  })
+}
+
+export function readExploration(db: Database, actor: Principal, site: WorkspaceId, id: DocumentId) {
+  return moduleQuery('visibility', db, actor, site, SharedExploration, async (tx, s) => {
+    const row = await visibilityRuns.explorerItem(tx, s, id, true)
+    return row ? displayedExploration(row) : undefined
   })
 }
 

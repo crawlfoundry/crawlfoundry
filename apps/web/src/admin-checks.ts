@@ -14,7 +14,16 @@ import { problemStates } from './provider-problem.ts'
 import { serviceViews } from './service-state.ts'
 
 export type AdminSection =
-  'providers' | 'connect' | 'payments' | 'system' | 'users' | 'organizations' | 'registration'
+  | 'figures'
+  | 'runs'
+  | 'sales'
+  | 'providers'
+  | 'connect'
+  | 'payments'
+  | 'system'
+  | 'users'
+  | 'organizations'
+  | 'registration'
 export type Check = { state: Label; tone: CheckTone }
 export type AdminProblem = {
   id: string
@@ -100,9 +109,16 @@ export function providerState(
   return item.testOutcome ? { state: 'adWorks', tone: 'teal' } : { state: 'prvNever', tone: 'neutral' }
 }
 
+export function failedMailTest(mail: MailSettings) {
+  return (mail.configured || mail.connectTest) && mail.test?.state === 'failed' ? mail.test : null
+}
+
 export function mailState(mail: MailSettings): Check {
-  if (!mail.configured) return { state: 'prvOff', tone: 'neutral' }
-  if (mail.test?.state === 'failed') return { state: 'adMailFailed', tone: 'amber' }
+  if (failedMailTest(mail)) return { state: 'adMailFailed', tone: 'amber' }
+  if (!mail.configured)
+    return mail.kinds.some(({ way }) => way === 'connect')
+      ? { state: 'mailViaConnect', tone: 'teal' }
+      : { state: 'prvOff', tone: 'neutral' }
   return mail.test?.state === 'sent'
     ? { state: 'adWorks', tone: 'teal' }
     : { state: 'prvNever', tone: 'neutral' }
@@ -238,14 +254,15 @@ export function adminChecks(
       })
     disturbed ||= !!failed || !!full
   }
-  if (mail?.configured && mail.test?.state === 'failed')
+  const failedTest = mail && failedMailTest(mail)
+  if (failedTest)
     problems.push({
       id: 'mail',
       tone: 'amber',
       title: 'adMailBroken',
       effect: 'adMailBrokenDo',
       section: 'providers',
-      at: mail.test.finishedAt ?? mail.test.createdAt,
+      at: failedTest.finishedAt ?? failedTest.createdAt,
     })
   const known =
     (providers?.items.length ?? 0) + (providers?.fallback.length ?? 0) + (linkedSource(connect) ? 1 : 0)

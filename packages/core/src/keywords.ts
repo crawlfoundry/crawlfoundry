@@ -1,3 +1,4 @@
+import { trackingDevices } from '@crawlfoundry/contracts/settings'
 import {
   BulkKeywords,
   BulkResult,
@@ -57,6 +58,7 @@ import {
   type Scope,
 } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
+import { questionOfKeyword } from './question-links.ts'
 import { placeOf } from './market-places.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 
@@ -153,9 +155,11 @@ export async function contentRankings(db: Database, actor: Principal, input: Url
   return result
 }
 export function keyword(db: Database, actor: Principal, id: WorkspaceId, term: KeywordId) {
-  return moduleQuery('keywords', db, actor, id, Detail, (tx, s) =>
-    keywords.detail(tx, s, KeywordId.parse(term)),
-  )
+  return moduleQuery('keywords', db, actor, id, Detail, async (tx, s) => {
+    const found = await keywords.detail(tx, s, KeywordId.parse(term))
+    if (!found || actor.kind === 'own_agent' || actor.kind === 'chat') return found
+    return { ...found, ...(await questionOfKeyword(tx, s, found.entry)) }
+  })
 }
 
 export function keywordResults(
@@ -304,38 +308,103 @@ async function complete(tx: Tx, s: Scope, ids: KeywordId[], count: number, trash
   })
 }
 
-export const importKeywords = async (...input: Parameters<typeof addKeywords>) =>
-  (await addKeywords(...input)).result
-// The same, and how many of them nobody had saved before.
+export const importKeywords = async (
+  db: Database,
+  actor: Principal,
+  site: WorkspaceId,
+  input: ImportKeywords,
+) => (await addKeywords(db, actor, site, input)).result
+
+type NewKeywords = Omit<ImportKeywords, 'device' | 'location'> & {
+  device?: ImportKeywords['device'] | 'both' | undefined
+  location?: string | null | undefined
+}
+// Both devices share the same admission and transaction. Each import keeps its own limits.
 export function addKeywords(
   db: Database,
   actor: Principal,
   workspace: WorkspaceId,
-  input: ImportKeywords,
+  input: NewKeywords,
 ): Promise<{ result: ImportResult; added: number }> {
-  const request = ImportKeywords.parse(input)
   return moduleCommand('keywords', db, actor, workspace, async (tx, s) => {
-    const now = Date.now()
-    if (request.tags && (await keywords.ensureTags(tx, s, request.tags, now)) === 'limit_reached')
-      throw new Fault('limit_reached')
-    if (request.status && !(await keywords.stageExists(tx, s, request.status)))
-      throw new Fault('invalid_request')
-    if (request.list) {
-      const ensured = await keywords.ensureManualList(tx, s, request.list, now)
-      if (ensured === 'smart_conflict') throw new Fault('conflict')
-      if (ensured === 'limit_reached') throw new Fault('limit_reached')
-    }
-    if (!request.skipRefused) return storeEntries(tx, s, request, now)
-    // A recall also changes the original trash entry. Roll back the batch if a recalled row failed.
-    const retry = new Fault('conflict')
-    const skipped = new Map<number, RefusedEntry>()
-    try {
-      return await tx.transaction((nested) => storeEntries(nested, s, request, now, skipped, retry))
-    } catch (error) {
-      if (error !== retry) throw error
-      return storeEntries(tx, s, request, now, skipped)
+    const defaults =
+      input.device === undefined || input.location === undefined
+        ? await settings.trackingDefaults(tx, s.site)
+        : undefined
+    const location = input.location === undefined ? defaults?.place : input.location
+    const devices = trackingDevices(input.device ?? defaults?.device ?? 'desktop')
+    const save = (device: ImportKeywords['device']) =>
+      saveImport(tx, s, ImportKeywords.parse({ ...input, location, device }))
+    const first = await save(devices[0] ?? 'desktop')
+    if (!devices[1]) return first
+    const second = await save(devices[1])
+    return {
+      added: first.added + second.added,
+      result: {
+        ...first.result,
+        ids: [...first.result.ids, ...second.result.ids],
+        changed: first.result.changed + second.result.changed,
+        refused: [...(first.result.refused ?? []), ...(second.result.refused ?? [])],
+      },
     }
   })
+}
+
+async function saveImport(tx: Tx, s: Scope, request: ImportKeywords) {
+  const now = Date.now()
+  if (request.tags && (await keywords.ensureTags(tx, s, request.tags, now)) === 'limit_reached')
+    throw new Fault('limit_reached')
+  if (request.status && !(await keywords.stageExists(tx, s, request.status)))
+    throw new Fault('invalid_request')
+  if (request.list) {
+    const ensured = await keywords.ensureManualList(tx, s, request.list, now)
+    if (ensured === 'smart_conflict') throw new Fault('conflict')
+    if (ensured === 'limit_reached') throw new Fault('limit_reached')
+  }
+  if (!request.skipRefused) return storeEntries(tx, s, request, now)
+  // A recall also changes the original trash entry. Roll back the batch if a recalled row failed.
+  const retry = new Fault('conflict')
+  const skipped = new Map<number, RefusedEntry>()
+  try {
+    return await tx.transaction((nested) => storeEntries(nested, s, request, now, skipped, retry))
+  } catch (error) {
+    if (error !== retry) throw error
+    return storeEntries(tx, s, request, now, skipped)
+  }
+}
+
+// The same keywords on the other device. They are saved like any import, so every limit and
+// what the device already has count as usual. Nothing of the selected rows changes.
+async function watchOn(tx: Tx, s: Scope, rows: Keyword[], device: Keyword['device']) {
+  const ids = new Set<KeywordId>()
+  let count = 0
+  const groups = Map.groupBy(
+    rows.filter((row) => row.device !== device),
+    ({ market, language, engine, location, lists, tags }) =>
+      JSON.stringify([market, language, engine, location, lists, tags]),
+  )
+  for (const group of groups.values())
+    for (let at = 0; at < group.length; at += importLimit) {
+      const part = group.slice(at, at + importLimit)
+      const [first] = part
+      if (!first) continue
+      const { market, language, engine, location, lists, tags } = first
+      // An import joins one list.
+      for (const [index, list] of (lists.length ? lists : [null]).entries()) {
+        const { result } = await saveImport(
+          tx,
+          s,
+          ImportKeywords.parse({
+            ...{ market, language, engine, location, device, list },
+            ...{ tags, tracked: true, source: 'manual', maximumCents: 0 },
+            entries: part.map(({ phrase, topic }) => ({ phrase, topic })),
+          }),
+        )
+        for (const id of result.ids) ids.add(id)
+        if (!index) count += result.changed
+      }
+    }
+  return BulkResult.parse({ workspaceId: s.site, ids: [...ids], changed: count, costCents: 0 })
 }
 
 async function storeEntries(
@@ -495,7 +564,7 @@ export function modifyKeywords(
           const req = BulkKeywords.parse(input.input)
           if (req.change.type === 'delete' && !(await settings.preferences(tx, s)).canManage)
             throw new Fault('forbidden')
-          await ensureManualForChange(tx, s, req.change, now)
+          if (req.change.type !== 'watchOn') await ensureManualForChange(tx, s, req.change, now)
           const selected = await keywords.bulkSelect(tx, s, req.selection)
           const expected = req.selection.kind === 'filter' ? req.selection.expectedCount : undefined
           if (
@@ -507,6 +576,7 @@ export function modifyKeywords(
           if (req.selection.kind === 'ids' && selected.rows.length !== req.selection.ids.length)
             throw new Fault('not_found')
           const rows = selected.rows
+          if (req.change.type === 'watchOn') return await watchOn(tx, s, rows, req.change.device)
           let count = 0
           let affectedIds: KeywordId[] = []
           let entry: string | undefined
@@ -519,7 +589,8 @@ export function modifyKeywords(
               affectedIds = allIds.slice(0, importLimit)
             }
           } else {
-            const dirty = rows.filter((row) => apply(row, req.change))
+            const { change } = req
+            const dirty = rows.filter((row) => apply(row, change))
             if (dirty.length > 0) {
               const saved = await keywords.replaceBatch(tx, s, dirty, now)
               if (saved.size !== dirty.length) throw new Fault('conflict')
@@ -650,6 +721,7 @@ export function comparison(db: Database, actor: Principal, id: WorkspaceId, inpu
         source,
         depth: value.depth,
         ranks: hits.map((hit) => hit?.organic ?? null),
+        ...(value.unknown && { observed: hits.map(Boolean) }),
         urls: hits.map((hit) => (hit && !hit.cut ? hit.url : null)),
         absolute: hits.map((hit) => hit?.absolute ?? null),
       }

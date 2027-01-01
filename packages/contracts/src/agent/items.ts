@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { ExportFormat, ExportLocale } from '../exports.ts'
+import { ExportFile, ExportLocale, FileFormat } from '../exports.ts'
 import { TrashArea, TrashKind, TrashWho } from '../trash.ts'
 import { Id, Instant } from './common.ts'
 
@@ -17,8 +17,9 @@ export const Restored = z.strictObject({ id: z.string(), kind: TrashKind, label:
 export const FileReady = z.strictObject({
   id: Id,
   name: z.string(),
-  format: ExportFormat,
+  format: FileFormat,
   rows: z.int().min(0),
+  missingLists: ExportFile.shape.missingLists,
   bytes: z.int().min(0),
   // Opens until then for the person, and over REST with the same key.
   url: z.url(),
@@ -44,6 +45,7 @@ const siteKinds = [
   'backlinks.import',
   'backlinks.snapshot',
   'content.brief',
+  'content.comparison',
   'domains.check',
   'domains.snapshot',
   'keywords.keyword',
@@ -144,8 +146,10 @@ const ExportKind = z
   .describe('Such as keywords.list. view kinds names all with their filters.')
 export const CreateExport = z.strictObject({
   kind: ExportKind,
-  format: ExportFormat.optional().describe('csv if left out.'),
-  language: ExportLocale.optional().describe('Headers of an Excel file. en if left out.'),
+  format: FileFormat.optional().describe(
+    'markdown for audit.findings with audit and rule only. csv if left out.',
+  ),
+  language: ExportLocale.optional().describe('Excel headers or Markdown guidance. en if left out.'),
   filter: z
     .record(z.string(), z.unknown())
     .optional()

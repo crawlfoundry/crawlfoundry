@@ -30,7 +30,7 @@ export const agentStateMessages = {
   awBudgetPause: ['Budget erreicht, startet am {day} wieder', 'Budget reached, starts again on {day}'],
   awChangeBudget: ['Budget ändern', 'Change budget'],
   awNothingToDo: ['Gerade ist keine passende Aufgabe offen', 'No suitable task is open right now'],
-  awNewTask: ['Aufgaben anlegen', 'Create tasks'],
+  awNewTask: ['Vorschläge ansehen', 'See suggestions'],
   awReview: ['Der Agent wartet auf deine Antwort', 'The agent is waiting for your answer'],
   awCheckResult: ['Ergebnis prüfen', 'Check result'],
   awDeferred: ['Diese Aufgabe ist zurückgestellt', 'This task is put off'],
@@ -117,6 +117,7 @@ export const agentStateMessages = {
     'Die Ausgabengrenze deiner Organisation ist erreicht',
     'Your organization has reached its spending limit',
   ],
+  awOrgLimitHow: ['Prüfe die Tagesgrenze unter „Guthaben“.', 'Check the daily limit under Balance.'],
   awCheckLimit: ['Grenze prüfen', 'Check limit'],
   awSpending: ['Dein Betrag für diesen Monat reicht nicht', 'Your amount for this month is not enough'],
   awAskMore: ['Mehr anfragen', 'Request more'],
@@ -177,6 +178,19 @@ export const agentStateMessages = {
     'Der Preis des KI-Modells hat sich geändert und braucht eine neue Freigabe',
     'The price of the AI model changed and needs a new approval',
   ],
+  aiModelPriceChanged: [
+    'Der Preis dieses Modells hat sich geändert.',
+    'The price of this model has changed.',
+  ],
+  aiModelPrice: [
+    'Der Preis dieses Modells hat sich geändert. Nichts wurde berechnet.',
+    'The price of this model has changed. Nothing was charged.',
+  ],
+  aiModelPriceNext: [
+    'Prüfe den neuen Preis, bevor du fortfährst.',
+    'Check the new price before you continue.',
+  ],
+  aiPricePreview: ['Neuen Preis ansehen', 'View new price'],
   awCheckPrice: ['Preis prüfen', 'Check price'],
   awServiceNever: [
     'Der Agentendienst ist noch nicht eingerichtet',
@@ -254,10 +268,17 @@ export const agentStateMessages = {
     'Es holt sich offene Aufgaben dort von allein ab.',
     'It picks up open tasks there by itself.',
   ],
-  awCloudLater: ['Agenten sind hier noch nicht freigeschaltet', 'Agents are not available here yet'],
+  awCloudLater: [
+    'Agentenläufe aus dem Guthaben sind gerade gesperrt',
+    'Agent runs paid from your balance are currently unavailable',
+  ],
   awCloudLaterThen: [
-    'Dein Team bleibt gespeichert und beginnt nach der Freigabe.',
-    'Your team stays saved and begins once they are available.',
+    'Versuche es später erneut. Dein Team bleibt gespeichert.',
+    'Try again later. Your team stays saved.',
+  ],
+  awDayLimit: [
+    'Die Tagesgrenze ist erreicht. Versuche es morgen erneut.',
+    'The daily limit has been reached. Try again tomorrow.',
   ],
   awConnectLater: [
     'Agenten über Connect sind noch nicht freigeschaltet',

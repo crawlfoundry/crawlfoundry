@@ -1,5 +1,21 @@
 import { test } from 'node:test'
 import { PaymentFailure } from '@crawlfoundry/contracts/payments'
+import { CodeDeliveryReason } from '@crawlfoundry/contracts/signup'
+import { ChatReason } from '@crawlfoundry/contracts/chat'
+import {
+  Answer,
+  Cell,
+  ComparisonReason,
+  Entries,
+  OwnReason,
+  PageReason,
+  Result,
+  comparisonInput,
+  comparisonWebInput,
+} from '@crawlfoundry/contracts/content-comparison'
+import { LabReason } from '@crawlfoundry/contracts/answer-lab'
+import { ResultPagesOrder } from '@crawlfoundry/contracts/agent/serp-lookups'
+import { StudyReason } from '@crawlfoundry/contracts/competitor-study'
 import assert from 'node:assert/strict'
 import type { Job } from 'pg-boss'
 import { FailureFamily, Problem, problemBody } from '@crawlfoundry/contracts/errors'
@@ -13,7 +29,11 @@ import { PlaceFailure } from '@crawlfoundry/contracts/market-places'
 import { LocalVolumeFailure } from '@crawlfoundry/contracts/local-volume'
 import { LinkCheckReason } from '@crawlfoundry/contracts/link-checks'
 import { SupplierFailure } from '@crawlfoundry/contracts/data-suppliers'
-import { ReportSendFailure } from '@crawlfoundry/contracts/shared-reports'
+import {
+  ReportMailFailure,
+  ReportPdfFailure,
+  ReportSendFailure,
+} from '@crawlfoundry/contracts/shared-reports'
 import { PingIssue } from '@crawlfoundry/contracts/index-ping'
 import { FetchFailure } from '@crawlfoundry/contracts/fetch'
 import { RenderFailure } from '@crawlfoundry/contracts/render'
@@ -26,11 +46,13 @@ import { VisibilityFailure } from '@crawlfoundry/contracts/orders'
 import { BlockedReason } from '@crawlfoundry/contracts/cancellation'
 import {
   AgentStartReason,
+  ModelTextReason,
   familyOf,
   operatorReasons,
   reasonFamilies,
   type ReasonArea,
 } from '@crawlfoundry/contracts/reasons'
+import { PublicationReason } from '@crawlfoundry/contracts/repository'
 import { activityKinds } from '@crawlfoundry/contracts/organization'
 import { Fault } from '@crawlfoundry/core'
 import { toolFailure } from '../../apps/server/src/mcp-errors.ts'
@@ -41,6 +63,7 @@ import { logged, RetryLater, runJob } from '../../apps/worker/src/job.ts'
 
 const enums = {
   agentStart: AgentStartReason,
+  modelText: ModelTextReason,
   backup: BackupFailure,
   market: MarketFailure,
   keyword: KeywordFailure,
@@ -56,14 +79,119 @@ const enums = {
   visibility: VisibilityFailure,
   blocked: BlockedReason,
   impact: ImpactReason,
+  publication: PublicationReason,
   place: PlaceFailure,
   localVolume: LocalVolumeFailure,
   linkCheck: LinkCheckReason,
+  reportPdf: ReportPdfFailure,
+  reportMail: ReportMailFailure,
   reportSend: ReportSendFailure,
   indexPing: PingIssue,
   supplier: SupplierFailure,
   payment: PaymentFailure,
+  codeDelivery: CodeDeliveryReason,
+  chat: ChatReason,
+  answerLab: LabReason,
+  comparison: ComparisonReason,
+  comparisonPage: PageReason,
+  comparisonOwn: OwnReason,
+  study: StudyReason,
 } satisfies Record<ReasonArea, { options: readonly string[] }>
+
+await test('comparison states distinguish missing answers, unread pages and proven quotes', () => {
+  const quote = { source: 'a', text: 'zwei Tage', start: 0, end: 9 }
+  assert.equal(Cell.safeParse({ source: 'a', level: 'answered' }).success, false)
+  assert.equal(Cell.safeParse({ source: 'b', level: 'mentioned', quote }).success, false)
+  assert.equal(Cell.safeParse({ source: 'a', level: 'unread', quote }).success, false)
+  const source = {
+    id: 'a',
+    role: 'result',
+    host: 'shop.example',
+    url: 'https://shop.example/',
+    title: null,
+    place: 1,
+    provider: null,
+    kind: 'offer',
+    state: 'ready',
+    reason: null,
+    whole: false,
+    at: 1,
+  }
+  const result = (level: string) => ({
+    version: 1,
+    asOf: 1,
+    intent: { kind: 'mixed', counts: { offer: 1, guide: 0, home: 0, other: 0 } },
+    own: { reason: 'no_crawl', nearest: [] },
+    drafts: [],
+    sources: [source],
+    answers: [],
+    topics: [{ id: 't', question: 'Wie lange?', type: 'duration', cells: [{ source: 'a', level }] }],
+  })
+  Result.parse(result('unread'))
+  assert.equal(Result.safeParse(result('absent')).success, false)
+  assert.equal(Result.safeParse({ ...result('unread'), passages: [] }).success, false)
+  assert.equal(Result.safeParse({ ...result('unread'), version: 2 }).success, false)
+  const overview = Answer.parse({
+    provider: 'google_ai_overview',
+    state: 'ready',
+    reason: null,
+    text: null,
+    noOverview: true,
+    mentionedAt: null,
+    sources: [],
+    measuredAt: 1,
+  })
+  assert.equal(Answer.safeParse({ ...overview, provider: 'gemini' }).success, false)
+  assert.equal(familyOf('comparison', 'operator'), 'operator')
+  assert.equal(familyOf('comparisonPage', 'robots'), 'site')
+  assert.equal(familyOf('comparisonOwn', 'no_match'), 'site')
+})
+
+await test('comparison inputs bound the search, provider selection and entries', () => {
+  const q = {
+    action: 'start',
+    phrase: 'a'.repeat(180),
+    market: 'DE',
+    language: 'de',
+    device: 'desktop',
+    location: null,
+    assistants: ['google_ai_overview', 'openai'],
+    ownChoice: null,
+  }
+  // The overview comes from the same result page as the organic hits.
+  const { market, language, device, location } = q
+  const page = { market, language, device, location, depth: 10, fresh: false }
+  ResultPagesOrder.parse({ ...page, phrases: [q.phrase] })
+  comparisonInput.preview.parse(q)
+  for (const phrase of [q.phrase + 'a', 'a'.repeat(400), 'a'.repeat(401)]) {
+    assert.equal(ResultPagesOrder.safeParse({ ...page, phrases: [phrase] }).success, false)
+    assert.equal(comparisonInput.preview.safeParse({ ...q, phrase }).success, false)
+  }
+  const four = { ...q, assistants: ['openai', 'gemini', 'perplexity', 'google_ai_overview'] }
+  comparisonInput.preview.parse(four)
+  assert.equal(comparisonWebInput.preview.safeParse(four).success, false)
+  for (const extra of [
+    { assistants: ['google_ai_mode'] },
+    { assistants: ['openai', 'openai'] },
+    {
+      assistants: [
+        'openai',
+        'gemini',
+        'perplexity',
+        'anthropic',
+        'openrouter',
+        'google_ai_overview',
+        'local',
+      ],
+    },
+    { organizationId: 'other' },
+  ])
+    assert.equal(comparisonInput.preview.safeParse({ ...q, ...extra }).success, false)
+  Entries.parse({ duration: 'a'.repeat(200) })
+  assert.equal(Entries.safeParse({ duration: 'a'.repeat(201) }).success, false)
+  const large = Object.fromEntries(Array.from({ length: 41 }, (_, i) => [i, 'x']))
+  assert.equal(Entries.safeParse(large).success, false)
+})
 
 function capture() {
   const lines: Record<string, unknown>[] = []
@@ -113,11 +241,24 @@ await test('start reasons and IDs survive the common HTTP and tool problem shape
   assert.deepEqual(problem.start, start)
   const tool = toolFailure(new Fault('conflict', { reason: 'provider_balance', start }), 'agents_list')
   assert.deepEqual(tool.structuredContent, { ...problem, requestId: tool.structuredContent.requestId })
+  const denied = toolFailure(new Fault('forbidden', { reason: 'start_forbidden' }), 'actions_site_buy')
+  assert.equal(denied.structuredContent.reason, 'start_forbidden')
+  assert.match(denied.content[0]!.text, /signed-in person/)
   assert.equal(problemBody('not_found', requestId, { reason: 'task_removed' }).reason, 'task_removed')
   assert.equal(Problem.safeParse({ ...problem, start: { ...start, raw: 'private' } }).success, false)
   assert.equal(familyOf('agentStart', 'acceptance_unknown'), 'operator')
   assert.equal(familyOf('agentStart', 'operator_not_owner'), 'owner')
   assert.equal(familyOf('agentStart', 'provider_busy'), 'transient')
+  for (const area of [
+    'agentStart',
+    'chat',
+    'knowledge',
+    'answerLab',
+    'study',
+    'discovery',
+    'modelText',
+  ] as const)
+    assert.equal(familyOf(area, 'model_price'), 'user')
   assert.equal(familyOf('agentStart', 'task_removed'), 'user')
 })
 

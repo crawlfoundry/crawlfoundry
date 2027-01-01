@@ -69,8 +69,15 @@ export async function httpStatus(
     if (budget.aborted || refused) break
     let current = start
     const hops: HttpHop[] = []
+    const visited = new Set<string>()
     for (;;) {
       const url = new URL(current)
+      url.hash = ''
+      if (visited.has(url.href)) {
+        results.set(at, { state: 'unverified' })
+        break
+      }
+      visited.add(url.href)
       const reply = await fetch(
         { origin: url.origin, run, path: url.pathname + url.search, resource: 'probe' },
         budget,
@@ -82,11 +89,17 @@ export async function httpStatus(
           break
         }
         // robots.txt of the http host, a timeout or a busy host: nothing is known.
-        if (reply.reason !== 'robots') results.set(at, { state: 'unverified' })
+        results.set(at, { state: 'unverified' })
         break
       }
       hops.push({ status: reply.status, location: reply.location })
-      const step = httpStep(current, hops, site)
+      const step = httpStep(current, hops, site, (target) => {
+        const destination = pageOf(target)
+        if (destination === undefined) return undefined
+        const page = details.pages[destination]
+        if (!page || target.hostname !== (page.host ? hosts[page.host - 1] : own)) return undefined
+        return destination === at && page.status === 200
+      })
       if (step.next === undefined) {
         results.set(at, step.state)
         break

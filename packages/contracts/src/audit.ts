@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { Provider, SourceFailure } from './sources.ts'
 import { LabPages } from './audit-performance.ts'
 import { StoredAppearance } from './account.ts'
+import { DecimalAmount } from './order-money.ts'
 import { Directory } from './organization.ts'
 import { TrafficReport, GoogleReport, SavedPeriods } from './monitoring.ts'
 import {
@@ -96,8 +97,7 @@ const publicOptions = {
   // 'all' renders every page up to the limit, 'off' none. Never with render or a recheck.
   rendering: z.enum(['all', 'off']).optional(),
   sitemap: z.literal(true).optional(),
-  // Opt-in resource status for one confirmed public HTML run. Never part of
-  // StartInput, a series, a profile, rendering or a recheck.
+  // Local files of a confirmed public HTML crawl.
   assets: z.literal(true).optional(),
   crawl: CrawlChoice.optional(),
   urls: CrawlList.optional(),
@@ -109,7 +109,7 @@ function withinScope(input: {
   sitemap?: true | undefined
   scope?: CrawlScope | undefined
   packageId?: string | undefined
-  assets?: true | undefined
+  assets?: boolean | undefined
   crawl?: CrawlChoice | undefined
   urls?: string[] | undefined
 }) {
@@ -139,6 +139,7 @@ export type AuditJobInput = z.infer<typeof AuditJobInput>
 export const SiteCrawl = z
   .strictObject({
     pageLimit: PageLimit,
+    assets: z.boolean().optional(),
     scope: publicOptions.scope,
     crawl: publicOptions.crawl,
     urls: publicOptions.urls,
@@ -496,6 +497,7 @@ export const SiteIndicators = z.strictObject({
     .optional(),
 })
 export const WorkspaceOverview = Site.extend({
+  eurPerUsd: DecimalAmount.optional(),
   indicators: SiteIndicators.optional(),
   receivedAudits: z.array(AuditId).min(1).optional(),
   modules: z.array(Feature).optional(),
@@ -584,6 +586,7 @@ export const Dashboard = z.strictObject({
   directory: Directory.optional(),
   appearance: StoredAppearance.optional(),
   balanceHidden: z.literal(true).optional(),
+  aiHidden: z.literal(true).optional(),
   orgAccess: Site.shape.accessRevision.optional(),
   orgRevision: Site.shape.accessRevision.optional(),
   identity: Identity,

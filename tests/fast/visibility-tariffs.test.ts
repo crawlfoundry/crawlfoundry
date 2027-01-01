@@ -12,7 +12,7 @@ import { priceReply } from '../dataforseo-rates.ts'
 const prompt = Prompt.parse({
   kind: 'prompt',
   text: 'Was kostet eine Buchhaltung?',
-  brand: 'Lexware',
+  brand: 'Buchstern',
   market: 'DE',
   language: 'de',
   tracked: false,

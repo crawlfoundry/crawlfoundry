@@ -1,3 +1,5 @@
+import { optional } from './content.ts'
+import { recommendations } from './action-evidence.ts'
 import { z } from 'zod'
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
@@ -19,6 +21,9 @@ import {
   CompetitorMarketQuery,
   GapChanged,
   gapMatches,
+  type GapRow,
+  type GapUnavailable,
+  type IntentCounts,
   KeywordGapChange,
   KeywordGapFilter,
   KeywordGapQuery,
@@ -33,12 +38,15 @@ import {
 import { platformHosts, poolHost, poolLimit } from '@crawlfoundry/contracts/competitors'
 import { inside } from '@crawlfoundry/contracts/domain-insights'
 import { marketKey } from '@crawlfoundry/contracts/domain-profile'
+import type { Ranked } from '@crawlfoundry/contracts/domain-view'
 import { Market } from '@crawlfoundry/contracts/keywords'
-import { cut, sortBy } from '@crawlfoundry/contracts/market-insights'
-import { marketDomain } from '@crawlfoundry/contracts/market-domain'
+import { cut, listLimit, sortBy } from '@crawlfoundry/contracts/market-insights'
+import { marketDomain, marketNames } from '@crawlfoundry/contracts/market-domain'
 import {
   competitors,
   domainProfile,
+  evidence,
+  marketAccess,
   marketMarks,
   rankings,
   type Database,
@@ -64,7 +72,9 @@ const pool = async (tx: Tx, s: Scope) =>
 async function rivalsOf(tx: Tx, s: Scope, wanted: readonly string[] | undefined) {
   const own = marketDomain(s.domain)
   const names = wanted ?? (await pool(tx, s)).map((row) => row.host)
-  return [...new Set(names.map(marketDomain))].filter((name) => name !== own)
+  return [...new Set(names.map(marketDomain))].filter(
+    (name) => name !== own && !name.endsWith('.' + own),
+  )
 }
 async function gapBodies(tx: Tx, s: Reading, kind: 'domainReport' | 'linkReport', market: Market) {
   const own = marketDomain(s.domain)
@@ -83,49 +93,168 @@ const sides = (
   missing: rivals.filter((domain) => !gaps.has(domain)),
 })
 
+function countIntents(rows: GapRow[]) {
+  const counts: z.infer<typeof IntentCounts> = {
+    informational: 0,
+    navigational: 0,
+    commercial: 0,
+    transactional: 0,
+    unknown: 0,
+  }
+  for (const row of rows) counts[row.intent ?? 'unknown']++
+  return counts
+}
+
+type Selected = Pick<z.output<typeof KeywordGaps>, 'compared' | 'missing' | 'rows'> & {
+  unavailable?: z.infer<typeof GapUnavailable>
+}
+// A gap report already compares both sides. A shared ranking needs both lists.
+function comparable(found: Selected, kind: KeywordGapFilter['kind'], own: string) {
+  if (kind === 'exclusive') return false
+  if (kind === 'missing') return found.compared.length > 0
+  return found.compared.length > 1 && found.compared.some((list) => list.domain === own)
+}
+
+// A read transaction pins the lists while the comparison walks their pages.
+async function exclusive(
+  tx: Tx,
+  s: Reading,
+  key: string,
+  rivals: string[],
+  matches: (row: GapRow) => boolean,
+): Promise<Selected> {
+  const own = marketDomain(s.domain)
+  const to = today()
+  const candidates = new Map<string, GapRow>()
+  const compared: Selected['compared'] = []
+  const missing: string[] = []
+  for (const domain of [own, ...rivals]) {
+    let offset = 0
+    let list: string | undefined
+    let whole = true
+    for (;;) {
+      const keys = domain === own ? undefined : [...candidates.keys()]
+      const batch = await domainProfile.rankBatch(tx, s, domain, key, to, offset, keys)
+      if (!batch || (list && batch.list !== list)) {
+        missing.push(domain)
+        break
+      }
+      await release(
+        tx,
+        s,
+        batch.ids.map((id) => ({ id })),
+      )
+      list = batch.list
+      whole &&= batch.whole
+      for (const hit of batch.rows) {
+        const row: GapRow = {
+          ...hit,
+          ...(hit.volume !== null && { volumeDay: batch.day }),
+          rivals: [],
+          traffic: null,
+        }
+        const phrase = hit.phrase.toLowerCase()
+        if (matches(row)) candidates.set(phrase, row)
+        else candidates.delete(phrase)
+      }
+      for (const phrase of batch.matches) candidates.delete(phrase)
+      offset += batch.ids.length
+      if (offset >= batch.parts) {
+        compared.push({ domain, day: batch.day, whole })
+        break
+      }
+    }
+  }
+  if (missing.length) return { compared, missing, rows: [], unavailable: 'missing_list' }
+  if (compared.some((list) => list.domain !== own && !list.whole))
+    return { compared, missing, rows: [], unavailable: 'partial_list' }
+  const rows = [...candidates.values()].sort(
+    (a, b) => (b.volume ?? 0) - (a.volume ?? 0) || a.phrase.localeCompare(b.phrase),
+  )
+  return { compared, missing, rows }
+}
+
 // The keyword gaps a filter selects, and the saved lists they come from.
-async function selected(tx: Tx, s: Reading, market: Market, filter: KeywordGapFilter) {
+async function selected(
+  tx: Tx,
+  s: Reading,
+  market: Market,
+  filter: KeywordGapFilter,
+): Promise<Selected> {
   const rivals = await rivalsOf(tx, s, filter.rivals)
-  if (!rivals.length) return { compared: [], missing: [], rows: [] }
+  if (!rivals.length) return { compared: [], missing: [], rows: [], unavailable: 'no_rivals' }
+  const own = marketDomain(s.domain)
+  const foreign = (host: string) => host !== own && !host.endsWith('.' + own)
   const matches = gapMatches(filter, await marketMarks.hiddenGaps(tx, s))
+  if (filter.kind === 'exclusive') return exclusive(tx, s, marketKey(market), rivals, matches)
   if (filter.kind === 'missing') {
     const bodies = await gapBodies(tx, s, 'domainReport', market)
     const gaps = readGaps(bodies, 'gap')
-    const [own] = await stands(tx, s, marketDomain(s.domain), marketKey(market), today(), 1)
-    if (own) {
-      const ranked = new Set(own.rows.map((row) => row.phrase.toLowerCase()))
-      for (const gap of gaps.values()) {
-        if (gap.date >= own.day) continue
-        const rows = gap.report.rows.filter((row) => !ranked.has(row.phrase.toLowerCase()))
-        gap.report = { ...gap.report, rows }
-      }
+    const [current] = await stands(tx, s, own, marketKey(market), today(), 1)
+    const ranked = new Set(current?.rows.map((row) => row.phrase.toLowerCase()))
+    for (const gap of gaps.values()) {
+      const newer = current && gap.date < current.day
+      const rows = gap.report.rows.filter(
+        (row) =>
+          (!row.url || foreign(new URL(row.url).hostname)) &&
+          (!newer || !ranked.has(row.phrase.toLowerCase())),
+      )
+      gap.report = { ...gap.report, rows }
     }
     const partial = new Set(
       bodies.flatMap(({ report, partial }) => (partial && 'rival' in report ? [report.rival] : [])),
     )
+    const coverage = sides(gaps, rivals, (rival) => partial.has(rival))
     return {
-      ...sides(gaps, rivals, (rival) => partial.has(rival)),
+      ...coverage,
+      ...(coverage.missing.length && { unavailable: 'missing_list' as const }),
       rows: keywordGapRows(gaps, rivals).map(missingGap).filter(matches),
     }
   }
-  const own = marketDomain(s.domain)
   const lists = new Map<string, Awaited<ReturnType<typeof stands>>[number]>()
   for (const domain of [own, ...rivals]) {
     const [list] = await stands(tx, s, domain, marketKey(market), today(), 1)
     if (list) lists.set(domain, list)
   }
+  // Pages outside the read limit and unusable hits cannot prove absence.
+  const compared = [...lists].map(([domain, { day, whole, rows, stored }]) => ({
+    domain,
+    day,
+    whole: whole && rows.length >= stored,
+  }))
+  const missing = [own, ...rivals].filter((domain) => !lists.has(domain))
+  const unavailable = missing.length ? 'missing_list' : undefined
   const shared = new Map(
-    rivals.flatMap((name) => (lists.has(name) ? [[name, lists.get(name)!.rows]] : [])),
+    rivals.flatMap((name) => {
+      const list = lists.get(name)
+      return list ? [[name, list.rows.filter((r: Ranked) => foreign(r.host))] as const] : []
+    }),
   )
   return {
-    compared: [...lists].map(([domain, { day, whole }]) => ({ domain, day, whole })),
-    missing: [own, ...rivals].filter((domain) => !lists.has(domain)),
+    compared,
+    missing,
+    ...(unavailable && { unavailable }),
     // The volume of a shared keyword stands in the own list.
     rows: sharedGaps(lists.get(own)?.rows ?? [], shared, filter.kind)
       .filter(matches)
       .map((row) => (row.volume === null ? row : { ...row, volumeDay: lists.get(own)?.day })),
   }
 }
+function orderedGaps(rows: GapRow[], { sort, direction }: z.output<typeof KeywordGapQuery>) {
+  const rising = sort === 'phrase' || sort === 'position'
+  return sort
+    ? sortBy(
+        rows,
+        (row) => {
+          if (sort === 'rivals') return row.rivals.length
+          if (sort !== 'position') return row[sort]
+          return row.rivals.length ? Math.min(...row.rivals.map(({ position }) => position)) : row.own
+        },
+        (direction ?? (rising ? 'asc' : 'desc')) === 'desc',
+      )
+    : rows
+}
+
 const Selection = z.strictObject({ market: Market, phrases: z.array(z.string()) })
 const monthDay = (month: string) => month + '-01'
 
@@ -183,8 +312,9 @@ export function competitorInsightService(db: Database, { file = false } = {}) {
         const own = rankings.ownHost(s.domain)
         for (const host of hosts) {
           if (host === own || host.endsWith('.' + own)) throw new Fault('invalid_request')
-          if ((await competitors.change(tx, s, host, state, source, undefined, poolLimit)) === 'limit')
-            throw new Fault('limit_reached')
+          const done = await competitors.change(tx, s, host, state, source, undefined, poolLimit)
+          if (done === 'limit') throw new Fault('limit_reached')
+          if (done === 'conflict') throw new Fault('conflict', { reason: 'changed_since' })
         }
       })
       return entries(actor, id, hosts)
@@ -260,32 +390,57 @@ export function competitorInsightService(db: Database, { file = false } = {}) {
       })
     },
     keywordGaps(actor: Principal, id: WorkspaceId, input: KeywordGapQuery) {
-      const { market: wanted, limit, cursor, sort, direction, ...filter } = KeywordGapQuery.parse(input)
+      const query = KeywordGapQuery.parse(input)
       return read(actor, id, KeywordGaps, async (tx, s) => {
-        const market = await marketOf(tx, s, wanted)
-        const { rows, compared, missing } = await selected(tx, s, market, filter)
-        const rising = sort === 'phrase' || sort === 'position'
-        const sorted = sort
-          ? sortBy(
-              rows,
-              (row) =>
-                sort === 'rivals'
-                  ? row.rivals.length
-                  : sort === 'position'
-                    ? Math.min(...row.rivals.map(({ position }) => position))
-                    : row[sort],
-              (direction ?? (rising ? 'asc' : 'desc')) === 'desc',
-            )
-          : rows
+        const market = await marketOf(tx, s, query.market)
+        const { rows, compared, missing, unavailable } = await selected(tx, s, market, query)
+        const sorted = orderedGaps(rows, query)
         return {
           workspaceId: s.site,
           domain: marketDomain(s.domain),
           market: marketKey(market),
           compared,
           missing,
-          ...cut(sorted, { limit, cursor }),
+          unavailable: unavailable ?? null,
+          intentCounts: unavailable ? null : countIntents(rows),
+          ...cut(sorted, query),
         }
       })
+    },
+    async keywordGapFile(actor: Principal, id: WorkspaceId, input: KeywordGapQuery) {
+      if (!file) throw new Fault('forbidden')
+      const query = KeywordGapQuery.parse(input)
+      const documents = new Set<string>()
+      const result = z.object({ rows: z.custom<GapRow[]>(), missing: KeywordGaps.shape.missing })
+      const { rows, missing } = await read(actor, id, result, async (tx, s) => {
+        documents.clear()
+        const market = await marketOf(tx, s, query.market)
+        const found = await selected(tx, { ...s, documents }, market, query)
+        if (found.unavailable) {
+          const own = marketDomain(s.domain)
+          const names = [own, ...found.missing].flatMap(marketNames)
+          const part = query.kind === 'missing' ? 'gap' : 'ranked'
+          if (
+            actor.kind !== 'session' &&
+            (await marketAccess.withheld(tx, s, names)).some((row) => row.module === part)
+          )
+            throw new Fault('not_shared')
+          if (found.unavailable !== 'missing_list' || !comparable(found, query.kind, own))
+            throw new Fault('conflict', { reason: found.unavailable })
+        }
+        return { rows: orderedGaps(found.rows, query), missing: found.missing }
+      })
+      // Recheck the documents for every file page without repeating the comparison.
+      const pages = async function* () {
+        const ids = [...documents].map((id) => ({ id }))
+        for (let i = 0; i < rows.length; i += listLimit) {
+          yield await read(actor, id, KeywordGaps.shape.rows, async (tx, s) => {
+            await release(tx, s, ids)
+            return rows.slice(i, i + listLimit)
+          })
+        }
+      }
+      return { pages: pages(), missing }
     },
     // How many keywords every competitor ranks for and the website does not.
     gapRivals(actor: Principal, id: WorkspaceId) {
@@ -316,6 +471,10 @@ export function competitorInsightService(db: Database, { file = false } = {}) {
         }
       })
       const matched = new Set(phrases.map((phrase) => phrase.toLowerCase())).size
+      if (action.do === 'save' && !matched)
+        return moduleCommand('keywords', db, actor, id, (_tx, s) =>
+          Promise.resolve(GapChanged.parse({ workspaceId: s.site, matched, changed: 0, known: 0 })),
+        )
       if (action.do === 'save') {
         const { list, tags, tracked } = action
         const done = await adoptKeywords(db, actor, id, market, phrases, {
@@ -331,14 +490,49 @@ export function competitorInsightService(db: Database, { file = false } = {}) {
             s,
             action.rivals ?? (selection.kind === 'filter' ? selection.filter.rivals : undefined),
           )
+          const wanted = new Set(phrases.map((phrase) => phrase.toLowerCase()))
+          const approved = await optional(tx, s, 'agents', async (inner) => {
+            const suggestions = await recommendations(
+              inner,
+              s,
+              (finding) =>
+                selection.kind === 'phrases' &&
+                actor.kind === 'session' &&
+                finding.source === 'gap' &&
+                wanted.has(finding.keyword.toLowerCase()),
+            )
+            const existing = (await evidence.dataWork(inner, s)).packages
+            const known = new Set(
+              existing.flatMap(({ before }) => {
+                if (before.state !== 'retained' || before.snapshot.source !== 'gap') return []
+                const { rival, keyword } = before.snapshot
+                const word = keyword.toLowerCase()
+                return rivals.includes(rival) && wanted.has(word) ? [word] : []
+              }),
+            )
+            return { suggestions, known }
+          })
+          if (!approved) throw new Fault('forbidden')
+          const selected = approved.value.suggestions.flatMap(({ finding, ref }) =>
+            finding.source === 'gap' &&
+            rivals.includes(finding.rival) &&
+            wanted.has(finding.keyword.toLowerCase())
+              ? [ref]
+              : [],
+          )
           const { created, known } = await marketMarks.gapTasks(
             tx,
             s,
             marketKey(market),
             rivals,
-            phrases,
+            selected,
           )
-          return GapChanged.parse({ workspaceId: s.site, matched, changed: created, known })
+          return GapChanged.parse({
+            workspaceId: s.site,
+            matched,
+            changed: created,
+            known: known + approved.value.known.size,
+          })
         }
         const changed =
           action.do === 'hide'

@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { Client } from 'pg'
 import { local } from '../../tools/local.ts'
+import { fakeSmtp } from '../smtp.ts'
 import { launch } from './browser.ts'
 
 await test('Connect keeps the pairing link through signup and the top-up link through an account switch', async () => {
-  await using t = await local({ web: true, worker: false })
+  await using smtp = await fakeSmtp()
+  await using t = await local({
+    web: true,
+    mail: { resolve: () => Promise.resolve('127.0.0.1'), plaintext: true, timeout: 5000 },
+  })
   const browser = await launch()
   const pg = new Client({ connectionString: t.urls.migrate })
   await pg.connect()
@@ -15,8 +21,11 @@ await test('Connect keeps the pairing link through signup and the top-up link th
       'UPDATE app.installation SET operator_id=$1, allow_registration=true, allow_organizations=true, registration_mode=$2',
       [t.fixture.owner.subject, 'code'],
     )
-    await pg.query(`INSERT INTO app.mail_setting(host,port,security,sender,version,updated_at)
-      VALUES('smtp.example',465,'tls','post@seo.example',1,1)`)
+    await pg.query(
+      `INSERT INTO app.mail_setting(host,port,security,sender,version,updated_at)
+       VALUES('smtp.example',$1,'tls','post@seo.example',1,1)`,
+      [smtp.port],
+    )
     const context = await browser.newContext({ viewport: { width: 375, height: 820 } })
     const page = await context.newPage()
     page.setDefaultTimeout(20_000)
@@ -31,7 +40,7 @@ await test('Connect keeps the pairing link through signup and the top-up link th
     const calls: string[] = []
     const headers: Record<string, string> = {}
     // Simulate Cloud capabilities, the pairing request and the return address. Registration, code, new
-    // organization and session use the server and its isolated outbox.
+    // organization and session use the server, which mails to a loopback server.
     await page.route('**/*', async (route) => {
       const request = route.request()
       const { origin, pathname } = new URL(request.url())
@@ -82,12 +91,11 @@ await test('Connect keeps the pairing link through signup and the top-up link th
     await code.waitFor()
     assert.equal(page.url(), address)
     await page.reload()
-    const mail = await pg.query<{ text_body: string }>(
-      'SELECT text_body FROM app.mail_outbox WHERE recipient=$1',
-      [email],
-    )
-    assert.equal(mail.rowCount, 1)
-    const digits = mail.rows[0]!.text_body.match(/\b\d{6}\b/)?.[0]
+    // The outbox keeps the code sealed, only the message shows it.
+    for (let i = 0; i < 100 && !smtp.messages.length; i++) await delay(100)
+    assert.equal(smtp.messages.length, 1)
+    const text = Buffer.from(smtp.messages[0]!.split('\r\n\r\n')[1]!, 'base64').toString()
+    const digits = text.match(/\b\d{6}\b/)?.[0]
     assert.ok(digits)
     await code.fill(digits)
     await password.fill(t.password)

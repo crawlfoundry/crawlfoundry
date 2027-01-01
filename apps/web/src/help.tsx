@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { Button, Icon } from '@crawlfoundry/ui'
+import { Button, Icon, pageScroller } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { hints, type Hint } from './help-steps.ts'
 import { box, position, sameTargets, targets } from './help-targets.ts'
@@ -53,8 +53,8 @@ export function Guide({ close }: { close: () => void }) {
     else select(steps[i + 1]?.topic)
   }
   useLayoutEffect(() => {
-    const x = window.scrollX,
-      y = window.scrollY
+    const page = pageScroller()
+    const { scrollLeft: left, scrollTop: top } = page
     // The open tour hides the page scrollbar (help.css). Where a browser drops the
     // stable gutter with it, the page would widen and the head controls jump. The
     // width is taken before the dialog opens (its showModal runs after this effect)
@@ -67,7 +67,7 @@ export function Guide({ close }: { close: () => void }) {
     })
     return () => {
       root.style.removeProperty('padding-inline-end')
-      window.scrollTo({ left: x, top: y, behavior: 'instant' })
+      page.scrollTo({ left, top, behavior: 'instant' })
     }
   }, [])
   useLayoutEffect(() => {

@@ -6,7 +6,7 @@ import type {
   StepAction,
 } from '@crawlfoundry/contracts/agent/content'
 import { Button, Panel, StepChoice, StepDialog } from '@crawlfoundry/ui'
-import { copyTask, useContentRights } from './content-actions.ts'
+import { copyTask } from './content-actions.ts'
 import { actionIcon, ageText, Facts, useFigures, type Fact } from './content-parts.tsx'
 import type { AgentStarter } from './content-start.tsx'
 import { usePage } from './context.ts'
@@ -211,7 +211,6 @@ export function StepsPanel({
 }) {
   const { t } = usePage()
   const { signed } = useFigures()
-  const { tasks } = useContentRights()
   const [looking, look] = useState(false)
   const { steps } = score
   const picked = steps.filter(({ action }) => chosen.has(action))
@@ -284,7 +283,7 @@ export function StepsPanel({
         })}
       </ul>
       {agent.problem}
-      {tasks && (
+      {agent.allowed && (
         <div className="cx-foot">
           <Button
             variant="primary"
@@ -301,7 +300,7 @@ export function StepsPanel({
         <Order
           {...{ row, after }}
           steps={picked}
-          start={tasks ? start : undefined}
+          start={agent.allowed ? start : undefined}
           close={() => look(false)}
         />
       )}

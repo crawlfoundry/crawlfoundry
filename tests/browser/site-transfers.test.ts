@@ -10,6 +10,7 @@ import { serveBundle } from './bundle.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { addClient } from './clients.ts'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 await test('a website moves to another organization with a code and the word of both owners', async () => {
   await using app = await product(undefined, undefined, undefined, { open: false })
@@ -39,7 +40,6 @@ await test('a website moves to another organization with a code and the word of 
   target.on('pageerror', (e) => errors.push(e.message))
   target.setDefaultTimeout(20_000)
   const receiverDialog = target.getByRole('dialog')
-  const press = async (name: string) => target.getByRole('button', { name, exact: true }).click()
   const general = (id: string) => site.origin + '/#/einstellungen?site=' + id
   const client = await featureClient(site, 'owner')
   const worker = await openDatabase({ url: site.urls.worker, role: 'worker', epoch: site.epoch, policy })
@@ -139,8 +139,8 @@ await test('a website moves to another organization with a code and the word of 
   await verifyLayout(target, 'refused handover code')
   await accessibility(target)
   await receiverDialog.getByRole('button', { name: 'Abbrechen' }).click()
-  await press('Dunkle Darstellung')
-  await press('Sprache wechseln · EN')
+  await switchTheme(target, 'dark')
+  await switchLanguage(target, 'EN')
   await target.getByRole('main').getByRole('button', { name: 'Add website' }).first().click()
   await receiverDialog.getByRole('button', { name: 'Take over with code' }).click()
   const field = receiverDialog.getByLabel('Handover code')
@@ -222,9 +222,11 @@ await test('a website moves to another organization with a code and the word of 
   await receiverDialog
     .getByRole('combobox', { name: 'Client', exact: true })
     .selectOption({ label: 'Floristik' })
+  await receiverDialog.getByRole('button', { name: 'Next' }).click()
   await receiverDialog.getByText(/permanently ends access for the entire team/).waitFor()
-  await receiverDialog.getByRole('button', { name: 'Cancel' }).click()
-  await press('Change language · DE')
+  await receiverDialog.getByRole('button', { name: 'Close' }).click()
+  await receiverDialog.getByRole('button', { name: 'Discard', exact: true }).click()
+  await switchLanguage(target, 'DE')
   await target.goto(general(moved))
   await target.getByRole('button', { name: 'Kunde ändern' }).click()
   const row = target.getByRole('form', { name: 'Kunde' })

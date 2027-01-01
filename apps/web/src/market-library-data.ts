@@ -45,6 +45,7 @@ export function marketReceipt(
     row.detail.maximumCents !== quote.maximumCents ||
     row.detail.externalUsd !== quote.pricing?.externalUsd ||
     row.detail.simulated !== quote.simulated ||
+    (quote.payer !== undefined && row.detail.payer !== quote.payer) ||
     // A module receipt must name the same module as the confirmed quote.
     !sameReport(row.detail.report, quote.report)
   )
@@ -57,6 +58,8 @@ export function marketReceipt(
     simulated,
     maximumCents,
     chargedCents,
+    payer: row.detail.payer,
+    budget: row.detail.budget,
     externalUsd: row.detail.externalUsd,
     actualUsd: row.detail.actualUsd,
     documentId,

@@ -187,9 +187,38 @@ export const SuppliedDomain = z.strictObject({
 export const SuppliedAnchor = z.strictObject({ anchor: anchor.shape.anchor, backlinks: count })
 export const SuppliedHistory = z.strictObject({ date: Day, new: count, lost: count })
 const observedAt = z.int().positive()
+export const SuppliedFile = z.strictObject({
+  domain: MarketDomain,
+  part: LinkPart.exclude(['summary']),
+  search: z.string().trim().max(200).optional(),
+  listId: z.hash('sha256').optional(),
+  sort: z.enum(['name', 'links', 'rank', 'first']).optional(),
+  descending: z.boolean().optional(),
+})
+export type SuppliedFile = z.infer<typeof SuppliedFile>
+export type SuppliedRow = z.infer<
+  typeof SuppliedLink | typeof SuppliedDomain | typeof SuppliedAnchor | typeof SuppliedHistory
+>
+export const suppliedText = (row: SuppliedRow) =>
+  'from' in row
+    ? [row.title, row.from, row.anchor, row.to].join(' ')
+    : 'refdomain' in row
+      ? row.refdomain
+      : 'date' in row
+        ? row.date
+        : (row.anchor ?? '')
+
+// Keep file and table order independent of the browser and server locales.
+export function compareSupplied(x: unknown, y: unknown, descending: boolean) {
+  const step =
+    typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'en')
+  return descending ? -step : step
+}
+
 const suppliedPage = <T extends z.ZodType>(row: T) =>
   z
     .strictObject({
+      listId: z.hash('sha256'),
       observedAt,
       total: count,
       // Rows of the answer that were left out, unreadable or repeated.

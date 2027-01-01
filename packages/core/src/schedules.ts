@@ -31,6 +31,7 @@ import {
   type NewTool,
 } from '@crawlfoundry/contracts/schedules'
 import {
+  agentPurchases,
   automation,
   bind,
   purchaseCover,
@@ -231,6 +232,27 @@ export function scheduleService(
     const added = plannedSlots(draft.rhythm, null, now, endMs)
     const planned = plannedRuns(siteAuditPlans(unified), now, endMs, except) + added
     const account = plannedRuns(plans, now, endMs, except) + added
+    const site = siteAuditPlans(unified)
+    let conflict = quotaConflict(snap.siteUsedThisMonth + planned, snap.accountUsedThisMonth + account)
+    function quotaConflict(perSite: number, perAccount: number) {
+      if (perSite > snap.siteLimit)
+        return { runs: perSite, limit: snap.siteLimit, scope: 'site' as const }
+      if (perAccount > snap.accountLimit)
+        return { runs: perAccount, limit: snap.accountLimit, scope: 'account' as const }
+      return undefined
+    }
+    // A daily plan saved near month end may fit only for the remaining days.
+    let start = endMs
+    for (let i = 0; !conflict && i < 12; i++) {
+      const end = monthWindowMs(start, draft.rhythm.timezone).endMs
+      const runs = plannedSlots(draft.rhythm, null, start, end)
+      if (runs)
+        conflict = quotaConflict(
+          plannedRuns(site, start, end, except) + runs,
+          plannedRuns(plans, start, end, except) + runs,
+        )
+      start = end
+    }
     return {
       siteUsed: snap.siteUsedThisMonth,
       sitePlanned: planned,
@@ -238,9 +260,8 @@ export function scheduleService(
       accountUsed: snap.accountUsedThisMonth,
       accountPlanned: account,
       accountLimit: snap.accountLimit,
-      exceeded:
-        snap.siteUsedThisMonth + planned > snap.siteLimit ||
-        snap.accountUsedThisMonth + account > snap.accountLimit,
+      exceeded: !!conflict,
+      ...(conflict && { conflict }),
     }
   }
 
@@ -249,6 +270,15 @@ export function scheduleService(
     const now = Date.now()
     const { startMs, endMs } = monthWindowMs(now, rhythm.timezone)
     const wallet = paid && !(await paidOutside(tx, scope, draft.config, look))
+    const connected =
+      paid && !wallet && tool !== 'visibility' && (await agentPurchases.throughConnect(tx))
+    const paidFrom: SchedulePreview['paidFrom'] = !paid
+      ? null
+      : wallet
+        ? 'wallet'
+        : connected
+          ? 'connect'
+          : 'supplier'
     const cover = await purchaseCover(tx, scope, cost.estimatedRunCents)
     const { payerName } = await automation.auditQuotaSnapshot(tx, scope, startMs, endMs)
     const crawls = await quota(tx, scope, draft, id ?? undefined)
@@ -267,8 +297,8 @@ export function scheduleService(
       next: draft.next,
       runs: draft.runs,
       currency: 'EUR' as const,
-      paidFrom: paid ? (wallet ? ('wallet' as const) : ('supplier' as const)) : null,
-      payer: paid ? payerName : null,
+      paidFrom,
+      payer: paid && !connected ? payerName : null,
       // Only the billing sees the balance, everyone else whether it is enough.
       availableCents: wallet && cover.opened ? cover.availableCents : null,
       expected: {
@@ -278,6 +308,7 @@ export function scheduleService(
         items: cost.itemCount,
         reusedItems: cost.cachedCount,
         ...(cost.lines && { lines: cost.lines }),
+        ...(cost.linkLists && { linkLists: cost.linkLists }),
         priceVersion: cost.rateVersion,
       },
       limits: {
@@ -318,7 +349,7 @@ export function scheduleService(
         ...(await describe(tx, scope, tool, draft, scheduleId ?? null)),
         ...(alsoMeasured.length && { alsoMeasured }),
       }
-      if (!draft.paid || kept || draft.problems.length)
+      if (!draft.paid || kept || shown.problems.length)
         return SchedulePreview.parse({ previewId: null, expiresAt: null, ...shown })
       await changes.check(tx, scope, draft.change, kind, existing)
       const { rateVersion: priceVersion, priceValidUntil } = draft.cost
@@ -379,7 +410,7 @@ export function scheduleService(
       next: next === null ? [] : [next],
       runs: left,
       currency: 'EUR',
-      paidFrom: supplier ? 'supplier' : 'wallet',
+      paidFrom: terms.connected ? 'connect' : supplier ? 'supplier' : 'wallet',
       payer: null,
       availableCents: supplier ? null : availableCents,
       expected: {
@@ -425,6 +456,11 @@ export function scheduleService(
         availableCents: quote.availability?.availableCents ?? null,
         validUntil: quote.validUntil,
         supplier: quote.channel === 'selfhost',
+        connected:
+          quote.channel === 'connect' ||
+          (quote.channel === 'selfhost' &&
+            !quote.simulated &&
+            (await db.read(actor, agentPurchases.throughConnect))),
         problem: usable
           ? null
           : ({ rates: 'no_price', budget: 'below_expected', balance: 'balance' } as const)[
@@ -445,6 +481,7 @@ export function scheduleService(
         availableCents: item.availableCents,
         validUntil: item.validUntil,
         supplier: item.totalExternalUsd !== null,
+        connected: item.payer === 'connect',
         problem: item.canResume ? null : ('no_price' as const),
       }
     }
@@ -506,7 +543,7 @@ export function scheduleService(
       )
         throw new Fault('conflict')
       let saved
-      if (terms.kind === 'create') saved = await changes.create(tx, scope, terms.input)
+      if (terms.kind === 'create') saved = await changes.create(tx, scope, terms.input, true)
       else {
         const { version, ...input } = terms.input
         await takeSchedule(tx, scope, terms.id, version)

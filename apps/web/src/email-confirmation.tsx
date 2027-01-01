@@ -4,7 +4,7 @@ import { Brand, Button, Notice, PageHeader, Panel } from '@crawlfoundry/ui'
 import { api, errorLabel, RequestError } from './api.ts'
 import type { Shell } from './context.ts'
 import type { Feed } from './live.ts'
-import { Appearance } from './appearance.tsx'
+import { EntryLanguage } from './appearance.tsx'
 import type { Label } from './messages.ts'
 
 // The mailed link opens this page, with or without a session. Opening it changes
@@ -47,7 +47,7 @@ export function EmailConfirmationPage({
   return (
     <div className="entry">
       <div className="entry-controls">
-        <Appearance {...shell} />
+        <EntryLanguage {...shell} />
       </div>
       <div className="entry-wrap">
         <Brand home={leave} />

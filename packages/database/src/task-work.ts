@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { workListLimit, type CreatePackage, type DataSnapshot } from '@crawlfoundry/contracts/evidence'
 import { PackageId } from '@crawlfoundry/contracts/access'
 import {
   AgentRun,
@@ -10,7 +11,7 @@ import {
   type TaskPriority,
   type WorkBrief,
 } from '@crawlfoundry/contracts/agents'
-import { RepositoryConnection } from '@crawlfoundry/contracts/repository'
+import { ProjectHint, RepositoryConnection } from '@crawlfoundry/contracts/repository'
 import type { RepositoryFiles } from '@crawlfoundry/contracts/repository-source'
 import {
   ActionEvent,
@@ -18,7 +19,16 @@ import {
   TaskClaim,
   TaskCreated,
   TaskSuggestion,
+  ReviewArchive,
+  ReviewChart,
+  ReviewCount,
+  ReviewEntry,
+  ReviewReason,
+  ReviewResult,
+  ReviewStatus,
+  WorkClaimed,
   type AgentRunQuery,
+  type ClaimNext,
   type SubmitResult,
   type UpdateTask,
 } from '@crawlfoundry/contracts/task-work'
@@ -38,6 +48,8 @@ const refused = [
   'limit',
   'limit_reached',
   'outdated',
+  'claim_required',
+  'question_pending',
 ] as const
 // Every refusal is one state without further fields.
 const answer = <T extends z.ZodRawShape>(shape: T) =>
@@ -68,6 +80,14 @@ export function claim(
     tx,
     answer({ status: z.enum(['claimed', 'same']), runId: AgentRunId, leaseUntil: at }),
     sql`data.task_claim(${s.site},${task},${o.provider ?? null},${o.model ?? null},${o.minutes}::integer,${o.key}::uuid)`,
+  )
+}
+export function claimNext(tx: Tx, s: Scope, input: z.output<typeof ClaimNext>, candidates: PackageId[]) {
+  const { key, ...options } = input
+  return value(
+    tx,
+    answer(WorkClaimed.shape).nullable(),
+    sql`data.claim_next(${s.site},${key}::uuid,${JSON.stringify(options)}::jsonb,${sql.param(candidates)}::uuid[])`,
   )
 }
 export function claims(tx: Tx, s: Scope) {
@@ -108,7 +128,9 @@ export const SiteProject = RepositoryConnection.pick({
   baseBranch: true,
   root: true,
   access: true,
-}).nullable()
+})
+  .extend({ projectHint: ProjectHint.nullish() })
+  .nullable()
 export function siteProject(tx: Tx, s: Scope) {
   return value(tx, SiteProject, sql`data.site_project(${s.site})`)
 }
@@ -166,19 +188,31 @@ export function unlink(tx: Tx, s: Scope, task: PackageId, id: string) {
 export function freePage(tx: Tx, s: Scope, offset: number) {
   return value(
     tx,
-    z.array(FreeTask).max(301),
+    z.array(FreeTask).max(workListLimit + 1),
     sql`data.free_work_page(${s.site},NULL,${offset}::integer)`,
   )
 }
-export function free(tx: Tx, s: Scope, task?: PackageId) {
-  return value(tx, z.array(FreeTask), sql`data.free_work(${s.site},${task ?? null}::uuid)`)
+export async function free(tx: Tx, s: Scope, task?: PackageId) {
+  if (!task) {
+    const tasks: FreeTask[] = []
+    for (let offset = 0; ; offset += workListLimit) {
+      const page = await freePage(tx, s, offset)
+      tasks.push(...page.slice(0, workListLimit))
+      if (page.length <= workListLimit) return tasks
+    }
+  }
+  return value(tx, z.array(FreeTask), sql`data.free_work(${s.site},${task}::uuid)`)
 }
 const Opened = answer(TaskCreated.shape)
 export function create(
   tx: Tx,
   s: Scope,
   fingerprint: string,
-  body: Partial<WorkBrief>,
+  body: Partial<WorkBrief> & {
+    findingKey?: string | undefined
+    legacy?: string
+    gone?: { by: 'page' | 'query'; name: string }
+  },
   priority: TaskPriority,
   measuredAt: number | null,
 ) {
@@ -223,7 +257,7 @@ export function restore(tx: Tx, s: Scope, task: PackageId) {
 export function finish(tx: Tx, s: Scope, task: PackageId, done: boolean) {
   return value(
     tx,
-    z.enum(['changed', 'same', 'not_found', 'conflict']),
+    z.enum(['changed', 'same', 'not_found', 'conflict', 'limit_reached']),
     sql`data.free_decide(${s.site},${task},${done})`,
   )
 }
@@ -248,6 +282,9 @@ export function runs(tx: Tx, s: Scope, wanted: z.output<typeof AgentRunQuery> & 
 export function company(tx: Tx, s: Scope) {
   return value(tx, CompanyCard.nullable(), sql`data.task_company(${s.site})`)
 }
+export function changedFindings(tx: Tx, s: Scope, audit: string) {
+  return value(tx, z.array(PackageId), sql`data.changed_findings(${s.site},${audit}::uuid)`)
+}
 export function suggestions(tx: Tx, s: Scope) {
   return value(tx, z.array(TaskSuggestion), sql`data.task_suggestions(${s.site})`)
 }
@@ -257,4 +294,117 @@ export function events(tx: Tx, s: Scope, since: number, limit: number) {
     z.array(ActionEvent),
     sql`data.read_action_events(${s.site},${since}::bigint,${limit}::integer)`,
   )
+}
+
+export function reviewHolds(
+  tx: Tx,
+  s: Scope,
+  rows: { ref: string; finding: CreatePackage | DataSnapshot; cluster?: string | undefined }[],
+) {
+  const items = rows.map(({ ref, finding, cluster }) => ({ ref, finding, cluster }))
+  return value(
+    tx,
+    z.record(z.string(), ReviewReason.or(z.literal('known'))),
+    sql`data.review_holds(${s.site},${JSON.stringify(items)}::jsonb)`,
+  )
+}
+
+export function reviewPlanned(tx: Tx, s: Scope) {
+  return value(tx, z.array(PackageId), sql`data.review_planned(${s.site})`)
+}
+
+export function reviewSources(tx: Tx, s: Scope) {
+  const count = z.int().nonnegative()
+  return value(
+    tx,
+    z.strictObject({
+      sources: z.array(ReviewStatus),
+      held: z.strictObject({ unconfirmed: count, unverified: count, stale: count }),
+    }),
+    sql`data.review_sources(${s.site})`,
+  )
+}
+
+export function reviewWeeks(tx: Tx, s: Scope, refs: string[]) {
+  return value(
+    tx,
+    z.record(z.string(), ReviewChart.shape.weeks.unwrap()),
+    sql`data.review_weeks(${s.site},${sql.param(refs)}::text[])`,
+  )
+}
+
+export function reviewPageWeeks(tx: Tx, s: Scope, urls: string[]) {
+  return value(
+    tx,
+    z.record(z.string(), ReviewChart.shape.pageWeeks.unwrap()),
+    sql`data.review_page_weeks(${s.site},${sql.param(urls)}::text[])`,
+  )
+}
+
+export function reviewWebsites(tx: Tx, s: Scope, urls: string[]) {
+  return value(
+    tx,
+    z.record(z.string(), ReviewChart.shape.websites.unwrap()),
+    sql`data.review_websites(${s.site},${sql.param(urls)}::text[])`,
+  )
+}
+
+export type ReviewSelection = {
+  ref: string
+  action: string
+  finding: CreatePackage | DataSnapshot
+  original?: string
+  checkedAt?: number
+  support?: TaskSuggestion['support']
+  cluster?: string
+  related?: string[]
+}
+export function reviewObserve(tx: Tx, s: Scope, revision: number, items: ReviewSelection[]) {
+  return value(
+    tx,
+    z.boolean(),
+    sql`data.review_observe(${s.site},${revision}::bigint,${JSON.stringify(items)}::jsonb)`,
+  )
+}
+
+export function reviewCount(tx: Tx, s: Scope) {
+  return value(tx, ReviewCount, sql`data.review_count(${s.site})`)
+}
+
+export function reviewExport(tx: Tx, s: Scope, start: number) {
+  return value(tx, z.array(ReviewEntry), sql`data.review_export(${s.site},${start}::int)`)
+}
+
+export function reviewArchive(tx: Tx, s: Scope, start: number, size: number) {
+  return value(tx, ReviewArchive, sql`data.review_archive(${s.site},${start}::int,${size}::int)`)
+}
+
+export function reviewLock(tx: Tx, s: Scope) {
+  return value(
+    tx,
+    z.strictObject({ revision: z.int(), open: z.int() }),
+    sql`data.review_lock(${s.site})`,
+  )
+}
+
+export function reviewCurrent(tx: Tx, s: Scope, refs: string[]) {
+  return value(tx, z.array(ReviewEntry), sql`data.review_current(${s.site},${sql.param(refs)}::text[])`)
+}
+
+export function reviewDecide(
+  tx: Tx,
+  s: Scope,
+  item: ReviewSelection,
+  reason: z.infer<typeof ReviewReason> | 'planned',
+  task: PackageId | null,
+) {
+  return value(
+    tx,
+    ReviewEntry.nullable(),
+    sql`data.review_decide(${s.site},${JSON.stringify(item)}::jsonb,${reason},${task}::uuid)`,
+  )
+}
+
+export function reviewUndo(tx: Tx, s: Scope, id: string) {
+  return value(tx, ReviewResult, sql`data.review_undo(${s.site},${id}::uuid)`)
 }

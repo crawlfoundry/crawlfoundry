@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import {
   scoreWeights,
   type Opportunity,
@@ -38,6 +38,7 @@ export const bandWord = {
 } as const satisfies Record<Band, Label>
 
 export const reasons = {
+  gone: { icon: 'link', color: 'var(--viz-bad)' },
   lost: { icon: 'trend', color: 'var(--viz-bad)' },
   near: { icon: 'target', color: 'var(--viz-info)' },
   stale: { icon: 'clock', color: 'var(--viz-warn)' },
@@ -277,17 +278,19 @@ export const rowName = (t: Translate, row: Opportunity) =>
 // The next thing to do with a row of the list, in one or two words. No step of one page ends an
 // overlap of two.
 export const nextText = (t: Translate, row: Opportunity) =>
-  row.left
-    ? t('coLeftAlone')
-    : !row.pageId
-      ? t(row.url ? 'coNextCheck' : 'coNextNew')
-      : row.next && row.primary !== 'overlap'
-        ? t(`coAction_${row.next}`)
-        : row.primary
-          ? t(`coNext_${row.primary}`)
-          : row.score !== null
-            ? t('coNextFine')
-            : t(row.unscored ? 'coNextNone' : 'coNextCheck')
+  row.careAction
+    ? t(row.careAction === 'redirect' ? 'ctRedirect' : 'ctRemove')
+    : row.left
+      ? t('coLeftAlone')
+      : !row.pageId
+        ? t(row.url ? 'coNextCheck' : 'coNextNew')
+        : row.next && row.primary !== 'overlap'
+          ? t(`coAction_${row.next}`)
+          : row.primary
+            ? t(`coNext_${row.primary}`)
+            : row.score !== null
+              ? t('coNextFine')
+              : t(row.unscored ? 'coNextNone' : 'coNextCheck')
 
 export type Fact = {
   id: string
@@ -320,9 +323,11 @@ export function Facts({ items }: { items: Fact[] }) {
 // On a narrow screen the details replace the list, so they start at their top.
 export function useReveal<T extends HTMLElement>(shown: string | undefined) {
   const ref = useRef<T>(null)
-  useEffect(() => {
-    const top = ref.current?.getBoundingClientRect().top ?? 0
-    if (shown && (top < 0 || top > innerHeight / 2)) ref.current?.scrollIntoView()
+  useLayoutEffect(() => {
+    const frame = ref.current
+    if (!shown || !frame?.querySelector<HTMLElement>('.cx-phone')?.getClientRects().length) return
+    const { top } = frame.getBoundingClientRect()
+    if (top < 0 || top > innerHeight / 2) frame.scrollIntoView()
   }, [shown])
   return ref
 }

@@ -17,6 +17,7 @@ export const alertMetrics = (tool: AutomationToolKind) => thresholdMetrics[tool]
 // What a limit starts with when somebody switches it on.
 export const usualValues: Partial<Record<MeasuredMetric, number>> = {
   links_lost: 1,
+  links_gained: 1,
   index_dropped: 1,
   top10_lost: 1,
   target_changed: 1,
@@ -33,6 +34,7 @@ export const metricLabels = {
   rank_drop: 'autoThresholdRankDrop',
   visibility_drop: 'autoThresholdVisibilityDrop',
   links_lost: 'autoThresholdLinksLost',
+  links_gained: 'autoThresholdLinksGained',
   index_dropped: 'autoThresholdIndexDropped',
   top10_lost: 'autoThresholdTop10',
   target_changed: 'autoThresholdTarget',
@@ -52,6 +54,7 @@ export const metricHints = {
   rank_drop: 'autoThresholdRankHint',
   visibility_drop: 'autoThresholdVisibilityHint',
   links_lost: 'autoThresholdLinksHint',
+  links_gained: 'autoThresholdGainedHint',
   index_dropped: 'autoThresholdIndexHint',
   top10_lost: 'autoThresholdTop10Hint',
   target_changed: 'autoThresholdTargetHint',
@@ -95,6 +98,8 @@ const Alert = z.object({
       }),
     )
     .optional(),
+  lostPartial: z.boolean().optional(),
+  lostLinkCount: z.int().positive().optional(),
   domains: z.array(z.object({ domain: z.string(), authority: z.number() })).optional(),
   pages: z.array(z.object({ path: z.string() })).optional(),
   at: z.number().optional(),
@@ -150,11 +155,14 @@ export function notificationText(
   const alert = event === 'threshold_reached' ? Alert.safeParse(detail).data : undefined
   if (!alert) return message
   const { metric, before, now, depth, count, keywords, domains, pages, at, tasks } = alert
-  const listed = (label: Label, rows: string[] | undefined) => {
+  const listed = (label: Label, rows: string[] | undefined, amount = count) => {
     if (!rows?.length || !count) return message
     const list = rows.join(', ')
     const more = count - rows.length
-    return t(label, { count, list: more > 0 ? t('autoAlertMore', { list, more }) : list })
+    return t(label, {
+      count: amount ?? count,
+      list: more > 0 ? t('autoAlertMore', { list, more }) : list,
+    })
   }
   if (metric === 'rank_drop' || metric === 'top10_lost') {
     const rows = keywords?.map(({ phrase, before = 0, now }) =>
@@ -181,11 +189,18 @@ export function notificationText(
     const date = new Date(at).toLocaleDateString(locale, { dateStyle: 'medium', timeZone: 'UTC' })
     return t(stoppedLabels[source][cause], { date })
   }
-  if (metric === 'links_lost')
-    return listed(
-      'autoAlertLinks',
+  if (metric === 'links_lost' || metric === 'links_gained') {
+    const text = listed(
+      metric === 'links_gained'
+        ? 'autoAlertGained'
+        : alert.lostLinkCount
+          ? 'autoAlertLostLinks'
+          : 'autoAlertLinks',
       domains?.map((row) => t('autoAlertLinksRow', row)),
+      alert.lostLinkCount,
     )
+    return alert.lostPartial ? text + ' ' + t('autoLostExcerpt') : text
+  }
   if (metric === 'index_dropped' || metric === 'citations_lost')
     return listed(
       metric === 'index_dropped' ? 'autoAlertIndex' : 'autoAlertCitations',

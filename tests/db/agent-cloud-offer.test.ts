@@ -188,6 +188,11 @@ await test('one disclosed Cloud instruction binds the seller, buyer, task, recei
       price: price ?? platformPrice(model)!,
       client: {
         async chat(request, authorize) {
+          if (mode === 'brake') {
+            await sales(false)
+            assert.equal(await authorize(), false)
+            return { ok: false, confirmedUnbilled: true }
+          }
           assert.ok(await authorize())
           dispatchedPrice = price
           calls++
@@ -331,6 +336,28 @@ await test('one disclosed Cloud instruction binds the seller, buyer, task, recei
   await refresh()
   await call(other, { ...second, key: randomUUID() }, 409)
   await funds(998, 0)
+  const paused = await create()
+  const pending = await admit(paused, await quote(paused))
+  await funds(998, 50, 'agent')
+  const sales = (open: boolean) =>
+    admin.query("SELECT billing.set_purchase_channel('cloud','openrouter',$1,'operator')", [open])
+  await sales(false)
+  const cancelled = await run(pending)
+  assert.partialDeepStrictEqual(cancelled, { status: 'settled', state: 'cancelled', chargedCents: 0 })
+  assert.equal(calls, 2)
+  assert.equal(
+    (await admin.query('SELECT FROM billing.agent_dispatch WHERE run_id=$1', [pending])).rowCount,
+    0,
+  )
+  await funds(998, 0)
+  await sales(true)
+  mode = 'brake'
+  const lateStop = await create()
+  const reserved = await admit(lateStop, await quote(lateStop))
+  assert.partialDeepStrictEqual(await run(reserved), { state: 'cancelled', chargedCents: 0 })
+  assert.equal(calls, 2)
+  await funds(998, 0)
+  await sales(true)
   mode = 'unknown'
   const third = await create()
   const held = await admit(third, await quote(third))
@@ -415,5 +442,22 @@ await test('one disclosed Cloud instruction binds the seller, buyer, task, recei
   await funds(998, 0)
   await limit.ended(2)
   assert.equal(calls, 3)
-  await checkAgentInvoice(urls.migrate, epoch, org, a, ['vendor-1', 'vendor-2', 'vendor-3'], 2)
+  const orders = await checkAgentInvoice(
+    urls.migrate,
+    epoch,
+    org,
+    a,
+    ['vendor-1', 'vendor-2', 'vendor-3'],
+    2,
+  )
+  assert.partialDeepStrictEqual(
+    orders.find((order) => order.ref === digest(reserved)),
+    {
+      source: 'agent',
+      walletReservedCents: 50,
+      walletCapturedCents: 0,
+      walletReleasedCents: 50,
+      walletOpenCents: 0,
+    },
+  )
 })

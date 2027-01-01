@@ -29,6 +29,16 @@ dialog:has(.filter-panes) {
   text-align: start;
   cursor: pointer;
 }
+/* However many fields there are, the window shows all of them. On a low screen they move closer. */
+@media (min-width: 701px) {
+  .filter-list {
+    grid-auto-rows: minmax(24px, 42px);
+    max-height: calc(88vh - 172px);
+  }
+  .filter-list button {
+    min-height: 0;
+  }
+}
 .filter-list button:hover {
   background: var(--hover);
 }
@@ -200,10 +210,10 @@ dialog:has(.filter-panes) {
   border-color: var(--teal);
   background: var(--teal-bg);
 }
-.filter-pane .range .field {
+.range .table-filter-inline .field {
   position: relative;
 }
-.filter-pane .range .field > .sub {
+.range .table-filter-inline .field > .sub {
   position: absolute;
   inset-block: 0;
   inset-inline-start: 12px;
@@ -212,20 +222,18 @@ dialog:has(.filter-panes) {
   font-size: 0.85rem;
   pointer-events: none;
 }
-.filter-pane .range input {
+.range .table-filter-inline input {
   padding-inline-start: 2.75rem;
   font-variant-numeric: tabular-nums;
   appearance: textfield;
 }
-.filter-pane .range input::-webkit-inner-spin-button {
+.range .table-filter-inline input::-webkit-inner-spin-button {
   appearance: none;
 }
 /* Choices as full rows with their counts at the edge. */
 .filter-pane .table-filter-choices {
   display: grid;
   gap: 2px;
-  max-height: 21rem;
-  scrollbar-width: thin;
 }
 .filter-pane .table-choice {
   display: flex;
@@ -303,33 +311,29 @@ dialog:has(.filter-panes) {
   border-top: 1px solid var(--line);
   background: var(--surface);
 }
-/* On phones the conditions become a strip above the pane. */
+.filter-panes > .filter-pick {
+  display: none;
+}
+/* On phones a choice above the pane names the open condition. */
 @media (max-width: 700px) {
   .filter-panes {
     grid-template-columns: minmax(0, 1fr);
   }
-  .filter-list {
-    display: flex;
-    margin-inline: calc(-1 * var(--pad));
-    padding: 0 var(--pad) 12px;
-    overflow-x: auto;
-    border: 0;
-    border-bottom: 1px solid var(--line);
-    scrollbar-width: none;
-  }
-  .filter-list button {
-    flex: none;
-    display: grid;
-    align-content: center;
-    gap: 0;
-    min-height: 48px;
-  }
-  .filter-list b:empty {
+  .filter-list,
+  .filter-pane-head h3 {
     display: none;
   }
+  .filter-panes > .filter-pick {
+    display: block;
+  }
+  .filter-pane-head {
+    justify-content: flex-end;
+    min-height: 20px;
+  }
   .filter-pane {
+    gap: 12px;
     min-height: 21rem;
-    padding: 8px 0 0;
+    padding: 10px 0 0;
   }
   .filter-panes > .actions {
     flex-wrap: nowrap;

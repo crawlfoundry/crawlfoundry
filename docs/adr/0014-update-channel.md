@@ -8,6 +8,12 @@ Status: Accepted · Angenommen. The commands are `check-channel` and `apply-chan
 
 Today the operator supplies the new package. The [release checks](../../CONTRIBUTING.md) distinguish local builds from signed releases. The [controller](../../deploy/update.ts) checks the predecessor and schema, pending work, reservations, disk space and service definitions. It drains work and verifies an encrypted backup by restoring a temporary copy before migration. There is no channel for discovering or scheduling releases.
 
+### Manual updates from signed images
+
+The signed installer is a complete manual update path on AMD64 and ARM64. Before granting it Docker access, verify its digest with Cosign against the GitHub Actions issuer and the exact project workflow on main. During packaging the same check binds each earlier installer to its version, schema, ordered migration names and hashes, and service images. An exact prefix allows skipping releases. Verify the installed images and live history, restore a fresh backup in isolation and resume only with the same package and archive. An interruption after migration requires recovery or completion, never a downgrade.
+
+The 168-hour endurance requirement applies to the stable designation. The independent key, stable channel checks and [source update rules](0026-source-updates.md) remain unchanged. A signed image alone grants no permission for unattended updates.
+
 ### Proposed decision
 
 1. **Keep manual updates as the default.** No background requests. Offer a local check on demand, then optional scheduled notifications. Only the host operator can enable installation during a maintenance window. Keep Docker access and recovery keys outside the web app. Never send installation IDs, versions or workspace data with a check. The chosen host sees the request IP.
@@ -29,6 +35,12 @@ Ship checks first. Enable unattended installation only after testing tampered an
 ### Ausgangslage
 
 Heute stellt der Betreiber das neue Paket bereit. Die [Freigabeprüfung](../../CONTRIBUTING.md) unterscheidet lokale Builds und signierte Releases. Der [Controller](../../deploy/update.ts) prüft Vorgängerversion und Schema, offene Aufträge, Reservierungen, Speicherplatz und Dienstdefinitionen. Er hält die Verarbeitung an und prüft vor der Migration eine verschlüsselte Sicherung durch eine temporäre Wiederherstellung. Ein Kanal für Versionshinweise oder geplante Updates fehlt.
+
+### Manuelle Updates mit signierten Images
+
+Der signierte Installer ist auf AMD64 und ARM64 ein vollwertiger manueller Updateweg. Prüfe vor dem Docker-Zugriff mit Cosign die genaue Kennung, den Aussteller GitHub Actions und den Freigabeablauf des Projekts auf main. Beim Paketbau verbindet dieselbe Prüfung jeden früheren Installer mit Version, Schemastand, Reihenfolge, Namen und Prüfsummen der Datenbankschritte und den Images der Dienste. Stimmen alle bisherigen Schritte überein, kannst du Versionen überspringen. Das Update prüft die installierten Images und die Datenbank, spielt eine neue Sicherung getrennt zur Probe ein und setzt nur mit demselben Paket und Archiv fort. Nach der Umstellung bleiben Fortsetzen oder Wiederherstellen. Eine Rückstufung ist ausgeschlossen.
+
+Die 168 Stunden Dauerlauf gelten für die Bezeichnung stabil. Der eigene Schlüssel, die Prüfungen im stabilen Kanal und die [Regeln für Quellbauten](0026-source-updates.md) bleiben unverändert. Die Signatur eines Images erlaubt allein keine automatischen Updates.
 
 ### Vorgeschlagene Entscheidung
 

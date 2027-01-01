@@ -14,8 +14,10 @@ import {
   WrittenAnswer,
 } from '@crawlfoundry/contracts/evaluations'
 import { storeBusiness } from '../business-rows.ts'
+import { aiServer } from './ai-server.ts'
 import { pictures } from './browser.ts'
 import { accessibility, verifyLayout } from './checks.ts'
+import { switchLanguage } from './language.ts'
 import { product } from './product.ts'
 
 const shots = '.agent-work/staging/review-suggestion/'
@@ -119,8 +121,13 @@ await test('a suggested answer shows its price first, keeps the own text and mov
     }
   }
   const clicks: WriteAnswer[] = []
+  const ai = await aiServer(p)
   const reply = (route: Route, json: unknown, code = 200) =>
     route.fulfill({ status: code, headers: { 'X-Crawl-Release': release }, json })
+  await context.route('**/evaluations/reviews/*/answer/quote', (route) => {
+    assert.deepEqual(route.request().postDataJSON(), { payWith: 'wallet' })
+    return reply(route, AnswerOffer.parse(view))
+  })
   await context.route('**/evaluations/reviews/*/answer', async (route) => {
     if (route.request().method() === 'GET') {
       await gate
@@ -270,10 +277,71 @@ await test('a suggested answer shows its price first, keeps the own text and mov
     'guthaben',
   )
 
+  // With an own AI the person sees who writes. Its computer may be off, then the text waits.
+  const planned: AnswerOffer = {
+    ...offered,
+    offer: {
+      ...{ maximumCents: 0, payer: 'account', short: false },
+      ...{ way: 'claude_computer', planStamp: 'a'.repeat(64) },
+    },
+  }
+  view = planned
+  ai.connect('claude_computer')
+  await page.reload()
+  await open('verschlossener Tür')
+  await row.getByText('Über dein Claude-Abo').waitFor()
+  await status.getByText('Bereit').waitFor()
+  await calm('own AI')
+  await looks('claude')
+  release1 = hold()
+  result = { status: 'failed', free: true }
+  ai.fail('interrupted')
+  await write.click()
+  ai.order()
+  await status.getByText('Wartet auf deinen Computer, höchstens 24 Stunden.').waitFor()
+  assert.deepEqual([clicks.at(-1)?.way, clicks.at(-1)?.maximumCents], ['claude_computer', 0])
+  await calm('in line')
+  await looks('claude-wartet')
+  await row.getByRole('button', { name: 'Abbrechen' }).click()
+  await page.waitForFunction(() => !document.querySelector('.lp-suggest-terms .btn'))
+  assert.equal(ai.orders.length, 0)
+  ai.fail('cancelled')
+  release1()
+  await status.getByText('Abgebrochen. Du kannst neu starten.').waitFor()
+  // A computer that lost its sign-in writes nothing, and nothing else steps in by itself.
+  view = none('closed')
+  ai.connect('claude_computer', 'signed_out')
+  ai.wallet = true
+  await page.reload()
+  await open('verschlossener Tür')
+  await status.getByText('Bitte neu anmelden').waitFor()
+  assert.equal(await write.isDisabled(), true)
+  await calm('signed out')
+  await looks('claude-anmelden')
+  const count = clicks.length
+  await row.getByRole('button', { name: 'Beheben' }).click()
+  await dialog.getByRole('heading', { name: 'Bitte neu bei Claude anmelden' }).waitFor()
+  await looks('claude-fenster')
+  await dialog.getByRole('button', { name: 'Schließen' }).click()
+  // The balance writes after its own click, and only for the price it shows.
+  view = offered
+  await row.getByRole('button', { name: 'Mit Guthaben' }).click()
+  await row.getByText(/^Höchstens 0,02\s€, Guthaben von /).waitFor()
+  assert.equal(clicks.length, count)
+  await calm('balance')
+  await looks('claude-guthaben')
+  result = { status: 'ready', text: first }
+  await write.click()
+  await status.getByText('Lies den Text, bevor du ihn bei Google einfügst.').waitFor()
+  assert.deepEqual([clicks.at(-1)?.payWith, clicks.at(-1)?.maximumCents], ['wallet', 2])
+  ai.links.clear()
+  ai.wallet = false
+  await close()
+
   // An own installation pays its provider for every attempt, and says so. In English.
   view = { ...offered, offer: { maximumCents: 1, payer: 'account', short: false } }
   await page.goto(site.origin + '/account')
-  await main.getByRole('button', { name: 'English', exact: true }).click()
+  await switchLanguage(page, 'EN')
   await page.goto(base)
   await open('verschlossener Tür', 'Answer')
   await row.getByText(/^At most €0\.01, own AI access$/).waitFor()

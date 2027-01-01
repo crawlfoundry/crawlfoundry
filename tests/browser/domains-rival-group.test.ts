@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { DomainSnapshot } from '@crawlfoundry/contracts/documents'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 await test('an organic comparison group keeps market, source, coverage and exact changes on both pages', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
@@ -128,14 +129,14 @@ await test('an organic comparison group keeps market, source, coverage and exact
   await click('Zeitmatrix')
   await visible('Noch keine vergleichbaren Messungen')
   await click('Organisch')
-  await click('Dunkle Darstellung')
-  await click('Sprache wechseln · EN')
+  await switchTheme(page, 'dark')
+  await switchLanguage(page, 'EN')
   await click('Scatter plot')
   await page.getByRole('img', { name: /Scatter plot.*garten\.example/ }).waitFor()
   await screens('domains-rivals-dark')
   await click('Remove ratgeber.example from comparison')
   await page.waitForURL((u) => u.searchParams.get('rivals') === 'shop.example')
-  await click('Change language · DE')
+  await switchLanguage(page, 'DE')
   await page.reload()
   await visible('Marktdaten für shop.example')
   assert.equal(await page.getByRole('button', { name: 'Mit ratgeber.example vergleichen' }).count(), 0)

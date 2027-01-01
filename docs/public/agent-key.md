@@ -73,6 +73,10 @@ Save the same password as a single line in `$dir/secrets/agent`. Keep the instal
 
 ## Start and stop
 
+For Cloud sales, use `model-account` after testing the new key, record the agreement and run `open-sales` before `agent-start` (`close-sales` stops new sales).
+
+The service remembers the number of simultaneous runs you set with `agent-start --slots 4` (1 to 8, default 2). Organizations take turns. Manual starts take priority until a scheduled run has waited five minutes. It then joins the same group in order of request time. While another organization waits, yours can use up to half the slots rounded down, with a minimum of one.
+
 ```sh
 node dist/cf.mjs agent-start --home "$dir" --confirm
 node dist/cf.mjs status --home "$dir"
@@ -86,6 +90,12 @@ Check `agent.state` in the status output. A healthy process does not prove acces
 Agents running in Crawl Foundry can also look up saved data for the website in their assignment. For example, a watcher can check audit findings and a content maker can read an existing brief. The available views depend on the agent’s role and the features you have enabled. Purchased figures need the same sharing permission as for MCP.
 
 These lookups cannot change or delete data, buy anything or export files. The model cost includes the additional tool descriptions. If a lookup is unavailable, the agent can continue with its usual tools. Connect runs, runs on your own computer and single instructions in the cloud are unchanged.
+
+### File changes for review
+
+Where agent runs are enabled in Cloud, with Connect or on your own installation, an agent assigned to carry out a task can read eligible files in the website’s connected GitHub project and propose one change. The project must allow proposals. Without suitable files or a connection, the agent can still write instructions.
+
+The model sees the selected file contents. Reading and proposing are free. The extra model input counts towards the approved run limit. The agent does not run or test the changes. Review the proposal marked **not tested** before you approve it. People still decide whether to open a pull request and merge it.
 
 ## Pay for a run
 

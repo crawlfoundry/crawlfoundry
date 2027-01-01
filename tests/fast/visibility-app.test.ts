@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { appProviders, appSpeaks } from '@crawlfoundry/contracts/visibility'
+import type { CheckRelay } from '../../packages/core/src/connect-relay/checks.ts'
 import { appOffer, appSupplier } from '../../packages/core/src/providers/visibility-app.ts'
 import { appPrices, appService } from '../visibility-apps.ts'
 
@@ -18,6 +19,46 @@ function supplier() {
   const service = appService()
   return { ...service, ...appSupplier(login, service.send) }
 }
+
+await test('Connect retries free app refusals and only fetches after an uncertain send', async () => {
+  const order = { operation: randomUUID(), part: 1, usd: '0.0024', maximumCents: 1, priceVersion: 2 }
+  const account = { ...login, login: 'connect.' + randomUUID() }
+  const actions: string[] = []
+  const unreachable = () => Promise.reject(new Error('offline'))
+  const client: CheckRelay = { open: unreachable, part: unreachable }
+  const supplier = appSupplier(account, undefined, order, () => client)
+  const questions = [ask()]
+  const submit = () => supplier.submit('chatgpt_app', 'priority', questions, allow)
+  const collect = () => supplier.collect('chatgpt_app', 'priority', questions)
+  const retry = { state: 'refused', http: 429 }
+  const unclear = { state: 'unclear' }
+  let answer: CheckRelay['part'] = unreachable
+  client.part = (call) => {
+    actions.push(call.action)
+    return answer(call)
+  }
+  assert.deepEqual(await submit(), retry)
+  for (const reason of ['busy', 'supplier', 'link', 'balance'] as const) {
+    client.open = () => Promise.resolve({ state: 'refused', reason })
+    const http = reason === 'link' ? 403 : reason === 'balance' ? 402 : 429
+    assert.deepEqual(await submit(), { state: 'refused', http })
+  }
+  assert.deepEqual(actions, [])
+  client.open = () => Promise.resolve({ state: 'open' })
+  assert.deepEqual(await submit(), unclear)
+  assert.deepEqual(await collect(), unclear)
+  answer = () => Promise.resolve({ state: 'failed' })
+  assert.deepEqual(await collect(), unclear)
+  answer = () => Promise.resolve({ state: 'failed', free: true })
+  assert.deepEqual(await collect(), retry)
+  assert.deepEqual(actions, ['send', 'fetch', 'fetch', 'fetch'])
+  assert.deepEqual(await submit(), retry)
+  for (const reason of ['busy', 'supplier'] as const) {
+    answer = () => Promise.resolve({ state: 'refused', reason })
+    assert.deepEqual(await submit(), retry)
+    assert.deepEqual(await collect(), retry)
+  }
+})
 
 await test('an order carries queue, tag and the encoded question', async () => {
   const s = supplier()

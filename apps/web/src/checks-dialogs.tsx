@@ -12,6 +12,7 @@ import {
 } from '@crawlfoundry/contracts/domain-checks'
 import type { Organization } from '@crawlfoundry/contracts/organization'
 import { Button, ChoiceCard, Dialog, Loading, Select, Table } from '@crawlfoundry/ui'
+import { ConnectTopUp } from './admin-connect.tsx'
 import { api } from './api.ts'
 import { adoptCheck } from './checks-api.ts'
 import { leadOf, linkAmounts, longerLists, partAmount, partLabel, payerLabel } from './checks-data.ts'
@@ -24,6 +25,7 @@ import { RequestError } from './api.ts'
 import { useCommand } from './feature-state.tsx'
 import { administered, SiteDialog } from './new-site.tsx'
 import { euro } from './order-money.tsx'
+import { Paged } from './paged.tsx'
 import { useEngineName } from './tools-parts.tsx'
 import { useBinned } from './trash-api.ts'
 
@@ -40,16 +42,57 @@ export function usePartName() {
   }
 }
 
+// The questions are bought already, but this search has to wait or may not use them.
+function HeldCheck({
+  held,
+  view,
+  close,
+}: {
+  held: Extract<CheckOffer, { state: 'held' }>
+  view: (number: number) => void
+  close: () => void
+}) {
+  const { t } = useSessionPage()
+  const { number, reason } = held
+  return (
+    <>
+      <p>{t(reason === 'running' ? 'ckHeldRunning' : 'ckHeldShared')}</p>
+      <div className="dc-actions">
+        <Button onClick={close}>{t('close')}</Button>
+        {number !== undefined && (
+          <Button variant="primary" icon="right" onClick={() => view(number)}>
+            {t('ckToCheck')}
+          </Button>
+        )}
+      </div>
+    </>
+  )
+}
+
 function ExistingCheck({
   current,
   again,
   show,
+  search,
 }: {
   current: Extract<CheckOffer, { state: 'current' }>
   again: (() => void) | undefined
   show: (number: number) => void
+  // Asked for a search of questions, which has them now.
+  search: boolean
 }) {
   const { t, locale } = useSessionPage()
+  if (search)
+    return (
+      <>
+        <p>{t(current.running ? 'ckAlreadyRunning' : 'ckForSearch')}</p>
+        <div className="dc-actions">
+          <Button variant="primary" onClick={() => show(current.number)}>
+            {t('close')}
+          </Button>
+        </div>
+      </>
+    )
   return (
     <>
       <div>
@@ -71,9 +114,11 @@ function ExistingCheck({
 function fundsOf(offer: Extract<CheckOffer, { state: 'offer' }> | undefined, terms: CheckTerms) {
   const available = offer?.quote.availableCents ?? terms.availableCents
   const wallet = offer?.payer === 'wallet'
-  const missing = offer && wallet && available !== null ? Math.max(0, offer.cents - available) : 0
-  const short = !!offer && !wallet && !offer.quote.affordable
-  return { available, wallet, missing, short }
+  const linked = offer?.payer === 'connect'
+  const missing =
+    offer && (wallet || linked) && available !== null ? Math.max(0, offer.cents - available) : 0
+  const short = offer?.payer === 'operator' && !offer.quote.affordable
+  return { available, wallet, linked, missing, short }
 }
 
 // The last step before money leaves: every part with its price, one sum, one button.
@@ -99,7 +144,7 @@ export function OfferDialog({
   close: () => void
   children?: ReactNode
 }) {
-  const { t, locale, go, generation } = useSessionPage()
+  const { t, locale, go, generation, data } = useSessionPage()
   const service = useChecksApi(team)
   const partName = usePartName()
   const command = useCommand('check-buy')
@@ -124,7 +169,85 @@ export function OfferDialog({
   const dismiss = () => {
     if (!command.pending) close()
   }
-  const { available, wallet, missing, short } = fundsOf(offer, terms)
+  const { available, wallet, linked, missing, short } = fundsOf(offer, terms)
+  const { check } = request
+  const search = check.kind === 'mentions' && check.research !== undefined
+  function offerSummary(offer: Extract<CheckOffer, { state: 'offer' }>) {
+    return (
+      <>
+        <dl className="dc-sum">
+          <div className="big">
+            <dt>{t('ckSum')}</dt>
+            <dd>{euro(offer.cents, locale)}</dd>
+          </div>
+          <div>
+            <dt>{t(linked ? 'ckPayer' : payerLabel(offer.payer))}</dt>
+            <dd>{linked ? t('cnName') : team.name}</dd>
+          </div>
+          {client && (
+            <div>
+              <dt>{t('siteCustomer')}</dt>
+              <dd>{client}</dd>
+            </div>
+          )}
+          {offer.free.length > 0 && (
+            <div>
+              <dt>{t('ckReused')}</dt>
+              <dd>{offer.free.map((part) => partName(part.id)).join(', ')}</dd>
+            </div>
+          )}
+          <div>
+            <dt>{t('ckValidUntil')}</dt>
+            <dd>
+              {new Intl.DateTimeFormat(locale, { timeStyle: 'short' }).format(offer.quote.expiresAt)}
+            </dd>
+          </div>
+          {available !== null && (
+            <div>
+              <dt>
+                {linked
+                  ? t('cnBalanceAt')
+                  : wallet
+                    ? t('ckBalance', { name: team.name })
+                    : t('ckLimitLeft')}
+              </dt>
+              <dd className={missing || short ? 'tl-bad' : ''}>{euro(available, locale)}</dd>
+            </div>
+          )}
+        </dl>
+        <p className="sub">
+          {terms.simulated
+            ? t('ckSimulated')
+            : linked
+              ? t('ckConnectPays', { percent: offer.markupPercent! })
+              : t(wallet ? 'ckBilled' : 'ckOperatorPays')}
+        </p>
+        {offer.emptyCents !== undefined && (
+          <p className="sub">
+            {offer.emptyCents
+              ? t('kdEmptyCost', { price: euro(offer.emptyCents, locale) })
+              : t('kdEmptyFree')}
+          </p>
+        )}
+        {missing > 0 && (
+          <p role="alert" className="tl-bad">
+            {t('ckMissing', { price: euro(missing, locale) })}
+          </p>
+        )}
+        {short && (
+          <p role="alert" className="tl-bad">
+            {t('ckLimitShort')}
+          </p>
+        )}
+        {offer.quote.blocked !== null && (
+          <p role="alert" className="tl-bad">
+            {t('ckClosedNote')}
+          </p>
+        )}
+      </>
+    )
+  }
+
   const smaller = [query.error, command.error].find(
     (error) => error instanceof RequestError && error.reason === 'already_running',
   )
@@ -150,88 +273,51 @@ export function OfferDialog({
             current={query.data}
             again={request.extends ? undefined : () => setAgain(true)}
             show={show}
+            search={search}
+          />
+        ) : query.data.state === 'held' ? (
+          <HeldCheck
+            held={query.data}
+            close={dismiss}
+            view={(number) => {
+              const site = request.site && { site: request.site }
+              go('/tools', { org: team.organizationId, ...site, check: number })
+            }}
           />
         ) : (
           offer && (
             <>
-              <div className="dc-table">
-                <Table caption={title}>
-                  <thead>
-                    <tr>
-                      <th>{t('ckPart')}</th>
-                      <th>{t('ckQuantity')}</th>
-                      <th className="num">{t('ckMaximum')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {offer.lines.map((line) => (
-                      <tr key={line.id}>
-                        <td>{partName(line.id)}</td>
-                        <td>{t(...partAmount(line.id, line.rows))}</td>
-                        <td className="num">{euro(line.cents, locale)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </Table>
-              </div>
-              <dl className="dc-sum">
-                <div className="big">
-                  <dt>{t('ckSum')}</dt>
-                  <dd>{euro(offer.cents, locale)}</dd>
-                </div>
-                <div>
-                  <dt>{t(payerLabel(offer.payer))}</dt>
-                  <dd>{team.name}</dd>
-                </div>
-                {client && (
-                  <div>
-                    <dt>{t('siteCustomer')}</dt>
-                    <dd>{client}</dd>
+              <Paged items={offer.lines} most={8}>
+                {(shown) => (
+                  <div className="dc-table">
+                    <Table caption={title}>
+                      <thead>
+                        <tr>
+                          <th>{t('ckPart')}</th>
+                          <th>{t('ckQuantity')}</th>
+                          <th className="num">{t('ckMaximum')}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {shown.map((line) => (
+                          <tr key={line.id}>
+                            <td>{partName(line.id)}</td>
+                            <td>{t(...partAmount(line.id, line.rows))}</td>
+                            <td className="num">{euro(line.cents, locale)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </Table>
                   </div>
                 )}
-                {offer.free.length > 0 && (
-                  <div>
-                    <dt>{t('ckReused')}</dt>
-                    <dd>{offer.free.map((part) => partName(part.id)).join(', ')}</dd>
-                  </div>
-                )}
-                <div>
-                  <dt>{t('ckValidUntil')}</dt>
-                  <dd>
-                    {new Intl.DateTimeFormat(locale, { timeStyle: 'short' }).format(
-                      offer.quote.expiresAt,
-                    )}
-                  </dd>
-                </div>
-                {available !== null && (
-                  <div>
-                    <dt>{wallet ? t('ckBalance', { name: team.name }) : t('ckLimitLeft')}</dt>
-                    <dd className={missing || short ? 'tl-bad' : ''}>{euro(available, locale)}</dd>
-                  </div>
-                )}
-              </dl>
-              <p className="sub">
-                {t(terms.simulated ? 'ckSimulated' : wallet ? 'ckBilled' : 'ckOperatorPays')}
-              </p>
-              {missing > 0 && (
-                <p role="alert" className="tl-bad">
-                  {t('ckMissing', { price: euro(missing, locale) })}
-                </p>
-              )}
-              {short && (
-                <p role="alert" className="tl-bad">
-                  {t('ckLimitShort')}
-                </p>
-              )}
-              {offer.quote.blocked !== null && (
-                <p role="alert" className="tl-bad">
-                  {t('ckClosedNote')}
-                </p>
-              )}
+              </Paged>
+              {offerSummary(offer)}
               {command.problem}
               <div className="dc-actions">
                 <Button onClick={dismiss}>{t(missing || short ? 'ckSmaller' : 'cancel')}</Button>
-                {missing ? (
+                {missing && linked && data.directory?.operator ? (
+                  <ConnectTopUp />
+                ) : missing && wallet ? (
                   <Button
                     variant="primary"
                     icon="wallet"
@@ -251,9 +337,15 @@ export function OfferDialog({
                   </Button>
                 ) : (
                   <Button
+                    review={offer.quote.id}
                     variant="primary"
                     icon={command.pending ? 'loading' : undefined}
-                    disabled={command.pending || !offer.quote.affordable || offer.quote.blocked !== null}
+                    disabled={
+                      command.pending ||
+                      !!missing ||
+                      !offer.quote.affordable ||
+                      offer.quote.blocked !== null
+                    }
                     onClick={() => {
                       const { id, maximumCents, priceVersion } = offer.quote
                       command.run(
@@ -419,49 +511,59 @@ const missingText = {
   unproven: 'ckAdoptUnproven',
 } as const
 type Missing = { module: string; reason: keyof typeof missingText; rows: number }[]
-const missingOf = (taken: CheckAdopted | undefined): Missing =>
+export const missingOf = (taken: CheckAdopted | undefined): Missing =>
   (taken?.missing ?? []).flatMap(({ module, reason, rows }) =>
     reason === 'lost' ? [] : [{ module, reason, rows }],
   )
 
 // Missing null: the website exists, but taking over the lists failed as a whole.
-function MissingDialog({ missing, go }: { missing: Missing | null; go: () => void }) {
+type MissingResult = { missing: Missing | null; go: () => void }
+export function MissingDialog(props: MissingResult) {
+  const { t } = useSessionPage()
+  return (
+    <Dialog title={t('ckAdoptMissing')} close={props.go} closeLabel={t('close')} settled>
+      <MissingNotice {...props} />
+    </Dialog>
+  )
+}
+
+function MissingNotice({ missing, go }: MissingResult) {
   const { t, locale } = useSessionPage()
   const partName = usePartName()
   return (
-    <Dialog title={t('ckAdoptMissing')} close={go} closeLabel={t('close')}>
-      <div className="dc-dialog">
-        <p className="sub">{t(missing ? 'ckAdoptMissingText' : 'ckAdoptFailed')}</p>
-        {missing && (
-          <div className="dc-table">
-            <Table caption={t('ckAdoptMissing')}>
-              <thead>
-                <tr>
-                  <th>{t('ckPart')}</th>
-                  <th className="num">{t('ckAdoptRows')}</th>
+    <div className="dc-dialog">
+      <p className="sub" role="status">
+        {t(missing ? 'ckAdoptMissingText' : 'ckAdoptFailed')}
+      </p>
+      {missing && (
+        <div className="dc-table">
+          <Table caption={t('ckAdoptMissing')}>
+            <thead>
+              <tr>
+                <th>{t('ckPart')}</th>
+                <th className="num">{t('ckAdoptRows')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {missing.map(({ module, reason, rows }) => (
+                <tr key={module + reason}>
+                  <td>
+                    {partName(module)}
+                    <div className="sub">{t(missingText[reason])}</div>
+                  </td>
+                  <td className="num">{rows.toLocaleString(locale)}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {missing.map(({ module, reason, rows }) => (
-                  <tr key={module + reason}>
-                    <td>
-                      {partName(module)}
-                      <div className="sub">{t(missingText[reason])}</div>
-                    </td>
-                    <td className="num">{rows.toLocaleString(locale)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
-          </div>
-        )}
-        <div className="dc-actions">
-          <Button variant="primary" onClick={go}>
-            {t('ckAdoptGo')}
-          </Button>
+              ))}
+            </tbody>
+          </Table>
         </div>
+      )}
+      <div className="dc-actions">
+        <Button variant="primary" onClick={go}>
+          {t('ckAdoptGo')}
+        </Button>
       </div>
-    </Dialog>
+    </div>
   )
 }
 
@@ -487,7 +589,7 @@ export function AdoptDialog({
   const [way, setWay] = useState<Way | undefined>(ways[0])
   const [chosen, choose] = useState<string>(rivals[0]?.workspaceId ?? '')
   const [adding, add] = useState(false)
-  const [left, setLeft] = useState<{ missing: Missing | null; go: () => void }>()
+  const [left, setLeft] = useState<MissingResult>()
   const links = entry.kind === 'links'
   const site = rivals.find((s) => s.workspaceId === chosen)
   const texts = {
@@ -501,38 +603,45 @@ export function AdoptDialog({
     if (missing.length) setLeft({ missing, go })
     else go()
   }
-  const notice = left && <MissingDialog {...left} />
+  const result = left && {
+    title: t('ckAdoptMissing'),
+    content: <MissingNotice {...left} />,
+    close: left.go,
+  }
   if (adding)
     return (
-      <>
-        <SiteDialog
-          page={page}
-          organizationId={team.organizationId}
-          fixed
-          domain={domain}
-          {...(links && {
-            // The new website has its own access mark, which only a fresh list knows.
-            added: async (workspaceId) => {
-              const take = async () => {
-                const fresh = await api.dashboard(new AbortController().signal)
-                const made = fresh.sites.find((s) => s.workspaceId === workspaceId)
-                return made?.modules?.includes('backlinks')
-                  ? missingOf(await adoptCheck(session, made, entry.number))
-                  : []
-              }
-              const missing = await take().catch(() => null)
-              if (!missing || missing.length)
-                await new Promise<void>((go) => {
-                  setLeft({ missing, go })
-                })
-            },
-          })}
-          close={close}
-        />
-        {notice}
-      </>
+      <SiteDialog
+        page={page}
+        result={result}
+        organizationId={team.organizationId}
+        fixed
+        domain={domain}
+        {...(links && {
+          // The new website has its own access mark, which only a fresh list knows.
+          added: async (workspaceId) => {
+            const take = async () => {
+              const fresh = await api.dashboard(new AbortController().signal)
+              const made = fresh.sites.find((s) => s.workspaceId === workspaceId)
+              return made?.modules?.includes('backlinks')
+                ? missingOf(await adoptCheck(session, made, entry.number))
+                : []
+            }
+            const missing = await take().catch(() => null)
+            if (!missing || missing.length)
+              await new Promise<void>((go) => {
+                setLeft({ missing, go })
+              })
+          },
+        })}
+        close={close}
+      />
     )
-  if (notice) return notice
+  if (result)
+    return (
+      <Dialog title={result.title} close={result.close} closeLabel={t('close')} settled>
+        {result.content}
+      </Dialog>
+    )
   const save = () => {
     if (way === 'new') return add(true)
     if (way === 'own' && own)

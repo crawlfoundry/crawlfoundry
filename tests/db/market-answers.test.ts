@@ -72,6 +72,39 @@ await test('a long list of links stays short until a tool asks for more', async 
     assert.ok(body.data, view + JSON.stringify(body))
     return { length: JSON.stringify(body).length, rows: (body.data as { items: Row[] }).items }
   }
+  await suite.test(
+    'the snapshot day bounds the profile, lists and file on both transports',
+    async () => {
+      const at = date(2)
+      const rest = async (name: string, input: Row) => {
+        const path = `/api/v1/sites/${a}/backlinks/${name}` + toQuery({ at, ...input })
+        const { body } = await server.rest(api, 'GET', path)
+        return body
+      }
+      const lost = { filter: 'lost' }
+      const { rows } = await ask('domains', { at, ...lost })
+      assert.deepEqual(
+        rows.map((row) => row.domain),
+        [sample.lost],
+      )
+      assert.partialDeepStrictEqual((await rest('domains', lost)).data, { day: at, items: rows })
+      assert.equal((await ask('domains', { at, filter: 'new', span: '7d' })).rows.length, 0)
+      assert.equal((await ask('domains', { at, filter: 'new', span: '3m' })).rows.length, 1)
+      const file = { type: 'domains', format: 'json', ...lost }
+      assert.partialDeepStrictEqual((await rest('export', file)).data, { rows: 1 })
+      const saved = await server.call(mcp, 'backlinks_site_read', {
+        site: a,
+        view: 'export',
+        at,
+        ...file,
+      })
+      assert.partialDeepStrictEqual(saved.body.data, { rows: 1 })
+      assert.partialDeepStrictEqual((await rest('overview', {})).data, {
+        changes: { from: date(80), to: at, newDomains: 2, lostDomains: 1 },
+      })
+      assert.equal((await rest('domains', { allSources: true })).error, 'invalid_request')
+    },
+  )
   const questions: [view: string, input: Row, rows: number][] = [
     ['domains', {}, 20],
     ['links', {}, 15],
@@ -130,6 +163,8 @@ await test('topics, positions by keyword and a duel leave as files with their ow
     await listed('topics?groupBy=topic'),
   )
   assert.equal((await file({ type: 'keywords' })).rows, await listed('keywords'))
+  const only = { type: 'keywords', relation: 'onlyUs', intent: 'commercial' }
+  assert.equal((await file(only)).rows, await listed('keywords?relation=onlyUs&intent=commercial'))
   const duel = await file({ type: 'duel', domain: pool.rival })
   assert.equal(duel.rows, await listed(pool.rival + '/duel'))
   assert.ok(duel.rows)
@@ -178,6 +213,7 @@ await test('one keyword has one set of figures, and saved lists count as saved d
     const figures = { volume: 880, difficulty: 34, intent: 'commercial' }
     const every = { fields: ['all'] }
     const { data: gaps } = await ask('competitors_get', { view: 'gaps', ...every })
+    assert.partialDeepStrictEqual(gaps.intentCounts, { commercial: 1, unknown: 0 })
     const { data: single } = await ask('domains_keywords', { kind: 'gap', ...every })
     for (const { items, note } of [gaps, single]) {
       assert.equal(items.length, 1)
@@ -203,6 +239,80 @@ await test('one keyword has one set of figures, and saved lists count as saved d
       { fields: ['items.authority', 'items.linkingDomains', 'items.links'], reason: 'not_measured' },
     ])
   })
+})
+
+await test('exclusive gaps agree over REST and MCP and export the same selection', async () => {
+  await using t = await setup()
+  await using server = await agentServer(t)
+  const { a } = t.fixture
+  const host = 'laube.example'
+  await buy(t, a, 'domainSnapshot', 1, ranked([keyword('beet', 2, 20), keyword('rose', 1, 50)]))
+  await buy(t, a, 'domainSnapshot', 1, ranked([keyword('beet', 1, 40, { host })], { domain: host }))
+  const api = await server.connect('api')
+  const mcp = await server.connect('mcp')
+  const query = { kind: 'exclusive', rivals: [host], intents: ['commercial'], minRivals: 2 }
+  const base = `/api/v1/sites/${a}`
+  const rest = await server.rest(api, 'GET', base + '/keyword-gaps' + toQuery(query))
+  const tool = await server.call(mcp, 'competitors_get', { site: a, view: 'gaps', ...query })
+  for (const { body } of [rest, tool])
+    assert.partialDeepStrictEqual(body.data, {
+      unavailable: null,
+      intentCounts: { commercial: 1, unknown: 0 },
+      items: [{ phrase: 'rose', own: 1, rivals: [] }],
+    })
+  const file = toQuery({ type: 'keyword_gaps', format: 'json', ...query })
+  const { body } = await server.rest(api, 'GET', base + '/competitors/export' + file)
+  assert.partialDeepStrictEqual(body.data, { rows: 1 })
+  const place = { market: 'DE', language: 'de', device: 'desktop' }
+  for (const [extra, expected] of [
+    [{ difficultyMin: 20, difficultyMax: 20 }, ['rose']],
+    [{ difficultyMin: 21 }, []],
+    [{ device: 'mobile' }, []],
+    [{ location: 'Berlin' }, []],
+  ] as const) {
+    const input = { ...query, ...place, ...extra }
+    const read = await server.rest(api, 'GET', base + '/keyword-gaps' + toQuery(input))
+    const result = await server.call(mcp, 'competitors_get', { site: a, view: 'gaps', ...input })
+    for (const reply of [read, result]) {
+      assert.equal(reply.status, 200, reply.text)
+      const { items } = reply.body.data as { items: Row[] }
+      assert.deepEqual(
+        items.map((item) => item.phrase),
+        expected,
+      )
+    }
+  }
+  const inverted = await server.rest(
+    api,
+    'GET',
+    base + '/keyword-gaps' + toQuery({ ...query, difficultyMin: 21, difficultyMax: 20 }),
+  )
+  assert.equal(inverted.body.error, 'invalid_request')
+  const partial = 'hecke.example'
+  await buy(
+    t,
+    a,
+    'domainSnapshot',
+    1,
+    ranked([keyword('beet', 2, 10, { host: partial })], { domain: partial, partial: true, total: 7 }),
+  )
+  const filter = { ...query, rivals: [partial] }
+  const gaps = await server.call(mcp, 'competitors_get', { site: a, view: 'gaps', ...filter })
+  assert.partialDeepStrictEqual(gaps.body.data, { unavailable: 'partial_list', intentCounts: null })
+  const denied = await server.call(mcp, 'exports_create', {
+    site: a,
+    view: 'file',
+    kind: 'competitors.keyword_gaps',
+    format: 'json',
+    filter,
+  })
+  assert.partialDeepStrictEqual(denied.body, { error: 'conflict', reason: 'partial_list' })
+  const refused = await server.rest(
+    api,
+    'GET',
+    base + '/competitors/export' + toQuery({ type: 'keyword_gaps', format: 'json', ...filter }),
+  )
+  assert.partialDeepStrictEqual(refused.body, { error: 'conflict', reason: 'partial_list' })
 })
 
 await test('market answers distinguish missing evidence from zero', async (suite) => {

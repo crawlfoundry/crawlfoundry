@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import {
   getAuditInsights,
+  getAuditStats,
   getAuditSummary,
   getOperation,
   siteCrawlStatus,
@@ -41,6 +42,15 @@ function renderer() {
       calls.push(input.path)
       return Promise.resolve({
         ok: true,
+        settled: 'quiet',
+        diagnostics: {
+          responseMs: 1,
+          renderMs: 2,
+          console: [],
+          errors: input.path === '/app' ? ['Script error'] : [],
+          requests: [],
+          counts: { console: 0, errors: Number(input.path === '/app'), requests: 0 },
+        },
         html:
           input.path === '/app'
             ? input.html.replace(
@@ -106,9 +116,10 @@ await test('a site crawl stores raw against rendered differences and one render 
     assert.ok(app?.render)
     assert.ok(app.rules.includes('rendered_content_delta'), app.rules.join(','))
     assert.ok(app.rules.includes('rendered_links_delta'))
-    // An equal page stores why it was rendered and nothing more.
+    assert.ok(app.rules.includes('render_script_error'))
+    // An equal page stores why it was rendered, its time and its element counts, nothing more.
     const tip = rows.find((row) => row.path === '/tipps/1')
-    assert.deepEqual(Object.keys(tip?.render ?? {}), ['why'])
+    assert.deepEqual(Object.keys(tip?.render ?? {}).toSorted(), ['elements', 'ms', 'rawElements', 'why'])
     // The page detail carries the differences, lists stay without them.
     const appUrl = (
       await t.admin.query<{ id: string }>(
@@ -141,6 +152,8 @@ await test('a site crawl stores raw against rendered differences and one render 
 
     const auto = await run('auto')
     assert.equal(auto.result?.render?.mode, 'auto')
+    // The template that needs JavaScript names one of its pages.
+    assert.equal(auto.result.render.list.find((g) => g.decision === 'render')?.example, '/app')
     // The app shell renders at once, the equal tips after their samples keep HTML.
     assert.ok(auto.calls.includes('/app'))
 
@@ -148,6 +161,29 @@ await test('a site crawl stores raw against rendered differences and one render 
     assert.equal(off.operation.status, 'completed')
     assert.equal(off.result?.render, undefined)
     assert.deepEqual(off.calls, [])
+    assert.ok(off.result)
+    const pair = { before: auditId, after: off.result.auditId }
+    const compare = await getAuditStats(t.app, actor, { workspaceId: a }, { part: 'compare', ...pair })
+    assert.ok(compare.part === 'compare')
+    assert.equal(compare.before.coverage, 'complete')
+    assert.equal(compare.after.coverage, 'complete')
+    assert.equal(compare.before.stats?.rules.render_script_error, 1)
+    assert.equal(compare.pages?.render_script_error?.fixed, 0)
+    assert.equal(compare.pages?.render_script_error?.sampledOut, 1)
+    const fixed = await getAuditStats(
+      t.app,
+      actor,
+      { workspaceId: a },
+      {
+        part: 'changes',
+        ...pair,
+        rule: 'render_script_error',
+        state: 'fixed',
+      },
+    )
+    assert.ok(fixed.part === 'changes')
+    assert.equal(fixed.total, 0)
+    assert.deepEqual(fixed.rows, [])
     const input = (
       await t.admin.query<{ input: Record<string, unknown> }>(
         'SELECT input FROM jobs.operation WHERE id=$1',

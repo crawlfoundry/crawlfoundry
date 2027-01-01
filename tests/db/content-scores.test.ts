@@ -152,7 +152,14 @@ await test('content from the audit to a new brief and the next measurement', asy
     assert.equal(summary.score, Math.round(score.reduce((x, y) => x + y, 0) / score.length))
   })
 
-  await searchSource(t)
+  // The page about varieties loses clicks for a search the stronger page is shown for as well.
+  const shared = structuredClone(report)
+  const sorts = shared.groups.page?.[1]
+  const pair = shared.queryPages?.[1]
+  assert.ok(sorts?.previous && pair?.previous)
+  sorts.previous.clicks = 20
+  pair.previous.clicks = 4
+  await searchSource(t, shared)
   const keyword = 'Lavendel schneiden'
   await saveKeywords(t, [keyword, 'Rosen pflegen', 'Rosenpflege'])
 
@@ -407,6 +414,13 @@ await test('content from the audit to a new brief and the next measurement', asy
       const third = await contentScore(db, owner, a, pageId)
       assert.equal(third.changedAt, second.at)
       assert.equal(third.change, 0)
+      // The page somebody worked on comes first, and only this order names the day.
+      const list = async (sort?: 'changed') =>
+        (await contentOpportunities(db, owner, a, { scope: 'all', limit: 100, sort })).items
+      const [latest, ...rest] = await list('changed')
+      assert.deepEqual([latest?.pageId, latest?.changedAt], [pageId, second.at])
+      assert.ok(rest.length > 1 && rest.every((row) => !row.changedAt))
+      assert.ok((await list()).every((row) => !row.changedAt))
       const { rows } = await t.admin.query<{ content_profile: string | null; content_score: unknown }>(
         'SELECT content_profile,content_score FROM data.audit_page WHERE workspace_id=$1 AND audit_id=$2 AND url_id=$3',
         [a, first, pageId],

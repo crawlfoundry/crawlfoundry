@@ -1,0 +1,394 @@
+/* Finding questions: the topic, where the questions come from and what was found */
+.kf-panel.panel {
+  /* The suggestions of the topic reach below the frame. */
+  overflow: visible;
+}
+.kf-panel .empty-state {
+  border: 0;
+  border-radius: 0 0 var(--radius) var(--radius);
+  box-shadow: none;
+}
+.kf-panel > .kv-tools > .select {
+  margin-left: auto;
+}
+.kf-query {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  & .suggest-field {
+    flex: 1 1 auto;
+    text-align: left;
+  }
+  & .field {
+    margin: 0;
+  }
+}
+.kv-tools > .kf-query {
+  flex: 1 1 420px;
+  & .select {
+    flex: none;
+    max-width: 210px;
+  }
+  & ~ .segment {
+    margin-left: auto;
+  }
+}
+.es-action > .kf-query {
+  width: min(560px, calc(100vw - 72px));
+}
+.es-front:has(.kf-query) .es-action {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+}
+.es-front .kf-query + .notice {
+  width: 100%;
+}
+.es-front:has(.kf-query) .kv-suggest {
+  margin-top: 8px;
+}
+/* On a phone the way to finding questions fits below the field without a higher frame. */
+@media (max-width: 760px) {
+  .es-front:has(.kv-composer):has(.kv-suggest) {
+    padding-bottom: 4px;
+    & .kv-composer textarea {
+      height: 64px;
+    }
+    & .kv-suggest .btn.link {
+      min-height: 24px;
+    }
+  }
+}
+
+/* Any number of sources shares one line, on a medium width two and on a phone one below the other. */
+.kf-sources {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+  & > .notice {
+    align-content: center;
+  }
+  & .kd-card-price {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 1.35em;
+    white-space: nowrap;
+    & svg {
+      width: 13px;
+      height: 13px;
+    }
+  }
+  & .here .kd-card-price {
+    color: var(--teal);
+  }
+  & .btn.next {
+    border-color: var(--teal);
+    & .kd-card-price {
+      color: var(--fg);
+    }
+  }
+}
+@container (max-width: 56rem) {
+  .kf-sources {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    & > * {
+      grid-column: span 3;
+    }
+    /* Three in the first line and two in the second. */
+    &:has(> :nth-child(5)) > :nth-child(-n + 3) {
+      grid-column: span 2;
+    }
+    & > .notice,
+    &:has(> :nth-child(3)):not(:has(> :nth-child(4))) > :nth-child(3) {
+      grid-column: 1 / -1;
+    }
+  }
+}
+/* Narrow tiles keep the second line of their sentence, so that another one moves nothing. */
+@container (min-width: 34.01rem) {
+  .kf-sources:has(> :nth-child(4)) .kd-card > .sub {
+    min-height: 2.7em;
+  }
+}
+@container (max-width: 34rem) {
+  .kf-sources > :is(.kd-card, .btn.kd-card, .notice) {
+    grid-column: 1 / -1;
+  }
+  .kf-sources .kd-card {
+    grid-template-columns: auto minmax(0, 1fr);
+    & .kd-card-title {
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 10px;
+      align-self: center;
+      width: 100%;
+    }
+  }
+}
+
+.kv-list th {
+  &.col-question {
+    width: auto;
+  }
+  &.col-volume {
+    width: 148px;
+  }
+  &.col-ai {
+    width: 128px;
+  }
+  &.col-trend {
+    width: 168px;
+  }
+  &.col-source {
+    width: 124px;
+  }
+}
+.kf-label {
+  display: none;
+}
+.kf-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  & .btn.link.kv-item {
+    flex: 0 1 auto;
+    width: auto;
+  }
+  &.under {
+    padding-left: 18px;
+    border-left: 2px solid var(--line);
+    & .btn.link.kv-item {
+      font-weight: 460;
+    }
+  }
+}
+.kf-known {
+  display: inline-grid;
+  place-items: center;
+  color: var(--teal);
+  & svg {
+    width: 15px;
+    height: 15px;
+  }
+}
+.btn.link.kf-similar {
+  min-height: 0;
+  height: auto;
+  padding: 0;
+  color: var(--sub);
+  font-size: 12.5px;
+  font-weight: 460;
+}
+.btn.link:is(.kf-group, .kf-more) {
+  min-height: 0;
+  height: auto;
+  padding: 0;
+  gap: 8px;
+  color: var(--fg);
+  font-weight: 560;
+}
+.btn.link.kf-more {
+  color: var(--sub);
+}
+.kv-none > strong {
+  overflow-wrap: anywhere;
+}
+.kf-nothing:has(+ .table-wrap) {
+  border-bottom: 1px solid var(--line);
+}
+
+/* One found question */
+.kf-verdict {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  & > p {
+    flex: 1 1 260px;
+    margin: 0;
+  }
+  & > .kv-part-foot {
+    flex: 0 1 auto;
+    margin-left: auto;
+    padding: 0;
+  }
+}
+.kf-verdict .kf-good {
+  color: var(--viz-good-text);
+}
+.kf-verdict .btn small {
+  font-weight: 440;
+  opacity: 0.85;
+}
+.kf-searches {
+  & > h3 {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin: 0;
+    & b {
+      font-size: 18px;
+      font-variant-numeric: tabular-nums;
+    }
+  }
+}
+.kf-year {
+  margin-top: 10px;
+  & h3 {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 12px;
+    margin: 0 0 10px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  & h3 .sub {
+    font-size: 13px;
+    font-weight: 440;
+  }
+  & .year-bars > span {
+    grid-template-rows: 48px auto;
+  }
+}
+.kf-others,
+.kf-origin {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13.5px;
+}
+.kf-others li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 36px;
+  font-variant-numeric: tabular-nums;
+  & .btn.link {
+    height: auto;
+    min-height: 0;
+    padding: 0;
+    color: var(--fg);
+    font-weight: 480;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+.kf-others li + li {
+  border-top: 1px solid var(--line);
+}
+.kf-origin {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  & li {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--sub);
+  }
+  & svg {
+    width: 14px;
+    height: 14px;
+  }
+}
+.kf-counterpart {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 13.5px;
+  & .btn.link {
+    height: auto;
+    min-height: 0;
+    padding: 0;
+  }
+}
+
+@media (max-width: 690px) {
+  .kf-verdict > .kv-part-foot {
+    flex: 1 1 100%;
+    & > .btn {
+      flex: 1 1 auto;
+    }
+  }
+  .kv-tools > .segment > .btn {
+    flex: 1 1 auto;
+  }
+  .es-action > .kf-query {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .kv-tools > .kf-query {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    & .suggest-field {
+      flex: 1 1 100%;
+    }
+    & .select {
+      flex: 1 1 140px;
+      max-width: none;
+    }
+  }
+  .kv-list th.col-volume {
+    width: 104px;
+    white-space: normal;
+    & .btn {
+      white-space: normal;
+      text-align: right;
+    }
+  }
+  .kv-list table:has(th.col-ai) {
+    & tr {
+      display: grid;
+      grid-template-columns: 42px minmax(0, 1.2fr) minmax(0, 1fr);
+    }
+    & thead tr {
+      grid-template-columns: 42px repeat(3, minmax(0, 1fr));
+    }
+    & th {
+      width: auto;
+      height: auto;
+      padding-inline: 4px;
+      align-content: center;
+      & .btn {
+        padding-inline: 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+    }
+    & td.col-question {
+      grid-column: 2 / -1;
+      height: auto;
+      align-content: center;
+    }
+    & td.number:not(.wide-cell) {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 4px;
+      height: auto;
+      padding-block: 0 10px;
+      border: 0;
+      &.col-volume {
+        grid-column: 2;
+      }
+      &:empty {
+        display: none;
+      }
+    }
+    & .kf-label {
+      display: inline;
+    }
+  }
+  .kv-list .kf-query {
+    flex-wrap: wrap;
+  }
+}

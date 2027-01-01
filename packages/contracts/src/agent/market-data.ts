@@ -4,7 +4,7 @@ import { BacklinkPackage, BacklinkPackages } from '../backlinks.ts'
 import { ConfirmMarket } from '../market-orders.ts'
 import { PurchasePreview } from './purchases.ts'
 import { Market } from '../keywords.ts'
-import { WebsiteDomain } from '../settings.ts'
+import { WebsiteDomain, unbroken } from '../settings.ts'
 import { MarketDomain, marketNames } from '../market-domain.ts'
 import { CheckPart } from './backlinks.ts'
 import { Id } from './common.ts'
@@ -19,7 +19,7 @@ export const comparedDomains = 10
 // What each area sells, in the order it is shown. usual: without a choice.
 export const soldParts = {
   domains: {
-    all: ['figures', 'keywords', 'history', 'pages', 'rivals'],
+    all: ['figures', 'keywords', 'history', 'pages', 'rivals', 'paid_keywords', 'lost_keywords'],
     usual: ['figures', 'keywords', 'history', 'pages', 'rivals'],
   },
   competitors: {
@@ -67,8 +67,9 @@ const fresh = z
   .describe('true buys again although current data is saved. A person has to approve that.')
 
 // Reuse also checks the previous www name of the domain.
-const previewDomain = MarketDomain.refine((domain) =>
-  marketNames(domain).every((name) => WebsiteDomain.safeParse(name).success),
+const previewDomain = MarketDomain.refine(
+  (domain) => marketNames(domain).every((name) => WebsiteDomain.safeParse(name).success),
+  { when: unbroken },
 )
 export const DomainsPreview = z.strictObject({
   domain: previewDomain.optional().describe('Any domain. The website itself if left out.'),
@@ -76,7 +77,9 @@ export const DomainsPreview = z.strictObject({
     .array(z.enum(soldParts.domains.all))
     .min(1)
     .optional()
-    .describe('Left out: every part that is missing or outdated, see domains_get with view status.'),
+    .describe(
+      'Paid and lost keywords require explicit selection. Otherwise only the usual parts are refreshed.',
+    ),
   rows: rowsInput('keywords, pages and rivals'),
   ...placeInput,
   fresh,
@@ -110,6 +113,8 @@ export const BacklinkPackageQuery = z
 export type BacklinkPackageQuery = z.infer<typeof BacklinkPackageQuery>
 const Order = ConfirmMarket.omit({ bundle: true, confirmed: true })
 export const BacklinkOffer = PurchasePreview.pick({
+  limit: true,
+  blocked: true,
   payer: true,
   currency: true,
   items: true,
@@ -185,6 +190,9 @@ export const usualCheckParts = [
   'linked_pages',
 ] as const satisfies readonly z.infer<typeof CheckPart>[]
 export const DomainCheckPreview = z.strictObject({
+  modules: CheckScope.shape.modules
+    .optional()
+    .describe('Individual row counts instead of parts and rows.'),
   domain: MarketDomain.optional().describe('Any domain, such as example.com. Left out with check.'),
   check: CheckNumber.optional().describe(
     'Loads more of this check instead of starting one, with a higher rows or further parts. What is there stays and costs nothing.',

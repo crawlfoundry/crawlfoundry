@@ -25,6 +25,7 @@ type Found = Awaited<ReturnType<typeof serpLookups>>['rows'][number]
 const described = (row: Found) => {
   const { phrase, market, language, device, location, position, url, depth, types } = row
   return {
+    unknown: row.unknown ?? null,
     ...{ lookupId: row.id, keywordId: row.keyword, measuredAt: instant(row.at) },
     ...{ phrase, market, language, device, location, position, url, depth, types },
   }
@@ -41,7 +42,7 @@ export const list = capability({
   },
   input: LookupsInput,
   output: LookupRows,
-  brief: ['lookupId', 'phrase', 'device', 'measuredAt', 'position', 'url', 'types'],
+  brief: ['lookupId', 'phrase', 'device', 'measuredAt', 'position', 'url', 'types', 'unknown'],
   rest: { method: 'GET', path: '/serp-lookups' },
   untrusted: ['items.phrase', 'items.location', 'items.url'],
   example: { language: 'de' },
@@ -77,7 +78,12 @@ export const page = capability({
     const found = await serpLookup(db, actor, site.id, lookupId)
     const { hits, questions, related, compacted, ...row } = found
     return {
-      data: { ...described(row), results: hits.slice(0, results), questions, related },
+      data: {
+        ...described(row),
+        results: hits.filter((hit) => hit.position <= results),
+        questions,
+        related,
+      },
       asOf: row.at,
       source: 'purchased',
       missing: compacted ? [{ fields: ['results', 'questions', 'related'], reason: 'expired' }] : [],

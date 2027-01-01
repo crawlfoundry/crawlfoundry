@@ -344,15 +344,14 @@ function weighted(parts: readonly (readonly [number | null, number])[]) {
 // wasted: links that point to error pages by the target page list, when one is
 // saved. It decides the redirect advice so the advice and the next step agree.
 export function linkScore(profile: Profile, insights: Insights, wasted: number | null = null) {
-  const domains = profile.domains ?? 0
-  const links = profile.links
-  if (domains === 0 && links === 0)
+  const { domains, links } = profile
+  if ((domains === null || domains === 0) && links === 0)
     return {
       total: 0,
       parts: { strength: 0, quality: null, diversity: null, momentum: null },
       action: 'earnFirstLinks' as ScoreAction,
     }
-  const volume = clamp((Math.log10(1 + domains) / 4) * 100, 0, 100)
+  const volume = domains === null ? null : clamp((Math.log10(1 + domains) / 4) * 100, 0, 100)
   const strength = weighted([
     [profile.authority, 0.5],
     [volume, 0.5],
@@ -365,7 +364,7 @@ export function linkScore(profile: Profile, insights: Insights, wasted: number |
     [insights.strongShare === null ? null : clamp(insights.strongShare / 0.25, 0, 1) * 100, 0.3],
     [brokenShare === null ? null : clamp(1 - brokenShare * 4, 0, 1) * 100, 0.1],
   ])
-  const spread = links ? domains / links : null
+  const spread = links && domains !== null ? domains / links : null
   const networks = profile.ips === null || !domains ? null : profile.ips / domains
   const anchor = insights.topAnchorShare
   const diversity = weighted([
@@ -376,10 +375,10 @@ export function linkScore(profile: Profile, insights: Insights, wasted: number |
   const momentum =
     insights.growth === null ? null : Math.round(clamp(50 + insights.growth * 250, 0, 100))
   const parts = { strength, quality, diversity, momentum }
-  const total =
-    weighted(
-      (Object.keys(weights) as (keyof typeof weights)[]).map((key) => [parts[key], weights[key]]),
-    ) ?? 0
+  const total = weighted(
+    (Object.keys(weights) as (keyof typeof weights)[]).map((key) => [parts[key], weights[key]]),
+  )
+  if (total === null) return null
   let action: ScoreAction = 'keepMomentum'
   if (
     wasted === null ? brokenShare !== null && profile.broken !== null && profile.broken >= 2 : wasted > 0
@@ -402,7 +401,7 @@ export type Read = {
   data: Observations
 }
 
-function totalsOf(saved: Saved<'linkTotals'> | undefined) {
+export function totalsOf(saved: Saved<'linkTotals'> | undefined) {
   const row = saved?.report.rows[0]
   if (!saved || !row) return null
   return {
@@ -473,10 +472,13 @@ function withChanges(data: Observations, points: BacklinkPoint[], byMonth: boole
     const i = index.get(byMonth ? row.date.slice(0, 7) : row.date)
     const target = i === undefined ? undefined : points[i]
     if (!target) continue
+    // A missing domain count on any reported day makes that monthly count unknown.
+    const add = (sum: number | null, value: number | undefined) =>
+      value === undefined || (target.newLinks !== null && sum === null) ? null : (sum ?? 0) + value
+    target.newDomains = add(target.newDomains, row.newDomains)
+    target.lostDomains = add(target.lostDomains, row.lostDomains)
     target.newLinks = (target.newLinks ?? 0) + row.newLinks
     target.lostLinks = (target.lostLinks ?? 0) + row.lostLinks
-    if (row.newDomains !== undefined) target.newDomains = (target.newDomains ?? 0) + row.newDomains
-    if (row.lostDomains !== undefined) target.lostDomains = (target.lostDomains ?? 0) + row.lostDomains
   }
   // A covered day without a row had no change. A day or month the series does not
   // cover completely stays unknown.
@@ -584,14 +586,15 @@ const measured = (facts: ScoreFacts) =>
 
 // The check before the period grows within its own window. Two checks compare only when
 // the same figures were measured in both.
-function scoreChange(read: Read, facts: ScoreFacts, earlier: Totals | null) {
+function scoreChange(read: Read, facts: ScoreFacts, total: number, earlier: Totals | null) {
   if (!earlier) return null
   const { from, to } = read.window.current
   const span = (Date.parse(to) - Date.parse(from)) / dayMs + 1
   const window = windowEnding(Date.parse(earlier.date) - dayMs, span)
   const prior = scoreFacts(read, earlier, earlier.date, course({ ...read, window })?.points ?? null)
   if (measured(facts) !== measured(prior)) return null
-  return clamp(linkScore(...facts).total - linkScore(...prior).total, -100, 100)
+  const previous = linkScore(...prior)
+  return previous && clamp(total - previous.total, -100, 100)
 }
 
 function insights(read: Read, upTo: string, growthFrom: BacklinkPoint[] | null): Insights {
@@ -938,7 +941,7 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
     },
     course: shape,
     months: historyCourse(read),
-    score: score && { ...score, change: scoreChange(read, facts, earlierTotals) },
+    score: facts && score && { ...score, change: scoreChange(read, facts, score.total, earlierTotals) },
     map: domains.rows
       .toSorted(
         (a, b) => (a.state === 'lost' ? 1 : 0) - (b.state === 'lost' ? 1 : 0) || b.links - a.links,

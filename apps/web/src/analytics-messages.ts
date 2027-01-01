@@ -2,7 +2,6 @@ import { searchAdviceMessages } from '@crawlfoundry/contracts/measure-advice'
 
 export const analyticsMessages = {
   ...searchAdviceMessages,
-  vsMore: ['Weitere laden', 'Load more'],
   vsUnknown: ['Unbekannt', 'Unknown'],
   vsSearchEngines: ['Suchmaschinen', 'Search engines'],
   vsNetworks: ['Soziale Netzwerke', 'Social networks'],
@@ -26,7 +25,6 @@ export const analyticsMessages = {
   vsPush: ['Push-Nachrichten', 'Push notifications'],
   vsUnassigned: ['Nicht zugeordnet', 'Unassigned'],
   vsMobile: ['Smartphone', 'Smartphone'],
-  vsSettings: ['Datenquelle', 'Data source'],
   vsFresh: ['Live · {time}', 'Live · {time}'],
   vsLast: ['Letzter Stand · {time}', 'Last updated · {time}'],
   vsIdle: ['Aktualisierung pausiert', 'Updates paused'],
@@ -79,19 +77,12 @@ export const analyticsMessages = {
     'No verified ownership for this domain.',
   ],
   vsUnavailable: ['Prüfung nicht möglich. Bitte erneut versuchen.', 'Unable to verify. Please retry.'],
-  vsSession: [
-    'Einstiegsseiten aus den letzten 200 Ereignissen, höchstens sieben Tage.',
-    'Entry pages from the latest 200 events within seven days.',
-  ],
-  vsClock: ['Stand {time}', 'As of {time}'],
   msMonitorSetup: ['Monitoring einrichten', 'Set up monitoring'],
-  msMonitorManage: ['Quelle verwalten', 'Manage source'],
   msMinutes: ['Minuten', 'Minutes'],
   msShare: ['Anteil', 'Share'],
   msPageOne: ['Seite', 'Page'],
   msQueryOne: ['Suchanfrage', 'Query'],
   msDayTable: ['Tageswerte', 'Daily values'],
-  msChange: ['Zum Zeitraum davor', 'Compared with previous period'],
   msMovement: ['Veränderung', 'Change'],
   msRanking: ['Position', 'Position'],
   msPrevious: ['Vorzeitraum', 'Previous period'],
@@ -107,7 +98,6 @@ export const analyticsMessages = {
   ],
   msZeroBase: ['Vorher 0', 'Previously 0'],
   msDeviceOne: ['Gerät', 'Device'],
-  msCountryOne: ['Land', 'Country'],
   msGrowth: ['Klicks gestiegen', 'Gained clicks'],
   msDecline: ['Klicks gesunken', 'Lost clicks'],
   msNoBreakdowns: [
@@ -136,9 +126,7 @@ export const analyticsMessages = {
   msSpeedLCP: ['Laden', 'Loading'],
   msSpeedINP: ['Reaktion', 'Responsiveness'],
   msSpeedCLS: ['Stabilität', 'Stability'],
-  msSpeedUnit: ['{count, number} Messungen', '{count, number} measurements'],
   msDay: ['Tag', 'Day'],
-  msAllJobs: ['Alle Aufträge', 'All jobs'],
   msSourceType: ['Suchtypen', 'Search types'],
   msSearchSummary: [
     'Google blendet manche Suchanfragen aus. Die Zeilen können deshalb weniger Klicks und Impressionen enthalten als die Gesamtsumme.',
@@ -147,103 +135,15 @@ export const analyticsMessages = {
   msViewEntry: ['Einzelwerte ansehen', 'View values'],
 
   msSearch: ['Google Search Console', 'Google Search Console'],
-  msVisitor: ['Crawl Foundry Monitoring', 'Crawl Foundry Monitoring'],
-  msVisitIntro: [
-    'Besucher, Quellen, Länder und Geräte deiner Website.',
-    'Visitors, sources, countries and devices for your website.',
-  ],
-  msSearchIntro: [
-    'Suchanfragen und Seiten deiner Website in der Google-Suche.',
-    'Search queries and pages for your website in Google Search.',
-  ],
-  msHistory: ['Gespeicherte Auswertungen', 'Saved reports'],
-  msCompare: ['Vergleichen mit', 'Compare with'],
-  msCompareChoose: ['Früheren Stand vergleichen', 'Compare an earlier snapshot'],
-  msCompareError: [
-    'Wähle einen früheren Zeitraum gleicher Länge mit derselben Quelle, Gruppierung und Suchart.',
-    'Choose an earlier period of the same length with the same source, grouping and search type.',
-  ],
-  msCompareFile: [
-    'Verglichen werden die vorhandenen Zeilen. Eine fehlende Zeile gilt als unbekannt.',
-    'The comparison uses available rows. Missing rows are unknown.',
-  ],
-  msCompareMissing: [
-    'Für einen Vergleich brauchst du eine weitere Auswertung desselben Typs.',
-    'A comparison requires another snapshot of the same kind.',
-  ],
   msPeriod: ['{from} bis {to}', '{from} to {to}'],
-  msRows: ['{rows, number} Zeilen', '{rows, number} rows'],
   msDelta: ['Änderung', 'Change'],
   msPoints: ['{value} Pkt.', '{value} pp'],
   msTrend: ['{metric} je Tag', 'Daily {metric}'],
-  msNoSeries: [
-    'Für den Tagesverlauf brauchst du einen nach Datum gruppierten Export.',
-    'Import a file grouped by date to see the daily trend.',
-  ],
   msIncomplete: [
     '{count, plural, one {Ein Tageswert fehlt.} other {# Tageswerte fehlen.}} Die Linie ist dort unterbrochen.',
     '{count, plural, one {One daily value is missing.} other {# daily values are missing.}} Gaps are shown in the chart.',
   ],
-  msSubtotal: [
-    'Die Kennzahlen beziehen sich auf die importierten Zeilen. Google kann Suchanfragen zum Schutz der Privatsphäre ausblenden und die Anzahl der Ergebnisse begrenzen.',
-    'Metrics are based on imported rows. Google may omit queries for privacy and limit the number of results.',
-  ],
-  msWeight: [
-    'Die Position ist nach Impressionen gewichtet. Die Klickrate ergibt sich aus Klicks geteilt durch Impressionen.',
-    'Position is weighted by impressions. Click-through rate equals clicks divided by impressions.',
-  ],
-  msNonAdd: [
-    'Ein Suchergebnis kann mehrfach erscheinen. Die Zeilen lassen sich deshalb nicht zu einer Gesamtsumme addieren.',
-    'Search appearances overlap. The rows cannot be added to compute a total.',
-  ],
-  msDistinct: [
-    'Menschen können mehrfach zurückkommen. Besucherzahlen einzelner Zeilen werden deshalb nicht addiert.',
-    'People can return. Visitor counts from separate rows are never added together.',
-  ],
-  msNoIndex: [
-    'Ein fehlender Klick sagt nichts darüber aus, ob Google eine Seite indexiert hat.',
-    'Missing clicks do not tell you whether Google has indexed a page.',
-  ],
   msGroup: ['Gruppieren nach', 'Group by'],
-  msProperty: ['Bestätigte Property aus dem Export', 'Property from the export'],
-  msType: ['Suchtyp', 'Search type'],
-  msPartial: [
-    'Der Export enthält nur eine Auswahl der Ergebnisse.',
-    'The export includes only a selection of results.',
-  ],
-  msData: ['CSV einfügen', 'Paste CSV'],
-  msDaily: [
-    'Die Datumswerte bestimmen den Zeitraum. Fehlende Tage bleiben leer.',
-    'The dates set the range. Missing days stay blank.',
-  ],
-  msSearchHelp: [
-    'Eine CSV aus dem Leistungsbericht, bis zu 5.000 Zeilen und 512 KB. Verwende ganze Zahlen ohne Tausendertrennzeichen. Die Klickrate wird neu berechnet.',
-    'Use a CSV from the Performance report with up to 5,000 rows and 512 KB. Enter integers without thousands separators. CTR is recalculated.',
-  ],
-  msVisitorHelp: [
-    'Bis zu 5.000 Zeilen und 512 KB. Gib Absprünge als Anzahl und Dauer als Gesamtsumme in Sekunden an. Leere Felder bleiben unbekannt.',
-    'Up to 5,000 rows and 512 KB. Supply the bounce count and total duration in seconds. Empty fields stay unknown.',
-  ],
-  msPrivacy: [
-    'Entferne persönliche Daten, URL-Parameter und Fragmente vor dem Import. Verwende nur öffentliche Pfade. Von Verweisen wird nur die Domain gespeichert.',
-    'Remove personal data, URL parameters and fragments before importing. Use public paths only. Only the domain is stored for referrers.',
-  ],
-  msImportCost: ['{domain} · Eigener Import · 0,00 €', '{domain} · Your import · €0.00'],
-  msInvalid: [
-    'Prüfe Zeitraum, Website, Spaltennamen und Werte. Jede Zeile braucht eine eindeutige Bezeichnung.',
-    'Check the date range, site, column names and values. Each row must have a unique label.',
-  ],
-  msScope: [
-    'Der Eintrag gehört nicht zur ausgewählten Website.',
-    'This entry does not belong to the selected site.',
-  ],
-  msManager: [
-    'Nur Personen mit Verwaltungsrechten können hier Daten hinzufügen.',
-    'Only people with management access can add data here.',
-  ],
-  msOpenSource: ['Auswertung öffnen', 'Open report'],
-  msEmpty: ['Noch keine Messung für {domain}', 'No data yet for {domain}'],
-  msLatest: ['Letzter Import', 'Latest import'],
   msFilter: ['In der Tabelle suchen', 'Search the table'],
   msExport: ['Exportieren', 'Export'],
   msAll: ['Alle Zeilen', 'All rows'],
@@ -280,10 +180,5 @@ export const analyticsMessages = {
   msNews: ['Nachrichten', 'News'],
   msDiscover: ['Discover', 'Discover'],
   msGoogleNews: ['Google News', 'Google News'],
-  msCorrect: ['Eingabe ändern', 'Edit import'],
   msSource: ['Quelle', 'Source'],
-  msKnown: ['Zeitraum des Exports', 'Export period'],
-  msMeta: ['Datei · {date}', 'File · {date}'],
-  msCheck: ['Werte prüfen', 'Review metrics'],
-  msMore: ['Verlauf und Details', 'Trends and details'],
 } satisfies Record<string, readonly [string, string]>

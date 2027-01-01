@@ -1,4 +1,5 @@
 import type { OperationId, OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import type { Order } from '@crawlfoundry/contracts/orders'
 import type { FailureFamily } from '@crawlfoundry/contracts/errors'
 import { reasonFamilies } from '@crawlfoundry/contracts/reasons'
 import {
@@ -12,7 +13,6 @@ import {
 } from '@crawlfoundry/contracts/runs'
 import {
   bind,
-  domainChecks,
   linkChecks,
   listScopes,
   runs,
@@ -22,7 +22,9 @@ import {
   type Tx,
 } from '@crawlfoundry/database'
 import { Fault, resolveScope, workspaceCommand } from './access.ts'
+import { organizationAccess } from './organizations.ts'
 import { cancelAudit } from './cancel-audit.ts'
+import { stopLabOrder } from './answer-lab.ts'
 import { cancelOrder } from './cancellations.ts'
 
 // Codes that are stored without a family of their own.
@@ -106,10 +108,51 @@ function workDetails({ detail: entry }: runs.WorkEntry): Detail {
     restCents: heldCents,
     open: cancellable,
     stopping: stopping ?? false,
-    result: { taskId: taskId ?? null },
+    result: { taskId: taskId ?? null, documentId: entry.documentId ?? null },
   }
 }
-function details({ entry, progress, state }: runs.RunRow, active: boolean): Detail {
+function visibilityDetails(
+  entry: Extract<runs.RunRow['entry'], { kind: 'visibility' }>,
+  active: boolean,
+): Detail {
+  if (entry.detail.channel === 'visibility') {
+    const { failure, answerId, ...detail } = entry.detail
+    return {
+      ...detail,
+      subject: null,
+      parts: null,
+      reason: failure,
+      open: false,
+      result: { documentId: answerId },
+    }
+  }
+  const { lines, ...detail } = entry.detail
+  const reasons = lines.flatMap(({ reason }) => reason ?? [])
+  const waiting = sum(lines, (line) => line.waiting)
+  return {
+    ...detail,
+    subject: null,
+    parts: { done: sum(lines, (line) => line.delivered), total: sum(lines, (line) => line.asked) },
+    reason: reasons.includes('cancelled') ? 'cancelled' : (reasons[0] ?? null),
+    open: active && waiting > 0,
+    stopping: active && reasons.includes('cancelled'),
+  }
+}
+
+function briefDetails(
+  entry: Extract<runs.RunRow['entry'], { detail: { channel: 'brief' } }>,
+  active: boolean,
+): Detail {
+  const { result, ...detail } = entry.detail
+  const stopping = active && !!detail.stopping
+  const open = active && (entry.kind === 'websiteAnalysis' || entry.kind === 'answerLab') && !stopping
+  return { ...detail, subject: null, parts: null, reason: result, open, stopping }
+}
+
+function details(
+  { entry, progress, state }: Pick<runs.RunRow, 'entry' | 'progress' | 'state'>,
+  active: boolean,
+): Detail {
   if (isWork(entry)) return workDetails(entry)
   switch (entry.kind) {
     case 'audit': {
@@ -118,7 +161,7 @@ function details({ entry, progress, state }: runs.RunRow, active: boolean): Deta
         ...detail,
         subject: null,
         parts: progress && { done: progress.checked, total: progress.planned },
-        open: active && !cancelRequested,
+        open: active && !cancelRequested && detail.currentAccess !== false,
         stopping: active && cancelRequested,
         result: { auditId },
       }
@@ -139,37 +182,15 @@ function details({ entry, progress, state }: runs.RunRow, active: boolean): Deta
         result: { documentId },
       }
     }
-    case 'visibility': {
-      if (entry.detail.channel === 'visibility') {
-        const { failure, answerId, ...detail } = entry.detail
-        return {
-          ...detail,
-          subject: null,
-          parts: null,
-          reason: failure,
-          open: false,
-          result: { documentId: answerId },
-        }
-      }
-      const { lines, ...detail } = entry.detail
-      const reasons = lines.flatMap(({ reason }) => reason ?? [])
-      const waiting = sum(lines, (line) => line.waiting)
-      return {
-        ...detail,
-        subject: null,
-        parts: { done: sum(lines, (line) => line.delivered), total: sum(lines, (line) => line.asked) },
-        reason: reasons.includes('cancelled') ? 'cancelled' : (reasons[0] ?? null),
-        open: active && waiting > 0,
-        stopping: active && reasons.includes('cancelled'),
-      }
-    }
+    case 'visibility':
+      return visibilityDetails(entry, active)
     case 'companyBrief':
     case 'reviewAnswer':
-    case 'websiteAnalysis': {
-      const { result, ...detail } = entry.detail
-      const open = active && entry.kind === 'websiteAnalysis'
-      return { ...detail, subject: null, parts: null, reason: result, open }
-    }
+    case 'answerLab':
+    case 'contentComparison':
+    case 'studyWording':
+    case 'websiteAnalysis':
+      return briefDetails(entry, active)
     case 'localVolume': {
       const { place, requested, delivered, failure, externalUsd, actualUsd, ...detail } = entry.detail
       return {
@@ -209,6 +230,25 @@ function details({ entry, progress, state }: runs.RunRow, active: boolean): Deta
   }
 }
 
+function mayStop(
+  open: boolean,
+  kind: string,
+  mine: boolean,
+  manages: boolean,
+  runnable: boolean | null,
+) {
+  return (
+    open &&
+    (runnable ?? (mine || manages || kind === 'agent' || kind === 'linkCheck' || kind === 'domainCheck'))
+  )
+}
+
+export function canStopOrder(order: Order, state: RunState, manages: boolean) {
+  if (order.kind === 'bundle') return false
+  const { open } = details({ entry: order, progress: null, state }, goesOn(state))
+  return mayStop(open, order.kind, order.mine, manages, null)
+}
+
 function nextStep(kind: RunKind, state: RunState, d: Detail, now: number): Run['next'] {
   const step = (action: RunNext) => ({ action, afterSeconds: null })
   switch (state) {
@@ -232,6 +272,12 @@ function nextStep(kind: RunKind, state: RunState, d: Detail, now: number): Run['
   }
 }
 
+function dispatch(entry: runs.RunRow['entry']) {
+  const d = entry.detail
+  if ('sentAt' in d && d.sentAt === null) return 0
+  return 'sent' in d ? (d.sent ?? null) : null
+}
+
 export function toRun(row: runs.RunRow, site: WorkspaceId | null, manages: boolean, now: number): Run {
   const { id, state, mine, origin, createdAt, agent, bundleId, runnable, entry, second } = row
   const active = goesOn(state)
@@ -240,7 +286,9 @@ export function toRun(row: runs.RunRow, site: WorkspaceId | null, manages: boole
   const { maximumCents, chargedCents } = d
   return {
     id,
+    sent: dispatch(entry),
     kind: entry.kind as RunKind,
+    ...(isWork(entry) && entry.detail.agentId && { agentId: entry.detail.agentId }),
     area: row.area,
     state,
     workspaceId: site,
@@ -274,7 +322,7 @@ export function toRun(row: runs.RunRow, site: WorkspaceId | null, manages: boole
     // Positions that are being measured once more are not final yet.
     next: nextStep(entry.kind as RunKind, second && goesOn(second.state) ? second.state : state, d, now),
     // Whoever may work with agents may stop one, as in its task.
-    cancellable: d.open && (runnable ?? (mine || manages || entry.kind === 'agent')),
+    cancellable: mayStop(d.open, entry.kind, mine, manages, runnable),
     stopping: d.stopping ?? false,
     result: { auditId: null, documentId: null, taskId: null, ...d.result },
   }
@@ -284,7 +332,11 @@ export function toRun(row: runs.RunRow, site: WorkspaceId | null, manages: boole
 export async function runReader(tx: Tx, scope: Parameters<typeof runs.list>[1], f: runs.RunFilter) {
   const rows = await runs.list(tx, scope, f)
   const manages = rows.length > 0 && (await runs.manager(tx, scope.org))
-  return rows.map((row) => toRun(row, 'site' in scope ? scope.site : null, manages, Date.now()))
+  return rows.map((row) => {
+    const run = toRun(row, 'site' in scope ? scope.site : null, manages, Date.now())
+    if ('site' in scope && row.runnable === null && !scope.writable) run.cancellable = false
+    return run
+  })
 }
 // An organization without a website still has its checks.
 export async function websites(tx: Tx, org: OrganizationId) {
@@ -341,7 +393,7 @@ export function runService(db: Database) {
       }
       return { open: null, ended }
     })
-  // Holds back what was not sent yet. What was sent is collected and charged as agreed. A run that
+  // Holds back what was not sent yet. Each service settles its own receipts. A run that
   // had already ended answers as it is, repeating is harmless.
   async function cancel(actor: Principal, site: WorkspaceId, id: string): Promise<Run> {
     const run = await get(actor, site, id)
@@ -378,6 +430,9 @@ export function runService(db: Database) {
         if (done === 'forbidden' || done === 'not_found') throw new Fault(done)
         break
       }
+      case 'answerLab':
+        if (goesOn(run.state)) await stopLabOrder(db, actor, site, id)
+        break
       case 'websiteAnalysis':
         // Its groups that were not sent yet. A group on its way is still paid.
         if (goesOn(run.state))
@@ -385,6 +440,8 @@ export function runService(db: Database) {
         break
       case 'companyBrief':
       case 'reviewAnswer':
+      case 'contentComparison':
+      case 'studyWording':
         if (run.state === 'running') throw new Fault('conflict', { reason: 'already_sent' })
     }
     return get(actor, site, id)
@@ -392,9 +449,15 @@ export function runService(db: Database) {
   async function stopCheck(actor: Principal, run: Run, org?: OrganizationId) {
     const { number } = run
     if (number === null) throw new Fault('not_found')
+    const stop = async (tx: Tx, team: OrganizationId) => {
+      if ((await runs.stopCheck(tx, team, number, run.id)) === null) throw new Fault('not_found')
+    }
+    if (run.workspaceId)
+      return workspaceCommand(db, actor, run.workspaceId, (tx, scope) => stop(tx, scope.org))
+    if (!org) throw new Fault('not_found')
     await db.write(actor, async (tx) => {
-      const team = org ?? (await listScopes(tx, run.workspaceId ?? undefined))[0]?.org
-      if (!team || (await domainChecks.stop(tx, team, number)) === null) throw new Fault('not_found')
+      if (actor.kind === 'session' && actor.expectedAccess) await organizationAccess(tx, actor, org)
+      await stop(tx, org)
     })
   }
 

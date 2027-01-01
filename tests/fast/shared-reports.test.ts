@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { SharedReport, SharedReportIndex, ReleaseCommand } from '@crawlfoundry/contracts/shared-reports'
+import {
+  SharedReport,
+  SharedReportIndex,
+  ReleaseCommand,
+  ReportReply,
+  ReportPreview,
+} from '@crawlfoundry/contracts/shared-reports'
 
 const summary = {
   key: 'a'.repeat(64),
@@ -20,6 +26,30 @@ await test('the customer contract permits only explicitly projected report field
   }
   assert.ok(!SharedReport.safeParse({ ...ready, sections: [{ ...section, source: 'private' }] }).success)
   assert.ok(!SharedReport.safeParse({ ...ready, sections: [] }).success)
+})
+
+await test('only a question carries plain text and personal feedback never enters previews', () => {
+  const question = { kind: 'question', text: '<b>Why?</b>' }
+  assert.deepEqual(ReportReply.parse({ ...question, text: '  ' + question.text + '  ' }), question)
+  assert.ok(ReportReply.safeParse({ ...question, text: 'a'.repeat(1000) }).success)
+  for (const invalid of [
+    { ...question, kind: 'approve' },
+    { ...question, text: '   ' },
+    { ...question, text: 'a'.repeat(1001) },
+    { ...question, userId: 'other' },
+  ])
+    assert.equal(ReportReply.safeParse(invalid).success, false)
+  const answer = { approved: true, questions: 3 }
+  assert.deepEqual(SharedReport.parse({ ...ready, answer }).answer, answer)
+  const preview = ReportPreview.parse({
+    title: ready.title,
+    language: ready.language,
+    period: ready.period,
+    domain: ready.domain,
+    intro: ready.intro,
+    sections: ready.sections,
+  })
+  assert.equal(ReportPreview.safeParse({ ...preview, answer }).success, false)
 })
 
 await test('an explicit release is bound to the displayed report and site revisions', () => {

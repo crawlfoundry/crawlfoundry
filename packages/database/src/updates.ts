@@ -11,8 +11,17 @@ async function read<S extends z.ZodType>(tx: Tx, schema: S, call: SQL): Promise<
   return schema.parse((await tx.execute(sql`SELECT ${call} AS value`)).rows[0]?.value)
 }
 const Events = z.array(UpdateEvent)
-export const siteEvents = (tx: Tx, scope: Scope, w: Window) =>
-  read(tx, Events, sql`app.site_events(${scope.site},${w.after},${w.id},${w.until},${w.size})`)
+export const siteEvents = (
+  tx: Tx,
+  scope: Scope,
+  w: Window,
+  kind: 'task' | 'notification' | null = null,
+) =>
+  read(
+    tx,
+    Events,
+    sql`app.filtered_site_events(${scope.site},${kind},${w.after},${w.id},${w.until},${w.size})`,
+  )
 export const organizationEvents = (tx: Tx, org: string, w: Window) =>
   read(tx, Events, sql`app.organization_events(${org},${w.after},${w.id},${w.until},${w.size})`)
 const Approvals = z.array(Approval)

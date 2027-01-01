@@ -6,17 +6,27 @@ Connect a computer with your own AI account, or let a model on your own hardware
 
 ## Use your own AI account on your computer
 
-Managers can connect one computer per organization in the Action Center. A Docker package runs the official program of the provider there: Claude Code, Codex or Gemini CLI. Agents keep the same roles, tools and approvals as in the cloud. Your provider bills your account.
+Managers can connect one computer per organization in the Action Center. A Docker package runs Claude Code, Codex or Gemini CLI there. The agent keeps its roles, tools and approvals. Your provider bills your account.
 
 The package needs a current Docker Desktop or, on Linux, Docker Engine with Compose. Docker Desktop requires a paid plan in larger companies. The package has no access to your files, your home folder or Docker itself.
 
-1. Choose your program in the Action Center and copy the command. The code in it works once and for 15 minutes.
+1. Choose your program in the Action Center and click **Connect computer**. To use your subscription for your own schedules, check **Allow scheduled runs even when I’m away**. It starts unchecked. Copy the command shown. The code in it works once and for 15 minutes.
 2. Paste the command into a terminal. The package connects, loads the program from its provider and checks its checksum.
-3. Paste an API key of your provider when asked. The key stays in a Docker volume on your computer. Crawl Foundry never receives it.
+3. Choose how to sign in to Claude Code or Codex. You can use your Claude or ChatGPT subscription. Follow the provider’s instructions. You can also use an API key. Gemini CLI requires an API key. Your sign-in stays on your computer.
+
+Each person uses their own subscription. Your computer uses yours only for tasks where you gave the last instruction. Without further instructions, the original requester counts. Your schedules also need the checkbox. You can still start work manually. To withdraw permission, disconnect the computer and reconnect with the box unchecked. Schedules using API keys work as before.
+
+Usage counts towards your subscription. Work pauses if you reach your limit. Crawl Foundry never switches to credit automatically.
 
 Select **Your computer** as the place of work. The Action Center then shows the program, its version, the sign-in and when the computer last reported. Work pauses while the computer is off. An agent with a fixed model starts only when the program on your computer offers that model. Choose automatic otherwise. Your computer sends tasks and measurements to your AI provider. Depending on the task, the model can also receive the confirmed company profile, goals, up to eight note titles and results retrieved by its tools. Before connecting, check which information your agreement allows you to share.
 
+In Cloud, choose **Start now** to run a task on your computer. Crawl Foundry does not reserve or deduct any credit. Your AI provider’s rates still apply.
+
+When you connect a repository to the website, a maker can read files for an assigned task and propose a change for your approval. Your AI provider receives the files the maker reads. Your computer gets no access to the repository.
+
 Copy the command for updating or signing in again from the Action Center. It includes the package address set by your operator in `CF_COMPUTER_PACKAGE`.
+
+If you paired the computer, changing or resetting your password or having your account blocked disconnects it. Pair it again to resume work. Ending just one other session keeps the computer connected.
 
 To permanently remove the local sign-in and the computer package’s stored data, disconnect the computer first. Then run `docker compose -p crawlfoundry-computer down --volumes` on that computer.
 
@@ -24,7 +34,9 @@ Disconnecting the computer in the Action Center revokes the device key immediate
 
 ### Operate it on your installation
 
-The [agent service](agent-key.md) must run. It reads tasks and executes every tool, the web server only passes messages on. `CF_COMPUTER_PACKAGE` names the address of the package. Without it the app offers no own computer. Signing in with a subscription instead of an API key is a preview and off. `CF_COMPUTER_SUBSCRIPTION=1` switches it on and must be set for the web server and the agent service. Check the terms of the provider first. With a subscription the computer only works on tasks whose last instruction comes from the person who connected it.
+The [agent service](agent-key.md) must run. It reads tasks and executes every tool. The web server passes messages on. The signed installer sets `CF_COMPUTER_PACKAGE` for both services. Without a package address the app hides this option.
+
+Subscriptions are enabled by default. Check your provider’s terms. Only `CF_COMPUTER_SUBSCRIPTION=0` disables subscriptions. Set it for both services and recreate them. If you use the installer, pass the setting on each invocation.
 
 A restored installation accepts no earlier device key. Connect the computer again.
 

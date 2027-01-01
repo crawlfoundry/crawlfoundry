@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { OrganizationId, PackageId, Revision, WorkspaceId } from './access.ts'
+import { reasonEnum } from './reason-enum.ts'
+import { ContentGate } from './content-gate.ts'
 import { ProposalId } from './agents.ts'
 
 const ticket = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
@@ -43,10 +45,19 @@ export const RepositoryChange = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('protect'), revision: id, secret: PreviewSecret.nullable() }),
 ])
 export type RepositoryChange = z.infer<typeof RepositoryChange>
+export const ProjectHint = z.strictObject({
+  kind: z.enum(['Next.js', 'Nuxt', 'Astro', 'SvelteKit', 'Gatsby', 'WordPress', 'Drupal', 'HTML']),
+  file: z
+    .string()
+    .max(280)
+    .regex(/^[a-zA-Z0-9_./-]+$/),
+})
+export type ProjectHint = z.infer<typeof ProjectHint>
 export const RepositorySettings = z.strictObject({
   workspaceId: WorkspaceId,
   revision: Revision,
   connection: RepositoryConnection.nullable(),
+  projectHint: ProjectHint.optional(),
 })
 
 // What the last look at a preview found. accepted: protected, and the stored
@@ -194,7 +205,12 @@ export const RepositoryAction = z.discriminatedUnion('action', [
   // Reads the stored state. The only action that never contacts GitHub.
   z.strictObject({ action: z.literal('status') }),
   z.strictObject({ action: z.literal('review'), proposalId: ProposalId }),
-  z.strictObject({ action: z.literal('approve'), token: ticket, confirmed: z.literal(true) }),
+  z.strictObject({
+    action: z.literal('approve'),
+    token: ticket,
+    confirmed: z.literal(true),
+    override: z.literal(true).optional(),
+  }),
   z.strictObject({ action: z.literal('recover') }),
   z.strictObject({ action: z.literal('reconcile') }),
 ])
@@ -209,22 +225,23 @@ export const PublicationState = z.enum([
   'stale',
 ])
 export type PublicationState = z.infer<typeof PublicationState>
-export const PublicationReason = z.enum([
-  // GitHub still checks the change or builds the preview. The approval stays valid.
-  'waiting',
-  'revision',
-  'checks',
-  'preview',
-  'expired',
-  'deployment',
-  'recheck',
-  'unknown',
-  'rejected',
-  // Someone closed the pull request on GitHub without merging it.
-  'closed',
-  // Published, but a cache still serves the old page.
-  'cache',
-])
+export const publicationReasonFamily = {
+  waiting: 'transient',
+  revision: 'user',
+  content: 'user',
+  checks: 'site',
+  preview: 'site',
+  expired: 'user',
+  deployment: 'site',
+  recheck: 'transient',
+  unknown: 'transient',
+  rejected: 'user',
+  merge_unreadable: 'site',
+  merge_restricted: 'site',
+  closed: 'user',
+  cache: 'transient',
+} as const
+export const PublicationReason = reasonEnum(publicationReasonFamily)
 export type PublicationReason = z.infer<typeof PublicationReason>
 // What a person sees. Every page reads this one value, core/repository-stage.ts decides it.
 export const PublicationStage = z.enum([
@@ -287,6 +304,7 @@ export const RepositoryResult = z.strictObject({
   review: z
     .strictObject({
       token: ticket,
+      content: ContentGate,
       expiresAt: id,
       checks: z.boolean(),
       preview: z.boolean(),

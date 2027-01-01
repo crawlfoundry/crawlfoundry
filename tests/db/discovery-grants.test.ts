@@ -2,9 +2,13 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { z } from 'zod'
-import { keywordDiscovery as store } from '@crawlfoundry/database'
+import { DocumentId } from '@crawlfoundry/contracts/documents'
+import { storeDocument } from '@crawlfoundry/core'
+import { answerLab, keywordDiscovery as store } from '@crawlfoundry/database'
+import { workspaceCommand } from '../../packages/core/src/access.ts'
 import { setup } from '../setup.ts'
-import { code, overview, world } from './keyword-discovery-fixture.ts'
+import { labPrice } from './answer-lab-fixture.ts'
+import { code, fanout, overview, world } from './keyword-discovery-fixture.ts'
 
 const related = { kind: 'related', modes: ['related', 'suggestions'], limit: 10 }
 const competitor = { kind: 'competitor', domain: 'other.example', limit: 30 }
@@ -103,10 +107,14 @@ await test('an open Discovery acceptance blocks only its own task, including rol
     w.worker.process((tx) =>
       store.labsPermission(tx, first.id, lease, step, plan.binding, request, maximum, true),
     )
-  assert.equal(
-    await w.worker.process((tx) => store.intent(tx, first.id, lease, 0, 0, '0.01')),
-    'revoked',
+  // Only the AI server can call the old signature, and never for a market task.
+  await assert.rejects(
+    w.worker.process((tx) => store.intent(tx, first.id, lease, 0, 0, '0.01')),
+    {
+      code: 'forbidden',
+    },
   )
+  assert.equal(await t.app.entry((tx) => store.intent(tx, first.id, lease, 0, 0, '0.01')), 'revoked')
   assert.equal(
     await w.worker.process((tx) =>
       store.labsPermission(tx, other.id, lease, 0, plan.binding, plan.requests[0]!, '0.01', true),
@@ -145,4 +153,177 @@ await test('an open Discovery acceptance blocks only its own task, including rol
   assert.deepEqual((await t.admin.query(charges, [other.id])).rows, [
     { state: 'completed', charged_cents: 2, cost_cents: 2, sends: 1 },
   ])
+})
+
+await test('saved searches stay with the answering website and Google questions are related searches', async () => {
+  await using t = await setup()
+  await using w = await world(t)
+  const { owner, a, b, other } = t.fixture
+  const text = 'Welche Kaffeemaschine ist leise?'
+  const question = await storeDocument(t.app, owner, a, {
+    id: DocumentId.parse(randomUUID()),
+    version: null,
+    maximumCents: 0,
+    title: text,
+    body: { kind: 'prompt', text, market: 'DE', language: 'de', brand: 'Foundry', tracked: true },
+  })
+  for (const [provider, phrase] of [
+    ['openai', 'flüsterleiser vollautomat'],
+    ['google_ai_mode', 'wie laut sind siebträger'],
+  ] as const) {
+    const id = randomUUID()
+    const at = Date.now()
+    await t.admin.query(
+      `INSERT INTO data.visibility_run(id,workspace_id,prompt,request,actor,authority,provider,profile,model,maximum_cents,started_at)
+       VALUES ($1,$2,$3,gen_random_uuid(),$4,repeat('a',64),$5,repeat('b',64),$5,0,$6)`,
+      [id, a, question.id, owner.subject, provider, at],
+    )
+    await t.admin.query(
+      `INSERT INTO data.document(workspace_id,id,kind,title,body,fingerprint,created_at,updated_at)
+       VALUES ($1,$2,'answer',$3,$4,repeat('a',64),$5,$5)`,
+      [
+        a,
+        id,
+        provider,
+        {
+          kind: 'answer',
+          prompt: question.id,
+          model: provider,
+          observedAt: at,
+          response: 'Antwort',
+          citations: [],
+          sources: [],
+          followUps: [phrase],
+        },
+        at,
+      ],
+    )
+  }
+  await w.start()
+  await w.start(b)
+  const found = await w.discovery.candidates(owner, a, 1, { pageSize: 200 })
+  assert.deepEqual(found.rows.find((r) => r.phrase === 'flüsterleiser vollautomat')?.provenance, [
+    {
+      source: 'fanout',
+      seed: 'Kaffeemaschine',
+      provider: 'openai',
+      model: 'openai',
+      prompt: text,
+    },
+  ])
+  assert.deepEqual(found.rows.find((r) => r.phrase === 'wie laut sind siebträger')?.sources, [
+    'serp_related',
+  ])
+  assert.equal((await w.discovery.candidates(owner, b, 1, { tab: 'fanout' })).total, 0)
+  const proof = randomUUID()
+  const retained = await t.admin.query(
+    `SELECT data.discovery_origins(
+    (SELECT jsonb_agg(jsonb_build_object('source','fanout','answer',gen_random_uuid())) FROM generate_series(1,12))
+      || jsonb_build_array(jsonb_build_object('source','fanout_stated','order',$1::uuid)))
+    @> jsonb_build_array(jsonb_build_object('order',$1::uuid)) AS retained`,
+    [proof],
+  )
+  assert.deepEqual(retained.rows, [{ retained: true }])
+  const google = 'wie laut sind siebträger'
+  const before = await w.discovery.exportFile(owner, a, 1, { exact: google })
+  assert.equal(before.omitted, 1)
+  assert.ok(!before.text.includes(google))
+  await w.discovery.extend(owner, a, 1, { seeds: [google] })
+  const independent = await w.discovery.exportFile(owner, a, 1, { exact: google })
+  assert.equal(independent.omitted, 0)
+  assert.ok(independent.text.includes(google))
+  await t.admin.query(
+    "DELETE FROM data.document WHERE workspace_id=$1 AND kind='answer' AND title='openai'",
+    [a],
+  )
+  const hidden = 'flüsterleiser vollautomat'
+  assert.equal((await w.discovery.candidates(owner, a, 1, { exact: hidden })).total, 0)
+  await w.discovery.extend(owner, a, 1, { seeds: [hidden] })
+  const again = await w.discovery.candidates(owner, a, 1, { exact: hidden })
+  assert.deepEqual(again.rows[0]?.sources, ['seed'])
+  assert.equal(w.ai.length, 0)
+  assert.notEqual(await code(() => w.discovery.models(other, a)), 'ok')
+  assert.notEqual(await code(() => w.discovery.quote(other, a, 1, fanout)), 'ok')
+})
+
+await test('AI admission needs a matching delivery and a replay creates no second job', async () => {
+  await using t = await setup()
+  await using w = await world(t)
+  const { owner, a, org } = t.fixture
+  await w.start()
+  const { id, maximumCents, priceVersion } = await w.discovery.quote(owner, a, 1, fanout)
+  const key = randomUUID()
+  let admitted = false
+  await assert.rejects(
+    workspaceCommand(t.app, owner, a, async (tx, scope) => {
+      assert.equal(await store.admit(tx, scope, id, key, maximumCents, priceVersion), 'ok')
+      admitted = true
+      // Deliberately omit enqueue. The deferred check must reject the commit.
+    }),
+    { code: 'forbidden' },
+  )
+  assert.equal(admitted, true)
+  const confirm = () =>
+    w.discovery.confirm(owner, a, 1, key, { id, maximumCents, priceVersion, confirmed: true })
+  assert.equal((await confirm()).state, 'queued')
+  assert.equal((await confirm()).state, 'queued')
+  const jobs = await t.admin.query(
+    "SELECT data FROM pgboss.job WHERE name='keyword-discovery-v1' AND id=$1",
+    [id],
+  )
+  assert.deepEqual(jobs.rows, [{ data: { v: 1, id, workspaceId: a, organizationId: org } }])
+  await w.drain()
+  assert.equal(w.ai.length, 1)
+})
+
+await test('the web server cannot take a market order and a changed AI account stops dispatch', async () => {
+  await using t = await setup()
+  await using w = await world(t)
+  const { owner, a } = t.fixture
+  await w.start()
+  const buy = async (input: object) =>
+    w.confirm(owner, a, 1, await w.discovery.quote(owner, a, 1, input))
+  const market = await buy(related)
+  assert.equal(await t.app.entry((tx) => store.claim(tx, randomUUID(), market.id, false, true)), null)
+  const order = await buy(fanout)
+  assert.equal(await w.worker.process((tx) => store.claim(tx, randomUUID(), order.id)), null)
+  await assert.rejects(
+    workspaceCommand(t.app, owner, a, (tx) => store.claim(tx, randomUUID(), order.id, false, true)),
+    { code: 'forbidden' },
+  )
+  await t.admin.query("UPDATE app.provider_setting SET version=version+1 WHERE kind='openrouter'")
+  assert.equal(await w.runner.step(order.id), true)
+  assert.equal(w.ai.length, 0)
+  assert.partialDeepStrictEqual((await t.admin.query(charges, [order.id])).rows, [{ sends: 0 }])
+})
+
+await test('lab purchases refuse relay and cloud plans and never open a reservation', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  for (const channel of ['cloud', 'connect'] as const) {
+    await assert.rejects(
+      workspaceCommand(t.app, owner, a, (tx, s) =>
+        answerLab.preview(tx, s, randomUUID(), {
+          id: randomUUID(),
+          revision: 1,
+          purpose: 'answers',
+          count: 5,
+          digest: 'x',
+          model: 'model',
+          priceHash: 'price',
+          price: labPrice('model'),
+          channel,
+          maximumCents: 50,
+          rate: '1',
+          expiresAt: Date.now() + 60000,
+        }),
+      ),
+      { code: 'conflict' },
+    )
+  }
+  assert.equal(
+    (await t.admin.query("SELECT FROM jobs.company_brief WHERE source='answer_lab'")).rowCount,
+    0,
+  )
+  assert.equal((await t.admin.query('SELECT FROM jobs.answer_lab_part')).rowCount, 0)
 })

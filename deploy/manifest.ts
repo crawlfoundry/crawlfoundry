@@ -28,26 +28,49 @@ export function pinnedReference(
   return !!pin && ref.endsWith('@' + pin.manifest) && pinnedImage(pin, id)
 }
 // Written into the installer image by tools/release-images.mjs.
-export const Published = z.strictObject({
-  // Optional amd64-only image, outside the mandatory multi-platform batch.
-  renderer: ImageRef.optional(),
-  rendererSource: hash.optional(),
-  platforms: z.array(z.enum(['linux/amd64', 'linux/arm64'])).min(1),
-  images: z.strictObject({
-    app: ImageRef,
-    worker: ImageRef,
-    browser: ImageRef,
-    postgres: ImageRef,
-    valkey: ImageRef,
-    caddy: ImageRef,
-  }),
-})
+export const ComputerPackage = z
+  .string()
+  .max(200)
+  .startsWith('oci://')
+  .refine(
+    (address) => address.includes('/computer-package@') && ImageRef.safeParse(address.slice(6)).success,
+  )
+export const Published = z
+  .strictObject({
+    // Runs on the user's computer. Earlier installers have neither artifact.
+    computer: z.strictObject({ image: ImageRef, package: ImageRef, source: hash }).optional(),
+    // Optional amd64-only image, outside the mandatory multi-platform batch.
+    renderer: ImageRef.optional(),
+    rendererSource: hash.optional(),
+    lab: ImageRef.optional(),
+    labSource: hash.optional(),
+    platforms: z.array(z.enum(['linux/amd64', 'linux/arm64'])).min(1),
+    images: z.strictObject({
+      app: ImageRef,
+      worker: ImageRef,
+      browser: ImageRef,
+      postgres: ImageRef,
+      valkey: ImageRef,
+      caddy: ImageRef,
+    }),
+  })
+  .refine(({ computer, images }) => {
+    if (!computer) return true
+    const prefix = images.app.slice(0, images.app.lastIndexOf('/') + 1)
+    return (
+      computer.image.startsWith(prefix + 'computer@') &&
+      computer.package.startsWith(prefix + 'computer-package@') &&
+      ComputerPackage.safeParse('oci://' + computer.package).success
+    )
+  })
 export function installerManifest(platform: string, release: z.infer<typeof Published>) {
-  const { platforms, images, renderer, rendererSource } = release
+  const { platforms, images, renderer, rendererSource, lab, labSource } = release
   return Published.parse({
     platforms,
     images,
+    ...(release.computer && { computer: release.computer }),
     ...(platform === 'linux/amd64' && renderer && { renderer, rendererSource }),
+    ...(platform === 'linux/amd64' && lab && { lab, labSource }),
   })
 }
 
@@ -67,6 +90,21 @@ export const Release = z.strictObject({
       schema: z.int().positive(),
       fixture: z.boolean(),
       webCompatible: z.boolean(),
+      // The signed installer binds this exact image set to its migration prefix.
+      publication: z
+        .strictObject({
+          installer: ImageRef,
+          images: Published.shape.images,
+          renderer: ImageRef.optional(),
+          lab: ImageRef.optional(),
+          labFiles: z
+            .record(
+              z.string().regex(/^(?:lab(?:-firewall)?\.yaml|renderer\.(?:seccomp|LICENSE))$/),
+              hash,
+            )
+            .optional(),
+        })
+        .optional(),
     }),
   ),
   images: z.strictObject({ app: hash, worker: hash, browser: hash }),

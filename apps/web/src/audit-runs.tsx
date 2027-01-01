@@ -119,8 +119,8 @@ function RunTable({ rows, paged, target, ids }: List & { target: AuditId; ids: s
             )}
             {run?.crawlLimits && <Badge>{t('faScoped')}</Badge>}
             {run && ends.has(run.auditId) && (
-              <Badge tone={runEnd(ends.get(run.auditId)!, t, locale).tone}>
-                {runEnd(ends.get(run.auditId)!, t, locale).text}
+              <Badge tone={runEnd(ends.get(run.auditId)!, t, locale, run.coverage).tone}>
+                {runEnd(ends.get(run.auditId)!, t, locale, run.coverage).text}
               </Badge>
             )}
             {run && newestLimit !== undefined && run.pageLimit !== newestLimit && (

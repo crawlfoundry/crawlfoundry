@@ -1,3 +1,7 @@
+dialog:has(.dashboard-connect) {
+  width: min(760px, calc(100vw - 28px));
+  min-height: min(530px, 88dvh);
+}
 .card-head {
   display: grid;
   gap: 2px;

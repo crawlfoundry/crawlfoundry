@@ -11,6 +11,7 @@ import {
 import { installation, mail, siteTransfers, type Database, type Tx } from '@crawlfoundry/database'
 import { digest, Fault } from './access.ts'
 import { appPaths, appUrl } from './addresses.ts'
+import { linkRoute, queueLink } from './person-mail.ts'
 import { enqueueMail, handoverMail, receivedMail } from './mail.ts'
 
 // Every byte gives one of 32 characters, so all of them are equally likely.
@@ -51,37 +52,95 @@ export async function handoverSite(
   // Only a digest crosses the database boundary, including in query diagnostics.
   const result = await siteTransfers.handover(tx, org, command, token ? digest(token) : null)
   if ('error' in result) throw new Fault(result.error)
-  if (result.action === 'check')
-    return origin ? result : { ...result, mailUnavailable: 'mail_unavailable' }
-  if (result.action === 'claim') return { ...result, mailed: result.mailed && !!origin }
+  if (result.action === 'check') {
+    const via = await linkRoute(tx, 'handover', origin)
+    return via === 'smtp' || via === 'connect'
+      ? result
+      : { ...result, mailUnavailable: 'mail_unavailable' }
+  }
+  if (result.action === 'claim') {
+    const via = await linkRoute(tx, 'received', origin)
+    return { ...result, mailed: result.mailed && (via === 'smtp' || via === 'connect') }
+  }
   if ('notice' in result) {
     const { notice, ...done } = result
     // The website has moved. A full mail queue or an old address must not undo that.
-    if (origin && command.action === 'confirm' && MailAddress.safeParse(notice.email).success)
-      await mail.enqueue(
-        tx,
-        queue,
-        receivedMail(notice, {
-          key: command.id,
-          domain: command.scope.domain,
-          source: command.scope.sourceName,
-          target: command.recipient.organization,
-          url: appUrl(origin, appPaths.workspace(notice.team, notice.site)),
-        }),
-      )
+    if (origin && command.action === 'confirm' && MailAddress.safeParse(notice.email).success) {
+      const via = await linkRoute(tx, 'received', origin)
+      if (via === 'connect')
+        await queueLink(tx, queue, key, {
+          key: 'received:' + done.workspaceId + ':' + command.scope.workspaceId,
+          template: 'received',
+          language: notice.locale,
+          to: notice.email,
+          origin,
+        })
+      else if (via === 'smtp')
+        await mail.enqueue(
+          tx,
+          queue,
+          receivedMail(notice, {
+            key: command.id,
+            domain: command.scope.domain,
+            source: command.scope.sourceName,
+            target: command.recipient.organization,
+            url: appUrl(origin, appPaths.workspace(notice.team, notice.site)),
+          }),
+        )
+    }
     return done
   }
   if (result.action !== 'create') return result
   if (!issued) throw new Fault('internal_error')
   const link = origin ? appUrl(origin, appPaths.handover(issued)) : appPaths.handover(issued)
-  if (
+  const connected =
     email &&
-    !(await enqueueMail(
-      tx,
-      queue,
-      handoverMail(key, email, link, (await installation.mailLanguage(tx, email)) ?? language),
-    ))
-  )
-    throw new Fault('mail_unavailable')
-  return HandoverResult.parse({ ...result, code: issued, link, mailed: !!email })
+    origin &&
+    command.action === 'create' &&
+    (await sendHandover(tx, queue, key, {
+      email,
+      origin,
+      language,
+      issued,
+      link,
+    }))
+  return HandoverResult.parse({
+    ...result,
+    code: issued,
+    link,
+    mailed: !!email,
+    ...(connected && { delivery: 'pending' }),
+  })
+}
+
+async function sendHandover(
+  tx: Tx,
+  queue: Database['queue'],
+  key: Buffer,
+  {
+    email,
+    origin,
+    language,
+    issued,
+    link,
+  }: { email: string; origin: string; language: Language; issued: string; link: string },
+) {
+  const locale = (await installation.mailLanguage(tx, email)) ?? language
+  const via = await linkRoute(tx, 'handover', origin)
+  const queued =
+    via === 'connect'
+      ? await queueLink(tx, queue, key, {
+          key: 'handover',
+          template: 'handover',
+          language: locale,
+          to: email,
+          origin,
+          token: issued,
+        })
+      : via === 'smtp'
+        ? await enqueueMail(tx, queue, handoverMail(key, email, link, locale))
+        : null
+  if (!queued) throw new Fault('mail_unavailable')
+  if ('issue' in queued) throw new Fault('limit_reached')
+  return via === 'connect'
 }

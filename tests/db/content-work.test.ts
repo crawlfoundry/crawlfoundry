@@ -7,6 +7,7 @@ import { Dashboard } from '@crawlfoundry/contracts/audit'
 import {
   ContentBrief,
   ContentBriefs,
+  ContentComparison,
   PageClicks,
   type StepAction,
 } from '@crawlfoundry/contracts/agent/content'
@@ -202,7 +203,10 @@ await test('the work on pages and briefs', async (suite) => {
       code: 'invalid_request',
     })
     // Too short for a score, so it has no steps either.
-    await assert.rejects(stepTask(db, hands, a, { pageId: quiet }), { code: 'conflict' })
+    await assert.rejects(stepTask(db, hands, a, { pageId: quiet }), {
+      code: 'conflict',
+      details: { reason: 'no_open_steps' },
+    })
     await assert.rejects(stepTask(db, hands, b, { pageId }), { code: 'not_found' })
     // Whoever may not open tasks learns that first, whatever the page is like.
     for (const page of [pageId, quiet])
@@ -310,6 +314,25 @@ await test('the work on pages and briefs', async (suite) => {
       return { status: response.status, body: (await response.json()) as unknown }
     }
     const root = '/api/v1/sites/' + a + '/content/'
+    const draft = { text: 'Rosen pflegen. '.repeat(5000), keyword: 'Rosen' }
+    const checked = await app('POST', 'check-text', draft)
+    assert.equal(checked.status, 200)
+    const result = ContentComparison.parse(checked.body)
+    assert.deepEqual(result.paragraphs, [draft.text.trim()])
+    assert.equal(result.address, null)
+    assert.equal(result.workspaceId, a)
+    assert.equal((await app('POST', 'check-text', { url: 'https://garten.example/' })).status, 400)
+    const foreign = await app('POST', 'check-address', { url: 'https://andere.auditfixture/' })
+    assert.equal(foreign.status, 400)
+    assert.partialDeepStrictEqual(foreign.body, {
+      error: 'invalid_request',
+      fields: [{ path: 'url', issue: 'other_website' }],
+    })
+    for (const body of [
+      { url: 'https://127.0.0.1/' },
+      { url: 'https://garten.auditfixture/', purpose: 'x' },
+    ])
+      assert.equal((await app('POST', 'check-address', body)).status, 400)
     const same = PageClicks.parse((await app('POST', 'clicks', { pageId })).body)
     assert.equal(same.current?.clicks, 30)
     const view = { site: a, view: 'clicks', pageId }

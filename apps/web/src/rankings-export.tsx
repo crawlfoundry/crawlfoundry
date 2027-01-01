@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { Button } from '@crawlfoundry/ui'
+import { ToolButton } from '@crawlfoundry/ui'
 import {
   rankingPageLimit,
   type KeywordTableQuery,
@@ -42,13 +42,11 @@ export function useRankingExport(
       ...{ selection, select, export: () => setOpen('picked') },
       rows: () => [...selection].flatMap((id) => seen.current.get(id) ?? []),
     },
-    button: !blocked && total > 0 && (
-      <Button
+    button: (
+      <ToolButton
         icon="download"
-        className="icon-only"
-        disabled={!some}
-        aria-label={t('klExport')}
-        title={t('klExport')}
+        label={t('klExport')}
+        disabled={!some || blocked}
         onClick={() => setOpen('head')}
       />
     ),

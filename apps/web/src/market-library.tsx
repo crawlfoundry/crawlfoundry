@@ -496,7 +496,7 @@ export function MarketLibrary({ target, saved, stored }: Props) {
         {gateway && (
           <div className="stack compact">
             <p>
-              <strong>{t('mlConsent', { host: gateway.host })}</strong>
+              <strong>{t('mlConsent', { host: gateway.host }, 'supplier')}</strong>
             </p>
             <div className="sub">{t('mlCoverage', { site: site.domain })}</div>
           </div>

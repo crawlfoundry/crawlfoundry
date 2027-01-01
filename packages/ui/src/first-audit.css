@@ -85,16 +85,6 @@
 .fa-areas .sub {
   font-variant-numeric: tabular-nums;
 }
-.fa-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-.fa-foot > .actions {
-  margin-inline-start: auto;
-}
 .fa-scope summary {
   cursor: pointer;
   font-weight: 600;
@@ -136,13 +126,10 @@
   width: 16px;
   flex: none;
 }
-.fa-preview summary {
-  overflow-wrap: anywhere;
-  padding-block: 4px;
-}
-.fa-confirm .fa-preview ul {
+.fa-confirm ul.fa-preview {
   padding: 0;
-  margin: 4px 0 0;
+  margin: 0;
+  list-style: none;
   font-variant-numeric: tabular-nums;
 }
 .fa-preview li {
@@ -196,8 +183,6 @@
   padding: 0;
 }
 .fa-confirm .fa-paths {
-  max-height: 192px;
-  overflow: auto;
   border-block: 1px solid var(--line);
 }
 .fa-paths li {

@@ -1,10 +1,13 @@
 import type { SearchValue } from './analytics.ts'
-import type { GoogleReport, SearchSection } from './monitoring.ts'
-import { shiftDay, windowDays } from './period-data.ts'
+import type { GoogleReport, SearchResult, SearchSection } from './monitoring.ts'
+import { previousYear, shiftDay, windowDays } from './period-data.ts'
 
 type Coverage = Pick<GoogleReport, 'limited' | 'unavailable'>
 type Period = Pick<GoogleReport['current'], 'period' | 'availableFrom' | 'availableTo'>
 type Comparison = Coverage & { current: Period; previous: Period | null }
+type LossWindow = Comparison & Pick<GoogleReport, 'partial' | 'totals'>
+type LossReport = LossWindow &
+  Pick<GoogleReport, 'queryPages'> & { groups: { page?: SearchResult[] | undefined } }
 
 // Each breakdown has its own coverage. Missing daily rows do not invalidate
 // the totals that Search Console returned directly for a page or query.
@@ -41,6 +44,81 @@ export function comparableClicks(report: Comparison) {
     searchComparison(report) &&
     shiftDay(report.previous.period.to, 1) === report.current.period.from
   )
+}
+
+// Hold the query mix fixed. A new query at a low rank cannot lower this score.
+export function positionChange(matches: readonly { query: QueryPage }[]) {
+  let weight = 0
+  let change = 0
+  for (const { query } of matches) {
+    const before = query.previous
+    if (query.position == null || before?.position == null) continue
+    const common = Math.min(before.impressions, query.impressions)
+    change += common * (query.position - before.position)
+    weight += common
+  }
+  return weight >= 30 ? change / weight : null
+}
+
+export function lossWindow(report: LossWindow) {
+  const { current, previous } = report
+  if (!previous || !searchComparison(report) || (report.partial && !report.totals)) return 'coverage'
+  const year = previous.period.from === previousYear(current.period).from
+  if (!year && shiftDay(previous.period.to, 1) !== current.period.from) return 'gap'
+  const days = windowDays({ from: current.period.from, to: current.availableTo ?? current.period.to })
+  if (!year) {
+    for (const { period } of [current, previous]) {
+      const first = period.from.slice(0, 4)
+      const end = shiftDay(period.from, days - 1)
+      if (period.from.endsWith('-01-01') || (period.from <= first + '-12-31' && end >= first + '-12-24'))
+        return 'season'
+    }
+  }
+  // Single weekdays only tip short windows. From four weeks on they carry too little weight.
+  if (
+    days < 28 &&
+    days % 7 &&
+    new Date(current.period.from).getUTCDay() !== new Date(previous.period.from).getUTCDay()
+  )
+    return 'weekdays'
+  return year ? 'year' : 'matched'
+}
+
+export function seasonalQuery(name: string) {
+  return /\b(winter|summer|sommer|herbst|spring|autumn|saison|season|ostern|easter|weihnacht\w*|christmas)\b/i.test(
+    name,
+  )
+}
+
+export function lossEvidence(report: LossReport, group: 'page' | 'queryPage', index: number) {
+  const period = lossWindow(report)
+  if ((period !== 'matched' && period !== 'year') || !searchCoverage(report, group)) return false
+  const pair = group === 'queryPage' ? report.queryPages?.[index] : undefined
+  const row = group === 'page' ? report.groups.page?.[index] : pair
+  if (!row?.previous || Math.min(row.impressions, row.previous.impressions) < 30) return false
+  const page = pair?.page ?? row.name
+  const queries = (report.queryPages ?? []).filter((q) => q.page === page)
+  if (period !== 'year' && queries.some((q) => seasonalQuery(q.name))) return false
+  const total = report.groups.page?.filter((p) => p.name === page)
+  if (
+    total?.length !== 1 ||
+    !total[0]?.previous ||
+    total[0].clicks > total[0].previous.clicks ||
+    Math.min(total[0].impressions, total[0].previous.impressions) < 30
+  )
+    return false
+  const lost = row.previous.clicks - row.clicks
+  if (lost > 0) return lost >= 5 && lost * 5 >= row.previous.clicks
+  if (
+    lost < 0 ||
+    !searchCoverage(report, 'queryPage') ||
+    row.position == null ||
+    row.previous.position == null ||
+    row.position <= row.previous.position
+  )
+    return false
+  if (new Set(queries.map((q) => q.name)).size !== queries.length) return false
+  return (positionChange((pair ? [pair] : queries).map((query) => ({ query }))) ?? 0) >= 1
 }
 
 export function searchLoss(

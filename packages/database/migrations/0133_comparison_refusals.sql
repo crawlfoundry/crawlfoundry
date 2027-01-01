@@ -1,0 +1,4 @@
+ALTER TABLE "jobs"."content_comparison_part" DROP CONSTRAINT "comparison_part_reason";--> statement-breakpoint
+ALTER TABLE "data"."content_comparison" DROP CONSTRAINT "comparison_reason";--> statement-breakpoint
+ALTER TABLE "jobs"."content_comparison_part" ADD CONSTRAINT "comparison_part_reason" CHECK (reason in ('no_results','too_few_pages','supplier','provider_balance','provider_access','provider_limit','provider_busy','model_unavailable','model_price','limit','balance','stopped','timeout','model_unusable','operator'));--> statement-breakpoint
+ALTER TABLE "data"."content_comparison" ADD CONSTRAINT "comparison_reason" CHECK (reason in ('no_results','too_few_pages','supplier','provider_balance','provider_access','provider_limit','provider_busy','model_unavailable','model_price','limit','balance','stopped','timeout','model_unusable','operator'));

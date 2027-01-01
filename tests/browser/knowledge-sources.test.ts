@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { KnowledgeSelection, Stored, documentPage, type Note } from '@crawlfoundry/contracts/documents'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 await test('knowledge separates sources by scope and builds a local brief only from selected current entries', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
@@ -156,8 +157,8 @@ await test('knowledge separates sources by scope and builds a local brief only f
   await click('Vorschau kopieren')
   await visible('Kopiert')
   assert.equal(await page.evaluate(() => document.documentElement.dataset.testClipboard), text)
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await visible('Copy preview')
   assert.equal(await main.getByText('Copied', { exact: true }).count(), 0)
   assert.match(await preview.innerText(), /OWN WEBSITE[\s\S]+COMPETITOR/)
@@ -165,8 +166,8 @@ await test('knowledge separates sources by scope and builds a local brief only f
   await click('Change selection')
   await click('Clear selection')
   assert.ok(await action('Preview selection').isDisabled())
-  await click('Light theme')
-  await click('Change language · DE')
+  await switchTheme(page, 'light')
+  await switchLanguage(page, 'DE')
 
   await click('Entwurf')
   await click('Als geprüft markieren')

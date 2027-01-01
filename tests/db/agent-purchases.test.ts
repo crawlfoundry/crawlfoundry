@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { answerLab } from '@crawlfoundry/core/answer-lab'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { lineNotes } from '@crawlfoundry/contracts/agent/purchases'
@@ -62,4 +64,31 @@ await test('a program buys keyword figures inside its budget and gets them once'
     running: [],
   })
   assert.equal(t.requests.length, 1)
+})
+
+await test('a connection cannot use session confirmation even within its budget', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { installation } = await hosted(resources)
+  const t = await buying(resources, installation)
+  const program = await t.server.connect('mcp')
+  await t.agree(program)
+  const before = await t.wallet()
+  const lab = answerLab(t.app)
+  await assert.rejects(
+    lab(
+      {
+        kind: 'mcp',
+        area: 'ai_visibility',
+        right: 'buy',
+        client: 'lab',
+        resource: 'site',
+        digest: '0'.repeat(64),
+      },
+      t.fixture.a,
+      'confirm',
+      { previewId: randomUUID(), maximumCents: 1 },
+    ),
+    { code: 'forbidden' },
+  )
+  assert.deepEqual(await t.wallet(), before)
 })

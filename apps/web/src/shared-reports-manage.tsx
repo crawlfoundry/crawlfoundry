@@ -1,10 +1,30 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Badge, Button, Check, Dialog, Field, Notice, Select } from '@crawlfoundry/ui'
+import {
+  Button,
+  Check,
+  Dialog,
+  Field,
+  HeadNote,
+  Notice,
+  PageHeader,
+  Select,
+  ToolButton,
+  Badge,
+} from '@crawlfoundry/ui'
 import type { DocumentInfo } from '@crawlfoundry/contracts/documents'
-import type { PublicLinkExpiry, ReleaseState } from '@crawlfoundry/contracts/shared-reports'
+import type {
+  CreatedPublicLink,
+  PublicLinkExpiry,
+  ReleaseState,
+} from '@crawlfoundry/contracts/shared-reports'
 import { RequestError } from './api.ts'
 import { displayDate, usePage } from './context.ts'
+import { useDocument } from './documents.tsx'
+import { LoadProblem } from './evidence.tsx'
+import { CopyButton } from './program-copy.tsx'
+import { reportUrl } from './reports-mail.tsx'
+import { useReportsTrail } from './reports-trail.ts'
 import { useSiteOptions } from './site-options.ts'
 import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
 import { RowPages } from './reports-preview.tsx'
@@ -15,6 +35,8 @@ export type ShowRelease = (state: ReleaseState) => void
 
 export function ReleasedPreview({ release, close }: { release: ReleaseState; close: () => void }) {
   const { site, data, locale, generation, t } = usePage()
+  const trail = useReportsTrail()
+  const name = useDocument('report', release.id).data?.title ?? t('rsReport')
   const result = useQuery({
     queryKey: [
       'report-preview',
@@ -49,20 +71,15 @@ export function ReleasedPreview({ release, close }: { release: ReleaseState; clo
     refetchOnWindowFocus: 'always',
     refetchInterval: 10000,
   })
-  const back = (
-    <Button icon="left" variant="ghost" onClick={close}>
-      {t('rpInternalView')}
-    </Button>
-  )
+  const place = { title: t('rpCustomerCopy'), trail: [...trail, { label: name, open: close }] }
   return (
     <div className="stack">
-      {(!result.data || result.isError) && <div>{back}</div>}
-      <ResultPanel query={result}>
+      <ResultPanel query={result} head={<PageHeader {...place} />}>
         {(report) => (
           <CustomerCopy
+            {...place}
             report={report}
             locale={locale}
-            back={back}
             reload={async () => (await result.refetch({ throwOnError: true })).data}
           />
         )}
@@ -71,8 +88,8 @@ export function ReleasedPreview({ release, close }: { release: ReleaseState; clo
   )
 }
 
-export function ReportRelease({ record, preview }: { record: DocumentInfo; preview: ShowRelease }) {
-  const { site, t, data, locale } = usePage()
+export function useRelease(record: DocumentInfo) {
+  const { site, data } = usePage()
   const options = useSiteOptions()
   const canManage = !!options.data?.canManage && !options.isError && site.canStart
   const client = releaseApi(data.identity.session, site)
@@ -81,6 +98,11 @@ export function ReportRelease({ record, preview }: { record: DocumentInfo; previ
     (signal) => client.state(record.id, signal),
     canManage,
   )
+  return { state, canManage, client }
+}
+export function ReportRelease({ record, preview }: { record: DocumentInfo; preview: ShowRelease }) {
+  const { site, t, locale } = usePage()
+  const { state, canManage, client } = useRelease(record)
   const [dialog, open] = useState<ReleaseState>()
   const [reviewed, check] = useState(false)
   const { run, pending, problem, retryable, clear } = useCommand()
@@ -92,35 +114,41 @@ export function ReportRelease({ record, preview }: { record: DocumentInfo; previ
       clear()
     }
   }
+  const value = state.data
   const publishing = dialog?.releasedAt === null
   return (
     <>
-      <ResultPanel query={state}>
-        {(value) =>
-          value.id !== record.id || value.version !== record.version ? (
-            <Notice title={t('conflict')} tone="amber" />
-          ) : !value.eligible && !value.releasedAt ? (
-            <span className="sub">{t(value.restricted ? 'rpReportPrivate' : 'rpReleaseBlocked')}</span>
-          ) : (
-            <>
-              {value.restricted && <span className="sub">{t('rpReportPrivate')}</span>}
-              {value.releasedAt && (
-                <Badge tone="teal" icon="eye">
-                  {t('rpReleased')}
-                </Badge>
-              )}
-              {value.releasedAt && value.eligible && (
-                <Button icon="eye" onClick={() => preview(value)}>
-                  {t('rpCustomerView')}
-                </Button>
-              )}
-              <Button icon={value.releasedAt ? 'close' : 'eye'} onClick={() => open(value)}>
-                {t(value.releasedAt ? 'rpWithdraw' : 'rpRelease')}
-              </Button>
-            </>
-          )
-        }
-      </ResultPanel>
+      {state.isError ? (
+        <HeadNote>
+          <LoadProblem query={state} />
+        </HeadNote>
+      ) : !value ? (
+        <ToolButton icon="team" label={t('rpRelease')} busy />
+      ) : value.id !== record.id || value.version !== record.version ? (
+        <HeadNote>
+          <Notice title={t('conflict')} tone="amber" />
+        </HeadNote>
+      ) : (
+        <>
+          {value.releasedAt && value.eligible && (
+            <ToolButton icon="eye" label={t('rpCustomerView')} onClick={() => preview(value)} />
+          )}
+          <ToolButton
+            icon={value.releasedAt ? 'close' : 'team'}
+            label={t(value.releasedAt ? 'rpWithdraw' : 'rpRelease')}
+            disabled={!value.eligible && !value.releasedAt}
+            hint={[
+              t(value.releasedAt ? 'rpWithdraw' : 'rpRelease'),
+              ...(value.restricted
+                ? [t('rpReportPrivate')]
+                : value.eligible || value.releasedAt
+                  ? []
+                  : [t('rpReleaseBlocked')]),
+            ].join('. ')}
+            onClick={() => open(value)}
+          />
+        </>
+      )}
       {dialog && (
         <Dialog close={close} closeLabel={t('close')} title={t(publishing ? 'rpRelease' : 'rpWithdraw')}>
           <div className="stack rp-release">
@@ -136,6 +164,7 @@ export function ReportRelease({ record, preview }: { record: DocumentInfo; previ
               <>
                 <p>{t('rpReleaseScope', { count: dialog.recipients })}</p>
                 <p className="sub">{t('rpReleaseFields')}</p>
+                {dialog.restricted && <p className="sub">{t('rpReportPrivate')}</p>}
                 <Check
                   checked={reviewed}
                   change={check}
@@ -210,8 +239,7 @@ export function PublicReportLinks({ record }: { record: DocumentInfo }) {
   )
   const [expiry, setExpiry] = useState<PublicLinkExpiry>('90d')
   const [password, setPassword] = useState('')
-  const [created, setCreated] = useState<string>()
-  const [copied, setCopied] = useState(false)
+  const [created, setCreated] = useState<CreatedPublicLink>()
   const { run, pending, problem, retryable, clear } = useCommand()
   if (!canManage) return null
   const close = () => {
@@ -219,16 +247,13 @@ export function PublicReportLinks({ record }: { record: DocumentInfo }) {
     setOpen(false)
     setCreated(undefined)
     setPassword('')
-    setCopied(false)
     clear()
   }
   const passwordValid = !password || (password.length >= 8 && password.length <= 200)
   const now = Date.now()
   return (
     <>
-      <Button icon="link" onClick={() => setOpen(true)}>
-        {t('plOpen')}
-      </Button>
+      <ToolButton icon="link" label={t('plOpen')} onClick={() => setOpen(true)} />
       {open && (
         <Dialog close={close} closeLabel={t('close')} title={t('plTitle')} settled={!!created}>
           <div className="stack rp-release">
@@ -236,19 +261,9 @@ export function PublicReportLinks({ record }: { record: DocumentInfo }) {
             {created ? (
               <div className="stack compact">
                 <Notice title={t('plCreated')} tone="amber" />
-                <code className="break">{created}</code>
+                <code className="break">{reportUrl(created)}</code>
                 <div className="actions">
-                  <Button
-                    icon={copied ? 'check' : 'copy'}
-                    onClick={() =>
-                      void navigator.clipboard.writeText(created).then(
-                        () => setCopied(true),
-                        () => undefined,
-                      )
-                    }
-                  >
-                    {t(copied ? 'copied' : 'plCopy')}
-                  </Button>
+                  <CopyButton text={reportUrl(created)} label="plCopy" t={t} />
                 </div>
               </div>
             ) : (
@@ -289,7 +304,7 @@ export function PublicReportLinks({ record }: { record: DocumentInfo }) {
                             confirmed: true,
                           }),
                         (link) => {
-                          setCreated(new URL('/r/' + link.id + '#' + link.secret, location.origin).href)
+                          setCreated(link)
                           setPassword('')
                           links.refetch().catch(() => undefined)
                         },
@@ -335,6 +350,7 @@ export function PublicReportLinks({ record }: { record: DocumentInfo }) {
                                 run(
                                   () => client.revoke(record.id, link.id),
                                   () => {
+                                    if (created?.id === link.id) setCreated(undefined)
                                     links.refetch().catch(() => undefined)
                                   },
                                 )

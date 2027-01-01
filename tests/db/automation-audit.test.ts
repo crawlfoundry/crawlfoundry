@@ -7,13 +7,20 @@ import { OperationId } from '@crawlfoundry/contracts/access'
 import { CreateScheduleInput } from '@crawlfoundry/contracts/automation'
 import type { FetchPage } from '@crawlfoundry/contracts/fetch'
 import { Client } from 'pg'
-import { automationService, policy, startSiteCrawl } from '@crawlfoundry/core'
+import {
+  automationService,
+  cancelAudit,
+  policy,
+  scheduleService,
+  startSiteCrawl,
+} from '@crawlfoundry/core'
 import {
   processAudit,
+  processAutomationDelivery,
   reconcileAutomationCompletions,
   runAutomationPlannerTick,
 } from '@crawlfoundry/core/worker'
-import { work } from '@crawlfoundry/database'
+import { automation, work } from '@crawlfoundry/database'
 import { samples } from '@crawlfoundry/worker/sample'
 import { setup } from '../setup.ts'
 import { withAuditStartSession } from './audit-start-session.ts'
@@ -89,6 +96,20 @@ await test('a due Site Audit schedule starts the same website crawl as the New c
       ],
     }
     const schedule = await svc.createSchedule(editor, a, input)
+    const legacy = await t.admin.query(
+      `SELECT jobs.automation_crawl_input(jsonb_populate_record(NULL::jobs.automation_schedule,
+        to_jsonb(s)||'{"file_checks":false}'::jsonb)) AS input
+       FROM jobs.automation_schedule s WHERE id=$1`,
+      [schedule.id],
+    )
+    assert.deepEqual(legacy.rows, [{ input: { mode: 'http', pageLimit: 3, sitemap: true } }])
+    const defaults = await t.admin.query(
+      `SELECT jobs.automation_crawl_input(jsonb_populate_record(NULL::jobs.automation_schedule,
+        to_jsonb(s)||'{"scope":{"kind":"audit"},"file_checks":false}'::jsonb)) AS input
+       FROM jobs.automation_schedule s WHERE id=$1`,
+      [schedule.id],
+    )
+    assert.deepEqual(defaults.rows, [{ input: { mode: 'http', pageLimit: 5000, sitemap: true } }])
     const now = Date.now()
     const due = (id: string, at = now - 60_000) =>
       t.admin.query(`UPDATE jobs.automation_schedule SET next_run_at=$2,state='active' WHERE id=$1`, [
@@ -125,7 +146,7 @@ await test('a due Site Audit schedule starts the same website crawl as the New c
     assert.equal(operation?.id, run?.operation_id)
     assert.equal(operation?.actor, editor.subject)
     assert.equal(operation?.schedule, schedule.id)
-    assert.deepEqual(operation?.input, { mode: 'http', pageLimit: 3, sitemap: true })
+    assert.deepEqual(operation?.input, { mode: 'http', pageLimit: 3, sitemap: true, assets: true })
     // Write reach: one operation and one approval on this website, for the creator.
     const reach = await t.admin.query<{
       site: string
@@ -211,7 +232,7 @@ await test('a due Site Audit schedule starts the same website crawl as the New c
        SELECT id,$2,workspace_id,organization_id,'claimed',0,$2 FROM jobs.automation_schedule WHERE id=$1 RETURNING id`,
       [schedule.id, now + 1],
     )
-    const forge = async (pageLimit: number, actor: string) => {
+    const forge = async (pageLimit: number, actor: string, assets = true) => {
       await t.admin.query('BEGIN')
       try {
         await t.admin.query(
@@ -224,13 +245,24 @@ await test('a due Site Audit schedule starts the same website crawl as the New c
              result_id,price,price_version,access_revision)
            SELECT gen_random_uuid(),w.organization_id,w.id,w.customer_id,$2,$3,$4,'queued',gen_random_uuid(),0,1,au.stamp
            FROM app.workspace w JOIN LATERAL app.authority($2,w.id) au ON true WHERE w.id=$1`,
-          [a, actor, { mode: 'http', pageLimit, ...(pageLimit > 1 ? { sitemap: true } : {}) }, now],
+          [
+            a,
+            actor,
+            {
+              mode: 'http',
+              pageLimit,
+              ...(assets && { assets }),
+              ...(pageLimit > 1 && { sitemap: true }),
+            },
+            now,
+          ],
         )
       } finally {
         await t.admin.query('ROLLBACK')
       }
     }
     assert.equal((await forge(3, editor.subject)).rowCount, 1)
+    await assert.rejects(forge(3, editor.subject, false), /insufficient_privilege/)
     await assert.rejects(forge(5000, editor.subject), /insufficient_privilege/)
     await assert.rejects(forge(3, owner.subject), /insufficient_privilege/)
     await t.admin.query('DELETE FROM jobs.automation_run WHERE id=$1', [claimedRun.rows[0]?.id])
@@ -280,6 +312,262 @@ await test('a due Site Audit schedule starts the same website crawl as the New c
   }
 })
 
+await test('the preview, additional run and latest missed date use exactly the selected pages', async () => {
+  await using t = await setup()
+  const { a, editor, reader, other: stranger } = t.fixture
+  const worker = await t.worker()
+  try {
+    await t.admin.query('UPDATE app.workspace SET offline=true,domain=$2 WHERE id=$1', [a, garden])
+    await work.markSiteCrawl(worker, true)
+    const svc = automationService(t.app)
+    const desk = scheduleService(t.app, { automation: svc })
+    const scope = {
+      kind: 'audit' as const,
+      mode: 'list' as const,
+      urls: ['/one', '/two'],
+      maxPages: 4,
+      assets: false,
+    }
+    const input = { tool: 'audit' as const, scope }
+    const invalid = { ...input, scope: { ...input.scope, maxPages: 1 } }
+    await assert.rejects(desk.preview(editor, a, invalid), { code: 'invalid_request' })
+    await assert.rejects(desk.save(editor, a, invalid), { code: 'invalid_request' })
+    await assert.rejects(desk.save(reader, a, input), { code: 'forbidden' })
+    await assert.rejects(desk.save(stranger, a, input), { code: 'not_found' })
+    const shown = await desk.preview(editor, a, input)
+    assert.deepEqual(shown.scope, scope)
+    assert.deepEqual([shown.expected.items, shown.expected.perRunCents, shown.previewId], [2, 0, null])
+    const plan = await desk.save(editor, a, input)
+    assert.deepEqual(plan.scope, scope)
+    await assert.rejects(svc.runNow(reader, a, plan.id), { code: 'forbidden' })
+    await assert.rejects(svc.runNow(stranger, a, plan.id), { code: 'not_found' })
+    const operation = async (id: string) =>
+      (
+        await t.admin.query<{ id: string; input: unknown }>(
+          'SELECT id,input FROM jobs.operation WHERE automation_schedule_id=$1 AND workspace_id=$2',
+          [id, a],
+        )
+      ).rows
+    const now = Date.now()
+    const old = now - 5 * 86_400_000
+    const restricted = await svc.createSchedule(editor, a, {
+      toolKind: 'audit',
+      name: 'Bereich',
+      scope: { kind: 'audit', mode: 'sitemap', maxPages: 3, include: ['/shop'], exclude: ['/shop/old'] },
+      rhythm: { frequency: 'daily', timeOfDay: '07:00', timezone: 'UTC', startDate: '2026-01-01' },
+      rules: [],
+    })
+    await t.admin.query('UPDATE jobs.automation_schedule SET next_run_at=$2 WHERE id=$1', [
+      restricted.id,
+      old,
+    ])
+    const tick = () => runAutomationPlannerTick(worker, undefined, () => now)
+    await tick()
+    assert.deepEqual(await operation(restricted.id), [])
+    await tick()
+    const [recovered] = await operation(restricted.id)
+    assert.deepEqual(recovered?.input, {
+      mode: 'http',
+      pageLimit: 3,
+      assets: true,
+      crawl: 'sitemap',
+      scope: { include: ['/shop'], exclude: ['/shop/old'] },
+    })
+    const pages: FetchPage = ({ path }) =>
+      Promise.resolve({
+        ok: true,
+        path,
+        status: 200,
+        redirects: 0,
+        html: '<html><title>A</title><a href="/outside">B</a></html>',
+      })
+    await processAudit(worker, samples(undefined, pages), OperationId.parse(recovered?.id))
+    await reconcileAutomationCompletions(worker)
+    assert.equal((await svc.runNow(editor, a, plan.id)).status, 'started')
+    const [extra] = await operation(plan.id)
+    assert.deepEqual(extra?.input, { mode: 'http', pageLimit: 4, crawl: 'list', urls: scope.urls })
+    const visited = new Set<string>()
+    await processAudit(
+      worker,
+      samples(undefined, async (job, signal) => {
+        visited.add(job.path)
+        return pages(job, signal)
+      }),
+      OperationId.parse(extra?.id),
+    )
+    assert.ok(visited.has('/one') && visited.has('/two'))
+    assert.ok(!visited.has('/') && !visited.has('/outside'))
+  } finally {
+    await worker.close()
+  }
+})
+
+await test('an incompatible legacy list remains visible and cannot acquire a lease or reserve units', async () => {
+  await using t = await setup()
+  const { a, editor } = t.fixture
+  const worker = await t.worker()
+  try {
+    const svc = automationService(t.app)
+    const input = CreateScheduleInput.parse({
+      toolKind: 'audit',
+      name: 'Liste',
+      scope: { kind: 'audit', mode: 'list', urls: ['/a'], maxPages: 2 },
+      rhythm: { frequency: 'daily', timeOfDay: '07:00', timezone: 'UTC', startDate: '2026-01-01' },
+    })
+    await assert.rejects(svc.createSchedule(editor, a, input), { code: 'invalid_request' })
+    await t.admin.query('UPDATE app.workspace SET offline=true,domain=$2 WHERE id=$1', [a, garden])
+    await work.markSiteCrawl(worker, true)
+    const plan = await svc.createSchedule(editor, a, input)
+    await t.admin.query('UPDATE jobs.automation_schedule SET file_checks=false WHERE id=$1', [plan.id])
+    const renamed = await svc.updateSchedule(editor, a, plan.id, { name: 'Wie bisher' })
+    assert.deepEqual(renamed.scope, { ...input.scope, assets: false })
+    const edit = { scheduleId: plan.id, version: renamed.version, scope: input.scope }
+    const desk = scheduleService(t.app, { automation: svc })
+    assert.deepEqual((await desk.preview(editor, a, edit)).scope, renamed.scope)
+    assert.deepEqual((await desk.save(editor, a, edit)).scope, renamed.scope)
+    const direct = await svc.updateSchedule(editor, a, plan.id, { scope: input.scope })
+    assert.deepEqual(direct.scope, renamed.scope)
+    const slot = Date.now() - 1000
+    await t.admin.query('UPDATE jobs.automation_schedule SET next_run_at=$2 WHERE id=$1', [
+      plan.id,
+      slot,
+    ])
+    const stale = await worker.process((tx) =>
+      automation.claimAndAdmitSlot(tx, worker.queue, plan.id, slot, {
+        mode: 'http',
+        pageLimit: 2,
+        crawl: 'list',
+        urls: ['/other'],
+      }),
+    )
+    assert.partialDeepStrictEqual(stale, { decision: 'failed', reason: 'crawl_scope_invalid' })
+    await t.admin.query("UPDATE jobs.automation_schedule SET scope=scope-'urls' WHERE id=$1", [plan.id])
+    assert.equal((await svc.getSchedule(editor, a, plan.id)).scope.kind, 'audit')
+    await assert.rejects(svc.updateSchedule(editor, a, plan.id, { name: 'Andere Liste' }), {
+      code: 'invalid_request',
+    })
+    const run = await svc.runNow(editor, a, plan.id)
+    assert.deepEqual([run.status, run.reason], ['failed', 'crawl_scope_invalid'])
+    const result = await t.admin.query(
+      `SELECT 1 FROM jobs.operation WHERE workspace_id=$1
+       UNION ALL SELECT 1 FROM app.public_https_approval WHERE workspace_id=$1
+       UNION ALL SELECT 1 FROM billing.journal WHERE workspace_id=$1 AND entry='reserve'`,
+      [a],
+    )
+    assert.deepEqual(result.rows, [])
+  } finally {
+    await worker.close()
+  }
+})
+
+await test('an older schedule of a sample website keeps its small default scope', async () => {
+  await using t = await setup()
+  const { owner, a } = t.fixture
+  const svc = automationService(t.app)
+  const plan = await scheduleService(t.app, { automation: svc }).save(owner, a, {
+    tool: 'audit',
+    scope: { kind: 'audit', mode: 'standard', maxPages: 3, assets: false },
+  })
+  await t.admin.query(
+    `UPDATE jobs.automation_schedule SET scope='{"kind":"audit"}',file_checks=false WHERE id=$1`,
+    [plan.id],
+  )
+  assert.deepEqual((await svc.getSchedule(owner, a, plan.id)).scope, {
+    kind: 'audit',
+    mode: 'standard',
+    maxPages: 25,
+    assets: false,
+  })
+})
+
+await test('legacy audit deliveries keep one Berlin date across clock changes and cancellation', async () => {
+  await using t = await setup()
+  const { owner, a } = t.fixture
+  const worker = await t.worker()
+  try {
+    const svc = automationService(t.app)
+    const plan = await svc.createSchedule(owner, a, {
+      name: 'Frühprüfung',
+      toolKind: 'audit',
+      scope: { kind: 'audit', mode: 'standard', maxPages: 25 },
+      rhythm: {
+        frequency: 'daily',
+        timeOfDay: '02:30',
+        timezone: 'Europe/Berlin',
+        startDate: '2026-01-01',
+      },
+      rules: [],
+    })
+    const budget = randomUUID()
+    await t.admin.query("INSERT INTO billing.budget VALUES ($1,'workspace',$2,'pages','lifetime',25)", [
+      budget,
+      a,
+    ])
+    const reserved = async () =>
+      (
+        await t.admin.query<{ pages: number }>(
+          'SELECT coalesce(sum(amount),0)::int AS pages FROM billing.hold WHERE budget=$1 AND NOT settled',
+          [budget],
+        )
+      ).rows[0]?.pages
+    const deliver = (slotAt: number) =>
+      processAutomationDelivery(
+        worker,
+        { v: 1, scheduleId: plan.id, slotAt, toolKind: 'audit', estimatedRunCents: 0 },
+        undefined,
+        () => slotAt,
+      )
+    // The missing 02:30 moves to 03:00. The repeated 02:30 runs once, in standard time.
+    for (const [eve, change, next] of [
+      ['2026-03-28T01:30Z', '2026-03-29T01:00Z', '2026-03-30T00:30Z'],
+      ['2026-10-24T00:30Z', '2026-10-25T01:30Z', '2026-10-26T01:30Z'],
+    ] as const) {
+      await t.admin.query(
+        `UPDATE jobs.automation_schedule SET scope='{"kind":"audit"}',file_checks=false,next_run_at=$2 WHERE id=$1`,
+        [plan.id, Date.parse(eve)],
+      )
+      for (const [date, following] of [
+        [eve, change],
+        [change, next],
+      ] as const) {
+        const slot = Date.parse(date)
+        await deliver(slot)
+        const read = () => svc.getSchedule(owner, a, plan.id)
+        const started = await read()
+        assert.equal(started.nextRunAt, Date.parse(following))
+        assert.equal(started.lastResult?.status, 'started')
+        const id = OperationId.parse(started.lastResult?.operationId)
+        assert.equal(await reserved(), 25)
+        const stopped = await cancelAudit(t.app, owner, a, id, { confirmed: true })
+        assert.equal(stopped.status, 'cancelled')
+        await processAudit(
+          worker,
+          {
+            run: () => assert.fail('Cancelled audit dispatched'),
+            lookup: () => assert.fail('Cancelled audit looked up'),
+          },
+          id,
+        )
+        await reconcileAutomationCompletions(worker)
+        await deliver(slot)
+        assert.equal(await reserved(), 0)
+        const closed = await read()
+        assert.equal(closed.nextRunAt, Date.parse(following))
+        assert.partialDeepStrictEqual(closed.lastResult, { status: 'failed', costCents: 0 })
+        const operations = await t.admin.query(
+          'SELECT id,status,input FROM jobs.operation WHERE automation_schedule_id=$1 AND scheduled_at=$2',
+          [plan.id, slot],
+        )
+        assert.deepEqual(operations.rows, [
+          { id, status: 'cancelled', input: { mode: 'sample', pageLimit: 25 } },
+        ])
+      }
+    }
+  } finally {
+    await worker.close()
+  }
+})
+
 await test('a schedule without a page limit crawls up to 5000 pages', async () => {
   await using t = await setup()
   const { a, editor } = t.fixture
@@ -294,7 +582,7 @@ await test('a schedule without a page limit crawls up to 5000 pages', async () =
       CreateScheduleInput.parse({
         toolKind: 'audit',
         name: 'Großer Audit',
-        scope: { kind: 'audit', mode: 'standard' },
+        scope: { kind: 'audit', mode: 'standard', assets: false },
         rhythm: {
           frequency: 'weekly',
           timeOfDay: '03:00',

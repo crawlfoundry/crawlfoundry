@@ -314,29 +314,7 @@
   text-align: center;
 }
 
-/* Windows. An offer of all packages has a dozen lines and still fits without scrolling. */
-@media (min-width: 700px) {
-  .ln-cost > .rk-add-facts:has(> :nth-child(6)) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .ln-cost > .rk-add-facts:has(> :nth-child(6)) > :nth-child(2) {
-    border-top: 0;
-  }
-  .ln-cost > .rk-add-facts:has(> :nth-child(6)) > :nth-child(even) {
-    border-left: 1px solid var(--line);
-  }
-  .ln-cost > .rk-add-facts:has(> :nth-child(6)) > :last-child:nth-child(odd) {
-    grid-column: 1 / -1;
-  }
-}
-@media (max-width: 699px) {
-  .ln-cost > .rk-add-facts {
-    grid-auto-rows: minmax(28px, auto);
-  }
-  .ln-cost > .rk-add-facts > div {
-    padding-block: 3px;
-  }
-}
+/* Windows. */
 .ln-packs {
   display: grid;
   margin: 0;
@@ -397,28 +375,6 @@
   margin: 14px 0 0;
   text-align: right;
 }
-.ln-checks > h3 {
-  margin: 6px 0;
-  font-size: 14px;
-}
-.ln-checks > ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.ln-checks li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
-  align-items: center;
-  gap: 12px;
-  min-height: 44px;
-  border-top: 1px solid var(--line);
-}
-.ln-checks li > .btn.link {
-  justify-content: flex-start;
-  min-width: 0;
-  padding: 0;
-}
 .ln-filter {
   display: grid;
   gap: 14px;
@@ -469,6 +425,30 @@
   }
   .ln-duo:not(.open) .ln-table .col-domain {
     width: 23%;
+  }
+}
+/* Too narrow for every column. What goes stands in the opened row. */
+@container links (min-width: 49.31rem) and (max-width: 62rem) {
+  .ln-duo:not(.open) .ln-table {
+    & :is(th, td):is(.col-origins, .col-domain ~ .col-mix),
+    & :is(th, td).col-rivals ~ .col-first {
+      display: none;
+    }
+    & .col-authority ~ .col-links {
+      width: 66px;
+    }
+    & .col-spam {
+      width: 78px;
+    }
+    & .col-visits {
+      width: 92px;
+    }
+    & .col-rivals {
+      width: 132px;
+    }
+    & .col-spam ~ .col-task {
+      width: 92px;
+    }
   }
 }
 @container links (max-width: 62rem) {

@@ -124,6 +124,7 @@ export function fanoutModels(profile: InstallationProfile): (FanoutModel & { lab
 }
 
 export type FanoutResult = {
+  limited?: true
   // ok: observed searches. stated: searches the model named without running them.
   state: 'ok' | 'stated' | 'no_search' | 'not_exposed' | 'failed'
   queries: string[]
@@ -245,7 +246,8 @@ export async function askFanout(
     apiKey,
     settings: { eurPerUsd },
   } = entry
-  if ((await meter.reserve(provider, requestId, maximumCents, binding)) !== 'ok') return refused
+  const decision = await meter.reserve(provider, requestId, maximumCents, binding)
+  if (decision !== 'ok') return decision === 'limit' ? { ...refused, limited: true } : refused
 
   let intent: Promise<boolean> | undefined
   let reply: Reply

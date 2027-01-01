@@ -6,7 +6,15 @@ import { spawnSync, type SpawnSyncOptionsWithStringEncoding } from 'node:child_p
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { z } from 'zod'
-import { pinnedImage, pinnedReference, Published, Release, Upstream, upgradeFrom } from './manifest.ts'
+import {
+  ComputerPackage,
+  pinnedImage,
+  pinnedReference,
+  Published,
+  Release,
+  Upstream,
+  upgradeFrom,
+} from './manifest.ts'
 import { readSourceBuild } from './source-build.ts'
 export { Release } from './manifest.ts'
 
@@ -16,7 +24,9 @@ const base = Upstream.parse(JSON.parse(readFileSync(join(templates, 'images.json
 export const release = Release.parse(JSON.parse(readFileSync(join(images, 'release.json'), 'utf8')))
 // Present in the published installer image only.
 const lock = join(images, 'published.json')
-const published = existsSync(lock) ? Published.parse(JSON.parse(readFileSync(lock, 'utf8'))) : undefined
+export const published = existsSync(lock)
+  ? Published.parse(JSON.parse(readFileSync(lock, 'utf8')))
+  : undefined
 const platforms: string[] = published?.platforms ?? ['linux/amd64']
 
 if (release.migrations.length !== release.schema) throw new Error('Incomplete schema manifest')
@@ -58,10 +68,62 @@ const operatorHints = new Map<string, string>([
   ],
 ])
 
+const german = process.env.CRAWLFOUNDRY_UPDATE_LANG === 'de'
+export const working = german
+  ? 'Die Arbeit läuft noch. Warte und wiederhole danach denselben Befehl.'
+  : 'Work is still in progress. Wait before repeating the same command.'
+
+export function operatorWait(action: unknown) {
+  if (action === 'finish-upgrade') {
+    console.warn(
+      german
+        ? 'Du kannst wieder arbeiten. Die Suche und die Berichte werden noch vorbereitet.'
+        : 'You can work again while search and reporting preparations finish.',
+    )
+  } else if (action === 'migrate' || action === 'restore') {
+    console.warn(
+      german
+        ? 'Die Datenbank wird vorbereitet. Das kann länger dauern. Warte auf den Abschluss.'
+        : 'Preparing the database. This can take a while. Wait for completion.',
+    )
+  } else return 420000
+  // A client timeout cannot cancel a server transaction. Wait for the operator's exit.
+  return 0
+}
+
+// A killed Docker client can leave an operator between create and start.
+// The installation lock excludes other callers. Never remove by name, force a
+// running command to stop, or reuse a container from a different installation.
+export function operatorSlot(i: { id: string; epoch: string }) {
+  const name = i.id + '-operator'
+  const label = 'io.crawlfoundry.operator-epoch'
+  const format = `{{.Id}} {{.State.Status}} {{.HostConfig.AutoRemove}} {{.HostConfig.NetworkMode}} {{index .Config.Labels "${label}"}}`
+  const current = execute(['container', 'inspect', '--format', format, name], { optional: true })
+  if (current) {
+    const id = current.split(' ')[0]!
+    if (current === id + ' running true ' + i.id + '_state ' + i.epoch) throw new Error(working)
+    if (!/^[0-9a-f]{64}$/.test(id) || current !== id + ' created true ' + i.id + '_state ' + i.epoch)
+      throw new Error('Operator slot is occupied. Check the installation before resuming.')
+    execute(['container', 'rm', id])
+  }
+  return ['--name', name, '--label', label + '=' + i.epoch]
+}
+function computerEnvironment() {
+  const address = published?.computer
+    ? 'oci://' + published.computer.package
+    : !published && process.env.CF_COMPUTER_PACKAGE
+      ? ComputerPackage.parse(process.env.CF_COMPUTER_PACKAGE)
+      : undefined
+  return {
+    ...(address && { CF_COMPUTER_PACKAGE: address }),
+    ...(process.env.CF_COMPUTER_SUBSCRIPTION === '0' && { CF_COMPUTER_SUBSCRIPTION: '0' }),
+  }
+}
 export function execute(
   args: string[],
   options: {
     cwd?: string
+    lab?: string
     input?: string | Buffer
     optional?: boolean
     wait?: number
@@ -70,11 +132,14 @@ export function execute(
 ) {
   const settings: SpawnSyncOptionsWithStringEncoding = {
     encoding: 'utf8',
-    env: cleanEnv,
+    env: options.lab
+      ? { ...cleanEnv, CF_LAB_IMAGE: options.lab, CF_LAB_REPLICAS: '1', CF_LAB_URLS: 'http://lab:8090' }
+      : cleanEnv,
     windowsHide: true,
     timeout: options.wait ?? 300000,
     maxBuffer: 4 * 1024 * 1024,
   }
+  if (args[0] === 'compose') settings.env = { ...settings.env, ...computerEnvironment() }
   if (options.input !== undefined) settings.input = options.input
   if (options.cwd) settings.cwd = options.cwd
   const result = spawnSync('docker', args, settings)
@@ -85,6 +150,16 @@ export function execute(
           '(https://docs.docker.com/get-started/get-docker/), and open a new terminal.',
       )
     if (options.optional) return ''
+    if (
+      args.at(-1) === 'src/operator.mjs' &&
+      options.wait === 0 &&
+      (result.error || result.signal || result.status === 125)
+    )
+      throw new Error(
+        german
+          ? 'Die Arbeit kann noch laufen. Warte und wiederhole denselben Befehl.'
+          : 'Work may still be running. Wait and repeat the same command.',
+      )
     if (
       args[0] === 'run' &&
       args.at(-1) === 'src/operator.mjs' &&
@@ -232,20 +307,37 @@ export const publishedRenderer =
     ? { reference: published.renderer, source: published.rendererSource }
     : undefined
 
+export const publishedLab =
+  published?.lab &&
+  published.labSource &&
+  !process.env.CF_RELEASE_EVIDENCE &&
+  samePublisher(published.lab) &&
+  published.lab.startsWith(repository(published.images.app) + '/lab@')
+    ? { reference: published.lab, source: published.labSource }
+    : undefined
+
 // The verified installer image names every other image by digest, so Docker
 // itself rejects any other content. Compose downloads all of them in parallel.
-function publishedImages(refs: z.infer<typeof Published>['images'], offline: boolean, mode: string) {
-  const names = (Object.keys(refs) as (keyof typeof refs)[]).filter(
-    (name) => name !== 'caddy' || mode === 'caddy',
+function selected(refs: z.infer<typeof Published>['images'], mode: string) {
+  return Object.entries(refs).filter(([name]) => name !== 'caddy' || mode === 'caddy')
+}
+
+export function publishedRefs(refs: z.infer<typeof Published>['images'], mode: string) {
+  return Object.fromEntries(
+    selected(refs, mode).map(([name, ref]) => ['CF_' + name.toUpperCase() + '_IMAGE', ref]),
   )
+}
+
+function publishedImages(refs: z.infer<typeof Published>['images'], offline: boolean, mode: string) {
+  const pinned = publishedRefs(refs, mode)
   const present = () =>
-    execute(['image', 'inspect', '--format', '{{.Id}}', ...names.map((name) => refs[name])], {
+    execute(['image', 'inspect', '--format', '{{.Id}}', ...Object.values(pinned)], {
       optional: true,
     })
   if (!present()) {
     if (offline) throw new Error('Load all images of this release before an offline installation')
     console.log('Downloading images')
-    const services = Object.fromEntries(names.map((name) => [name, { image: refs[name] }]))
+    const services = Object.fromEntries(selected(refs, mode).map(([name, image]) => [name, { image }]))
     execute(['compose', '--project-name', 'crawlfoundry-images', '-f', '-', 'pull', '--quiet'], {
       input: JSON.stringify({ services }),
       wait: 1800000,
@@ -253,7 +345,7 @@ function publishedImages(refs: z.infer<typeof Published>['images'], offline: boo
     })
     if (!present()) throw new Error('Incomplete image download')
   }
-  return Object.fromEntries(names.map((name) => ['CF_' + name.toUpperCase() + '_IMAGE', refs[name]]))
+  return pinned
 }
 
 export function buildImages(offline: boolean, mode: 'caddy' | 'nginx', previous?: string) {

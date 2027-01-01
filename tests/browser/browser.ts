@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { ChildProcess } from 'node:child_process'
 import {
   chromium,
@@ -8,6 +9,7 @@ import {
   type LaunchOptions,
   type Page,
 } from 'playwright'
+import { watchDialogs } from './checks.ts'
 import { visits } from './visit.ts'
 
 // Every test has its own local server. Compressing the web files again for each of them
@@ -162,6 +164,28 @@ type Launched = Browser & {
   keptContext(origin: string, context: BrowserContextOptions): Promise<BrowserContext>
 }
 type Use = { origin: string; settings: string }
+const expected = new WeakMap<Page, { pattern: RegExp; seen: boolean }>()
+export async function expectInvalidResponse(page: Page, pattern: RegExp, action: () => Promise<void>) {
+  const check = { pattern, seen: false }
+  expected.set(page, check)
+  try {
+    await action()
+    assert.ok(check.seen, 'Expected a contract failure matching ' + String(pattern))
+  } finally {
+    expected.delete(page)
+  }
+}
+
+async function observeContracts(context: BrowserContext) {
+  await context.addInitScript(watchDialogs)
+  await context.addInitScript(() => {
+    window.addEventListener('cf:invalid-response', (event) => {
+      if (event instanceof CustomEvent) console.debug('API contract ' + JSON.stringify(event.detail))
+    })
+  })
+  return context
+}
+
 // The browser of one test. Its contexts share nothing with other tests, may replace any
 // default and end with close().
 export async function launch(options: LaunchOptions = {}, engine: BrowserType = chromium) {
@@ -169,9 +193,26 @@ export async function launch(options: LaunchOptions = {}, engine: BrowserType = 
   const browser = running?.browser ?? (await engine.launch(options))
   running?.hold(1)
   const contexts = new Map<BrowserContext, Use | undefined>()
+  let invalid: string | undefined
+  let closing: Promise<void> | undefined
   const own = Object.create(browser) as Launched
   const prepare = (context: BrowserContext, use?: Use) => {
     contexts.set(context, use)
+    context.on('console', (message) => {
+      const reason = message.text()
+      const overlap = reason.startsWith('Overlapping dialogs: ')
+      if (!overlap && !reason.startsWith('API contract ')) return
+      const page = message.page()
+      const check = page && expected.get(page)
+      if (!overlap && check && check.pattern.test(reason)) {
+        check.seen = true
+        return
+      }
+      // Interrupt locator waits with the cause. Cleanup errors alone can be suppressed.
+      if (invalid) return
+      invalid = reason
+      closing = page?.close({ reason }).catch(() => undefined)
+    })
     // A context opened through this one belongs to the same test and ends with it. Left open,
     // its page would go on asking the next server on the same address.
     context.browser = () => own
@@ -179,13 +220,15 @@ export async function launch(options: LaunchOptions = {}, engine: BrowserType = 
     if (!pictures) context.on('page', skipPictures)
     return context
   }
-  own.newContext = async (context) => prepare(await browser.newContext({ ...defaults, ...context }))
+  const create = async (context?: BrowserContextOptions) =>
+    observeContracts(await browser.newContext({ ...defaults, ...context }))
+  own.newContext = async (context) => prepare(await create(context))
   own.keptContext = async (origin, context) => {
     const settings = JSON.stringify(context)
     const spare = running?.spare.get(settings)
     running?.spare.delete(settings)
     if (spare && !altered.has(spare)) return prepare(spare, { origin, settings })
-    const created = await browser.newContext({ ...defaults, ...context })
+    const created = await create(context)
     watch(created)
     return prepare(created, { origin, settings })
   }
@@ -207,12 +250,14 @@ export async function launch(options: LaunchOptions = {}, engine: BrowserType = 
   own.close = async () => {
     if (closed) return
     closed = true
+    await closing
     try {
       await Promise.all([...contexts].map(([context, use]) => end(context, use)))
     } finally {
       if (running) running.hold(-1)
       else await browser.close()
     }
+    if (invalid) assert.fail(invalid)
   }
   return own
 }

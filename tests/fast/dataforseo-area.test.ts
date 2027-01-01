@@ -85,7 +85,12 @@ await test('area submission binds each result to its own coordinate, depth and t
     max_crawl_pages: 10,
     device: 'desktop',
   }
-  const other = { ...task, id: randomUUID(), cost: 0.00465, data: { ...metadata, ...desktop } }
+  const other = {
+    ...task,
+    id: randomUUID(),
+    cost: 0.00465,
+    data: { ...metadata, ...desktop, resolve_goto_urls: true },
+  }
   const { source, calls } = fixture((req) =>
     req.method === 'GET' ? priceReply() : envelope([other, task], 0.00525),
   )
@@ -102,7 +107,10 @@ await test('area submission binds each result to its own coordinate, depth and t
     calls.map((r) => r.url),
     [base + 'appendix/user_data', base + organic + 'task_post'],
   )
-  assert.deepEqual(JSON.parse(calls[1]?.body ?? ''), [params, desktop])
+  assert.deepEqual(
+    JSON.parse(calls[1]?.body ?? ''),
+    [params, desktop].map((row) => ({ ...row, resolve_goto_urls: true })),
+  )
   const full = fixture((req) =>
     req.method === 'GET' ? priceReply() : envelope([{ ...other, cost: 0.006 }], 0.006),
   )
@@ -147,6 +155,7 @@ await test('ambiguous invoices never establish an unpaid or accepted area purcha
   // A readable answer that does not fit is final, asking again brings the same.
   for (const raw of [
     envelope([{ ...task, cost: 0.00061 }], 0.00061),
+    envelope([{ ...task, data: { ...data, resolve_goto_urls: false } }]),
     envelope([{ ...task, data: { ...data, location_coordinate: '51,0,200' } }]),
     envelope([{ ...task, data: { ...data, device: 'desktop' } }]),
     envelope([{ ...task, data: { ...data, priority: 2 } }]),
@@ -246,6 +255,12 @@ await test('only contiguous public organic URLs enter an area reading and pollin
     costUsd: '0.0006',
     value: ['https://example.org/a', 'https://shop.example.org/b'],
   })
+  const known = { ...one, url: 'https://shop.example/garden' }
+  assert.deepEqual(await poll([first, known, { ...two, url: '/goto?url=opaque' }]), {
+    state: 'complete',
+    costUsd: '0.0006',
+    value: [known.url],
+  })
   const nine = Array.from({ length: 9 }, (_, i) => ({
     ...one,
     rank_group: i + 1,
@@ -294,7 +309,7 @@ await test('area page ceilings bind the request and reject excess or mismatched 
   ] as const) {
     const row = { ...target, depth }
     const pages = depth / 10
-    const sent = { ...params, depth, max_crawl_pages: pages }
+    const sent = { ...params, depth, max_crawl_pages: pages, resolve_goto_urls: true }
     for (const [count, cost, state] of [
       [pages, Number(price), 'submitted'],
       [pages, 0.0024, 'conflict'],
@@ -406,6 +421,7 @@ await test('a Maps point is bought at its one price and a refused field costs no
     tickets: [{ ...ticket, tag: mapsTarget.tag }],
   })
   assert.equal(calls[1]?.url, base + 'serp/google/maps/task_post')
+  assert.doesNotMatch(calls[1]?.body ?? '', /resolve_goto_urls/)
   assert.equal((await mapsArea.submit(source, [mapsTarget], '0.0012', allow)).state, 'refused')
   const refusal = {
     ...mapsTask,

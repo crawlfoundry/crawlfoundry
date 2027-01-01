@@ -24,6 +24,10 @@ export function readLegacyHash(hash: string): Legacy | undefined {
     const request = values.getAll('request')
     return { kind: 'consent', request: request.length === 1 && request[0] ? request[0] : '' }
   }
+  if (path === '/ki/labor') {
+    const { site } = searchSchema.parse(defaultParseSearch('?' + query))
+    return { kind: 'view', route: '/content', search: { site, coView: 'comparisons' } }
+  }
   const route = routes.find((r) => r === path)
   if (!route) return { kind: 'view', route: '/dashboard', search: {} }
   return { kind: 'view', route, search: searchSchema.parse(defaultParseSearch('?' + query)) }

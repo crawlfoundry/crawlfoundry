@@ -11,6 +11,9 @@ import {
   type ResultWish,
 } from '@crawlfoundry/contracts/result-pages'
 import { errorLabel } from './api.ts'
+import { fitting } from './budget-data.ts'
+import { LessButton, LessNote } from './budget-raise.tsx'
+import { payerText } from './balance-wording.ts'
 import { usePage } from './context.ts'
 import { useExpired } from './evidence.tsx'
 import { useCommand } from './feature-state.tsx'
@@ -26,19 +29,20 @@ import {
   type Subject,
 } from './result-pages-data.ts'
 import { useSiteOptions } from './site-options.ts'
-import { OwnLimit } from './team-spending-request.tsx'
-import { TopUpButton } from './top-up.tsx'
+import { PriceShort } from './price-short.tsx'
 
 const most = 100
 // One phrase per line or separated by commas, each once.
 export function phrasesIn(text: string) {
   const found = new Map<string, string>()
+  let tooLong = 0
   for (const part of text.split(/[\n,;\t]/)) {
+    if (part.trim().length > 180) tooLong++
     const phrase = Phrase.safeParse(part.trim())
     if (phrase.success && !found.has(normalize(phrase.data)))
       found.set(normalize(phrase.data), phrase.data)
   }
-  return [...found.values()]
+  return { phrases: [...found.values()], tooLong }
 }
 
 export type Offer = NonNullable<ResultQuote['offer']>
@@ -76,7 +80,7 @@ export function OfferPreview({
         label: t(line.item === 'result_page' ? 'srpLinePage' : 'srpLineCourse'),
         quantity: line.quantity,
         // With the own account the unit price is in US dollars. Its ceiling stands below.
-        ...(quote.payer === 'wallet' && { unit: line.unitPrice }),
+        ...(quote.payer !== 'supplier' && { unit: line.unitPrice }),
         amount: euro(line.cents, locale),
       }))}
       reused={
@@ -89,10 +93,9 @@ export function OfferPreview({
             }
           : undefined
       }
-      payer={
-        quote.payer === 'supplier' ? t('ppOwnAccess') : t('ppBalanceOf', { name: payer?.name ?? '' })
-      }
+      payer={payerText(t, quote.payer, payer?.name ?? '')}
       available={quote.availableCents}
+      limit={offer.limit}
       supplier={
         offer.supplier
           ? {
@@ -104,7 +107,7 @@ export function OfferPreview({
       expiresAt={offer.expiresAt}
       blocked={offer.blocked !== null}
       note={
-        [quote.payer === 'wallet' && t('srpBilled'), quote.running > 0 && t('srpRunning')]
+        [quote.payer !== 'supplier' && t('srpBilled'), quote.running > 0 && t('srpRunning')]
           .filter(Boolean)
           .join(' ') || undefined
       }
@@ -134,13 +137,19 @@ function useResultOffer(
   close: () => void,
   bought: (order: ResultOrder) => void,
 ) {
-  const page = usePage()
-  const { t, locale, site, data } = page
+  const { t, locale } = usePage()
   const api = useResultPages()
   const command = useCommand('result-pages')
   // The wish whose phrases are looked up again although they are up to date.
   const [again, setAgain] = useState<ResultWish>()
-  const wish = asked && again === asked ? { ...asked, fresh: true } : asked
+  // Only its first phrases, by an express choice while a limit covers no more.
+  const [part, choose] = useState<{ of: ResultWish; count: number }>()
+  const less = part && part.of === asked ? part.count : undefined
+  const wish = asked && {
+    ...asked,
+    ...(again === asked && { fresh: true }),
+    phrases: asked.phrases.slice(0, less),
+  }
   const query = useResultQuote(wish)
   const quote = query.isFetching ? undefined : query.data
   const offer = quote?.offer
@@ -148,8 +157,9 @@ function useResultOffer(
   // A refused offer is used up. The same button would only fail again.
   const [refused, refuse] = useState<string>()
   if (offer && command.error && !command.retryable && refused !== offer.id) refuse(offer.id)
-  const payer = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
   const current = !!quote && quote.current.count > 0
+  const units = offer?.lines.reduce((sum, { quantity }) => sum + quantity, 0) ?? 0
+  const fewer = offer?.blocked === 'limit' ? fitting(offer.limit, units, offer.maximumCents) : 0
   function renew() {
     command.clear()
     query.refetch().catch(() => undefined)
@@ -166,23 +176,19 @@ function useResultOffer(
           description={current ? t('srpAllCurrentHint') : t('srpRunning')}
         />
       )
-    const rest = quote.availableCents === null ? '–' : euro(quote.availableCents, locale)
     return (
       <>
         <OfferPreview {...{ wish, town, quote, offer }} />
-        {offer.blocked && (
-          <OwnLimit needed={offer.maximumCents} available={quote.availableCents} close={close}>
-            <Notice
-              tone="amber"
-              icon="wallet"
-              title={t(offer.blocked === 'balance' ? 'lvNoBalance' : 'lvNoLimit', { rest })}
-              action={
-                offer.blocked === 'balance' &&
-                payer && <TopUpButton {...page} view={{ organization: payer }} variant="primary" />
-              }
-            />
-          </OwnLimit>
+        {less && asked && !offer.blocked ? (
+          <LessNote count={less} all={asked.phrases.length} back={() => choose(undefined)} />
+        ) : (
+          <PriceShort offer={offer} available={quote.availableCents} raised={renew} close={close} />
         )}
+        <LessButton
+          count={fewer}
+          choose={() => asked && choose({ of: asked, count: fewer })}
+          disabled={command.pending}
+        />
         {command.problemIn(close)}
       </>
     )
@@ -199,6 +205,7 @@ function useResultOffer(
       label: t('srpBuy', { price: euro(offer.maximumCents, locale) }),
       icon: wish.kind === 'serps' ? 'search' : 'trend',
       ready: offer.blocked === null,
+      first: offer.blocked !== null,
       run: () =>
         command.run(
           () =>
@@ -280,7 +287,7 @@ export function LookUpDialog({
   const [device, setDevice] = useState<Subject['device']>('desktop')
   const [depth, setDepth] = useState<RankDepth>(10)
   const [wish, setWish] = useState<Extract<ResultWish, { kind: 'serps' }>>()
-  const phrases = phrasesIn(text)
+  const { phrases, tooLong } = phrasesIn(text)
   const over = phrases.length > most
   const settings = options.data
   const market = chosen ?? settings?.market
@@ -320,6 +327,7 @@ export function LookUpDialog({
         />
         <p id="srp-count" className={'sub' + (over ? ' danger' : '')}>
           {t(over ? 'srpTooMany' : 'srpCount', { count: phrases.length })}
+          {tooLong > 0 && <span role="status"> · {t('srpTooLong', { count: tooLong })}</span>}
         </p>
         <div className="srp-choices">
           <Select
@@ -392,6 +400,7 @@ const reasons = {
   busy: 'srpReasonBusy',
   limit: 'srpReasonLimit',
   unavailable: 'srpReasonDown',
+  model_price: 'aiModelPriceChanged',
   not_exposed: 'srpReasonDown',
 } as const
 // Follows the purchases of this view and says in one sentence what came of each.

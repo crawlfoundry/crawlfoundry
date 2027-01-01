@@ -12,6 +12,7 @@ import { featureClient, ok } from '../features.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { gardenShop, key } from './knowledge-brief-fixture.ts'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 const parts = (page: Page) => {
   const main = page.getByRole('main')
@@ -30,7 +31,7 @@ const parts = (page: Page) => {
   }
 }
 
-await test('ten areas show what is confirmed and suggested, each statement with its evidence beside it', async () => {
+await test('the areas and the words show what is confirmed and suggested, each statement with its evidence beside it', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, screens } = p
   const { owner, a } = site.fixture
@@ -53,7 +54,7 @@ await test('ten areas show what is confirmed and suggested, each statement with 
   await page.goto(site.origin + '/#/wissen?site=' + a)
   await says('5 Aussagen offen')
   assert.deepEqual(await main.locator('.kx-area h2').allInnerTexts(), [
-    ...['Marke', 'Angebot', 'Zielgruppen', 'Ton', 'Orte', 'Personen und Belege'],
+    ...['Marke', 'Angebot', 'Zielgruppen', 'Ton', 'Wörter', 'Orte', 'Personen und Belege'],
     ...['Produkte und Preise', 'Fragen', 'Wettbewerber', 'Tabus'],
   ])
   // A changed statement stands once, with the old text above the new one.
@@ -137,7 +138,7 @@ await test('ten areas show what is confirmed and suggested, each statement with 
     .getByText(/Dieser Text ist lang/)
     .waitFor()
   await pane('Angebot').getByRole('button', { name: 'Ändern' }).click()
-  await main.getByRole('heading', { name: 'Beratung im Detail', level: 1 }).waitFor()
+  await page.getByRole('heading', { name: 'Beratung im Detail', level: 1 }).waitFor()
   assert.match(new URL(page.url()).pathname, /\/knowledge\/\d+$/)
   await page.goBack()
 
@@ -165,8 +166,8 @@ await test('ten areas show what is confirmed and suggested, each statement with 
   await pane('Orte').getByRole('button', { name: 'Zurück' }).click()
   await main.locator('.kx-grid').waitFor()
   await page.setViewportSize({ width: 1440, height: 940 })
-  await page.getByRole('button', { name: 'Sprache wechseln · EN' }).click()
-  await page.getByRole('button', { name: 'Dark theme' }).click()
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await says('Everything confirmed')
   await screens('brief-english-dark')
   p.clean()
@@ -241,6 +242,44 @@ await test('everything is confirmed in the background, what changed meanwhile st
   await says('Alles bestätigt')
   assert.deepEqual(await open(), [])
   p.clean()
+})
+
+await test('a late save leaves the next statement and the next area open', async () => {
+  await using p = await product(undefined, undefined, undefined, { open: false })
+  const { site, page } = p
+  const { main, button, pane, says } = parts(page)
+  await gardenShop(site)
+  await page.goto(site.origin + '/#/wissen?site=' + site.fixture.a)
+  await button('Stauden auch im Abo').click()
+  await pane('Angebot').getByRole('button', { name: 'Ändern', exact: true }).click()
+  await main.getByRole('textbox', { name: 'Aussage ändern' }).fill('Stauden im Jahresabo')
+  const review = Promise.withResolvers<void>()
+  await page.route('**/company/statements/review', async (route) => {
+    await review.promise
+    await route.continue()
+  })
+  await button('Speichern').click()
+  await pane('Angebot').getByRole('button', { name: 'Schließen' }).click()
+  await button('Familienbetrieb seit 1987').click()
+  review.resolve()
+  await says('4 Aussagen offen')
+  await pane('Marke').getByText('Seit 1987 sind wir ein Familienbetrieb.').waitFor()
+  await pane('Marke').getByRole('button', { name: 'Schließen' }).click()
+
+  await button('Zu „Orte“ hinzufügen').click()
+  await main.getByRole('textbox', { name: 'Text der Aussage' }).fill('Laden in Lübeck')
+  const next = button('Zu „Angebot“ hinzufügen')
+  const added = Promise.withResolvers<void>()
+  await page.route('**/company/statements/add', async (route) => {
+    await added.promise
+    await route.continue()
+  })
+  await button('Speichern').click()
+  await next.click()
+  added.resolve()
+  await button('Laden in Lübeck').waitFor()
+  await main.getByRole('textbox', { name: 'Text der Aussage' }).fill('Beratung im Laden')
+  assert.equal(await next.getAttribute('aria-expanded'), 'true')
 })
 
 await test('a concurrent edit leaves the original draft in the form', async () => {

@@ -27,6 +27,27 @@ export const DomainSegment = z
   .refine((segment) => Object.values(segment).some((value) => value !== undefined))
 export type DomainSegment = z.infer<typeof DomainSegment>
 
+export const segmentKeys = [
+  'pos1',
+  'pos2_3',
+  'pos4_10',
+  'pos11_20',
+  'pos21_30',
+  'pos31_40',
+  'pos41_50',
+  'pos51_100',
+] as const
+export type SegmentKey = (typeof segmentKeys)[number]
+export function strictSum(segment: DomainSegment | undefined, keys: readonly SegmentKey[]) {
+  let total = 0
+  for (const key of keys) {
+    const value = segment?.[key]
+    if (value === undefined) return undefined
+    total += value
+  }
+  return total
+}
+
 export const DomainMetrics = z
   .strictObject({
     organic: DomainSegment.optional(),
@@ -57,6 +78,12 @@ const gap = z
   .refine((row) => row.absolute === undefined || row.absolute >= row.position)
 
 export const DomainReport = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('lostKeywords'),
+    rows: z
+      .array(z.strictObject({ phrase: Phrase, position: position.nullable(), url: url.nullable() }))
+      .max(1000),
+  }),
   z.strictObject({ type: z.literal('totals'), rows: z.array(DomainMetrics).max(1) }),
   z.strictObject({
     type: z.literal('history'),

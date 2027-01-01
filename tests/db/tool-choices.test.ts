@@ -26,6 +26,28 @@ await test('choosing a tool and its inputs', async (suite) => {
     tools.find((entry) => entry.name === name)?.inputSchema.properties[key]?.description ??
     assert.fail(key)
 
+  await suite.test('comparison tools keep separate rights and retire the lab', () => {
+    for (const [name, right] of [
+      ['content_comparisons', 'read'],
+      ['content_comparison', 'read'],
+      ['content_comparison_preview', 'buy'],
+      ['content_comparison_start', 'buy'],
+      ['content_comparison_retry', 'buy'],
+      ['content_comparison_page', 'buy'],
+      ['content_comparison_stop', 'write'],
+      ['content_comparison_draft', 'write'],
+      ['content_comparison_task', 'write'],
+      ['content_comparison_remove', 'delete'],
+    ] as const) {
+      const use = tool(name)
+      assert.equal(use.right, right)
+      assert.equal(use.uses.get('')?.id, name.replace('_', '.'))
+    }
+    assert.ok(!capabilities.capabilities.some(({ id }) => id.startsWith('ai_visibility.lab_')))
+    assert.ok(!tools.some(({ name }) => name.startsWith('ai_lab_')))
+    assert.ok(!tool('ai_preview').uses.has('lab'))
+  })
+
   await suite.test('A. managing recipients is separate from sending', () => {
     for (const action of ['propose_recipients', 'remove_recipient'])
       assert.equal(tool('reports_save').uses.get(action)?.id, 'reports.' + action)

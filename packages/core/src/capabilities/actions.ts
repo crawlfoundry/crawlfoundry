@@ -1,3 +1,9 @@
+import { ruleText } from '@crawlfoundry/contracts/audit-export'
+import { previewOf } from '../suggestion-words.ts'
+import { PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
+import { previewed } from './purchases.ts'
+import { reconcile } from '../repository.ts'
+import { RepositoryResult } from '@crawlfoundry/contracts/repository'
 import { AgentId, AgentRunId, impactDays } from '@crawlfoundry/contracts/agents'
 import {
   ChangeList,
@@ -32,12 +38,7 @@ import { instant, type Missing } from '@crawlfoundry/contracts/agent/common'
 import { FileReady } from '@crawlfoundry/contracts/agent/items'
 import type { UnreportedChange } from '@crawlfoundry/contracts/index-ping'
 import type { RepositoryPublications } from '@crawlfoundry/contracts/repository'
-import {
-  findingSubject,
-  TaskPageInput,
-  TaskPageMatches,
-  type ImpactSum,
-} from '@crawlfoundry/contracts/task-work'
+import { TaskPageInput, TaskPageMatches, type ImpactSum } from '@crawlfoundry/contracts/task-work'
 import {
   addresses,
   auditSuggestions,
@@ -49,6 +50,7 @@ import {
 import { taskImpact, workImpact } from '../agent-impact.ts'
 import { repositoryPublications } from '../repository.ts'
 import { siteProject } from '../repository-change.ts'
+import { siteLocale } from '../market-access.ts'
 import {
   findAgentRuns,
   findTaskPages,
@@ -56,8 +58,10 @@ import {
   myClaims,
   readAgentRun,
   readTask,
+  suggestionTitle,
   taskSuggestions,
 } from '../task-work.ts'
+import { review, archive, count } from './actions-review.ts'
 import { contents, files } from './actions-files.ts'
 import { changing, working } from './actions-work.ts'
 import { agentTools } from './agents.ts'
@@ -150,16 +154,17 @@ const suggestions = capability({
   paged: true,
   title: { de: 'Vorschläge auflisten', en: 'List suggestions' },
   text: {
-    de: 'Funde aus gespeicherten Daten, aus denen noch keine Aufgabe wurde: aus dem neuesten Audit, was schlechter wurde und zuerst zu beheben ist, je Regel bis zu drei Seiten, dazu Rankings, Wettbewerber und Links.',
-    en: 'Findings in stored data that are not a task yet: from the newest audit what got worse and what to fix first, up to three pages per rule, and from rankings, competitors and links.',
+    de: 'Funde aus gespeicherten Daten, aus denen noch keine Aufgabe wurde: aus dem neuesten Audit, was schlechter wurde und zuerst zu beheben ist, je Regel bis zu drei Seiten, dazu Rankings, Wettbewerber, Links und belegte Lücken aus dem Content-Vergleich.',
+    en: 'Findings in stored data that are not a task yet: from the newest audit what got worse and what to fix first, up to three pages per rule, and from rankings, competitors, links and gaps from content comparisons.',
   },
   input: SuggestionInput,
   output: SuggestionList,
   rest: { method: 'GET', path: '/tasks/suggestions' },
-  untrusted: ['items.title', 'items.facts'],
+  untrusted: ['items.title', 'items.facts', 'items.support', 'items.action', 'items.rationale'],
   example: {},
   async run({ db, actor, as, site, page }, { search }) {
     const words = search?.toLowerCase()
+    const language = await siteLocale(db, actor, site.id)
     const audit = await auditSuggestions(db, actor, as('audit', 'read'), site.id)
     const found = [
       ...('items' in audit
@@ -167,16 +172,40 @@ const suggestions = capability({
             ...{ id: findingRef(finding), title, source: 'audit' as const },
             checkedAt: audit.checkedAt,
             facts: { rule: finding.rule, path, status, newlyWorse: fresh },
+            action: ruleText(finding.rule, language).fix,
+            rationale: title,
+            benefit: 'medium' as const,
           }))
         : []),
-      ...(await taskSuggestions(db, actor, site.id)).map(({ ref, checkedAt, finding }) => {
-        const { source, ...facts } = finding
-        return {
-          ...{ id: ref, title: findingSubject(finding), source, checkedAt },
-          facts: factsOf(facts),
-        }
-      }),
-    ].filter((entry) => !words || JSON.stringify(entry).toLowerCase().includes(words))
+      ...(await taskSuggestions(db, actor, site.id))
+        .filter(({ finding }) => finding.source !== 'study' || !!as('competitors', 'read'))
+        .map((item) => {
+          const { ref, checkedAt, finding, action, rationale, benefit, support, loss } = previewOf(
+            item,
+            language,
+          )
+          const { source, ...facts } = finding
+          return {
+            ...{ id: ref, title: suggestionTitle(finding, language), source, checkedAt },
+            facts: factsOf({
+              ...facts,
+              ...(item.targetPage && { targetPage: item.targetPage }),
+              ...(loss && { search: loss }),
+            }),
+            action,
+            rationale,
+            benefit,
+            ...(support && {
+              support: support.map((row) => factsOf({ ...row.finding, checkedAt: row.checkedAt })),
+            }),
+          }
+        }),
+    ].filter(
+      (entry) =>
+        entry.source !== 'answer_lab' &&
+        (entry.source !== 'comparison' || as('content', 'read')) &&
+        (!words || JSON.stringify(entry).toLowerCase().includes(words)),
+    )
     const { items, ...rest } = slice(page, found)
     return {
       ...rest,
@@ -259,6 +288,7 @@ const changes = capability({
   untrusted: ['items.summary', 'items.pullRequest', 'items.next.addresses'],
   example: {},
   async run(call, { stage }) {
+    const payer = call.as('actions', 'buy')
     const rows = (await publications(call)).filter((row) => !stage || row.stage === stage)
     const { items, ...rest } = slice(call.page, rows)
     const open = await unreportedChanges(call.db, call.actor, call.site.id)
@@ -269,7 +299,7 @@ const changes = capability({
           id: row.packageId,
           summary: row.summary ?? '',
           ...progressOf(row, open),
-          cost: euro(row.spentCents),
+          cost: payer ? euro(row.spentCents) : null,
         })),
       },
       source: 'calculated',
@@ -372,6 +402,44 @@ const results = capability({
     }
   },
 })
+const start = capability({
+  id: 'actions.start_preview',
+  right: 'buy',
+  title: { de: 'Agentenlauf vorbereiten', en: 'Preview an agent run' },
+  text: {
+    de: 'Prüft Aufgabe und Höchstpreis. Zum Start brauchst du ein Mandat und das Recht zum Ausführen. In der Cloud starten nur angemeldete Personen Läufe aus dem Guthaben.',
+    en: 'Check the task and maximum price. Confirmation requires a mandate and run permission. Only signed-in people can start runs from the Cloud balance.',
+  },
+  input: TaskOnly,
+  output: PurchasePreview,
+  rest: { method: 'POST', path: '/tasks/{taskId}/start/preview' },
+  example: { taskId: sample.task },
+  async run(call, { taskId }) {
+    if (!call.as('actions', 'run')) throw new Fault('forbidden')
+    const { packageId } = await taskOf(call, taskId)
+    return previewed(call, 'actions.start', { packageId })
+  },
+})
+const refresh = capability({
+  id: 'actions.reconcile',
+  right: 'run',
+  outward: true,
+  idempotent: true,
+  title: { de: 'Veröffentlichung abgleichen', en: 'Reconcile publication' },
+  text: {
+    de: 'Prüft den Stand der Änderung. Freigabe und Zusammenführen bleiben bei dir.',
+    en: 'Check receipts and deployment without approving or merging a change.',
+  },
+  input: TaskOnly,
+  output: RepositoryResult.pick({ state: true, stage: true }),
+  rest: { method: 'POST', path: '/changes/{taskId}/reconcile' },
+  example: { taskId: sample.live },
+  async run(call, { taskId }) {
+    const { packageId } = await taskOf(call, taskId)
+    const { state, stage } = await reconcile(call.db, call.actor, call.site.id, packageId)
+    return { data: { state, stage } }
+  },
+})
 const change = capability({
   id: 'actions.change',
   right: 'read',
@@ -419,6 +487,7 @@ const project = capability({
           branch: found.baseBranch,
           root: found.root,
           access: found.access,
+          ...(found.projectHint && { projectHint: found.projectHint }),
         },
       },
       source: 'entered',
@@ -427,14 +496,14 @@ const project = capability({
   },
 })
 
-const sumOf = (sum: ImpactSum) => ({
+const sumOf = (sum: ImpactSum, payer: boolean) => ({
   live: sum.live,
   measuring: sum.measuring,
   measured: sum.measured,
   counted: sum.counted,
   clicksBefore: sum.clicksBefore,
   clicksAfter: sum.clicksAfter,
-  cost: euro(sum.cents),
+  cost: payer ? euro(sum.cents) : null,
 })
 const impact = capability({
   id: 'actions.impact',
@@ -454,6 +523,7 @@ const impact = capability({
   async run(call, input) {
     const { db, actor, site, page } = call
     const chosen = periodOf(call, input, '3m')
+    const payer = !!call.as('actions', 'buy')
     const found = await workImpact(db, actor, site.id, {
       ...chosen,
       ...(input.agent && { agent: AgentId.parse(input.agent) }),
@@ -463,8 +533,8 @@ const impact = capability({
     return {
       data: {
         searchConsole: found.connection,
-        current: sumOf(found.current),
-        compare: found.compare && sumOf(found.compare),
+        current: sumOf(found.current, payer),
+        compare: found.compare && sumOf(found.compare, payer),
         series: (found.series ?? []).map(({ from, to, sum }) => ({
           from,
           to,
@@ -483,7 +553,7 @@ const impact = capability({
           clicksAfter: entry.after?.clicks ?? null,
           positionBefore: entry.before?.position ?? null,
           positionAfter: entry.after?.position ?? null,
-          cost: euro(entry.chargedCents),
+          cost: payer ? euro(entry.chargedCents) : null,
         })),
       },
       period: chosen,
@@ -684,7 +754,7 @@ const runs = capability({
   input: RunListInput,
   output: RunList,
   rest: { method: 'GET', path: '/agent-runs' },
-  untrusted: ['items.connection', 'items.failure'],
+  untrusted: ['items.connection', 'items.model', 'items.failure'],
   example: { state: 'claimed' },
   async run(call, { state, agent, taskId, from, to }) {
     ordered(from, to)
@@ -698,11 +768,12 @@ const runs = capability({
       limit: Math.min(page.limit, 200),
       ...(page.after && { cursor: page.after }),
     })
+    const payer = found.costs && !!call.as('actions', 'buy')
     return {
-      data: { items: found.items.map(runOf) },
+      data: { items: found.items.map((run) => runOf(run, payer)) },
       next: found.nextCursor,
       source: 'calculated',
-      missing: found.costs ? [] : [{ fields: ['maximum', 'charged'], reason: 'no_right' }],
+      missing: payer ? [] : [{ fields: ['maximum', 'charged'], reason: 'no_right' }],
       link: addresses.sitePaths.agentRuns,
     }
   },
@@ -720,6 +791,7 @@ const run = capability({
   rest: { method: 'GET', path: '/agent-runs/{runId}' },
   untrusted: [
     'run.connection',
+    'run.model',
     'run.failure',
     'steps.program',
     'steps.text',
@@ -733,7 +805,7 @@ const run = capability({
     const found = await readAgentRun(db, actor, site.id, AgentRunId.parse(runId))
     return {
       data: {
-        run: runOf(found.run),
+        run: runOf(found.run, !!call.as('actions', 'buy')),
         steps: stepsOf(found.steps, owner(call)),
         results: found.results.map((result) => resultOf(result, owner(call))),
       },
@@ -782,7 +854,7 @@ export const actions = area(
             en: 'Shows the tasks of the Action Center, suggestions for new ones, matching pages with view pages, your own claims and changes on their way to the website. Free of charge. To work: free true, sort -priority, then actions_work with action claim. When asked to work through tasks, read seo_knowledge view skill, skill crawlfoundry-tasks first.',
           },
         },
-        { view: { tasks, suggestions, pages, mine: claims, changes } },
+        { view: { tasks, suggestions, review, archive, count, pages, mine: claims, changes } },
       ),
       tool(
         {
@@ -800,10 +872,11 @@ export const actions = area(
           },
         },
       ),
+      tool({ name: 'actions_reconcile', title: refresh.title, text: refresh.text }, refresh),
       working,
       ...changing.tools,
       ...agentTools.tools,
     ],
-    rest: [taskFile, impactFile, runs, run, stop, ...changing.rest, ...agentTools.rest],
+    rest: [taskFile, impactFile, runs, run, stop, ...changing.rest, ...agentTools.rest, start],
   },
 )

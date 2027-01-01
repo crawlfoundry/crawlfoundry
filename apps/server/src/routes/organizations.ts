@@ -1,11 +1,14 @@
+import { InvitationReceipt } from '@crawlfoundry/contracts/mail'
 import { requestLanguage } from '../language.ts'
 import { Hono } from 'hono'
 import { validator } from 'hono/validator'
 import type { ApplyGlobalResponse } from 'hono/client'
 import { z } from 'zod'
+import { ChatOptions, ChatSettings } from '@crawlfoundry/contracts/chat'
 import { OrganizationId, type Problem } from '@crawlfoundry/contracts/access'
 import {
   ActivityPage,
+  ClientBudgets,
   OrganizationResult,
   OrgView,
   SpendLimit,
@@ -28,6 +31,8 @@ import {
 import {
   SpendingJobs,
   SpendingJobsRequest,
+  SpendingOverview,
+  SpendingQuery,
   SpendingReport,
   SpendingRequest,
 } from '@crawlfoundry/contracts/spending-report'
@@ -44,6 +49,7 @@ import { ConnectionOverview, ConnectionSearch } from '@crawlfoundry/contracts/co
 import {
   connectionOverview,
   Fault,
+  chatSettings,
   organizationService,
   type headerBalanceService,
 } from '@crawlfoundry/core'
@@ -74,6 +80,8 @@ export function organizationRoutes(
   // In a hosted installation a new person proves the mailbox first (routes/signup.ts).
   invitationWay?: () => Promise<'direct' | 'code'>,
   visitor: ReturnType<typeof visitorAddress> = visitorAddress(false),
+  accepted?: (receipt: string) => Promise<void>,
+  spendingRate?: (org: string) => string | undefined,
 ) {
   const org = organizationService(db, key, samplePayments, origin)
   function check(req: Request) {
@@ -107,6 +115,30 @@ export function organizationRoutes(
         200,
       ),
     )
+    .get('/chat-settings', async (c) =>
+      respond(
+        c,
+        ChatOptions,
+        await chatSettings(db, await session(c.req.raw), id(c.req.param('organizationId'))),
+        200,
+      ),
+    )
+    .post(
+      '/chat-settings',
+      validator('json', (raw) => input(ChatSettings, raw)),
+      async (c) =>
+        respond(
+          c,
+          ChatOptions,
+          await chatSettings(
+            db,
+            await session(c.req.raw),
+            id(c.req.param('organizationId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
     .post(
       '/connection-overview',
       validator('json', (raw) => input(ConnectionSearch, raw)),
@@ -126,19 +158,20 @@ export function organizationRoutes(
     .post(
       '/site-handovers',
       validator('json', (raw) => input(HandoverCommand, raw)),
-      async (c) =>
-        respond(
-          c,
-          HandoverResult,
-          await org.handover(
-            await session(c.req.raw),
-            id(c.req.param('organizationId')),
-            c.req.valid('json'),
-            visitor(c),
-            requestLanguage(c.req.raw),
-          ),
-          200,
-        ),
+      async (c) => {
+        const input = c.req.valid('json')
+        const { change } = input
+        const result = await org.handover(
+          await session(c.req.raw),
+          id(c.req.param('organizationId')),
+          change.action === 'claim' ? { ...input, change: { ...change, receipt: undefined } } : input,
+          visitor(c),
+          requestLanguage(c.req.raw),
+        )
+        if (result.action === 'claim' && change.action === 'claim' && change.receipt)
+          await accepted?.(change.receipt)
+        return respond(c, HandoverResult, result, 200)
+      },
     )
     .get('/team', async (c) =>
       respond(
@@ -172,6 +205,14 @@ export function organizationRoutes(
         200,
       ),
     )
+    .get('/budgets', async (c) =>
+      respond(
+        c,
+        ClientBudgets,
+        await org.budgets(await session(c.req.raw), id(c.req.param('organizationId'))),
+        200,
+      ),
+    )
     .get('/spend-limit', async (c) =>
       respond(
         c,
@@ -198,11 +239,24 @@ export function organizationRoutes(
     .post(
       '/spending',
       validator('json', (raw) => input(SpendingRequest, raw)),
+      async (c) => {
+        const report = await org.spending(
+          await session(c.req.raw),
+          id(c.req.param('organizationId')),
+          c.req.valid('json'),
+        )
+        const eurPerUsd = report.supplier && spendingRate?.(report.organizationId)
+        return respond(c, SpendingReport, eurPerUsd ? { ...report, eurPerUsd } : report, 200)
+      },
+    )
+    .post(
+      '/spending/overview',
+      validator('json', (raw) => input(SpendingQuery, raw)),
       async (c) =>
         respond(
           c,
-          SpendingReport,
-          await org.spending(
+          SpendingOverview,
+          await org.spendingOverview(
             await session(c.req.raw),
             id(c.req.param('organizationId')),
             c.req.valid('json'),
@@ -372,14 +426,15 @@ export function organizationRoutes(
     )
     .post(
       '/invitations/accept',
-      validator('json', (raw) => input(InvitationTicket, raw)),
-      async (c) =>
-        respond(
-          c,
-          OrganizationResult,
-          await org.join(await session(c.req.raw, false), c.req.valid('json').token),
-          200,
-        ),
+      validator('json', (raw) =>
+        input(InvitationTicket.extend({ receipt: InvitationReceipt.optional() }), raw),
+      ),
+      async (c) => {
+        const { token, receipt } = c.req.valid('json')
+        const result = await org.join(await session(c.req.raw, false), token)
+        if (receipt) await accepted?.(receipt)
+        return respond(c, OrganizationResult, result, 200)
+      },
     )
     .post(
       '/invitations/register',

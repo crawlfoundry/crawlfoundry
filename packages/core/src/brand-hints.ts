@@ -1,4 +1,5 @@
-import { parse, type DefaultTreeAdapterTypes as Tree } from 'parse5'
+import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { parse } from './page-parser.ts'
 import { contrastOnWhite, textContrast } from '@crawlfoundry/contracts/documents'
 import { ImageRequestPath, sniffImage, type Fetched } from '@crawlfoundry/contracts/fetch'
 import { BrandHints } from '@crawlfoundry/contracts/shared-reports'
@@ -78,6 +79,7 @@ function fontKind(family: string) {
 export function brandHints(html: string, url: string) {
   const [primary, accent, used, fonts] = [new Votes(), new Votes(), new Votes(), new Votes()]
   const logos: Logo[] = []
+  const paths = new Set<string>()
   const color = (raw: string) => {
     const value = cssColor(raw)
     return value && colorful(value) ? value : undefined
@@ -86,7 +88,8 @@ export function brandHints(html: string, url: string) {
     const target = raw ? URL.parse(raw.trim(), url) : null
     if (!target || target.origin !== new URL(url).origin) return
     if (!ImageRequestPath.safeParse(target.pathname).success) return
-    if (logos.some(({ path }) => path === target.pathname)) return
+    if (paths.has(target.pathname)) return
+    paths.add(target.pathname)
     const dark = /white|weiss|negativ|invers|invert|on-dark/i.test(hint + target.pathname)
     logos.push({ path: target.pathname, dark })
   }

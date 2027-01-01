@@ -1,3 +1,5 @@
+import { useTexts } from './use-text-draft.ts'
+import { recoverable, type textStore } from './text-drafts.ts'
 import { useState, type FormEvent } from 'react'
 import { DocumentId, Profile, type Stored } from '@crawlfoundry/contracts/documents'
 import { Button, Field, Loading, Notice, TextArea } from '@crawlfoundry/ui'
@@ -9,6 +11,8 @@ import {
   type Company,
   type CompanyDecision,
   type CompanyField,
+  type CompanyProposal,
+  type CompanySource,
 } from './company-profile-api.ts'
 import { usePage } from './context.ts'
 import { RemoveDocument, useDocument, useSave } from './documents.tsx'
@@ -18,6 +22,7 @@ import { useKnowledgeRoute } from './knowledge-brief-api.ts'
 import { Side } from './knowledge-brief-side.tsx'
 import { isOpen, profileLimits, suggestions } from './knowledge-brief-view.ts'
 import { profileTitle } from './knowledge-data.ts'
+import { wordChanges, WordPair } from './knowledge-words.tsx'
 import type { Label } from './messages.ts'
 
 // The four sentences every agent starts with, and the goals a proposal may add.
@@ -70,7 +75,10 @@ const profileOf = (values: Partial<Record<CompanyField, string>>) =>
 type Values = Record<'brand' | 'offer' | 'audience' | 'tone', string>
 // What somebody typed stays per website while they look at a statement or another page. It keeps
 // the version it was written against, so it never overwrites a newer one.
-const drafts = new Map<string, { before: Stored | undefined; values: Values }>()
+const drafts = new WeakMap<
+  ReturnType<typeof textStore>,
+  { before: Stored | undefined; values: Values }
+>()
 
 function ProfileForm({
   before,
@@ -84,6 +92,7 @@ function ProfileForm({
   close: () => void
 }) {
   const { t, site } = usePage()
+  const scope = useTexts()
   const command = useSaving()
   const { save, pending, problem, retryable } = useSave(undefined, command)
   const old = before?.body.kind === 'profile' ? before.body : undefined
@@ -94,14 +103,15 @@ function ProfileForm({
     tone: old?.tone ?? '',
   }
   const [values, set] = useState(() => {
-    const draft = drafts.get(site.workspaceId)
+    const draft = drafts.get(scope)
     return draft && draft.before?.version === before?.version ? draft.values : first
   })
   const change = (next: Values) => {
     set(next)
-    drafts.set(site.workspaceId, { before, values: next })
+    if (Object.values(next).every(recoverable)) drafts.set(scope, { before, values: next })
+    else drafts.delete(scope)
   }
-  const drop = () => drafts.delete(site.workspaceId)
+  const drop = () => drafts.delete(scope)
   const next = profileOf(values)
   const fields = ['brand', 'offer', 'audience', 'tone'] as const
   const dirty = !old || fields.some((id) => values[id] !== first[id])
@@ -186,10 +196,11 @@ export function ProfileSide({
   saved: () => void
   close: () => void
 }) {
-  const { t, site } = usePage()
+  const { t } = usePage()
+  const scope = useTexts()
   const query = useDocument('profile', id)
   // The text under the person's hands stays, whatever arrives in the background.
-  const [held, hold] = useState(() => drafts.get(site.workspaceId)?.before)
+  const [held, hold] = useState(() => drafts.get(scope)?.before)
   if (!held && query.data) hold(query.data)
   return (
     <Side
@@ -201,7 +212,7 @@ export function ProfileSide({
           <RemoveDocument
             record={held}
             done={() => {
-              drafts.delete(site.workspaceId)
+              drafts.delete(scope)
               close()
             }}
           />
@@ -233,6 +244,56 @@ export function ProfileSide({
 // The overview cuts a longer goal. Saving that would lose the rest of the note.
 const cut = (company: Company) => (company.goal?.content.length ?? 0) >= profileLimits.goals
 
+function Sources({ sources }: { sources: Pick<CompanySource, 'ref' | 'quote'>[] }) {
+  return sources.map((source, index) => (
+    <blockquote key={index} className="kx-quote">
+      <mark>{source.quote}</mark>
+      <cite>
+        <bdi>{source.ref}</bdi>
+      </cite>
+    </blockquote>
+  ))
+}
+
+// What the proposal does to the words, next to what stays. Accepting takes over exactly this list.
+function WishedWords({
+  list: { words, sources },
+  before,
+}: {
+  list: NonNullable<CompanyProposal['body']['wordList']>
+  before: Profile['words']
+}) {
+  const { t } = usePage()
+  const { added, gone } = wordChanges(before ?? [], words)
+  const rest = words.length - added.length
+  const groups = [
+    ['kxWordsNew', added],
+    ['kxWordsGone', gone],
+  ] as const
+  return (
+    <section className="kx-ask" data-open={added.length + gone.length > 0 || undefined}>
+      <h3>{t('kxWords')}</h3>
+      {groups.map(
+        ([label, rows]) =>
+          rows.length > 0 && (
+            <div key={label}>
+              <p className="sub">{t(label)}</p>
+              <ul className="kx-wished">
+                {rows.map((word) => (
+                  <li key={word.avoid}>
+                    <WordPair {...word} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ),
+      )}
+      {rest > 0 && <p className="sub">{t('kxWordsRest', { count: rest })}</p>}
+      <Sources sources={sources} />
+    </section>
+  )
+}
+
 function ProposalForm({
   company,
   before,
@@ -260,6 +321,7 @@ function ProposalForm({
   if (!proposal) return null
   const values = Object.fromEntries(items.map(({ id, text }) => [id, text]))
   const next = profileOf(values)
+  const wished = proposal.body.wordList
   // The pane goes with its proposal, so the answer is told before the page reads again.
   const decide = (accepted: boolean, body: CompanyDecision) =>
     command.run(async () => {
@@ -278,7 +340,8 @@ function ProposalForm({
       documentId: before?.id ?? DocumentId.parse(ids.profile),
       version: before?.version ?? null,
       title: profileTitle(brand, before),
-      profile: next.data,
+      // The server refuses a list nobody was shown, so it goes along.
+      profile: wished ? { ...next.data, words: wished.words } : next.data,
       goal:
         goals && !cut(company) && goals !== goal?.content.trim()
           ? {
@@ -356,16 +419,10 @@ function ProposalForm({
             </div>
           )}
           {item.before && <p className="sub">{t('fpBefore', { text: item.before })}</p>}
-          {item.sources.map((source, index) => (
-            <blockquote key={index} className="kx-quote">
-              <mark>{source.quote}</mark>
-              <cite>
-                <bdi>{source.ref}</bdi>
-              </cite>
-            </blockquote>
-          ))}
+          <Sources sources={item.sources} />
         </div>
       ))}
+      {wished && <WishedWords list={wished} before={old?.words} />}
       {problem}
       {canManage ? (
         <div className="actions kx-do">

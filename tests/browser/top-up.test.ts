@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { Client } from 'pg'
 import type { Locator } from 'playwright'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
+import { InvoiceView } from '@crawlfoundry/contracts/customer-invoice'
 import {
   PaymentAccountResult,
   PaymentView,
@@ -20,6 +21,7 @@ import { ok } from '../features.ts'
 import { serveBundle } from './bundle.ts'
 import { guided } from './guide.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 async function sql(site: Local, query: string) {
   const db = new Client({ connectionString: site.urls.migrate })
@@ -29,6 +31,12 @@ async function sql(site: Local, query: string) {
   } finally {
     await db.end()
   }
+}
+// The credited amount stands large, what was paid with tax beside it.
+async function credited(dialog: Locator, net: string, gross: string) {
+  const result = dialog.getByRole('status').filter({ hasText: 'Guthaben aufgeladen' })
+  await result.filter({ hasText: new RegExp(`^${net}\\s*€`) }).waitFor()
+  await result.getByText(new RegExp(`^Bezahlt: ${gross}\\s*€ mit Steuer$`)).waitFor()
 }
 // Purchases made outside the browser, for the lists and decisions that follow them.
 async function buyer(site: Local, pay: (session: string) => string) {
@@ -73,14 +81,22 @@ async function buyer(site: Local, pay: (session: string) => string) {
   }
   return { until, read, buy }
 }
-// The customer asks on the balance page, the operator answers in the settings.
+// The customer asks on the balance page, the operator answers on the overview of the installation.
 function refunds(p: Awaited<ReturnType<typeof product>>, amount: string) {
-  const { page, site, dialog, click, accept } = p
+  const { page, site, dialog, accept } = p
   const list = page.getByRole('table', { name: 'Aufladungen' })
-  const wish = page.getByText(new RegExp(`möchte ${amount}\\s*€ zurück`))
+  const wish = page.getByRole('button', { name: /^Erstattung für Studio Nord/ })
+  const pane = page.getByRole('complementary', { name: 'Erstattung für Studio Nord' })
   const state = (text: string | RegExp) => list.getByText(text, { exact: true }).first().waitFor()
   const open = () => page.goto(site.origin + '/o/studio-nord/funds')
-  const operate = () => page.goto(site.origin + '/admin/payments')
+  const operate = async () => {
+    await page.goto(site.origin + '/admin')
+    await wish.click()
+    await pane
+      .getByText(new RegExp(`^${amount}\\s*€$`))
+      .first()
+      .waitFor()
+  }
   async function ask() {
     await open()
     await list.getByRole('button', { name: 'Erstattung' }).filter({ visible: true }).click()
@@ -88,33 +104,30 @@ function refunds(p: Awaited<ReturnType<typeof product>>, amount: string) {
     await accept('Anfrage senden')
     await state(new RegExp(`^Erstattung angefragt, ${amount}\\s*€$`))
     await operate()
-    await wish.waitFor()
   }
+  const labels = { reject: 'Ablehnen', approve: /^Erstatten · /, transfer: /^Buchen · / }
   async function decide(
-    choice: string,
-    label: string,
+    choice: keyof typeof labels,
     reference?: string,
     look?: (button: Locator) => Promise<void>,
   ) {
-    await click('Entscheiden')
-    await dialog.getByRole('combobox', { name: 'Entscheidung' }).selectOption(choice)
-    const button = dialog.getByRole('button', { name: label, exact: true })
-    await dialog.getByRole('textbox', { name: 'Grund' }).fill(' ')
+    if (reference) await pane.getByRole('button', { name: 'Selbst überwiesen' }).click()
+    const button = pane.getByRole('button', { name: labels[choice], exact: true })
+    await pane.getByRole('textbox', { name: 'Grund' }).fill(' ')
     assert.ok(await button.isDisabled())
-    await dialog.getByRole('textbox', { name: 'Grund' }).fill('Geprüft')
+    await pane.getByRole('textbox', { name: 'Grund' }).fill('Geprüft')
     if (reference) {
       assert.ok(await button.isDisabled())
-      await dialog.getByRole('textbox', { name: 'Bankreferenz aus dem Kontoauszug' }).fill(reference)
+      await pane.getByRole('textbox', { name: 'Bankreferenz aus dem Kontoauszug' }).fill(reference)
     }
     await look?.(button)
     if (choice !== 'reject') await p.screens(`admin-refund-${choice}${look ? '-looked' : ''}`)
     await button.click()
-    await dialog.waitFor({ state: 'hidden' })
-    await wish.waitFor({ state: 'hidden' })
+    await wish.waitFor({ state: 'detached' })
   }
   const available = (text: RegExp) =>
     page.locator('header .header-funds strong').filter({ hasText: text }).waitFor()
-  return { list, state, open, operate, ask, decide, available }
+  return { list, state, open, operate, ask, decide, available, pane }
 }
 
 await test('without a payment provider the balance page offers no top-up', async () => {
@@ -147,22 +160,19 @@ await test('a top-up survives a lost answer, is credited once and can be refunde
   const balance = page.locator('.fd-page .pay-available')
   await balance.filter({ hasText: /Verfügbares Guthaben\s*0,00\s*€/ }).waitFor()
   await click('Guthaben aufladen')
-  await dialog.getByText('Verfügbares Guthaben', { exact: true }).waitFor()
-  await dialog
-    .getByText(/^0,00\s*€$/)
-    .first()
-    .waitFor()
+  // The amount comes first, the price with its consent stands on the next page.
   const pay = dialog.getByRole('button', { name: 'Weiter zu Polar' })
+  const review = dialog.getByRole('button', { name: 'Betrag prüfen' })
   const customerAmount = dialog.getByRole('textbox', { name: /Wunschbetrag in Euro/ })
   await dialog.getByRole('radio', { name: /^5,00/ }).check()
   assert.equal(await customerAmount.inputValue(), '5')
-  assert.ok(await pay.isEnabled())
+  assert.ok(await review.isEnabled())
   for (const invalid of ['', '4', '5,50', '2000', '2e1', '201']) {
     await customerAmount.fill(invalid)
-    assert.ok(await pay.isDisabled())
+    assert.ok(await review.isDisabled())
   }
   await customerAmount.fill('17')
-  assert.ok(await pay.isEnabled())
+  assert.ok(await review.isEnabled())
   assert.equal(orders.length, 0)
   await page.setViewportSize({ width: 375, height: 812 })
   assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth))
@@ -170,9 +180,17 @@ await test('a top-up survives a lost answer, is credited once and can be refunde
   const choose = async () => {
     await dialog.getByRole('radio', { name: /^50,00/ }).check()
     assert.equal(await customerAmount.inputValue(), '50')
+    await review.click()
+    // The price stands there for a moment before the button takes the click.
+    await pay.and(page.locator(':not([aria-disabled])')).waitFor()
     assert.ok(await pay.isEnabled())
   }
   await choose()
+  await dialog.getByText('Verfügbares Guthaben', { exact: true }).waitFor()
+  await dialog
+    .getByText(/^0,00\s*€$/)
+    .first()
+    .waitFor()
   await p.screens('top-up')
   await pay.click()
   await dialog.getByRole('alert').waitFor()
@@ -183,16 +201,17 @@ await test('a top-up survives a lost answer, is credited once and can be refunde
   assert.equal(orders[0]?.business, false)
   await page.unroute(start)
 
-  // Leaving the provider charges nothing. The next attempt is a purchase of its own.
+  // Leaving the provider proves nothing about the money. The next attempt is a purchase of its own.
   await page.getByText('Zurück ohne Zahlung').click()
-  await dialog.getByText('Zahlung abgebrochen').waitFor()
+  await dialog.getByText('Du hast die Bezahlseite verlassen').waitFor()
+  assert.equal(await dialog.getByText(/nichts abgebucht/).count(), 0)
   await dialog.getByRole('button', { name: 'Noch einmal versuchen' }).click()
   await choose()
   await pay.click()
   await page.getByText('Bezahlung nachstellen').click()
-  await dialog.getByText(/50,00\s*€ sind gutgeschrieben/).waitFor()
+  await credited(dialog, '50,00', '59,50')
   const returned = page.url()
-  await dialog.getByRole('button', { name: 'Fertig' }).click()
+  await dialog.getByRole('button', { name: 'Schließen' }).click()
   await dialog.waitFor({ state: 'hidden' })
   assert.equal(page.url(), url)
   const funds = page.locator('header .header-funds')
@@ -202,11 +221,14 @@ await test('a top-up survives a lost answer, is credited once and can be refunde
 
   // The same way back again books nothing more.
   await page.goto(returned + '&customer_session_token=discard')
-  await dialog.getByText(/50,00\s*€ sind gutgeschrieben/).waitFor()
+  await credited(dialog, '50,00', '59,50')
   assert.equal(page.url(), returned)
-  await dialog.getByRole('button', { name: 'Fertig' }).click()
+  await dialog.getByRole('link', { name: 'Zurück zum Dashboard' }).click()
+  await page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
   await funds.filter({ hasText: /50,00\s*€/ }).waitFor()
+  await page.goto(url)
   const list = page.getByRole('table', { name: 'Aufladungen' })
+  await list.getByText('Gutgeschrieben', { exact: true }).waitFor()
   assert.equal(await list.getByText('Gutgeschrieben', { exact: true }).count(), 1)
 
   // The refund stays reachable on a phone and locks only its own amount.
@@ -238,14 +260,14 @@ await test('the operator decides on refunds, and a dispute is shown until it is 
 
   await ask()
   await p.screens('admin-payments')
-  await decide('reject', 'Ablehnen')
+  await decide('reject')
   await open()
   await state('Gutgeschrieben')
   await available(/^50,00\s*€$/)
   assert.equal(sample.sim.refunds.size, 0)
 
   await ask()
-  await decide('approve', 'Erstattung freigeben')
+  await decide('approve')
   await shop.until(({ items }) => items[0]?.refundedNetCents === 1250)
   await open()
   await state(/^12,50\s*€ erstattet$/)
@@ -292,7 +314,7 @@ await test('a refund the provider refuses comes back to the operator, who return
   await using p = await product(undefined, undefined, undefined, {
     payments: { providers: sim.providers() },
   })
-  const { page, site, dialog, click } = p
+  const { page, site } = p
   const { org } = site.fixture
   const now = Date.now()
   await sql(
@@ -325,11 +347,11 @@ await test('a refund the provider refuses comes back to the operator, who return
   assert.equal(PaymentAccountResult.parse(await enabled.json()).result, 'ok')
   const shop = await buyer(site, sim.pay)
   await shop.buy(5000)
-  const { state, open, operate, ask, decide, available } = refunds(p, '10,00')
+  const { state, open, operate, ask, decide, available, pane } = refunds(p, '10,00')
 
   await ask()
   sim.refundFaults.push({ status: 402 })
-  await decide('approve', 'Erstattung freigeben')
+  await decide('approve')
   const noted = async (query: string) => {
     for (let i = 0; i < 100; i++) {
       if (await sql(site, 'SELECT FROM billing.payment_delivery WHERE ' + query)) return
@@ -339,9 +361,9 @@ await test('a refund the provider refuses comes back to the operator, who return
   }
   await noted("kind='refund' AND refund_state='refused' AND outcome='failed'")
   await operate()
-  await page.getByText(/^Der Anbieter hat die Erstattung nicht angenommen/).waitFor()
+  await pane.getByText(/^Der Anbieter hat die letzte Erstattung nicht angenommen/).waitFor()
   await p.screens('admin-refund-refused')
-  await decide('transfer', 'Selbst überwiesen', 'Ref 4711')
+  await decide('transfer', 'Ref 4711')
   assert.equal(sim.refunds.size, 0)
   await open()
   await state(/^10,00\s*€ erstattet$/)
@@ -350,7 +372,7 @@ await test('a refund the provider refuses comes back to the operator, who return
   // Stripe breaks off. Nobody knows whether the money has left, so nobody can decide.
   await ask()
   sim.refundFaults.push({ status: 500 })
-  await decide('approve', 'Erstattung freigeben')
+  await decide('approve')
   const unanswered = "outcome IS NULL AND refund_state='sent' AND "
   const again = async (then: string, change = '') => {
     await sql(
@@ -362,12 +384,10 @@ await test('a refund the provider refuses comes back to the operator, who return
   await noted(unanswered + 'attempts=1')
   await again(unanswered + 'attempts=2 AND refund_sends=2')
   await operate()
-  await page.getByText(/^Stripe hat nicht eindeutig geantwortet/).waitFor()
-  await click('Ansehen')
-  await dialog.getByText(/ohne Antwort am \d/).waitFor()
-  assert.equal(await dialog.getByRole('combobox').count(), 0)
+  await pane.getByText(/Stripe hat nicht eindeutig geantwortet.* ohne Antwort am \d/).waitFor()
+  assert.equal(await pane.getByRole('textbox').count(), 0)
+  assert.equal(await pane.getByRole('button', { name: /^(Erstatten|Buchen|Ablehnen)/ }).count(), 0)
   await p.screens('admin-refund-waiting')
-  await dialog.getByRole('button', { name: 'Schließen' }).last().click()
   const back = (hours: number) =>
     ['first', 'last', 'absent']
       .map((name) => `,refund_${name}_at=refund_${name}_at-${hours * 3_600_000}`)
@@ -375,11 +395,11 @@ await test('a refund the provider refuses comes back to the operator, who return
   await again(unanswered + 'refund_absent_at IS NOT NULL', back(25))
   await again("refund_state='absent' AND outcome='failed'", back(2))
   await operate()
-  await page.getByText(/^Stripe zeigt keine Erstattung/).waitFor()
-  await decide('transfer', 'Selbst überwiesen', 'Ref 4712', async (button) => {
+  await pane.getByText(/^Der Auftrag blieb ohne Antwort/).waitFor()
+  await decide('transfer', 'Ref 4712', async (button) => {
     assert.ok(await button.isDisabled())
-    await dialog.getByRole('button', { name: 'Bei Stripe öffnen' }).waitFor()
-    await dialog.getByRole('checkbox', { name: /dort keine Erstattung gefunden/ }).check()
+    await pane.getByRole('button', { name: 'Bei Stripe öffnen' }).waitFor()
+    await pane.getByRole('checkbox', { name: /dort keine Erstattung gefunden/ }).check()
   })
   assert.equal(sim.refunds.size, 0)
   await open()
@@ -442,6 +462,7 @@ await test('our own sale asks for the seller and the buyer in place and leaves a
     await visible('Noch keine Rechnungen')
     await p.screens('invoices-empty')
     await click('Guthaben aufladen')
+    await accept('Betrag prüfen')
     await dialog.getByRole('form', { name: 'Rechnungsangaben' }).waitFor()
     assert.equal(await dialog.getByRole('button', { name: 'Weiter zu Stripe' }).count(), 0)
     await fill({ 'Straße und Hausnummer': 'Allee 1', PLZ: '20095', Ort: 'Фирма' })
@@ -490,6 +511,16 @@ await test('our own sale asks for the seller and the buyer in place and leaves a
     await preview.getByRole('button', { name: 'Noch einmal per E-Mail senden' }).click()
     await dialog.getByText(/gerade erst gesendet/).waitFor()
     await accept('Verstanden')
+    await preview.locator('button[aria-haspopup="dialog"]').click()
+    await dialog.getByRole('button', { name: 'Noch einmal per E-Mail senden' }).click()
+    await dialog
+      .getByRole('status')
+      .filter({ hasText: /gerade erst gesendet/ })
+      .waitFor()
+    assert.equal(await dialog.count(), 1)
+    await accept('Verstanden')
+    await dialog.getByRole('button', { name: /als PDF herunterladen$/ }).waitFor()
+    await dialog.getByRole('button', { name: 'Schließen' }).click()
     await click('Ändern')
     await fill({ 'Straße und Hausnummer': 'Neue Allee 2' })
     await dialog.getByRole('checkbox', { name: /^Rechnung TEST-.* neu ausstellen/ }).check()
@@ -505,7 +536,50 @@ await test('our own sale asks for the seller and the buyer in place and leaves a
     await page.setViewportSize({ width: 1440, height: 940 })
     await p.screens('invoice-large')
     await dialog.getByRole('button', { name: 'Schließen' }).click()
-    await click('Sprache wechseln · EN')
+    const sent = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    await page.route(
+      '**/api/v1/organizations/*/invoices',
+      async (route) => {
+        const response = await route.fetch()
+        sent.resolve()
+        await release.promise
+        await route.fulfill({ response })
+      },
+      { times: 1 },
+    )
+    await preview.getByRole('button', { name: 'Groß ansehen' }).click()
+    await accept('Noch einmal per E-Mail senden')
+    await sent.promise
+    await accept('Schließen')
+    const returned = page.waitForResponse((r) => r.url().endsWith('/invoices'))
+    release.resolve()
+    await (await returned).finished()
+    await preview.getByRole('button', { name: 'Groß ansehen' }).click()
+    await dialog.getByRole('button', { name: /als PDF herunterladen$/ }).waitFor()
+    assert.equal(await dialog.locator('.ci-reply').count(), 0)
+    await accept('Schließen')
+
+    // Split the two real documents across pages and select the older one explicitly.
+    await page.route('**/invoices/page/*', async (route) => {
+      const url = route.request().url()
+      const response = await route.fetch({ url: url.replace(/\/2$/, '/1') })
+      const view = InvoiceView.parse(await response.json())
+      const items = view.items.filter((item) =>
+        url.endsWith('/2') ? item.kind === 'amendment' : item.kind === 'invoice',
+      )
+      await route.fulfill({ response, json: InvoiceView.parse({ ...view, items, total: 9 }) })
+    })
+    await page.goto(invoices)
+    await paper.click()
+    await preview.getByRole('button', { name: /000001 als PDF/ }).waitFor()
+    await page.locator('.ci-left').getByRole('button', { name: 'Nächste Seite' }).click()
+    await preview.getByRole('button', { name: /000002 als PDF/ }).waitFor()
+    assert.equal(await preview.getByRole('button', { name: /000001 als PDF/ }).count(), 0)
+    await page.unroute('**/invoices/page/*')
+    await page.goto(invoices)
+    await paper.waitFor()
+    await switchLanguage(page, 'EN')
     await page.getByRole('heading', { name: 'Invoice details' }).waitFor()
     await p.screens('invoices-en')
   })
@@ -578,7 +652,7 @@ await test('the list of top-ups names a purchase without usable balance, an olde
 await test('a member with billing rights tops up, a reader sees nothing, older top-ups are on the next page', async () => {
   const sample = samplePolar()
   await using p = await product(undefined, undefined, undefined, { payments: sample.payments })
-  const { page, site, click } = p
+  const { page, site } = p
   await sample.enable(site)
   const url = site.origin + '/o/studio-nord/funds'
   const { reader, a } = site.fixture
@@ -604,10 +678,11 @@ await test('a member with billing rights tops up, a reader sees nothing, older t
   await theirs.getByRole('button', { name: 'Guthaben aufladen' }).click()
   const dialog = theirs.getByRole('dialog')
   await dialog.getByRole('radio', { name: /^20,00/ }).check()
+  await dialog.getByRole('button', { name: 'Betrag prüfen' }).click()
   await dialog.getByRole('checkbox', { name: /Für ein Unternehmen kaufen/ }).check()
   await dialog.getByRole('button', { name: 'Weiter zu Polar' }).click()
   await theirs.getByText('Bezahlung nachstellen').click()
-  await dialog.getByText(/20,00\s*€ sind gutgeschrieben/).waitFor()
+  await credited(dialog, '20,00', '23,80')
   await dialog.getByRole('button', { name: 'Fertig' }).click()
   const table = { name: 'Aufladungen' }
   await theirs.getByRole('table', table).getByText('Gutgeschrieben', { exact: true }).waitFor()
@@ -637,7 +712,7 @@ await test('a member with billing rights tops up, a reader sees nothing, older t
   await page.goto(page.url())
   await page.getByText('1 bis 25 von 26', { exact: true }).waitFor()
   assert.equal(await list.getByText('Gutgeschrieben', { exact: true }).count(), 25)
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   const panel = page.locator('.pay-purchases')
   await panel.getByText('1 to 25 of 26', { exact: true }).waitFor()
   await panel.getByRole('button', { name: 'Next page' }).click()

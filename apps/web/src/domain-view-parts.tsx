@@ -356,6 +356,8 @@ export function Missing({
 }
 export const blockLabel = {
   daily: 'dvBlockDaily',
+  ads: 'mrPaid',
+  losses: 'mrLostKeywords',
   figures: 'dvBlockFigures',
   rankings: 'dvBlockRankings',
   rivals: 'dvBlockRivals',
@@ -380,6 +382,19 @@ export function Renew({ shared, block }: { shared: Shared; block: Block }) {
         <Icon name="loading" />
         {t('dvRunningShort')}
       </span>
+    )
+  const optional = block === 'ads' || block === 'losses'
+  if (optional && status.state === 'missing' && shared.canBuy && price !== undefined)
+    return (
+      <Button
+        variant="ghost"
+        icon="download"
+        disabled={shared.busy}
+        title={t(blockLabel[block])}
+        onClick={() => shared.buy(status.due)}
+      >
+        {t('dvFetch')} · {euro(price, locale)}
+      </Button>
     )
   if ((status.state !== 'stale' && status.state !== 'failed') || !shared.canBuy || price === undefined)
     return null

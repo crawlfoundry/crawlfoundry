@@ -810,7 +810,7 @@ function Schedule() {
     <div className="stack ln-area">
       <AreaHead target={target} shown={null} looking={() => look(true)} />
       <AutomationToolView tool="links" />
-      {looking && <OtherDomain close={() => look(false)} />}
+      {looking && <OtherDomain target={target} close={() => look(false)} />}
     </div>
   )
 }

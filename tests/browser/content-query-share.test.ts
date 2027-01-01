@@ -22,8 +22,18 @@ await test('compare Google landing pages and plan the loss of the other URL usin
     const request = z
       .object({ dimensions: z.array(z.string()), endDate: z.string(), type: z.string() })
       .parse(JSON.parse(input.body))
-    if (request.type !== 'web' || request.dimensions.join(',') !== 'query,page') return result
+    const dimensions = request.dimensions.join(',')
+    if (request.type !== 'web' || !['page', 'query,page'].includes(dimensions)) return result
     const previous = request.endDate < '2026-11-15'
+    // The other page lost clicks as a whole as well, not only for this search.
+    if (dimensions === 'page') {
+      const row = {
+        ...{ keys: [alternate], clicks: previous ? 8 : 3, impressions: previous ? 40 : 30 },
+        position: 5,
+      }
+      const { rows, ...rest } = z.looseObject({ rows: z.array(z.unknown()) }).parse(JSON.parse(result))
+      return JSON.stringify({ ...rest, rows: [...rows, row] })
+    }
     return JSON.stringify({
       responseAggregationType: 'byPage',
       rows: [

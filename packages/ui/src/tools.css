@@ -254,9 +254,6 @@
   flex: 1 1 380px;
   contain: size;
 }
-.tl-scroll.low {
-  flex-basis: 200px;
-}
 .tl-scroll.short {
   max-height: 250px;
 }

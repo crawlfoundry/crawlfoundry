@@ -13,6 +13,7 @@ import type { ResultCourse } from '@crawlfoundry/contracts/result-pages'
 import { LineChart, Mark, type Line } from './competitors-chart.tsx'
 import { sideOf } from './competitors-data.ts'
 import { displayDate, usePage } from './context.ts'
+import { useCrumb } from './page-path.ts'
 import { downloadBlob } from './delimited.ts'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
 import { rankingOptions } from './period-range.ts'
@@ -45,21 +46,12 @@ export function PhraseHead({
   actions?: ReactNode
 }) {
   const { t, go, href, site } = usePage()
+  const crumb = useCrumb()
   const target = (id?: PhraseView) => ({ site: site.workspaceId, ...subjectSearch(subject, id) })
   return (
     <PageHeader<PhraseView>
-      lead={
-        <Button
-          variant="ghost"
-          icon="left"
-          className="icon-only"
-          aria-label={t('srpToHits')}
-          title={t('srpToHits')}
-          href={href('/ergebnisse', target())}
-          onClick={() => go('/ergebnisse', target())}
-        />
-      }
-      title={<bdi>{subject.phrase}</bdi>}
+      trail={[crumb(t('srpTitle'), '/ergebnisse', target())]}
+      title={<span dir="auto">{subject.phrase}</span>}
       tabs={{
         label: t('srpViews'),
         selected: view,
@@ -89,7 +81,6 @@ function Together({ subject }: { subject: Subject }) {
     }
     return (
       <Button
-        variant="ghost"
         icon={icon}
         className="icon-only"
         disabled={!next}
@@ -243,7 +234,10 @@ function Course({
   const blank = months.map(({ at }) => at === null)
   const latest = data.months.findLast(({ at }) => at !== null)
   const archive = new Set(months.filter((m) => m.archive).map((m) => m.month))
-  const monthLabel = (month: string) => monthText(month, locale) + (archive.has(month) ? ' *' : '')
+  const unread = new Map(months.filter((m) => m.unknown).map((m) => [m.month, m.unknown]))
+  const monthLabel = (month: string) =>
+    monthText(month, locale) + (archive.has(month) ? ' *' : '') + (unread.has(month) ? ' ?' : '')
+  const gap = unread.size ? 'srpCourseGaps' : blank.some(Boolean) ? 'srpGapsAndBlank' : 'srpGaps'
   const place = placeText({ ...subject, town: data.town }, locale, t)
   return (
     <>
@@ -267,7 +261,7 @@ function Course({
                     !on && !own && full
                       ? t('srpSitesFull', { count: rivals })
                       : none
-                        ? t('srpSiteNone')
+                        ? t(unread.size ? 'srpUnknown' : 'srpSiteNone')
                         : host
                   }
                   onClick={() => toggle(host, own)}
@@ -290,7 +284,11 @@ function Course({
               format={(value) => String(Math.round(value))}
               dayText={monthLabel}
               dayHint={(month) =>
-                monthLabel(month) + (archive.has(month) ? ' · ' + t('srpArchive') : '')
+                [
+                  monthLabel(month),
+                  ...(archive.has(month) ? [t('srpArchive')] : []),
+                  ...(unread.get(month) ?? []).map((n) => t('srpUnreadable', { n })),
+                ].join(' · ')
               }
               label={t('srpMonthly')}
               blank={{ days: blank, text: t('srpNotFetched') }}
@@ -306,7 +304,7 @@ function Course({
           {command.problem}
           <footer className="srp-foot">
             <span className="page-stand">
-              {t(blank.some(Boolean) ? 'srpGapsAndBlank' : 'srpGaps')}
+              {t(gap)}
               {archive.size > 0 && ' * ' + t('srpArchive')}
             </span>
             {data.running ? (
@@ -379,8 +377,12 @@ function CourseTable({
           {sites.map(({ host, positions }) => (
             <tr key={host}>
               <th scope="row">{host}</th>
-              {months.map(({ month, at }, i) => (
-                <td key={month}>{at === null ? t('srpNotFetched') : (positions[from + i] ?? '–')}</td>
+              {months.map(({ month, at, unknown }, i) => (
+                <td key={month}>
+                  {at === null
+                    ? t('srpNotFetched')
+                    : (positions[from + i] ?? (unknown ? t('srpUnknown') : '–'))}
+                </td>
               ))}
             </tr>
           ))}

@@ -8,6 +8,7 @@ import {
 } from '@crawlfoundry/contracts/audit'
 import { Button, Notice, Loading } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
+import { keepRows } from './feature-state.tsx'
 import { api, errorLabel, RequestError } from './api.ts'
 
 type Row = Operation & { site: WorkspaceOverview }
@@ -22,8 +23,10 @@ export function useJobList(active: boolean) {
   })
   const paged =
     active && !!data.view && (!!site.counts || site.operations.length > jobsPerPage || !!search.position)
+  const queryKey = ['jobs', generation, query.data]
   const request = useQuery({
-    queryKey: ['jobs', generation, query.data],
+    queryKey,
+    placeholderData: keepRows(queryKey),
     enabled: paged && query.success,
     queryFn: ({ signal }) =>
       query.success ? api.jobs(data.identity.session, query.data, signal) : null,
@@ -44,8 +47,9 @@ export function useJobList(active: boolean) {
     rows,
     paged,
     total: paged ? result?.total : rows.length,
-    next: result?.next,
-    previous: result?.previous,
+    // Rows still on their way have no next ones yet, the shown ones already led here.
+    next: request.isPlaceholderData ? undefined : result?.next,
+    previous: request.isPlaceholderData ? undefined : result?.previous,
     status:
       paged && (!query.success || request.isError) ? (
         <Notice

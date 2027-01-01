@@ -47,7 +47,10 @@ export const localVolumeMessages = {
     'Suchvolumen {place}, älteste Werte vom {date}.',
     'Search volume {place}, oldest values from {date}.',
   ],
-  lvUsd: ['Klickpreise in US-Dollar.', 'Click prices in US dollars.'],
+  lvUsd: [
+    'Wähle einen Klickpreis mit Tab, um den Originalpreis zu sehen.',
+    'Focus a click price to see the original amount.',
+  ],
   lvState: ['Stand vor Ort', 'Local state'],
   lvCpc: ['Klickpreis vor Ort', 'Local click price'],
   lvAt: ['Werte vor Ort vom', 'Local values from'],

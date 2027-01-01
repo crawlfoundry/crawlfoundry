@@ -10,7 +10,12 @@ import { automationService, changeDataWork, createDataWork, dataWorkList } from 
 import { MarketSupplier, simulatedMarket, type SupplierScope } from '@crawlfoundry/core/market-supplier'
 import type { Transport } from '@crawlfoundry/core/providers'
 import { reconcileAutomationCompletions, runAutomationPlannerTick } from '@crawlfoundry/core/worker'
-import { listScopes } from '@crawlfoundry/database'
+import { z } from 'zod'
+import { TaskSuggestion } from '@crawlfoundry/contracts/task-work'
+import { moduleQuery } from '../../packages/core/src/modules.ts'
+import { DocumentId } from '@crawlfoundry/contracts/documents'
+import { storeDocument } from '@crawlfoundry/core'
+import { taskWork, listScopes } from '@crawlfoundry/database'
 import { marketProcessor } from '@crawlfoundry/worker/market'
 import { agreedCloud } from '../cloud-purchase.ts'
 import { setup, type TestSystem } from '../setup.ts'
@@ -129,9 +134,9 @@ await test('both names in SQL follow the same rule as marketNames', async () => 
   const hosts = [
     bare,
     'shop.' + bare,
-    'xn--mller-kva.de',
-    'www2.shop.de',
-    'wwwshop.de',
+    'xn--bcher-kva.example',
+    'www2.shop.example',
+    'wwwshop.example',
     'a.b',
     'www.www',
     'www.de',
@@ -229,7 +234,12 @@ await test('gaps and linked pages of a www website become work under both names'
   const { a, b, c, owner, other } = t.fixture
   // Only the worker stores purchased reports. Simulate stored deliveries directly.
   await t.admin.query('ALTER TABLE data.document DISABLE TRIGGER market_report_guard')
-  const row = (position: number) => ({ phrase: 'roses', position, url: 'https://rival.example/roses' })
+  const row = (position: number) => ({
+    phrase: 'Kletterrosen düngen',
+    stats: { volume: 70 },
+    position,
+    url: 'https://rival.example/roses',
+  })
   const gap = (domain: string, ago: number, rows: object[] = [row(3)]) =>
     save(t, a, 'domainReport', ago, {
       domain,
@@ -245,9 +255,31 @@ await test('gaps and linked pages of a www website become work under both names'
         rows: [{ url: 'https://www.garden.example/old', status, links: 12 }],
       },
     })
-  const sources = async () =>
-    (await createDataWork(t.app, owner, a, {})).packages.map((task) => task.source).sort()
+  const sources = async () => {
+    const preview = await createDataWork(t.app, owner, a, {})
+    const refs = preview.suggestions?.map((item) => item.ref)
+    if (!refs?.length) return []
+    return (await createDataWork(t.app, owner, a, { refs })).packages.map((task) => task.source).sort()
+  }
   await rename(t, a, www)
+  await storeDocument(t.app, owner, a, {
+    id: DocumentId.parse(randomUUID()),
+    version: null,
+    title: 'Profil',
+    maximumCents: 0,
+    body: {
+      kind: 'profile',
+      brand: 'Garten Beispiel',
+      audience: 'Gärtner',
+      tone: null,
+      offer: 'Wir zeigen dir, wie du Kletterrosen düngen kannst.',
+      words: [],
+    },
+  })
+  await t.admin.query(
+    "INSERT INTO data.competitor(workspace_id,host,state,sources,created_at,updated_at,confirmed_at) VALUES($1,'rival.example','confirmed',ARRAY['manual'],1,1,1)",
+    [a],
+  )
   await gap('other.example', 6)
   await pages('shop.garden.example', 6, 404)
   assert.deepEqual(await sources(), [])
@@ -307,8 +339,8 @@ await test('market signals and spam of a www website come from its newest list',
       report: { type: 'referrers', rows: [{ domain: source, links: 4, spam: 80 }] },
     })
   const signals = async (site = a) =>
-    (await createDataWork(t.app, owner, site, {})).packages
-      .flatMap(({ before }) => (before.state === 'retained' ? [before.snapshot] : []))
+    (await moduleQuery('agents', t.app, owner, site, z.array(TaskSuggestion), taskWork.suggestions))
+      .map(({ finding }) => finding)
       .flatMap((s) =>
         s.source === 'market'
           ? [`${s.signal} ${s.keyword} ${s.position}`]
@@ -322,20 +354,20 @@ await test('market signals and spam of a www website come from its newest list',
   // A list under the www name recognizes the results of its own website.
   await words(www, 9, { roses: 5 })
   await spam(www, 9, 'old-spam.example')
-  const imported = ['spam old-spam.example', 'striking roses 5']
-  assert.deepEqual(await signals(), imported)
+  assert.deepEqual(await signals(), ['spam old-spam.example', 'striking roses 5'])
+  assert.deepEqual((await createDataWork(t.app, owner, a, {})).suggestions, [])
 
   // Five strong but older keywords neither return nor take the five places of a signal.
   await words(www, 3, { s1: 5, s2: 5, s3: 5, s4: 5, s5: 5 }, 900)
   await spam(www, 3, 'older-spam.example')
   await words(bare, 1, { roses: 14, tulips: 4 })
   await spam(bare, 1, 'new-spam.example')
-  const joined = [...imported, 'pageTwo roses 14', 'spam new-spam.example', 'striking tulips 4'].sort()
-  assert.deepEqual(await signals(), joined)
+  // Nothing was adopted, so only what the newest lists say remains.
+  assert.deepEqual(await signals(), ['pageTwo roses 14', 'spam new-spam.example', 'striking tulips 4'])
 
   // An import still saves the own website under www. When it is newer, it counts.
   await words(www, 0, { lilies: 7 })
-  assert.deepEqual(await signals(), [...joined, 'striking lilies 7'].sort())
+  assert.deepEqual(await signals(), ['spam new-spam.example', 'striking lilies 7'])
 
   // Lists merged before this change miss their positions until the upkeep rebuilds them.
   const position = async () =>

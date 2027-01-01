@@ -36,11 +36,18 @@ await test('existing connections become confirmed projects of their own organiza
       row,
     )
   await db.query('COMMIT')
-  const connections = async () =>
-    (await db.query('SELECT * FROM app.repository_connection ORDER BY repository_id')).rows as unknown[]
+  const connections = async () => {
+    const { rows } = await db.query<Record<string, unknown>>(
+      'SELECT * FROM app.repository_connection ORDER BY repository_id',
+    )
+    return rows
+  }
   const before = await connections()
   await upgrade('all')
-  assert.deepEqual(await connections(), before)
+  assert.deepEqual(
+    await connections(),
+    before.map((row) => ({ ...row, project_hint: null, bound_at: null })),
+  )
 
   const app = await openDatabase({
     url: urls.app,

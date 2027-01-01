@@ -11,6 +11,7 @@ import { DocumentId } from '@crawlfoundry/contracts/documents'
 import { VisibilityAction, type VisibilityProvider } from '@crawlfoundry/contracts/visibility'
 import { storeDocument, visibilityService } from '@crawlfoundry/core'
 import { MarketSupplier } from '@crawlfoundry/core/market-supplier'
+import { installationMeter } from '@crawlfoundry/core/provider-settings'
 import type { ProviderRequest } from '@crawlfoundry/core/providers'
 import { processVisibilityApps } from '@crawlfoundry/core/worker'
 import { agents, type Principal } from '@crawlfoundry/database'
@@ -242,15 +243,23 @@ for (const place of places)
     await test(`AI visibility: ${name}, answered and on its way, ${place}`, async () => {
       await using resources = new AsyncDisposableStack()
       const t = await installation(place, resources)
+      const grantId = randomUUID()
       if (t.cloud) {
+        // The Cloud answers only from the account its operator stored, within the monthly limit.
+        await t.db.query(
+          `INSERT INTO app.provider_setting(kind,settings,sealed,grant_id,version,updated_at)
+           VALUES('openrouter','{"monthlyLimitCents":5000}','simulated',$1,1,1)`,
+          [grantId],
+        )
         const channel = { channel: 'cloud', supplier: 'openrouter', open: true, by: 'operator' } as const
         await setPurchaseChannel(t.db, channel)
         const accountHash = fingerprint('openrouter-account')
         await t.cloud.agree({ supplier: 'openrouter', accountHash, products: ['visibility'] })
       }
       const wait = gate()
+      const openrouter = { apiKey: 'simulated-key-for-test', eurPerUsd: '1' }
       const ai = visibilityService(t.app, {
-        openrouter: { apiKey: 'simulated-key-for-test', eurPerUsd: '1' },
+        openrouter,
         transports: {
           openrouter: async (request: ProviderRequest) => {
             await wait.pass()
@@ -262,6 +271,10 @@ for (const place of places)
           },
         },
       })
+      if (t.cloud) {
+        const binding = { grantId, version: 1, priceVersion: 1, validUntil: null, tariffAt: 0 }
+        ai.configure({ openrouter: { ...openrouter, binding } }, installationMeter(t.app))
+      }
       const work = async () => {
         for (let n = 0; n < (form === 'run-batch' ? 3 : 0); n++) {
           await ai.runBatches(signal)

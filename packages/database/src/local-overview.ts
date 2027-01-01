@@ -4,6 +4,9 @@ import {
   areaMaxRadiusM,
   AreaDeviceList,
   AreaPosition,
+  buildAreaPoints,
+  mapsZoom,
+  type AreaSchedule,
   DocumentId,
   localHoldDays,
   localOverviewCourse,
@@ -28,22 +31,51 @@ const Spot = z.object({
   // The newest measurement.
   document: DocumentId,
 })
-// Whatever was measured, by place and listing.
-export async function spots(tx: Tx, s: Scope, surface: LocalSurface) {
+// Same fingerprints as data.local_figure_of, including all points in any order.
+export async function fingerprints(tx: Tx, schedules: readonly AreaSchedule[]) {
+  if (!schedules.length) return []
+  const grids = schedules.flatMap(({ id, config }) => {
+    const { market, location, language, engine, center, radiusM, depth, business } = config
+    const points = buildAreaPoints(center, radiusM, config.grid)
+    return config.devices.map((device) => ({
+      id,
+      market: { market, location, language, engine, device },
+      business: business?.id,
+      center,
+      radiusM,
+      depth,
+      zoom: business && mapsZoom(config, device),
+      points,
+    }))
+  })
+  const { rows } = await tx.execute(sql`SELECT id,market->>'device' AS device,
+      md5(jsonb_build_array(market,business)::text) ||
+      md5(jsonb_build_array(center,"radiusM",depth,zoom)::text ||
+        (SELECT string_agg(lat||' '||lon,',' ORDER BY lat COLLATE "C",lon COLLATE "C")
+         FROM jsonb_to_recordset(points) p(lat text,lon text))) AS fingerprint
+    FROM jsonb_to_recordset(${JSON.stringify(grids)}::jsonb)
+      g(id text,market jsonb,business jsonb,center jsonb,"radiusM" jsonb,depth jsonb,zoom jsonb,points jsonb)`)
+  const Grid = z.object({ id: z.uuid(), device: Market.shape.device, fingerprint: z.string() })
+  return z.array(Grid).parse(rows)
+}
+// Keep measurements outside active grids together at their original place.
+export async function spots(tx: Tx, s: Scope, surface: LocalSurface, active: string[]) {
   const { rows } = await tx.execute(sql`SELECT market,location,business,
       array_agg(DISTINCT device ORDER BY device DESC) AS devices,
       (array_agg(document_id ORDER BY observed_at DESC,document_id))[1] AS document
     FROM data.local_figure WHERE workspace_id=${s.site} AND surface=${surface}
+      AND (place||grid)<>ALL(${sql.param(active)}::text[])
     GROUP BY market,location,business ORDER BY location,market,business`)
   return z.array(Spot).parse(rows)
 }
 
 // Where a measurement belongs to.
 export async function spotOf(tx: Tx, s: Scope, surface: LocalSurface, id: string) {
-  const { rows } = await tx.execute(sql`SELECT market,location,business,device,term
+  const { rows } =
+    await tx.execute(sql`SELECT market,location,business,device,term,place||grid AS fingerprint
     FROM data.local_figure WHERE workspace_id=${s.site} AND surface=${surface} AND document_id=${id}`)
   return Spot.omit({ devices: true, document: true })
-    .extend({ device: Market.shape.device, term: z.string() })
+    .extend({ device: Market.shape.device, term: z.string(), fingerprint: z.string() })
     .optional()
     .parse(rows[0])
 }
@@ -78,6 +110,8 @@ export type OverviewCard = {
   depth: number
   // Imported measurements of other keywords belong here too.
   imports: boolean
+  fingerprint: string | null
+  excluded: string[]
 }
 
 // Page one of the organic results, any place on the list of Google Maps.
@@ -96,11 +130,14 @@ const goal = (surface: LocalSurface) => {
 function kept(s: Scope, surface: LocalSurface, cards: readonly OverviewCard[]) {
   const { hits, eligible } = goal(surface)
   return sql`card AS MATERIALIZED (SELECT * FROM jsonb_to_recordset(${JSON.stringify(cards)}::jsonb)
-      c(key text,market text,location text,business text,device text,terms text[],depth integer,imports boolean)),
+      c(key text,market text,location text,business text,device text,terms text[],depth integer,imports boolean,
+        fingerprint text,excluded text[])),
     stored AS MATERIALIZED (SELECT c.key,c.terms,c.imports,c.depth,f.*,${hits} AS hits,${eligible} AS eligible,
         row_number() OVER (PARTITION BY c.key,f.term ORDER BY f.observed_at DESC,f.updated_at DESC,f.document_id) AS pos
       FROM card c JOIN data.local_figure f ON f.market=c.market AND f.location=c.location AND f.device=c.device
         AND f.business IS NOT DISTINCT FROM c.business
+        AND CASE WHEN c.fingerprint IS NULL THEN (f.place||f.grid)<>ALL(c.excluded)
+          ELSE (f.place||f.grid)=c.fingerprint END
       WHERE f.workspace_id=${s.site} AND f.surface=${surface}),
     shown AS MATERIALIZED (SELECT key,term FROM stored n WHERE pos=1 AND (terms IS NULL OR term=ANY(terms) OR imports
       AND EXISTS(SELECT FROM data.document d WHERE d.workspace_id=${s.site} AND d.id=n.document_id

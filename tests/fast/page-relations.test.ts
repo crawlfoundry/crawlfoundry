@@ -13,7 +13,11 @@ async function capture(pages: FixturePages, resolve?: (path: string) => string) 
 
 const canonical = (path: string) => '<link rel="canonical" href="' + path + '">'
 const alternate = (lang: string, path: string) =>
-  '<link rel="alternate" hreflang="' + lang + '" href="' + path + '">'
+  '<link rel="alternate" hreflang="' +
+  lang +
+  '" href="' +
+  new URL(path, 'https://studio.example').href +
+  '">'
 
 await test('canonical checks distinguish a measured failure, redirect and noindex from an unmeasured target', async () => {
   const read = await capture({
@@ -21,7 +25,9 @@ await test('canonical checks distinguish a measured failure, redirect and noinde
     '/error': 404,
     '/private-target': '<meta name="robots" content="noindex">',
     '/blocked': canonical('/private-target'),
-    '/ok': canonical('/'),
+    '/end': '<title>End</title>',
+    '/ok': canonical('/end'),
+    '/chain-error': canonical('/'),
     '/old': { redirect: '/ok' },
     '/moved': canonical('/old'),
     '/unchecked': canonical('/missing'),
@@ -30,6 +36,7 @@ await test('canonical checks distinguish a measured failure, redirect and noinde
   assert.equal(read('/')?.canonical, 'broken')
   assert.equal(read('/blocked')?.canonical, 'noindex')
   assert.equal(read('/ok')?.canonical, 'ok')
+  assert.deepEqual(read('/chain-error'), { canonical: 'broken', canonicalChain: 'chain' })
   assert.equal(read('/moved')?.canonical, 'redirect')
   assert.equal(read('/unchecked'), undefined)
   assert.equal(read('/several'), undefined)
@@ -47,7 +54,7 @@ await test('hreflang compares distinct measured peers, excludes self, external a
         alternate('it', 'https://hidden.example/it') +
         alternate('pt', '/error') +
         alternate('ja', '/large'),
-      '/en': alternate('x-default', '/index.html') + canonical('/index.html'),
+      '/en': alternate('de', '/index.html') + alternate('en', '/en') + canonical('/index.html'),
       '/fr': '',
       '/error': 404,
       // One more than alternateProofLimit (512) leaves the list incomplete.
@@ -60,8 +67,50 @@ await test('hreflang compares distinct measured peers, excludes self, external a
   assert.deepEqual(read('/en'), {
     hreflang: { checked: 1, missing: 0 },
     canonical: 'ok',
-    alternates: [{ path: '/', lang: 'x-default', state: 'ok' }],
+    alternates: [
+      { path: '/', lang: 'de', state: 'ok' },
+      { path: '/en', lang: 'en', state: 'self' },
+    ],
   })
+})
+
+await test('canonical chains, cycles and missing endpoints stay distinct regardless of order', async () => {
+  const read = await capture({
+    '/': canonical('/b'),
+    '/b': canonical('/'),
+    '/second': canonical('/end'),
+    '/first': canonical('/second'),
+    '/end': canonical('/end'),
+    '/unmeasured': canonical('/next'),
+    '/next': canonical('/absent'),
+  })
+  assert.equal(read('/')?.canonicalChain, 'cycle')
+  assert.equal(read('/b')?.canonicalChain, 'cycle')
+  assert.deepEqual(read('/first'), { canonicalChain: 'chain' })
+  assert.equal(read('/second')?.canonical, 'ok')
+  assert.equal(read('/unmeasured'), undefined)
+})
+
+await test('x-default cannot establish a language or substitute for its return code', async () => {
+  const result = await collectPages({
+    '/': '',
+    '/de': alternate('x-default', '/de') + alternate('en', '/en'),
+    '/en': alternate('fr', '/de'),
+    '/named': alternate('de', '/named') + alternate('en', '/wrong'),
+    '/wrong': alternate('fr', '/named'),
+    '/silent': alternate('en', '/plain'),
+    '/plain': '',
+  })
+  const silent = result.pages.find((p) => p.path === '/silent')
+  assert.deepEqual(silent?.facts?.relations?.hreflang, { checked: 1, missing: 1 })
+  const de = result.pages.find((p) => p.path === '/de')
+  assert.ok(de)
+  assert.ok(de.issues.some((issue) => issue.rule === 'hreflang_self'))
+  assert.equal(de.facts?.relations?.hreflang, undefined)
+  assert.equal(de.facts?.relations?.unverified, true)
+  const named = result.pages.find((p) => p.path === '/named')
+  assert.equal(named?.facts?.relations?.hreflang?.missing, 1)
+  assert.ok(named?.issues.some((issue) => issue.rule === 'hreflang_return'))
 })
 
 await test('counts compare complete single values without retaining raw headings, sensitive text or fingerprints', async () => {

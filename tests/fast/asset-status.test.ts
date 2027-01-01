@@ -3,15 +3,15 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import { AuditJobInput } from '@crawlfoundry/contracts/audit'
-import type { AssetProof } from '@crawlfoundry/contracts/page-relations'
-import type { CrawlData } from '@crawlfoundry/contracts/evidence'
+import { assetIssue, type AssetProof } from '@crawlfoundry/contracts/page-relations'
+import { largeAssetBytes, type CrawlData } from '@crawlfoundry/contracts/evidence'
 import {
   assetRequestLimit,
   assetRequestWindow,
   type FetchJob,
   type FetchPage,
 } from '@crawlfoundry/contracts/fetch'
-import { forgedAssets, type AuditTarget } from '@crawlfoundry/core/worker'
+import { check, forgedAssets, type AuditTarget, type JournalEntry } from '@crawlfoundry/core/worker'
 import { samples } from '@crawlfoundry/worker/sample'
 
 type Reply = Awaited<ReturnType<FetchPage>>
@@ -101,7 +101,7 @@ const replies: Record<string, Reply> = {
   '/d.png': ok('/d.png'),
 }
 
-await test('records only exact, marked, unredirected statuses once per file without changing findings', async () => {
+await test('records only exact, marked, unredirected statuses and reports a 404 image once', async () => {
   const checked = site(pages, replies)
   const result = await run(checked.fetch)
   const details = detailsOf(result)
@@ -118,11 +118,16 @@ await test('records only exact, marked, unredirected statuses once per file with
   )
   const before = await run(site(pages, replies).fetch, plain)
   assert.ok(result && before && 'metrics' in result && 'metrics' in before)
-  assert.deepEqual(result.metrics, before.metrics)
+  assert.deepEqual(result.metrics, { ...before.metrics, findingCount: before.metrics.findingCount + 1 })
   assert.deepEqual(
     details.pages.map((p) => p.issues),
-    detailsOf(before).pages.map((p) => p.issues),
+    detailsOf(before).pages.map((p) =>
+      p.path === '/' ? [...p.issues, { rule: 'asset_broken', severity: 'error' }] : p.issues,
+    ),
   )
+  const home = details.pages.find((p) => p.path === '/')?.facts
+  assert.ok(home)
+  assert.deepEqual(check(home, 13), detailsOf(before).pages.find((p) => p.path === '/')?.issues)
   assert.equal(forgedAssets(withAssets, details), false)
 })
 
@@ -133,6 +138,98 @@ await test('leaves the evidence unchanged and requests nothing without the optio
   for (const status of statuses(details).values()) assert.equal(status, undefined)
   for (const p of details.pages)
     for (const asset of p.facts?.relations?.assets ?? []) assert.ok(!('httpStatus' in asset))
+})
+
+await test('only large local files with a successful response produce a size warning', async () => {
+  const sized = (path: string, assetBytes: number): Reply => ({
+    ok: true,
+    path,
+    status: 200,
+    redirects: 0,
+    html: '',
+    asset: true,
+    assetBytes,
+  })
+  const checked = site(
+    {
+      '/': page(
+        'Home',
+        image('https://other.de/foreign.png') +
+          image('/move.png') +
+          image('/exact.png') +
+          '<script src="/big.js"></script>',
+      ),
+    },
+    {
+      '/big.js': sized('/big.js', largeAssetBytes + 1),
+      '/move.png': file('/move.png', 302),
+      '/exact.png': sized('/exact.png', largeAssetBytes),
+    },
+  )
+  const details = detailsOf(await run(checked.fetch))
+  const home = details.pages[0]
+  assert.deepEqual(checked.assetRequests().sort(), ['/big.js', '/exact.png', '/move.png'])
+  assert.deepEqual(
+    home?.issues.filter((i) => i.rule.startsWith('asset_')),
+    [{ rule: 'asset_large', severity: 'warning' }],
+  )
+  const facts = home?.facts
+  assert.ok(facts)
+  assert.ok(!check(facts, 13).some((i) => i.rule.startsWith('asset_')))
+  const files = facts.relations?.assets
+  const script = files?.find((f) => f.path === '/big.js')
+  assert.ok(script)
+  assert.equal(script.bytes, largeAssetBytes + 1)
+  script.bytes = largeAssetBytes
+  assert.ok(!check(facts).some((i) => i.rule.startsWith('asset_')))
+  const redirect = files?.find((f) => f.path === '/move.png')
+  assert.ok(redirect)
+  redirect.bytes = largeAssetBytes + 1
+  assert.equal(forgedAssets(withAssets, details), true)
+})
+
+await test('one file request supplies all four warnings and never turns unknown into a pass', async () => {
+  const delivery = { type: 'html', cache: false, ttfb: 801 } as const
+  const checked = site(
+    { '/': page('Home', image('/a.png') + image('/a.png') + image('/other.png')) },
+    {
+      '/a.png': {
+        ok: true,
+        path: '/a.png',
+        status: 200,
+        redirects: 0,
+        html: '',
+        asset: true,
+        assetBytes: 0,
+        delivery,
+      },
+    },
+  )
+  const details = detailsOf(await run(checked.fetch))
+  const facts = details.pages[0]?.facts
+  const [file, unknown] = facts?.relations?.assets ?? []
+  assert.ok(facts && file && unknown)
+  assert.deepEqual(checked.assetRequests().sort(), ['/a.png', '/other.png'])
+  assert.deepEqual(file.delivery, delivery)
+  assert.equal(forgedAssets(withAssets, details), false)
+  const rules = ['asset_empty', 'asset_type', 'asset_cache', 'asset_slow'] as const
+  assert.deepEqual(
+    check(facts).filter((i) => i.rule.startsWith('asset_')),
+    rules.map((rule) => ({ rule, severity: 'warning' })),
+  )
+  assert.ok(!check(facts, 13).some((i) => i.rule.startsWith('asset_')))
+  for (const rule of rules) {
+    assert.equal(assetIssue(rule, unknown), undefined)
+    for (const httpStatus of [null, 204, 301, 403, 404, 429, 503])
+      assert.equal(assetIssue(rule, { ...file, httpStatus }), undefined)
+  }
+  file.bytes = 1
+  file.delivery = { type: 'image', cache: true, ttfb: 800 }
+  for (const rule of rules) assert.equal(assetIssue(rule, file), false)
+  assert.ok(!check(facts).some((i) => i.rule.startsWith('asset_')))
+  file.delivery = { cache: true }
+  assert.equal(assetIssue('asset_type', file), undefined)
+  assert.equal(assetIssue('asset_slow', file), undefined)
 })
 
 await test('requests at most the shared limit of distinct files and keeps the rest unknown', async () => {
@@ -159,7 +256,85 @@ await test('requests at most the shared limit of distinct files and keeps the re
   assert.equal(values.length, 750)
   assert.equal(values.filter((v) => v === 200).length, assetRequestLimit)
   assert.equal(values.filter((v) => v === null).length, 750 - assetRequestLimit)
+  const filesSkipped = details.pages.flatMap((p) => p.facts?.relations?.assets ?? [])
+  assert.equal(filesSkipped.filter((f) => f.unchecked === 'limit').length, 250)
+  assert.ok(details.pages.every((p) => !p.issues.some((i) => i.rule.startsWith('asset_'))))
   assert.equal(forgedAssets(withAssets, details), false)
+})
+
+await test('a restarted worker replays finished pages and skips a file already admitted', async () => {
+  const entries: JournalEntry[] = []
+  const effect = randomUUID()
+  const input = AuditJobInput.parse({ ...withAssets, pageLimit: 30 })
+  const stop = new AbortController()
+  const recorded: string[] = []
+  const original = site(pages)
+  const fetch: FetchPage = async (job, signal) => {
+    if (job.resource !== 'asset') return original.fetch(job, signal)
+    if (recorded.includes(job.path)) return { ok: false, reason: 'unsupported' }
+    recorded.push(job.path)
+    if (recorded.length === 1) stop.abort()
+    return file(job.path)
+  }
+  const attempt = (signal: AbortSignal) =>
+    samples(undefined, fetch).run(
+      effect,
+      input,
+      signal,
+      target,
+      () => Promise.resolve(true),
+      undefined,
+      {
+        stopAt: Date.now() + 60000,
+        journal: {
+          replay: entries.slice(),
+          record: (seq, entry) => {
+            assert.equal(entries[seq], undefined)
+            entries[seq] = entry
+            return Promise.resolve(true)
+          },
+        },
+      },
+    )
+  await assert.rejects(attempt(stop.signal), { name: 'AbortError' })
+  assert.ok(entries.length >= 2)
+  const resumed = detailsOf(await attempt(new AbortController().signal))
+  assert.deepEqual(
+    resumed.pages.map((p) => p.path),
+    ['/', '/garten/'],
+  )
+  assert.equal(statuses(resumed).get('/a.png'), null)
+  assert.equal(statuses(resumed).get('/d.png'), 200)
+  assert.equal(recorded.length, 5)
+})
+
+await test('access restrictions are not broken files', async () => {
+  const source = site(
+    { '/': page('Home', image('/a.png') + image('/b.png')) },
+    {
+      '/a.png': file('/a.png', 401),
+      '/b.png': file('/b.png', 403),
+    },
+  )
+  const details = detailsOf(await run(source.fetch))
+  assert.deepEqual([...statuses(details).values()], [401, 403])
+  assert.ok(!details.pages[0]?.issues.some((issue) => issue.rule === 'asset_broken'))
+})
+
+await test('a file pause ends before the next request, without retrying the 429', async () => {
+  const calls: number[] = []
+  const source = site(
+    { '/': page('Home', image('/a.png') + image('/b.png')) },
+    {
+      '/a.png': { ok: false, reason: 'throttled', retryAfter: 30, status: 429 },
+    },
+    () => calls.push(performance.now()),
+  )
+  const details = detailsOf(await run(source.fetch))
+  assert.deepEqual(source.assetRequests(), ['/a.png', '/b.png'])
+  assert.ok(calls[1]! - calls[0]! >= 25)
+  assert.equal(details.pages[0]?.facts?.relations?.assets?.[0]?.unchecked, 'throttled')
+  assert.equal(statuses(details).get('/b.png'), 200)
 })
 
 await test('a revoked permission ends the run as denied and stops all requests', async () => {
@@ -322,6 +497,14 @@ await test('the completion check rejects forged or inconsistent resource statuse
     ),
     true,
   )
+  for (const path of ['/a.png', '/c.png', '/s.css']) {
+    const inconsistent = edit((assets) => {
+      const file = assets.find((item) => item.path === path)
+      assert.ok(file)
+      file.delivery = { cache: false }
+    })
+    assert.equal(forgedAssets(withAssets, inconsistent), true, path)
+  }
   // Unknown values and older evidence without the field stay valid.
   assert.equal(
     forgedAssets(
@@ -333,8 +516,79 @@ await test('the completion check rejects forged or inconsistent resource statuse
   assert.equal(
     forgedAssets(
       withAssets,
-      edit((assets) => assets.forEach((a) => delete a.httpStatus)),
+      edit((assets) =>
+        assets.forEach((a) => {
+          delete a.httpStatus
+          delete a.unchecked
+        }),
+      ),
     ),
     false,
   )
+})
+
+await test('image candidates have their own status despite a working placeholder', async () => {
+  const checked = site(
+    {
+      '/': page(
+        'Home',
+        '<picture><source srcset="/wide.jpg 2x">' +
+          '<img src="/ok.jpg" srcset="/small.jpg 1x" data-src="/full.jpg"></picture>',
+      ),
+    },
+    {
+      '/wide.jpg': file('/wide.jpg', 404),
+      '/small.jpg': file('/small.jpg', 404),
+      '/full.jpg': {
+        ok: true,
+        path: '/full.jpg',
+        status: 200,
+        redirects: 0,
+        html: '',
+        asset: true,
+        delivery: { type: 'html', cache: true },
+      },
+    },
+  )
+  const details = detailsOf(await run(checked.fetch))
+  assert.equal(checked.assetRequests()[0], '/ok.jpg')
+  assert.equal(statuses(details).get('/wide.jpg'), 404)
+  assert.equal(statuses(details).get('/small.jpg'), 404)
+  const home = details.pages[0]
+  assert.ok(home)
+  assert.ok(home.issues.some((i) => i.rule === 'asset_broken'))
+  assert.ok(home.issues.some((i) => i.rule === 'asset_type'))
+  assert.equal(forgedAssets(withAssets, details), false)
+})
+
+await test('a cut image query cannot borrow the bare file size, cache or status', async () => {
+  const checked = site({ '/': page('Home', image('/bild.jpg?w=80')) })
+  const details = detailsOf(await run(checked.fetch))
+  assert.deepEqual(checked.assetRequests(), [])
+  const item = details.pages[0]?.facts?.relations?.assets?.[0]
+  assert.ok(item?.variant)
+  assert.equal(item.httpStatus, null)
+  for (const rule of ['asset_large', 'asset_empty', 'asset_cache'] as const)
+    assert.equal(assetIssue(rule, item), undefined)
+  assert.equal(forgedAssets(withAssets, details), false)
+})
+
+await test('an external base does not remove a broken absolute image', async () => {
+  const checked = site(
+    {
+      '/':
+        '<base href="https://other.example/">' + image('https://shop.de/bild.jpg') + image('local.jpg'),
+    },
+    { '/bild.jpg': file('/bild.jpg', 404) },
+  )
+  const details = detailsOf(await run(checked.fetch))
+  assert.deepEqual(checked.assetRequests(), ['/bild.jpg'])
+  assert.equal(statuses(details).get('/bild.jpg'), 404)
+  // The base sends local.jpg to the other host, so no file of this site is missing.
+  assert.equal(details.pages[0]?.facts?.technical?.assetsIncomplete, undefined)
+  // An address nobody can resolve leaves the relative file open.
+  const long = '<base href="/' + 'a'.repeat(2100) + '/">'
+  const open = site({ '/': long + image('https://shop.de/bild.jpg') + image('local.jpg') })
+  const cut = detailsOf(await run(open.fetch))
+  assert.equal(cut.pages[0]?.facts?.technical?.assetsIncomplete, true)
 })

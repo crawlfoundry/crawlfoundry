@@ -76,7 +76,10 @@ await test('a keyword that fell a month ago is falling everywhere', async () => 
   await audited(prepared)
   const { ids } = await importKeywords(t.app, owner, a, {
     ...{ ...market, source: 'manual', list: null, tracked: true, maximumCents: 0 },
-    entries: [{ phrase: 'hochbeet', topic: null }],
+    entries: [
+      { phrase: 'hochbeet', topic: null },
+      { phrase: 'ohne kennzahlen', topic: null },
+    ],
   })
   const place = (position: number): Results => ({
     depth: 10,
@@ -105,7 +108,9 @@ await test('a keyword that fell a month ago is falling everywhere', async () => 
   ] as const)
     await add(ago, { kind: 'serp', value: place(position) })
   type Chances = { reasons: { falling: number }; items: object[] }
-  const { data } = await ask<Chances>('keywords_list', { view: 'chances', fields: ['all'] })
+  const { data, missing } = await ask<Chances>('keywords_list', { view: 'chances', fields: ['all'] })
+  assert.ok(!missing.some((gap) => gap.reason === 'not_measured'))
+  assert.partialDeepStrictEqual(data.items[0], { volume: 900, difficulty: 20 })
   assert.equal(data.reasons.falling, 1)
   assert.partialDeepStrictEqual(data.items[0], {
     ...{ position: 9, previousPosition: 3, previousDay: date(40) },

@@ -18,11 +18,12 @@ import type {
   RankingGroups,
 } from '@crawlfoundry/contracts/rankings'
 import { usePage } from './context.ts'
+import { Paged } from './paged.tsx'
 import { CutAddress } from './cut-address.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { Delta } from './rankings-cards.tsx'
 import { Bar } from './rankings-heatmap.tsx'
-import { listPageSize, tableQuery, type Fit, type Rankings } from './rankings-data.ts'
+import { listPageSize, manyValue, tableQuery, type Fit, type Rankings } from './rankings-data.ts'
 import { useConflicts, useGroups, type GroupSort } from './rankings-depth.ts'
 import { RankPager } from './rankings-table.tsx'
 import type { Label } from './messages.ts'
@@ -259,7 +260,7 @@ export function RankingPages({ r, fit }: { r: Rankings; fit: Fit }) {
                 caption={t('rkGroupCaption')}
                 rows={data.items}
                 columns={columns}
-                identify={(g) => g.name ?? '~'}
+                identify={(g) => manyValue(g.name)}
                 empty={<p className="sub rk-empty-list">{t('rkGroupEmpty')}</p>}
                 serverSort={{
                   column: sort,
@@ -441,7 +442,7 @@ const pagesOf = (item: Conflict) =>
   ])
 
 // The keywords two own pages share, with the ranking page per measurement.
-function ConflictDialog({
+export function ConflictDialog({
   r,
   query,
   page,
@@ -524,21 +525,25 @@ function ConflictDialog({
           <UrlLink url={other} />
         </span>
       </p>
-      <div className="rk-table rk-conflict-list">
-        <DataTable
-          caption={t('rkCannibalTitle')}
-          rows={items}
-          columns={columns}
-          identify={(c) => c.id}
-          empty={
-            conflicts.first.data ? (
-              <p className="sub rk-empty-list">{t('rkCannibalNone')}</p>
-            ) : (
-              <Loading label={t('loading')} />
-            )
-          }
-        />
-      </div>
+      <Paged items={items} most={10}>
+        {(shown) => (
+          <div className="rk-table rk-conflict-list">
+            <DataTable
+              caption={t('rkCannibalTitle')}
+              rows={[...shown]}
+              columns={columns}
+              identify={(c) => c.id}
+              empty={
+                conflicts.first.data ? (
+                  <p className="sub rk-empty-list">{t('rkCannibalNone')}</p>
+                ) : (
+                  <Loading label={t('loading')} />
+                )
+              }
+            />
+          </div>
+        )}
+      </Paged>
     </Dialog>
   )
 }

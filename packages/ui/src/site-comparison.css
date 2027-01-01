@@ -40,6 +40,21 @@
 dialog:has(.sc-window) {
   width: min(1180px, calc(100vw - 28px));
 }
+@media (max-width: 620px) {
+  dialog:has(.sc-window) > .dialog-heading {
+    flex-wrap: wrap;
+    & > h2 {
+      flex: 1;
+    }
+    & > .segment {
+      order: 1;
+      width: 100%;
+      & > .btn {
+        flex: 1;
+      }
+    }
+  }
+}
 /* The card that opens it is narrow. The columns go by the window. */
 .sc-window {
   container-type: inline-size;
@@ -51,6 +66,14 @@ dialog:has(.sc-window) {
 }
 .sc-window :is(th, td) {
   padding-inline: 8px;
+}
+.sc-window td {
+  height: 42px;
+  padding-block: 4px;
+}
+.sc-window .select {
+  align-self: start;
+  max-width: 100%;
 }
 .sc-window .col-name {
   width: auto;
@@ -75,17 +98,6 @@ dialog:has(.sc-window) {
   height: 15px;
   vertical-align: -2px;
 }
-/* Six websites at once, more of them scroll inside. */
-.sc-sites {
-  max-height: 318px;
-  overflow-y: auto;
-}
-.sc-sites thead th {
-  position: sticky;
-  z-index: 1;
-  top: 0;
-  background: var(--surface);
-}
 .sc-sites .row-marked td {
   background: var(--inset);
 }
@@ -93,10 +105,6 @@ dialog:has(.sc-window) {
   display: grid;
   align-content: start;
   gap: 10px;
-}
-.sc-pages h3 {
-  margin: 0;
-  overflow-wrap: anywhere;
 }
 .sc-findings {
   display: flex;
@@ -135,9 +143,6 @@ dialog:has(.sc-window) {
   }
   .sc-window :is(th, td) {
     padding-inline: 5px;
-  }
-  .sc-sites {
-    max-height: none;
   }
   .sc-phone {
     display: inline;

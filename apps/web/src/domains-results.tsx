@@ -204,12 +204,17 @@ export function DomainResults({
         : scopes
   const filter = normalize(text)
   const candidates = entries.filter((row) => {
-    if (band && rankBand(row.latest.ranks[band.domain]) !== band.id) return false
+    if (
+      band &&
+      (row.latest.observed?.[band.domain] === false ||
+        rankBand(row.latest.ranks[band.domain]) !== band.id)
+    )
+      return false
     if (!normalize(row.phrase).includes(filter)) return false
     if (minimum && (row.volume == null || row.volume < Number(minimum))) return false
     if (scope === 'dmMultiple') return gapRivals(row).length >= 2
     if (scope === 'dmNear') return (row.latest.ranks[0] ?? 101) <= 20
-    if (scope === 'dmMissing') return row.latest.ranks[0] == null
+    if (scope === 'dmMissing') return row.latest.observed?.[0] !== false && row.latest.ranks[0] == null
     return inScope(row, scope, rival)
   })
   const rows = candidates.filter(matchesIntent)
@@ -266,7 +271,9 @@ export function DomainResults({
     numeric: true,
     sort: ({ latest }) => latest.ranks[index] ?? 101,
     display: ({ latest }) =>
-      latest.ranks[index] ?? <span title={t('kwNoHit', { n: latest.depth })}>–</span>,
+      latest.observed?.[index] === false
+        ? t('srpUnknown')
+        : (latest.ranks[index] ?? <span title={t('kwNoHit', { n: latest.depth })}>–</span>),
   })
   const gapColumn: Column<ComparisonRow> = {
     id: 'leaders',
@@ -296,7 +303,11 @@ export function DomainResults({
       snapshot && (
         <>
           <strong>
-            {snapshot.ranks[0] ?? '–'} / {snapshot.ranks[rival] ?? '–'}
+            {[0, rival]
+              .map((i) =>
+                snapshot.observed?.[i] === false ? t('dmUncertain') : (snapshot.ranks[i] ?? '–'),
+              )
+              .join(' / ')}
           </strong>
           <div className="sub">{displayDate(snapshot.observedAt, locale)}</div>
         </>
@@ -436,11 +447,13 @@ export function DomainResults({
           t(readingLabel(latest.source)),
           latest.depth,
           new Date(latest.observedAt).toISOString(),
-          ...latest.ranks,
+          ...latest.ranks.map((rank, i) => (latest.observed?.[i] === false ? t('dmUncertain') : rank)),
           ...data.domains.map((_, i) => latest.absolute?.[i] ?? null),
           ...data.domains.map((_, i) => latest.urls?.[i] ?? null),
           prior ? new Date(prior.observedAt).toISOString() : null,
-          ...data.domains.map((_, i) => prior?.ranks[i] ?? null),
+          ...data.domains.map((_, i) =>
+            prior?.observed?.[i] === false ? t('dmUncertain') : (prior?.ranks[i] ?? null),
+          ),
         ]
       }),
     ])

@@ -5,6 +5,7 @@ import { Timeline, type TimelineRequest } from '@crawlfoundry/contracts/activity
 import { Provider } from '@crawlfoundry/contracts/sources'
 import {
   ActivityPage,
+  ClientBudgets,
   Directory,
   Organization,
   OrgView,
@@ -15,6 +16,8 @@ import {
   type OrganizationChange,
   type CreateOrganization,
 } from '@crawlfoundry/contracts/organization'
+import { ChatSettings } from '@crawlfoundry/contracts/chat'
+import { Desk } from './agent-models.ts'
 import { directoryRow } from './access.ts'
 import { StorageError, type Tx } from './connection.ts'
 import { spendCents } from './spending.ts'
@@ -22,6 +25,29 @@ import { spendCents } from './spending.ts'
 async function read<S extends z.ZodType>(tx: Tx, schema: S, statement: SQL): Promise<z.output<S>> {
   const value = (await tx.execute(statement)).rows[0]?.value
   return schema.parse(value)
+}
+const ChatConfig = z.strictObject({
+  settings: ChatSettings.omit({ revision: true }).nullable(),
+  desk: Desk.nullable(),
+  local: z.boolean(),
+  direct: z.boolean(),
+  remoteReady: z.boolean(),
+  localCurrent: z.boolean(),
+  eurPerUsd: z.string().nullable(),
+  blocked: z.array(z.string()),
+  chosen: z.array(z.string()).nullable(),
+})
+export function chatConfig(tx: Tx, team: OrganizationId) {
+  return read(tx, ChatConfig, sql`SELECT app.chat_settings(${team}) AS value`)
+}
+export function saveChat(tx: Tx, org: Organization, input: ChatSettings) {
+  const { revision, ...change } = input
+  return read(
+    tx,
+    z.boolean(),
+    sql`SELECT app.set_chat_settings(${org.organizationId},
+    ${org.accessRevision},${revision},${JSON.stringify(change)}::jsonb) AS value`,
+  )
 }
 export const directory = (tx: Tx) => read(tx, Directory, sql`SELECT ${directoryRow} AS value`)
 export const info = (tx: Tx, id: OrganizationId) =>
@@ -59,6 +85,7 @@ const Denied = z.strictObject({ error: z.enum(['not_found', 'conflict', 'limit_r
 const Closed = z.strictObject({ error: z.literal('closed'), workspaceId: WorkspaceId })
 const Result = z.union([
   Denied,
+  z.strictObject({ error: z.literal('conflict'), reason: z.literal('budget_held') }),
   Closed,
   OrganizationResult.omit({ invitation: true }).extend({ expiresAt: z.int().positive().optional() }),
 ])
@@ -88,6 +115,34 @@ export async function change(
   const { organizationId: id, accessRevision: stamp, revision } = org
   const args = sql`${id},${stamp},${revision}`
   switch (cmd.action) {
+    case 'customerBudget':
+    case 'siteBudget': {
+      const [kind, target] =
+        cmd.action === 'customerBudget' ? ['customer', cmd.customerId] : ['workspace', cmd.workspaceId]
+      return read(
+        tx,
+        Result,
+        sql`SELECT billing.client_budget(${args},${kind},${target},${cmd.maximumCents}::integer) AS value`,
+      )
+    }
+    case 'budgetCeiling':
+      return read(
+        tx,
+        Result,
+        sql`SELECT billing.budget_ceiling_set(${args},${cmd.kind},${cmd.target},${cmd.ceilingCents}::integer) AS value`,
+      )
+    case 'budgetDelegate':
+      return read(
+        tx,
+        Result,
+        sql`SELECT app.budget_delegate_set(${args},${cmd.workspaceId},${cmd.userId},${cmd.enabled}) AS value`,
+      )
+    case 'customerMarkup':
+      return read(
+        tx,
+        Result,
+        sql`SELECT app.customer_markup(${args},${cmd.customerId},${cmd.markupBps}::integer) AS value`,
+      )
     case 'dailyLimit':
       return read(tx, Result, sql`SELECT billing.daily_limit(${args},${cmd.maximumCents}) AS value`)
     case 'monthlyLimit':
@@ -154,5 +209,7 @@ export async function change(
   }
 }
 
+export const budgets = (tx: Tx, id: OrganizationId) =>
+  read(tx, ClientBudgets, sql`SELECT billing.budgets(${id}) AS value`)
 export const spendLimit = (tx: Tx, id: string) =>
   read(tx, SpendLimit, sql`SELECT billing.spend_limit(${id}) AS value`)

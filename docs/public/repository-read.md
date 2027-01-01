@@ -10,11 +10,11 @@ This is off by default, and without it everything else works as before. Turn it 
 node dist/cf.mjs github --home "$HOME/crawl/instance"
 ```
 
-The GitHub service runs as a container of its own that alone holds the keys. They go from GitHub straight into this service. You never enter or copy them, and no log or command shows them. The service needs outbound access to GitHub and to the previews and live pages of your websites. GitHub never has to reach your installation, there is no webhook. Links for customers need a public HTTPS address.
+The GitHub service runs as a container of its own that alone holds the keys. They go from GitHub straight into this service. You never enter or copy them, and no log or command shows them. The service needs outbound access to GitHub and to the previews and live pages of your websites. Customer links and optional instant revocation require a public HTTPS address. The regular access checks continue with or without a webhook.
 
 GitHub returns every sign-in with a one-time code in the address. Neither the application nor the bundled Caddy logs these addresses. For your own Nginx, new installations get the matching rule in `nginx-location.conf`. On an installation from before, the command first writes this rule, leaves GitHub off and names the step: update the file in your HTTPS server, run `nginx -t`, reload Nginx and repeat the command. A file you edited is never replaced. If another proxy or a CDN sits in front, turn off logging for `/api/v1/github/` there as well.
 
-1. The operator chooses **Set up** at GitHub under **Settings → Operator → Providers** or starts **Set up GitHub once** in the Action Center under **Agents**. The window first checks whether the service runs and otherwise shows the command above. GitHub then asks to create an app of its own for this installation. It may read metadata, checks, statuses and deployments and write contents and pull requests. From the providers you return to the window, from the Action Center you go straight on to choosing the projects.
+1. The operator chooses **Set up** at GitHub under **Settings → Operator → Providers** or opens **Action Center → Agents** and chooses **Connect** under **Website changes**. The window first checks whether the service runs and otherwise shows the command above. Choose **Create on GitHub** to create an app for this installation. It may read metadata, checks, statuses and deployments and write contents and pull requests. From the providers you return to the window, from the Action Center you go straight on to choosing the projects.
 2. Choose **Connect GitHub** and give the app access to selected projects or all projects. Pick one project for the website. GitHub must confirm that you manage it. Only this project is used for reading files, proposing changes and merging. A matching name or homepage puts a project first. Otherwise, projects appear by last update or by name.
 3. If the window shows no project yet, choose **Load projects**. If one is missing from the list, choose **Project is missing**. Both briefly lead to GitHub, refresh the list and confirm your rights. You then continue in the same window.
 4. Crawl Foundry may now read the files of this website and prepare changes. What happens after your approval depends on the level of the connection.
@@ -30,6 +30,18 @@ An update keeps the keys and all connections. If the service fails, the applicat
 
 The app key is stored in the volume `github-store` and is not part of a backup. After a restore into a new directory, the previous connections no longer work, not even once GitHub is set up again. Nothing is deleted: accounts, projects and history stay visible, and Crawl Foundry names the reason and the next step. The operator runs the command there and sets up the app again. Then sign in once per GitHub account and confirm the project of each website. The previous project is already selected. Until then agents hand in instructions only, and an approval names the reason. Nothing reaches GitHub through an old connection. Customers get a new link. The same applies when the public address changes. **Disconnect** ends open approvals at once. Your website stays as it is.
 
+### Project type
+
+When you connect, Crawl Foundry checks the selected folder for a framework configuration, CMS files or a static home page. It reads at most one `package.json` up to 16 KiB and never runs project code. The connection shows the suggestion and the file behind it. Missing or conflicting evidence leaves the type unknown. This gives agents no additional file access.
+
+### Immediate revocation (optional)
+
+1. Under **Settings → Operator → Providers → GitHub** save a separate random key of 32 to 256 printable ASCII characters without spaces. Use it only for this GitHub App. Crawl Foundry stores it encrypted.
+2. On GitHub open **Developer settings → GitHub Apps → Edit → Webhook**. Enable **Active**, set the URL to your HTTPS origin followed by `/api/v1/github/webhook`, enter the same key as **Secret**, keep certificate verification on and save. Use JSON. GitHub Apps receive installation and repository access events automatically. No additional repository permissions are needed.
+3. Check **Recent deliveries** for a successful ping. The endpoint accepts signed deliveries up to 64 KiB. Check failed deliveries and redeliver after fixing the cause. The normal checks still run.
+
+Deleting, suspending or unsuspending an installation disconnects its websites. Removing repositories affects only their connections. Open approvals end. No further changes can be sent. Check GitHub for requests already sent. Even after access returns, sign in again and reconnect the project explicitly. Repeated deliveries cannot restore access.
+
 ### Several GitHub accounts
 
 An organization can work with several GitHub accounts, its own and those of customers. In the settings of the organization, **GitHub** shows all accounts and the project of every website. A GitHub account always works with one organization of this installation only.
@@ -42,7 +54,15 @@ Administrators choose from all shared projects. If somebody shares their whole G
 
 Protect the main branch on GitHub. Require current checks and an up-to-date branch, and allow neither exceptions nor direct pushes. A repository without any check is never merged automatically.
 
+Before you approve a change for automatic publication, Crawl Foundry checks the project and branch rules. It uses the first permitted method in this order — merge commit, squash, rebase. If the choice changes, review the change again. After the merge, Crawl Foundry checks the starting version and the complete file tree against the approved change, even if GitHub assigned a new commit ID. A merge counts as automatic only if GitHub confirms the connected app performed it.
+
+If GitHub does not show the rules (`merge_unreadable`), ask the project owner to check the app’s read access. If the merge is blocked (`merge_restricted`), check the allowed methods and required approvals on GitHub. Use a required merge queue there. Keep branch protection on.
+
 ## Approve a change
+
+For publication we check new and changed paragraphs, including image descriptions, titles and page descriptions. Each conflict shows the passage and its confirmed source. Numbers without a source link are advisory. You can still approve a result without a matching GitHub connection. In that case only the supplied page text is checked.
+
+If there is a conflict, return the change with **Back to the agent**. The instruction already names the passages and you can still edit it. If you approve anyway, the task history shows who did it and when. If the text or a relevant fact has changed, choose **Check again**. This costs nothing and starts no agent. All other checks still apply.
 
 A task with a finished change shows every affected page before and after and lists everything else that changes in the files. An approval covers exactly this version. It is valid for up to 24 hours, only for a signed-in person with access to the task. API keys, MCP connections and agents cannot approve.
 
@@ -63,6 +83,8 @@ All calls belong to a signed-in session with the headers `X-Crawl-Session` and `
 
 If previews on Vercel are protected, keep the protection. Create a secret in the project under **Protection Bypass for Automation**. In the settings of the organization, **GitHub** asks for it next to the website as soon as a preview is protected, and offers to replace or remove it later. Through the API, send it with `POST /repository`, `action` `protect`, `revision` and `secret`. `secret: null` removes it. Only the GitHub service stores it, no answer returns it, and it is sent only to the preview address that Vercel itself reported to GitHub. The level `pull_request` does not need it. Both `GET` calls above show in `preview` what the service last saw: `state` is `open`, `protected`, `accepted` or `refused`, or `null` without a readable preview, and `saved` says whether a secret is stored.
 
+The review returns `review.content` with the state, reason, checksum and findings. Only when its state is `review` does approval also require `override: true` from the person who saw those findings. If the content or knowledge changed, request another review.
+
 | `action`    | Effect                                                                                                                                                    |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `status`    | Reads the stored state without asking GitHub.                                                                                                             |
@@ -76,6 +98,8 @@ If previews on Vercel are protected, keep the protection. Create a secret in the
 An agent with an [MCP connection](mcp.md) reads files with `task_source` and submits complete new contents with `task_propose`. It may change up to 16 existing files with 16 KB each and 64 KB in total. A JSON file may have 48 KB, has to stay valid and is only accepted in a folder below `content`, for example `content/pages/home.json`. Paths outside the connected folder, workflows, configuration and files that look like secrets are refused.
 
 To correct a link, the agent names the old address as `before` and the new one as `after`. The change counts as live once the page links to the new address and no longer to the old one.
+
+An agent carrying out your assigned task can read the same eligible files and propose one untested change per run. It can replace the contents of existing files. It cannot create or delete files. Only a person can open the pull request, approve it and merge it. File access adds no fee. Model calls count towards the run maximum. With an older Connect relay the agent works without these file tools.
 
 ## Let an agent read selected files
 

@@ -118,6 +118,21 @@ await test('a running crawl shows requests in flight, parallelism, outcomes and 
        has_table_privilege('cf_worker','jobs.crawl_pulse','INSERT') AS worker`,
     )
     assert.deepEqual(readable.rows[0], { app: false, worker: false })
+    const current = await t.admin.query<{ generation: number; effect: string }>(
+      'SELECT generation,effect_id AS effect FROM jobs.audit_crawl WHERE operation_id=$1 AND seq=0',
+      [id],
+    )
+    const lease = current.rows[0]
+    assert.ok(lease)
+    const batch = (generation: number, effect: string, start: number) =>
+      worker.process((tx) => work.readCrawlBatch(tx, { id, generation }, effect, start))
+    const prefix = await batch(lease.generation, lease.effect, 0)
+    assert.equal(prefix.length, 32)
+    assert.equal(prefix[0]?.path, '/')
+    assert.ok((await batch(lease.generation, lease.effect, 32)).length > 0)
+    assert.deepEqual(await batch(lease.generation, randomUUID(), 0), [])
+    assert.deepEqual(await batch(lease.generation, lease.effect, -1), [])
+    await assert.rejects(batch(lease.generation + 1, lease.effect, 0))
     const { concurrency, outcomes } = progress
     const forged = { v: 1 as const, at: Date.now(), active: [], series: [], concurrency, outcomes }
     assert.equal(await work.saveCrawlPulse(worker, { id, generation: 999 }, randomUUID(), forged), false)

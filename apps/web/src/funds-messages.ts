@@ -73,6 +73,7 @@ export const fundsMessages = {
   fundsDiscovery: ['Keyword-Ideen', 'Keyword ideas'],
   fundsArea: ['Lokale Rankings', 'Local rankings'],
   fundsAgent: ['Agenten', 'Agents'],
+  fundsChat: ['Website-Chat', 'Website chat'],
   fundsJobs: ['Aufträge', 'Jobs'],
   fundsJobsOn: ['Aufträge am {day}', 'Jobs on {day}'],
   fundsJob: ['Auftrag', 'Job'],

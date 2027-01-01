@@ -64,7 +64,7 @@ async function started() {
       },
       async open() {
         await page.goto(site.origin + '/#/dashboard?ansicht=jobs')
-        await main.getByRole('heading', { name: 'Alle Aufträge', exact: true }).waitFor()
+        await page.getByRole('heading', { name: 'Alle Aufträge', exact: true }).waitFor()
         await page.waitForLoadState('networkidle')
       },
       [Symbol.asyncDispose]: () => handles.disposeAsync(),
@@ -107,6 +107,7 @@ await test('missing reports are bought again at the shown price, counted and the
   await fetch.click()
   await dialog.getByText('three.example').waitFor()
   assert.match(await confirm.innerText(), /0,51/)
+  await dialog.getByText('0 von 3 Berichten sind da').waitFor()
   await s.screens('orders-missing-dialog')
   // A dialog that is closed again has bought nothing.
   await dialog.getByRole('button', { name: 'Schließen' }).last().click()
@@ -231,8 +232,11 @@ await test('a keyword without a ranking is measured alone and never the whole or
   await hint.getByRole('button', { name: 'Erneut messen' }).click()
   await dialog.getByText('hecke schneiden').waitFor()
   assert.equal(await dialog.getByText('beete pflegen').count(), 0)
-  // What was charged and that a new measurement costs extra stand before the purchase.
-  await dialog.getByText(/Der neue Abruf kostet zusätzlich/).waitFor()
+  // What is there, what was charged and that a new measurement costs extra stand before the purchase.
+  await dialog.getByText('1 von 2 Keywords ist da').waitFor()
+  await dialog.getByText('1 fehlt', { exact: true }).waitFor()
+  await dialog.getByText('Bisher berechnet', { exact: true }).waitFor()
+  await dialog.getByText('Kommt dazu', { exact: true }).waitFor()
   const confirm = dialog.getByRole('button', { name: /^Für höchstens .* messen$/ })
   await confirm.waitFor()
   await p.screens('orders-missing-rankings')

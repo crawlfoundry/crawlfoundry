@@ -194,7 +194,14 @@ await test('runs of different size are labelled, compared on common pages and ex
     const findings = (rows: typeof before) => rows.reduce((sum, row) => sum + row.issues.length, 0)
     assert.equal(compare.common.before.findings, findings(before))
     const shared = new Set(before.map((row) => row.path))
-    assert.equal(compare.common.after.findings, findings(after.filter((row) => shared.has(row.path))))
+    // The cut run could not count incoming links, and it never saw the page with the same title.
+    // Neither is new in the whole run.
+    const common = after.filter((row) => shared.has(row.path))
+    const unmeasured = common.flatMap((row) =>
+      row.issues.filter((rule) => ['links_weak', 'title_duplicate', 'heading_duplicate'].includes(rule)),
+    )
+    assert.deepEqual(unmeasured.sort(), ['heading_duplicate', 'links_weak', 'title_duplicate'])
+    assert.equal(compare.common.after.findings, findings(common) - unmeasured.length)
     assert.ok(compare.common.after.health !== null)
 
     // CSV: one row per page and finding, optionally for one rule.
@@ -238,10 +245,10 @@ await test('runs of different size are labelled, compared on common pages and ex
     }
     assert.deepEqual(json.findings.find((f) => f.rule === 'links_orphan')?.urls, [origin + orphan])
     const markdown = await read((await exportAudit(t.app, actor, target, { format: 'markdown' })).body)
-    assert.match(markdown, /^# Site audit: garten\.auditfixture/)
+    assert.match(markdown, /^# Site audit: `garten\.auditfixture`/)
     assert.match(
       markdown,
-      /## Page without incoming internal links \(`links_orphan`, warning, 1 page\)\n\n.+\n\n- <https:\/\/garten\.auditfixture\/verwaist>\n/,
+      /## Page without incoming internal links \(`links_orphan`, warning, 1 page\)\n\n.+\n\n- `https:\/\/garten\.auditfixture\/verwaist`\n/,
     )
     const partial = await read(
       (await exportAudit(t.app, actor, { workspaceId: a, auditId: cut }, { format: 'markdown' })).body,
@@ -265,6 +272,7 @@ await test('runs of different size are labelled, compared on common pages and ex
     assert.equal(reply.headers.get('Cache-Control'), 'private, no-store')
     const brief = await reply.text()
     assert.match(brief, /links_orphan/)
+    assert.doesNotMatch(brief, /<https?:\/\//)
     assert.doesNotMatch(brief, /description_duplicate/)
     assert.equal((await app.request(path + '?format=xml')).status, 400)
     assert.equal((await app.request(path + '?rule=unknown')).status, 400)

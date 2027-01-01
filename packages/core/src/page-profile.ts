@@ -1,10 +1,10 @@
-import { parse } from 'parse5'
+import { parse } from './page-parser.ts'
 import { outlineLimit, type PageProfile } from '@crawlfoundry/contracts/agent/serp-benchmarks'
 import { stem } from './content-facts.ts'
 import { wordsOf } from './content-terms.ts'
 import { contentStats } from './content-stats.ts'
 import { ownPage } from './keywords.ts'
-import { pageLinks } from './link-checks.ts'
+import { eachPageLink } from './link-checks.ts'
 import { pageKind } from './page-kind.ts'
 import { pageMarkdown } from './page-markdown.ts'
 
@@ -13,24 +13,35 @@ import { pageMarkdown } from './page-markdown.ts'
 
 const linked = /\[([^\n[\]]*)\]\([^()\s]*\)/g
 export function pageProfile(html: string, url: string): PageProfile {
-  const { title, text } = pageMarkdown(html, url)
+  const document = parse(html)
+  const { title, text } = pageMarkdown(document, url)
   const words = text.replace(linked, '$1')
   const outline = [...words.matchAll(/^(#{1,6}) +(\S.*)$/gmu)].map(([, marks, heading]) => ({
     level: marks!.length,
     text: heading!.trim().slice(0, 160).trim().toWellFormed(),
   }))
-  const links = pageLinks(html, url)
   const domain = new URL(url).hostname.replace(/^www\./, '')
-  const internal = links.filter(({ to }) => ownPage(domain, to)).length
+  let internalLinks = 0
+  let externalLinks = 0
+  let previous = ''
+  let internal = false
+  eachPageLink(document, url, (to) => {
+    if (previous !== to) {
+      internal = ownPage(domain, to)
+      previous = to
+    }
+    if (internal) internalLinks++
+    else externalLinks++
+  })
   return {
     title: title || null,
-    words: contentStats(parse(html)).words,
+    words: contentStats(document).words,
     headings: outline.length,
-    internalLinks: internal,
-    externalLinks: links.length - internal,
+    internalLinks,
+    externalLinks,
     outline: outline.slice(0, outlineLimit),
     ...wordsOf(words, outline.map((heading) => heading.text).join('\n')),
-    ...pageKind(html, url),
+    ...pageKind(document, url),
   }
 }
 

@@ -6,6 +6,7 @@ import { Button, ChoiceCard, Notice } from '@crawlfoundry/ui'
 import { errorLabel } from './api.ts'
 import { ExportDocument } from './export-document.tsx'
 import { keywordArea } from './export-keywords.ts'
+import { choices } from './export-style-data.ts'
 import { toEntry, type Entry } from './keyword-library-data.ts'
 import type { Locale } from './messages.ts'
 import type { OrganizationPage } from './organization-context.ts'
@@ -96,14 +97,6 @@ function sampleRows(locale: Locale): Entry[] {
     }),
   )
 }
-
-const choices = [
-  { style: 1, title: 'orgPdfList', note: 'orgPdfListNote' },
-  { style: 2, title: 'orgPdfSlides', note: 'orgPdfSlidesNote' },
-  { style: 3, title: 'orgPdfReport', note: 'orgPdfReportNote' },
-] as const
-export const pdfStyleName = (value: string) =>
-  choices.find((choice) => String(choice.style) === value)?.title
 
 // Owners and administrators choose how the customer PDFs of the organization look.
 // Each card shows the real first page, made from sample rows.

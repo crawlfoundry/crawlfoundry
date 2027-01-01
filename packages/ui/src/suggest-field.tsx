@@ -40,7 +40,7 @@ export function SuggestField({
   placeholder?: string
   // One line above the list, for example who receives the typed text.
   note?: ReactNode
-  maxLength?: number
+  maxLength?: number | null
   describedBy?: string
   invalid?: boolean
   disabled?: boolean
@@ -106,7 +106,7 @@ export function SuggestField({
           aria-describedby={describedBy}
           aria-activedescendant={shown && active >= 0 ? id + '-' + active : undefined}
           autoComplete="off"
-          maxLength={maxLength}
+          maxLength={maxLength ?? undefined}
           disabled={disabled}
           value={value}
           placeholder={placeholder ?? label}

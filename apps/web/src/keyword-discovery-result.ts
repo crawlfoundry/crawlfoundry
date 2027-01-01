@@ -19,6 +19,7 @@ const reasons = {
   unavailable: 'kdReasonUnavailable',
   busy: 'kdReasonBusy',
   limit: 'kdReasonLimit',
+  model_price: 'aiModelPriceChanged',
   not_exposed: 'kdReasonNotExposed',
 } as const satisfies Record<NonNullable<DiscoveryOrder['issue']>, Label>
 
@@ -29,7 +30,7 @@ export function orderStatus(order: DiscoveryOrder, { t, locale }: Page) {
     const { done, total } = order.progress ?? { done: 0, total: 0 }
     const maximum = t('kdAtMost', { price: euro(order.maximumCents, locale) })
     return {
-      title: t(running[order.kind]),
+      title: t(order.googleQuestions ? 'kfRunsGoogle' : running[order.kind]),
       details: [
         total > 1 ? t('kdRunsSteps', { done, total }) : t('kdRunsWaiting'),
         ...(order.found ? [t('kdRunsFound', { count: order.found })] : []),
@@ -51,8 +52,10 @@ export function orderStatus(order: DiscoveryOrder, { t, locale }: Page) {
           : state === 'failed'
             ? t('kdEndFailed')
             : found
-              ? t(rows ? 'kdEndRows' : 'kdEndMetrics', { count: found })
-              : t(rows ? 'kdEndNoRows' : 'kdEndNoMetrics')
+              ? t(order.googleQuestions ? 'kfEndGoogle' : rows ? 'kdEndRows' : 'kdEndMetrics', {
+                  count: found,
+                })
+              : t(order.googleQuestions ? 'kfEndNoGoogle' : rows ? 'kdEndNoRows' : 'kdEndNoMetrics')
   return { title, details: chargeOf(order, { t, locale }), note: reasonOf(order, { t, locale }) }
 }
 
@@ -60,11 +63,13 @@ export function orderStatus(order: DiscoveryOrder, { t, locale }: Page) {
 export function reasonOf(order: DiscoveryOrder, { t }: Pick<Page, 't' | 'locale'>) {
   if (order.state === 'unresolved') return t('kdReasonUnresolved')
   if (order.state === 'partial' || order.state === 'failed') {
+    if (order.kind === 'fanout' && order.issue === 'limit') return t('kdAiLimit')
     if (order.reason === 'balance') return t('dvReasonBalance')
     if (order.reason === 'refused') return t('dvReasonAccount')
     return t(order.issue ? reasons[order.issue] : 'kdReasonBusy')
   }
-  if (order.state === 'completed' && !order.found && order.kind !== 'metrics') return t('kdReasonNoRows')
+  if (order.state === 'completed' && !order.found && order.kind !== 'metrics')
+    return t(order.googleQuestions ? 'kfReasonNoGoogle' : 'kdReasonNoRows')
   return undefined
 }
 

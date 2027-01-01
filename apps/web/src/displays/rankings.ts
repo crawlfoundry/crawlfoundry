@@ -1,3 +1,4 @@
+import type { Compact } from '../display/compact.ts'
 import { lines } from '../display/charts.ts'
 import { h, type Child } from '../display/dom.ts'
 import { measurer, measureWords } from '../display/measure.ts'
@@ -14,6 +15,7 @@ import {
   pathOf,
   plainCard,
   section,
+  spanOf,
   table,
   toned,
   type Better,
@@ -21,7 +23,7 @@ import {
 } from '../display/parts.ts'
 import { band, placeText, rankStack, rankWords, type Place } from '../display/ranks.ts'
 import { display, typed, type Answer, type Input, type Paint, type View } from '../display/spec.ts'
-import { listing, periodChoice, walk, without, type Go } from '../display/walk.ts'
+import { listing, periodChoice, sorter, walk, without, type Go } from '../display/walk.ts'
 import type { Words } from '../display/words.ts'
 import type { PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
 
@@ -176,7 +178,6 @@ type RivalCourse = {
   websites: { host: string; own: boolean; visibility: (number | null)[] }[]
 }
 
-const spanOf = ({ f }: V, { site, period }: Answer) => [site?.domain, period && f.span(period)]
 // Keywords and period of the question before, for the next one.
 const same = ({ input: { period, from, to, filter } }: V): Input => ({
   ...(period !== undefined && { period }),
@@ -383,7 +384,6 @@ const volumeColumn = (view: V): Column<Row> => ({
   from: 'medium',
   cell: ({ volume }) => known(view, volume, view.f.compact),
 })
-const byId = ({ id }: { id: string }) => id
 function movers(view: V, answer: Answer<Movers>, go: Go): Paint {
   const { t } = view
   const { data } = answer
@@ -393,7 +393,6 @@ function movers(view: V, answer: Answer<Movers>, go: Go): Paint {
       t(word),
       table([phraseColumn(view, go), volumeColumn(view), placeColumn(view)], rows, {
         label: t(word),
-        id: byId,
         even: true,
       }),
     )
@@ -416,12 +415,13 @@ function movers(view: V, answer: Answer<Movers>, go: Go): Paint {
 function rows(view: V, first: Answer<Baseline & { items: Row[] }>, go: Go): Paint {
   const { t } = view
   const list = listing(view, first, 'position')
+  const sorting = sorter(view, list)
   const { measured } = view.input
   const frame = measuring(view, go, first.data.items.length > 0, {
     ...(measured !== undefined && { measured }),
   })
   return () => {
-    const { answer, rows, failure, sorting, more } = list
+    const { answer, rows, failure, more } = list
     const total = answer.page?.total ?? rows.length
     return frame(
       {
@@ -444,7 +444,7 @@ function rows(view: V, first: Answer<Baseline & { items: Row[] }>, go: Go): Pain
               { ...placeColumn(view), ...sorting('position') },
             ],
             rows,
-            { label: t('keywords', { count: rows.length }), id: byId },
+            { label: t('keywords', { count: rows.length }) },
           )
         : notice(t('nothing')),
     )
@@ -552,7 +552,7 @@ function heatmap(view: V, answer: Answer<Heatmap>, go: Go): Paint {
                 })),
               ],
               items,
-              { label: t('heatmap'), id: byId },
+              { label: t('heatmap') },
             ),
             true,
           )
@@ -562,10 +562,11 @@ function heatmap(view: V, answer: Answer<Heatmap>, go: Go): Paint {
 function groups(view: V, first: Answer<Groups>, go: Go): Paint {
   const { t, f } = view
   const list = listing(view, first, '-traffic')
+  const sorting = sorter(view, list)
   const isPage = ['page', 'directory'].includes(first.data.by)
   type Group = Groups['items'][number]
   return () => {
-    const { answer, rows, failure, sorting, more } = list
+    const { answer, rows, failure, more } = list
     return card(
       view,
       { title: t('groups'), about: spanOf(view, answer), answer, actions: [more()] },
@@ -610,7 +611,7 @@ function groups(view: V, first: Answer<Groups>, go: Go): Paint {
               },
             ],
             rows,
-            { label: t('groups'), id: ({ name }) => name ?? '' },
+            { label: t('groups') },
           )
         : notice(t('nothing')),
     )
@@ -646,7 +647,7 @@ function competing(view: V, answer: Answer<Cannibals>, go: Go): Paint {
               },
             ],
             items,
-            { label: t('competing'), id: byId },
+            { label: t('competing') },
           )
         : notice(t('noCompeting'), 'good'),
     )
@@ -686,7 +687,7 @@ function rivals(view: V, answer: Answer<Rivals>): Paint {
               },
             ],
             all,
-            { label: t('rivals'), id: ({ host }) => host },
+            { label: t('rivals') },
           )
         : notice(t('nothing')),
       h('p', { class: 'sub' }, t('sample', { count: sample })),
@@ -720,7 +721,7 @@ function rivalCourse(view: V, answer: Answer<RivalCourse>, go: Go): Paint {
 }
 
 // Where the website stands, how that changed and because of which keywords.
-export default display({
+export default /* @__PURE__ */ display({
   shows: ['rankings_get', 'rankings_keywords'],
   calls: ['rankings_get', 'rankings_keywords', 'rankings_preview', 'purchases_confirm'],
   catalog: sold,
@@ -750,3 +751,81 @@ export default display({
       return () => plainCard(view, answer) satisfies Child
     }),
 })
+
+export const compact: Compact = (answer, { t, f }) => {
+  const title = t('rankings')
+  const label = t('keyword')
+  const metric = t('position')
+  const data = typed<
+    Summary | Course | History | Movers | Groups | Heatmap | Rivals | RivalCourse | { items: Row[] }
+  >(answer).data
+  if ('current' in data) {
+    const { current, sinceStart } = data
+    return {
+      title,
+      label: t('changes'),
+      metric: t('keywords'),
+      ...(current.visibility != null && { headline: f.percent(current.visibility) }),
+      rows: current.measured
+        ? (['down', 'up', 'new', 'lost'] as const).map((key) => [t(key), sinceStart[key]])
+        : [],
+    }
+  }
+  if ('points' in data) {
+    const rank = 'keyword' in data
+    const trend = data.points.map(
+      (p) => [f.dayMonth(p.day), 'position' in p ? p.position : p.visibility] as const,
+    )
+    return {
+      title: rank ? data.keyword.phrase : title,
+      label: t('day'),
+      metric: rank ? metric : t('visibility'),
+      rank,
+      percent: !rank,
+      trend,
+      rows: trend.slice(-5).reverse(),
+    }
+  }
+  if ('websites' in data) {
+    const own = data.websites.find((site) => site.own)
+    return {
+      title,
+      label: t('domain'),
+      metric: t('visibility'),
+      percent: true,
+      trend: data.days.map((day, i) => [f.dayMonth(day), own?.visibility[i]]),
+      rows: data.websites.map((site) => [site.host, site.visibility.at(-1)]),
+    }
+  }
+  if ('by' in data)
+    return {
+      title,
+      label: t('group'),
+      metric: t('keywords'),
+      rows: data.items.map((row) => [row.name ?? t('unknown'), row.keywords]),
+    }
+  if ('own' in data)
+    return {
+      title,
+      label: t('domain'),
+      metric: t('visibility'),
+      percent: true,
+      rows: data.items.map((row) => [row.host, row.visibility]),
+    }
+  if ('days' in data)
+    return {
+      title,
+      label,
+      metric,
+      rank: true,
+      rows: data.items.map((row) => [row.phrase, row.positions.at(-1), row.positions.at(-2)]),
+    }
+  const list = 'counts' in data ? [...data.down, ...data.up, ...data.new, ...data.lost] : data.items
+  return {
+    title,
+    label,
+    metric,
+    rank: true,
+    rows: (list ?? []).map((row) => [row.phrase, row.position, row.previousPosition]),
+  }
+}

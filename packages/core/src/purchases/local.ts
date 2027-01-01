@@ -1,6 +1,8 @@
 import { z } from 'zod'
+import { Cents } from '@crawlfoundry/contracts/access'
 import {
   GridOrder,
+  GridSchedulePreview,
   GridWish,
   SearchOrder,
   SearchWish,
@@ -8,10 +10,12 @@ import {
 } from '@crawlfoundry/contracts/agent/local'
 import {
   AreaScheduleId,
+  areaScheduleBudget,
   type AreaConfig,
   type AreaGridConfig,
   type PreparedMeasurement,
 } from '@crawlfoundry/contracts/documents'
+import { instant } from '@crawlfoundry/contracts/agent/common'
 import { normalize } from '@crawlfoundry/contracts/keywords'
 import { areaSchedules, localResults, type Database } from '@crawlfoundry/database'
 import { areaScheduleService } from '../area-schedules.ts'
@@ -120,14 +124,19 @@ export const localGrid = (deps: PurchaseDeps) =>
       const recent = await moduleQuery('keywords', db, actor, site, Recent, (tx, s) =>
         localResults.recent(tx, s, config, since),
       )
-      const devices: string[] = config.devices
-      const times = (phrase: string) =>
-        recent
-          .filter((row) => normalize(row.phrase) === normalize(phrase) && devices.includes(row.device))
-          .map(({ at }) => at)
-      const held = (phrase: string) => !fresh && times(phrase).length === devices.length
-      const keywords = config.keywords.filter((phrase) => !held(phrase))
-      const known = config.keywords.filter(held).flatMap(times)
+      const newest = new Map<string, number>()
+      for (const { phrase, device, at } of recent) {
+        const key = device + ':' + normalize(phrase)
+        newest.set(key, Math.max(at, newest.get(key) ?? at))
+      }
+      const known: number[] = []
+      const keywords: string[] = []
+      for (const phrase of config.keywords) {
+        const term = normalize(phrase)
+        const times = config.devices.map((device) => newest.get(device + ':' + term))
+        if (!fresh && times.every((at) => at !== undefined)) known.push(...times)
+        else keywords.push(phrase)
+      }
       // One measurement of a place at a time.
       const going = await busy(call, grid?.id ?? null, config)
       const open = keywords.length > 0 && !going.waiting && !going.runs.length
@@ -162,6 +171,141 @@ export const localGrid = (deps: PurchaseDeps) =>
       const { runs, waiting } = await busy(call, id, { ...config, keywords })
       if (runs.length || waiting) throw new Fault('conflict', { reason: 'already_bought' })
       await start(service, call, ready, { ...config, keywords }, terms)
+    },
+  })
+
+// A saved draft starts on confirmation. A paused grid keeps its calendar and admitted runs.
+async function seriesPrice(
+  service: Areas,
+  call: PurchaseCall,
+  input: z.output<typeof GridSchedulePreview>,
+) {
+  const { actor, site } = call
+  const { gridId, version, resume = false } = input
+  const { item, firstAt, endsAt, perPeriod } = await service.series(actor, site, gridId)
+  const { id, config, cadence, maximumRuns, admitted, capPerRunCents, capTotalCents } = item
+  const runs = maximumRuns - admitted
+  if (version !== item.version) throw new Fault('conflict', { reason: 'changed_since' })
+  if (maximumRuns < 2) throw new Fault('conflict', { reason: 'grid_single' })
+  if (runs < 1) throw new Fault('conflict', { reason: 'ended' })
+  if (resume ? !['paused', 'blocked'].includes(item.state) : item.state !== 'draft')
+    throw new Fault('conflict', { reason: 'grid_inactive' })
+  const going = await busy(call, id, config)
+  if (going.waiting || going.runs.length) throw new Fault('conflict', { reason: 'already_bought' })
+  const request = {
+    cadence,
+    maximumRuns,
+    capPerRunCents,
+    capTotalCents,
+    ...(resume ? { resume: { id, version } } : { firstAt }),
+  }
+  const price = await service.price(actor, site, config, request)
+  const now = Date.now()
+  if (
+    firstAt !== null &&
+    (firstAt < now - 60_000 || firstAt > now + 90 * 86_400_000 || firstAt >= price.rateUntil)
+  )
+    throw new Fault('invalid_request')
+  const { totalCents, totalExternalUsd } = areaScheduleBudget(
+    { maximumCents: price.cents, externalUsd: price.terms.externalUsd },
+    runs,
+  )
+  if (!price.stamp) throw new Fault('conflict', { reason: 'preview_outdated' })
+  const order = { scheduleId: id, version, resume, firstAt, stamp: price.stamp, runs, endsAt, perPeriod }
+  const all = { ...price, checks: price.checks * runs, cents: totalCents }
+  const offer = offered('grid_point', all, { count: 0, times: [] }, [], order)
+  return {
+    request: { ...request, config },
+    offer: {
+      ...offer,
+      supplierUsd: totalExternalUsd,
+      plan: {
+        perRunCents: price.cents,
+        perMonthCents: Cents.parse(price.cents * perPeriod),
+        totalCents,
+        endsAt,
+      },
+      grid: {
+        id,
+        location: config.location,
+        perRunUsd: price.terms.externalUsd,
+        cadence,
+        firstAt: firstAt === null ? null : instant(firstAt),
+        maximumRuns,
+        runs,
+        resume,
+      },
+    },
+  }
+}
+
+export const localSchedule = (deps: PurchaseDeps) =>
+  purchaseSource({
+    kind: 'local.schedule',
+    input: GridSchedulePreview,
+    order: z.strictObject({
+      scheduleId: AreaScheduleId,
+      version: GridSchedulePreview.shape.version,
+      resume: z.boolean(),
+      firstAt: z.int().nullable(),
+      stamp: z.string(),
+      runs: z.int().positive(),
+      endsAt: z.int().positive(),
+      perPeriod: z.int().positive(),
+    }),
+    async offer(call, input) {
+      return (await seriesPrice(areas(call.db, deps), call, input)).offer
+    },
+    async accept(call, { scheduleId: id, version, resume, firstAt, stamp, runs, endsAt, perPeriod }) {
+      const { actor, site } = call
+      const service = areas(call.db, deps)
+      const { request, offer } = await seriesPrice(service, call, { gridId: id, version, resume })
+      if (offer.blocked) throw new Fault('limit_reached')
+      if (
+        offer.order?.stamp !== stamp ||
+        offer.order.firstAt !== firstAt ||
+        offer.order.runs !== runs ||
+        offer.order.endsAt !== endsAt ||
+        offer.order.perPeriod !== perPeriod
+      )
+        throw new Fault('conflict')
+      const quote = await service.preview(actor, site, request)
+      const {
+        offerId,
+        priceVersion,
+        maximumCents,
+        totalCents,
+        externalUsd,
+        totalExternalUsd,
+        maximumRuns,
+      } = quote
+      if (
+        !offerId ||
+        priceVersion === null ||
+        maximumCents === null ||
+        totalCents === null ||
+        quote.reason
+      )
+        throw new Fault('conflict')
+      const agreed = {
+        id,
+        version,
+        offerId,
+        priceVersion,
+        maximumCents,
+        totalCents,
+        externalUsd,
+        totalExternalUsd,
+        maximumRuns,
+        confirmed: true as const,
+      }
+      await service.change(
+        actor,
+        site,
+        resume && firstAt !== null
+          ? { ...agreed, action: 'resume', resumeAt: firstAt }
+          : { ...agreed, action: 'activate', firstAt },
+      )
     },
   })
 

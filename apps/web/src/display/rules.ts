@@ -6,12 +6,21 @@ import type { Tone } from './parts.ts'
 // answer names them in the language it was asked in, which may be another one.
 // The test in tests/fast/displays.test.ts compares this list with the rules of the audit.
 export const ruleCatalog = [
+  ...([
+    'asset_broken',
+    'asset_large',
+    'asset_empty',
+    'asset_type',
+    'asset_cache',
+    'asset_slow',
+  ] as const),
   ...(['title_missing', 'title_multiple', 'title_duplicate', 'title_long', 'title_short'] as const),
   ...(['heading_missing', 'heading_multiple', 'heading_duplicate', 'title_heading_same'] as const),
   ...(['description_missing', 'description_multiple', 'description_duplicate'] as const),
   ...(['description_long', 'description_short', 'language_missing', 'alt_missing'] as const),
   ...(['noindex', 'canonical_multiple', 'canonical_target', 'canonical_missing'] as const),
-  ...(['jsonld_malformed', 'http_error', 'hreflang_target', 'hreflang_return'] as const),
+  ...(['jsonld_malformed', 'http_error', 'soft_404'] as const),
+  ...(['hreflang_target', 'hreflang_return'] as const),
   ...(['hreflang_invalid', 'hreflang_self', 'hreflang_duplicate', 'hreflang_default'] as const),
   ...(['hreflang_canonical', 'content_duplicate', 'content_thin', 'content_short'] as const),
   ...(['content_script_only', 'redirect_chain', 'meta_refresh', 'text_encoding'] as const),

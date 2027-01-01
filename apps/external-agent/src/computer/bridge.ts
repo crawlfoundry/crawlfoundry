@@ -49,6 +49,7 @@ let status: Status | null = null
 let refused: 'revoked' | 'outdated' | null = null
 type Active = {
   run: Run
+  method: Status['signIn']['method']
   token: string
   taken: boolean
   stop: boolean
@@ -103,6 +104,8 @@ async function pair(raw: unknown) {
   )
   await save(pinFile, (pinned = origin))
   link = { ...reply, origin }
+  current = null
+  status = null
   await save(linkFile, JSON.stringify(link))
   refused = null
   log('paired', { program: link.program })
@@ -131,9 +134,8 @@ function view() {
 
 // Heartbeat
 
-// A subscription stays a preview until the installation switches it on. The
-// server refuses such runs as well, this only names the reason.
-const held = () => status?.signIn.method === 'subscription' && !link?.subscription
+// Mirror the server's emergency switch for personal sign-ins.
+const held = () => status?.signIn.state === 'in' && status.signIn.method !== 'key' && !link?.subscription
 function problem(): Status['problem'] {
   if (install.state === 'failed') return { code: 'error', until: null }
   return status?.problem ?? (held() ? { code: 'preview', until: null } : null)
@@ -141,6 +143,8 @@ function problem(): Status['problem'] {
 async function beat() {
   if (!link) return
   const entry = entryOf(link.program)
+  const device = link.computerId
+  const signIn = status?.signIn ?? unknownSignIn
   const run = current && { runId: current.run.runId, generation: current.run.generation }
   const reply = Beat.parse(
     await send(
@@ -150,7 +154,7 @@ async function beat() {
         release,
         program: link.program,
         version: install.state === 'ready' ? entry.version : null,
-        signIn: status?.signIn ?? unknownSignIn,
+        signIn,
         models: entry.models,
         problem: problem(),
         run,
@@ -158,14 +162,19 @@ async function beat() {
       link.key,
     ),
   )
+  if (device !== link.computerId) return
   if (reply.key || reply.subscription !== link.subscription) {
     link = { ...link, key: reply.key ?? link.key, subscription: reply.subscription }
     await save(linkFile, JSON.stringify(link))
   }
-  if (current && run && reply.stop) current.stop = true
+  if (current && run && reply.stop) {
+    if (current.taken) current.stop = true
+    else current = null
+  }
   if (!current && reply.run)
     current = {
       run: reply.run,
+      method: signIn.method,
       token: randomBytes(32).toString('hex'),
       taken: false,
       stop: false,
@@ -292,7 +301,7 @@ async function mcp(which: Active, raw: unknown) {
 function next() {
   // The agent asks again although it already has a run, so it has restarted.
   if (current?.taken) current.stop = true
-  if (!current || current.taken || held()) return null
+  if (!current || current.taken || held() || current.method !== status?.signIn.method) return null
   current.taken = true
   current.seen = Date.now()
   return { run: current.run, token: current.token }

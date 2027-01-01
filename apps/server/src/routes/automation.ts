@@ -14,12 +14,12 @@ import {
   BulkScheduleCommand,
   CalendarResponse,
   CreateScheduleInput,
-  IsoDate,
   JobScheduleBackref,
   NotificationId,
   NotificationListResponse,
   NotificationRule,
   NotificationRuleInput,
+  RealDate,
   ScheduleId,
   ScheduleListResponse,
   UpdateScheduleInput,
@@ -68,13 +68,13 @@ const NotifWsQuery = z.object({ includeRead: z.enum(['true', 'false']).optional(
 const CalOrgQuery = z.object({
   organizationId: OrganizationId.optional(),
   workspaceId: WorkspaceId.optional(),
-  site: WorkspaceId.optional(),
+  site: z.union([WorkspaceId, z.literal('mine')]).optional(),
   tool: AutomationToolKind.optional(),
-  startDate: IsoDate.optional(),
+  startDate: RealDate.optional(),
 })
 const CalWsQuery = z.object({
   tool: AutomationToolKind.optional(),
-  startDate: IsoDate.optional(),
+  startDate: RealDate.optional(),
 })
 
 export function automationRoutes(

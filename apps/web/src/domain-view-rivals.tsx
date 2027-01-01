@@ -184,10 +184,15 @@ export function useRivalColumns(
     id: 'lead',
     title: t('dvLead'),
     header: <span className="dv-th-wrap">{t('dvLead')}</span>,
-    sort: (r) => (sharedTop10(r.ownShared?.organic) ?? 0) - (sharedTop10(r.shared?.organic) ?? 0),
+    sort: (r) => {
+      const own = sharedTop10(r.ownShared?.organic)
+      const them = sharedTop10(r.shared?.organic)
+      return own === null || them === null ? -Infinity : own - them
+    },
     display: (r) => {
-      const own = sharedTop10(r.ownShared?.organic) ?? 0
-      const them = sharedTop10(r.shared?.organic) ?? 0
+      const own = sharedTop10(r.ownShared?.organic)
+      const them = sharedTop10(r.shared?.organic)
+      if (own === null || them === null) return '–'
       const info = t('dvLeadInfo', { own: fmt.int(own), them: fmt.int(them) })
       return (
         <span className="dv-lead-bar" title={info}>

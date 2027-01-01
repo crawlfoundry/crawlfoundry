@@ -66,11 +66,12 @@ const groupNames: Record<PurchaseGroup, Texts> = {
   competitors: { de: 'Wettbewerber', en: 'competitors' },
   backlinks: { de: 'Backlinks', en: 'backlinks' },
   rankings: { de: 'Rankings', en: 'rankings' },
-  local: { de: 'lokale Rankings', en: 'local rankings' },
+  local: { de: 'lokale Rankings und Antwortentwürfe', en: 'local rankings and reply drafts' },
   ai_visibility: { de: 'KI-Sichtbarkeit', en: 'AI visibility' },
   audit: { de: 'Site Audits', en: 'site audits' },
   content: { de: 'Inhalte', en: 'content' },
-  knowledge: { de: 'Website auswerten', en: 'website analysis' },
+  knowledge: { de: 'Website auswerten und Firmentexte', en: 'website analysis and company drafts' },
+  actions: { de: 'Agentenläufe', en: 'agent runs' },
   automation: { de: 'Zeitpläne', en: 'schedules' },
 }
 const payerNames: Record<Payer, (name: string) => Texts> = {
@@ -111,8 +112,8 @@ export function budgetWording(
       }[language]
     : ''
   return language === 'de'
-    ? `Diese Verbindung darf ohne Rückfrage kaufen: höchstens ${each} je Kauf, ${period} in ${budgetPeriodDays} Tagen und ${total} insgesamt, ab jetzt für ${terms.days} Tage.${plans} Das gilt für ${groups}. ${paid} Alles darüber wartet auf eine Freigabe. Das Budget lässt sich jederzeit senken, pausieren und beenden.`
-    : `This connection may buy without asking: at most ${each} per purchase, ${period} in ${budgetPeriodDays} days and ${total} overall, from now for ${terms.days} days.${plans} This applies to ${groups}. ${paid} Everything beyond waits for an approval. The budget can be lowered, paused and ended at any time.`
+    ? `Diese Verbindung darf ohne Rückfrage kaufen: höchstens ${each} je Kauf, ${period} in ${budgetPeriodDays} Tagen und ${total} insgesamt, ab jetzt für ${terms.days} Tage.${plans} Das gilt für ${groups}. ${paid} Mehr oder ein anderer Zahler braucht einzeln deine Freigabe. Das Budget lässt sich jederzeit senken, pausieren und beenden.`
+    : `This connection may buy without asking: at most ${each} per purchase, ${period} in ${budgetPeriodDays} days and ${total} overall, from now for ${terms.days} days.${plans} This applies to ${groups}. ${paid} More or a different payer needs your separate approval. The budget can be lowered, paused and ended at any time.`
 }
 // Who pays at the moment, for the page that confirms a budget.
 export const PurchasePayer = z.strictObject({

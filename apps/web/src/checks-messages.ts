@@ -125,6 +125,10 @@ export const checksMessages = {
   ckReused: ['Kostenlos wiederverwendet', 'Reused for free'],
   ckValidUntil: ['Preis gültig bis', 'Price valid until'],
   ckBalance: ['Guthaben von {name}', 'Balance of {name}'],
+  ckConnectPays: [
+    'Du zahlst aus deinem Connect-Guthaben. Der Preis enthält {percent, number} % Aufschlag.',
+    'You pay from your Connect balance. The price includes a {percent, number}% markup.',
+  ],
   ckOperatorPays: [
     'Bezahlt wird direkt beim eigenen Datenanbieter.',
     'Paid directly to your own data provider.',
@@ -154,6 +158,19 @@ export const checksMessages = {
   ],
   ckOpenFree: ['Kostenlos öffnen', 'Open for free'],
   ckBuyFresh: ['Trotzdem neu prüfen', 'Check again anyway'],
+  ckForSearch: [
+    'Diese Fragen hat deine Organisation schon. Sie stehen jetzt kostenlos in deiner Liste.',
+    'Your organization already has these questions. They are in your list now for free.',
+  ],
+  ckHeldRunning: [
+    'Diese Fragen werden gerade für eine andere Suche geholt. Versuch es gleich noch einmal, dann sind sie kostenlos.',
+    'These questions are being fetched for another search. Try again shortly, then they are free.',
+  ],
+  ckHeldShared: [
+    'Deine Organisation hat diese Fragen schon, sie sind für diese Website aber nicht freigegeben. Frag deinen Admin.',
+    'Your organization already has these questions, but they are not shared with this website. Ask your admin.',
+  ],
+  ckToCheck: ['Zur Prüfung', 'To the check'],
   ckNothing: ['Es gibt dazu nichts weiter zu laden.', 'There is nothing more to load for this.'],
   ckSmallerRunning: [
     'Für diese Domain läuft eine kleinere Prüfung. Warte, bis sie fertig ist. Dann kannst du sie erweitern.',
@@ -304,12 +321,12 @@ export const checksMessages = {
     'Sales are closed right now. Earlier checks stay available.',
   ],
   ckConnectNote: [
-    'Domainprüfungen gibt es über Crawl Foundry Connect noch nicht.',
-    'Domain checks are not available through Crawl Foundry Connect yet.',
+    'Diese Prüfung ist über Connect gerade nicht verfügbar. Prüfe deine Verbindung und das Angebot.',
+    'This check is currently unavailable through Connect. Check your connection and the available products.',
   ],
   ckConnectOwn: [
-    'Domainprüfungen gibt es über Crawl Foundry Connect noch nicht. Mit einem eigenen Anbieterzugang gehen sie schon. Er ersetzt dein Guthaben als Quelle für alle SEO-Daten, und du bezahlst sie dann direkt beim Anbieter. Die Verbindung bleibt bestehen, du kannst jederzeit zurückwechseln.',
-    'Domain checks are not available through Crawl Foundry Connect yet. They already work with your own provider account. It replaces your balance as the source of all SEO data, and you then pay the provider directly. The connection stays, and you can switch back at any time.',
+    'Diese Prüfung ist über Connect gerade nicht verfügbar. Du kannst alle SEO-Daten über dein eigenes Konto beziehen und direkt beim Anbieter bezahlen. Du kannst jederzeit zurückwechseln.',
+    'This check is currently unavailable through Connect. You can use your own account for all SEO data and pay the provider directly. You can switch back at any time.',
   ],
   ckNoTeam: [
     'Du brauchst Zugriff auf eine Organisation, um hier zu prüfen.',

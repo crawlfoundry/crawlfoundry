@@ -14,7 +14,8 @@ import { CompetitorCard } from './rankings-cards.tsx'
 import { CompetitorPool, usePoolSuggestions } from './competitor-pool.tsx'
 import {
   listPageSize,
-  manyAddress,
+  joinMany,
+  manyValue,
   readMany,
   type Fit,
   tableQuery,
@@ -26,6 +27,7 @@ import { useCompetitorHeatmap, useOverlap } from './rankings-depth.ts'
 import { Bar, Dumbbell, PosChip } from './rankings-heatmap.tsx'
 import { filterText, KeywordSearch, RankPager } from './rankings-table.tsx'
 import { OriginFigure } from './supplier-value.tsx'
+import { filterPages } from './paged.tsx'
 
 type Overlap = CompetitorOverlap['items'][number]
 type Matrix = CompetitorHeatmap['rows'][number]
@@ -261,19 +263,17 @@ function RivalMatrix({
       ...(lists.data?.lists.map((l) => l.name) ?? []),
       ...tags.filter((v): v is string => v !== null),
     ]),
-  ].map((v) => ({ value: v, label: v }))
+  ].map((v) => ({ value: manyValue(v), label: v }))
   const topicOptions = [...new Set([...(facets?.topics.map((f) => f.value) ?? []), ...topics])].map(
-    (v) => ({ value: v ?? '~', label: v ?? t('rkNoTopic') }),
+    (v) => ({ value: manyValue(v), label: v ?? t('rkNoTopic') }),
   )
   const values: FilterValues = {
-    ...(tags.length ? { tag: { kind: 'choice', values: tags.map((v) => v ?? '~') } } : {}),
-    ...(topics.length ? { topic: { kind: 'choice', values: topics.map((v) => v ?? '~') } } : {}),
+    ...(tags.length ? { tag: { kind: 'choice', values: tags.map(manyValue) } } : {}),
+    ...(topics.length ? { topic: { kind: 'choice', values: topics.map(manyValue) } } : {}),
   }
   const picked = (values: FilterValues, id: string) => {
     const value = values[id]
-    return value?.kind === 'choice'
-      ? manyAddress(value.values.map((v) => (v === '~' ? null : v)))
-      : undefined
+    return value?.kind === 'choice' ? joinMany(value.values) : undefined
   }
   const matrix = useCompetitorHeatmap(
     r,
@@ -300,6 +300,7 @@ function RivalMatrix({
         <h2>{t('rkMatrixTitle')}</h2>
       </header>
       <TableFilters
+        pages={filterPages}
         compact
         lead={<KeywordSearch />}
         quick={

@@ -4,6 +4,8 @@ import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { AgentArea, AgentRight } from '@crawlfoundry/contracts/agent/common'
+import type { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import type { ChatTurnId } from '@crawlfoundry/contracts/chat'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { ServiceMode } from '@crawlfoundry/contracts/provider-settings'
 import type { PgBoss } from 'pg-boss'
@@ -16,6 +18,18 @@ import { reportDatabase } from './log.ts'
 export type Tx = Parameters<Parameters<NodePgDatabase['transaction']>[0]>[0]
 export type Principal =
   | { kind: 'session'; sessionId: string; subject: string; name: string; expectedAccess?: string }
+  | {
+      kind: 'chat'
+      subject: string
+      organizationId: OrganizationId
+      workspaceId: WorkspaceId
+      turnId: ChatTurnId
+      generation: number
+      proof: string
+      capability: string
+      area: AgentArea
+      right: 'read'
+    }
   | {
       kind: 'own_agent'
       runId: string
@@ -65,14 +79,25 @@ export type Database = {
   read: <T>(actor: Principal, run: (tx: Tx) => Promise<T>) => Promise<T>
   write: <T>(actor: Principal, run: (tx: Tx, queue: PgBoss) => Promise<T>) => Promise<T>
   process: <T>(run: (tx: Tx) => Promise<T>) => Promise<T>
-  listen: (handle: () => void) => Promise<() => Promise<void>>
+  listen: (
+    handle: (payload?: string) => void,
+    channel?: 'cf_changes' | 'cf_chat' | 'cf_answer_lab' | 'cf_starter',
+  ) => Promise<() => Promise<void>>
   listenKnowledge?: (handle: (payload: string) => void) => Promise<() => Promise<void>>
   queue: PgBoss
   close: () => Promise<void>
 }
 
 export class StorageError extends Error {
-  readonly code: 'unauthorized' | 'forbidden' | 'limit_reached' | 'unavailable' | 'recovery_required'
+  readonly code:
+    | 'unauthorized'
+    | 'forbidden'
+    | 'conflict'
+    | 'limit_reached'
+    | 'invalid_request'
+    | 'not_found'
+    | 'unavailable'
+    | 'recovery_required'
   constructor(code: StorageError['code'], options?: ErrorOptions) {
     super(code, options)
     this.code = code
@@ -124,8 +149,23 @@ export function guardClients(pool: Pool) {
     client.on('error', () => undefined)
   })
 }
+// A deadlock aborts the purchase. Let the caller see it.
+const agentPurchase = new AsyncLocalStorage<boolean>()
+export function manualAgentPurchase<T>(work: () => Promise<T>) {
+  return agentPurchase.run(true, work)
+}
+
 // A queue runs on its own pool, outside the read-only transaction.
-const agentRead = new AsyncLocalStorage<boolean>()
+const agentRead = new AsyncLocalStorage<'own_agent' | 'chat'>()
+
+async function chatRead<T>(tx: Tx, callback: (tx: Tx) => Promise<T>) {
+  const guard = async () => (await tx.execute(sql`SELECT app.chat_guard() AS stamp`)).rows[0]?.stamp
+  const before = await guard()
+  if (!before) throw new StorageError('forbidden')
+  const value = await agentRead.run('chat', () => callback(tx))
+  if (before !== (await guard())) throw new StorageError('forbidden')
+  return value
+}
 
 export async function openDatabase(options: ConnectionOptions): Promise<Database> {
   const { epoch, policy, url, role } = options
@@ -168,8 +208,9 @@ export async function openDatabase(options: ConnectionOptions): Promise<Database
     readOnly: boolean,
     callback: (tx: Tx) => Promise<T>,
   ): Promise<T> {
-    if (!readOnly && (actor?.kind === 'own_agent' || agentRead.getStore()))
-      throw new StorageError('forbidden')
+    const restricted = actor?.kind === 'own_agent' || actor?.kind === 'chat'
+    const outer = agentRead.getStore()
+    if ((!readOnly && (restricted || outer)) || outer === 'chat') throw new StorageError('forbidden')
     if ((role === 'app') !== Boolean(actor)) throw new StorageError('forbidden')
     for (let attempt = 0; ; attempt++) {
       try {
@@ -178,24 +219,37 @@ export async function openDatabase(options: ConnectionOptions): Promise<Database
             if (!readOnly)
               await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(hashtext('cf.schema'))`)
             await context(tx, epoch, policy, actor, serviceMode)
-            return actor?.kind === 'own_agent' ? agentRead.run(true, () => callback(tx)) : callback(tx)
+            if (actor?.kind === 'chat') return chatRead(tx, callback)
+            return actor?.kind === 'own_agent'
+              ? agentRead.run('own_agent', () => callback(tx))
+              : callback(tx)
           },
           readOnly
             ? {
                 accessMode: 'read only',
                 // A stop or revocation must be visible to the next statement of this run.
-                isolationLevel: actor?.kind === 'own_agent' ? 'read committed' : 'repeatable read',
+                isolationLevel: restricted ? 'read committed' : 'repeatable read',
               }
             : { isolationLevel: 'read committed' },
         )
       } catch (error) {
         const state = sqlState(error)
+        if (state === 'CF404') throw new StorageError('not_found')
+        if (state === 'CF400' || state === '22021') throw new StorageError('invalid_request')
+        if (state === 'CF410') throw new StorageError('conflict')
+        if (state === '25006' && actor?.kind === 'chat') throw new StorageError('forbidden')
         // Row security, a revoked privilege or an access guard (CF403) refuses the
         // write. A limit backstop raises CF409. A violated CHECK (23514) is a
         // programming error: it is logged and stays an internal error.
         if (state === '42501' || state === 'CF403') throw new StorageError('forbidden', { cause: error })
         if (state === 'CF409') throw new StorageError('limit_reached')
         if (state === '23514') reportDatabase('database.check_violation', error)
+        if (
+          state === '40P01' &&
+          serviceMode === 'cloud' &&
+          (role === 'agent' || agentPurchase.getStore())
+        )
+          throw error
         if (attempt >= 3 || !(state === '40001' || state === '40P01')) throw error
         await new Promise((resolve) => setTimeout(resolve, 10 * 2 ** attempt + Math.random() * 15))
       }
@@ -238,13 +292,21 @@ export async function openDatabase(options: ConnectionOptions): Promise<Database
         await client.end()
       }
     },
-    async listen(handle) {
+    async listen(handle, channel = 'cf_changes') {
       const client = new Client({ connectionString: url, application_name: 'cf-events' })
-      client.on('notification', handle)
+      client.on('notification', ({ payload }) => handle(payload))
       client.on('error', report)
       try {
         await client.connect()
-        await client.query('LISTEN cf_changes')
+        await client.query(
+          channel === 'cf_answer_lab'
+            ? 'LISTEN cf_answer_lab'
+            : channel === 'cf_chat'
+              ? 'LISTEN cf_chat'
+              : channel === 'cf_starter'
+                ? 'LISTEN cf_starter'
+                : 'LISTEN cf_changes',
+        )
       } catch (error) {
         await client.end()
         throw error

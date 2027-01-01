@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 await test('contextual help highlights available controls, supports keyboard navigation and opens the problem report', async () => {
   await using p = await product(undefined, undefined, undefined, {
@@ -42,8 +43,15 @@ await test('contextual help highlights available controls, supports keyboard nav
     })
     assert.equal(await target.count(), 1)
   }
+  // A phone has the help in its menu, every other screen in the top bar.
+  const menu = page.locator('.bottom').getByRole('button', { name: 'Mehr', exact: true })
+  const phone = () => menu.isVisible()
   async function open() {
-    await help.focus()
+    if (await phone()) {
+      await menu.focus()
+      await page.keyboard.press('Enter')
+      await dialog.getByRole('button', { name: 'Hilfe', exact: true }).focus()
+    } else await help.focus()
     await page.keyboard.press('Enter')
     await card.waitFor()
     await checkPlacement()
@@ -51,7 +59,8 @@ await test('contextual help highlights available controls, supports keyboard nav
   async function closed() {
     await dialog.waitFor({ state: 'detached' })
     assert.equal(await target.count(), 0)
-    assert.ok(await help.evaluate((e) => document.activeElement === e))
+    const opener = (await phone()) ? menu : help
+    assert.ok(await opener.evaluate((e) => document.activeElement === e))
   }
   await open()
   await page.keyboard.press('Tab')
@@ -145,8 +154,8 @@ await test('contextual help highlights available controls, supports keyboard nav
   assert.equal(await dialog.locator('pre').count(), 0)
   await dialog.getByRole('button', { name: 'Abbrechen', exact: true }).click()
   await dialog.waitFor({ state: 'detached' })
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await click('Report a problem')
   await dialog.getByText('What can we help with?', { exact: true }).waitFor()
   await screens('help-report')

@@ -29,13 +29,13 @@ export function TargetField({
       <Select<FieldScope>
         label={t('tgScope')}
         value={read?.scope ?? 'domain'}
-        options={scopes(read, t)}
+        options={targetScopes(read, t)}
         change={(scope) => change({ ...value, scope })}
       />
     </>
   )
 }
-function scopes(read: ReadTarget | undefined, t: ReturnType<typeof usePage>['t']) {
+export function targetScopes(read: ReadTarget | undefined, t: ReturnType<typeof usePage>['t']) {
   const path = targetPathText(read?.path ?? '/')
   return [
     { value: 'domain' as const, label: t('tgDomain') },

@@ -8,6 +8,7 @@ import {
   TakeMarket,
 } from '@crawlfoundry/contracts/market-library'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 const day = (ago: number) => new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10)
 const domain = 'shop.example'
@@ -204,7 +205,7 @@ await test('a late receipt cannot switch the requested market and a reader opens
     }
   })
   await page.goto(base)
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await click('Get domain data')
   await dialog.getByRole('combobox', { name: 'Select a snapshot' }).selectOption('0')
   await dialog.getByText('Older snapshot', { exact: true }).waitFor()

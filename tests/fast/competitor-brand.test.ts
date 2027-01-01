@@ -7,17 +7,17 @@ import { brandField, competitorBody } from '../../apps/web/src/competitor-brand.
 await test('a brand name comes only from titles that spell the domain', () => {
   for (const [domain, titles, expected] of [
     [
-      'garten-schlueter.de',
-      ['Rosen kaufen | Garten Schlüter', 'Garten Schlüter: Stauden'],
-      'Garten Schlüter',
+      'garten-bluehte.example',
+      ['Rosen kaufen | Garten Blühte', 'Garten Blühte: Stauden'],
+      'Garten Blühte',
     ],
-    ['shop.obi.de', ['OBI Shop – Baumarkt', 'Bohrer bei OBI'], 'OBI'],
+    ['shop.tak.example', ['TAK Shop – Baumarkt', 'Bohrer bei TAK'], 'TAK'],
     ['musterhaus.co.uk', ['Sofas - Musterhaus'], 'Musterhaus'],
-    ['xn--mller-kva.de', ['Müller | Drogerie'], 'Müller'],
+    ['xn--bcher-kva.example', ['Bücher | Lesen'], 'Bücher'],
     ['blumen.github.io', ['Blumen'], 'Blumen'],
-    ['hornbach.de', ['rasen bei hornbach', 'rasen hornbach', 'HORNBACH'], 'HORNBACH'],
+    ['holzfeld.example', ['rasen bei holzfeld', 'rasen holzfeld', 'HOLZFELD'], 'HOLZFELD'],
     // Neither a longer word nor the domain itself is a name.
-    ['obi.de', ['Obigen Rasen mähen', 'obi.de'], null],
+    ['tak.example', ['Taktisch Rasen mähen', 'tak.example'], null],
     ['radhaus.example', ['Fahrräder kaufen'], null],
     ['radhaus.example', [], null],
   ] as const)

@@ -77,6 +77,37 @@ tr.ca-active > * {
   align-items: center;
   gap: 10px;
   min-width: 0;
+  & > .ca-vs,
+  & > .ca-domain.own {
+    flex: none;
+  }
+  /* The own name stays whole, a long rival takes the rest of the room. */
+  & > .ca-domain.own {
+    max-width: max(12rem, 45%);
+  }
+}
+/* The head reserves this much for the two and never the width they happen to have. With less
+   the period folds into its select first. */
+.page-left[data-whole] > .ca-pair {
+  flex: none;
+  max-width: 21rem;
+}
+/* In the head both names are read in full. A narrow one takes a second line. */
+[data-fit='stack'] > .page-left .ca-pair {
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  white-space: normal;
+  & > .ca-domain.own {
+    flex: 0 1 auto;
+    max-width: 100%;
+  }
+  & .ca-truncate {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  & .ca-you {
+    display: none;
+  }
 }
 .ca-vs {
   color: var(--sub);
@@ -90,10 +121,14 @@ tr.ca-active > * {
 }
 .ca-pair-score {
   display: inline-flex;
+  flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
   margin-inline-start: auto;
 }
 .ca-score {
+  min-width: 0;
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -102,7 +137,7 @@ tr.ca-active > * {
   border-radius: 999px;
   font-size: 0.76rem;
   font-weight: 560;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .ca-duel-top .ca-card-head .ca-note {
   margin-inline-start: 0;
@@ -149,17 +184,23 @@ tr.ca-active > * {
 }
 .ca-factor-cell {
   width: 9rem;
+  max-width: 9rem;
   text-align: right;
 }
 .ca-factor {
-  display: inline-flex;
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
   padding: 1px 7px;
   border-radius: 999px;
   background: var(--inset);
   font-size: 0.74rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  text-align: center;
 }
 .ca-factor.ca-c0 {
   background: color-mix(in srgb, var(--viz-self) 16%, var(--surface));
@@ -195,6 +236,11 @@ tr.ca-active > * {
 }
 .ca-mirror th {
   text-align: center;
+}
+.ca-mirror thead th[title] {
+  max-width: 5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .ca-mirror .ca-bar-cell {
   width: 34%;
@@ -295,8 +341,7 @@ tr.ca-active > * {
 
 /* Without an own rankings measurement: one cell over the own columns and a
    panel where only rankings can answer. Market data fills the rest. */
-.ca .panel.ca-hint,
-.ca .panel.ca-keyword-gap {
+.ca .panel.ca-hint {
   padding: 0;
   overflow: clip;
 }
@@ -316,81 +361,6 @@ tr.ca-active > * {
   color: var(--sub);
   font-size: 0.86rem;
 }
-/* As high without its button, so the list stays when the prices arrive. */
-.ca-keyword-gap > .panel-title {
-  min-height: 67px;
-}
-.ca-keyword-gap .ln-table .col-volume {
-  width: 160px;
-}
-.ca-keyword-gap .ln-table .col-difficulty {
-  width: 176px;
-}
-.ca-keyword-gap .btn.link.ln-open {
-  white-space: normal;
-}
-.ca-keyword-gap .ln-duo.open .col-volume {
-  width: 104px;
-}
-.ca-keyword-gap .ln-duo.open .col-difficulty {
-  width: 136px;
-}
-.ca-gap-year {
-  padding: 12px var(--pad) 10px;
-  border-top: 1px solid var(--line);
-}
-.ca-gap-year h3 {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0 12px;
-  margin: 0 0 10px;
-  font-size: 14px;
-  font-weight: 600;
-}
-.ca-gap-year h3 .sub {
-  font-size: 13px;
-  font-weight: 440;
-}
-.ca-gap-year .year-bars > span {
-  grid-template-rows: 48px auto;
-}
-.ln-cards.ca-gap-pages > li {
-  grid-template-columns: 1.6rem auto minmax(0, 1fr);
-  align-items: center;
-  gap: 10px;
-  max-height: 72px;
-}
-.ca-gap-pages > li > b {
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-.ca-gap-pages > li > b.good {
-  color: var(--viz-good-text);
-}
-.ca-gap-pages > li > span:last-child {
-  display: grid;
-  min-width: 0;
-}
-.ca-gap-pages a {
-  color: var(--sub);
-  font-size: 13px;
-}
-.ca-gap-pages a svg {
-  width: 13px;
-  height: 13px;
-  margin-right: 5px;
-  vertical-align: -2px;
-}
-@container links (max-width: 49.3rem) {
-  .ca-keyword-gap .ln-table .col-volume {
-    width: 104px;
-  }
-  .ca-keyword-gap .ln-table .col-difficulty {
-    width: 122px;
-  }
-}
-
 /* Empty pool: market suggestions beside the pool, both as tall as the taller one. */
 .ca-empty-grid {
   display: grid;
@@ -401,7 +371,10 @@ tr.ca-active > * {
 .ca-empty-grid > * {
   min-width: 0;
 }
-@media (max-width: 1100px) {
+.ca-empty-grid .ca-card-body > .es-card {
+  margin-block: auto;
+}
+@container page (max-width: 1085px) {
   .ca-empty-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -458,7 +431,19 @@ tr.ca-active > * {
   padding-bottom: 0;
 }
 
-@media (max-width: 1100px) {
+/* On a phone the window of a domain keeps room for its pages. */
+@media (max-width: 559px) {
+  .ca-detail {
+    gap: 12px;
+    & .ca-facts {
+      gap: 6px;
+      & > div {
+        padding: 4px 10px;
+      }
+    }
+  }
+}
+@container page (max-width: 1085px) {
   .ca-cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -473,8 +458,22 @@ tr.ca-active > * {
   .ca-cards {
     grid-template-columns: minmax(0, 1fr);
   }
+  .ca-pairs :is(th, td) {
+    padding-inline: 4px;
+  }
+  .ca-pairs :is(th, .ca-pair-val) {
+    width: auto;
+  }
+  .ca-pairs th {
+    white-space: normal;
+    overflow-wrap: normal;
+  }
+  .ca-factor-cell {
+    width: 5.5rem;
+    max-width: 5.5rem;
+  }
 }
-@media (min-width: 721px) and (max-width: 1100px) {
+@container page (min-width: 706px) and (max-width: 1085px) {
   /* Three cards in two columns: the last spans, so no row keeps a hole. */
   .ca-cards > :nth-child(3):last-child {
     grid-column: 1 / -1;
@@ -623,6 +622,51 @@ dialog:has(.ca-buy) {
 .ca-buy-none {
   color: var(--sub);
 }
+/* On a phone the reports of a domain stand below its name, each with its own title. */
+@media (max-width: 760px) {
+  .ca-buy-grid :is(table, thead, tbody, th, td) {
+    display: block;
+  }
+  .ca-buy-grid tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  .ca-buy-grid tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .ca-buy .ca-buy-grid :is(th, td) {
+    padding: 2px 0;
+    border: 0;
+    white-space: normal;
+  }
+  .ca-buy .ca-buy-grid tbody th {
+    grid-column: 1 / -1;
+    width: auto;
+    max-width: none;
+  }
+  .ca-buy-grid thead th:first-child {
+    display: none;
+  }
+  .ca-buy-grid tr.ca-own {
+    background: color-mix(in srgb, var(--viz-self) 6%, var(--surface));
+    box-shadow: inset 3px 0 0 var(--viz-self);
+  }
+  .ca-buy-grid tr.ca-own > :is(th, td) {
+    background: none;
+    box-shadow: none;
+  }
+  .ca-buy .ca-buy-grid td {
+    min-height: 46px;
+  }
+  .ca-buy-grid td::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--sub);
+    font-size: 0.75rem;
+  }
+}
 .ca-buy-foot {
   display: flex;
   flex-wrap: wrap;
@@ -657,7 +701,7 @@ dialog:has(.ca-buy) {
   color: var(--sub);
   font-size: 0.86rem;
 }
-@media (min-width: 1101px) {
+@container page (min-width: 1086px) {
   /* An incomplete last row: the last card takes the rest, so no row keeps a hole. */
   .ca-cards > .ca-card:last-child:nth-child(3n + 1) {
     grid-column: 1 / -1;

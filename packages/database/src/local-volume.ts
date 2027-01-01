@@ -19,6 +19,7 @@ export { townOf } from './keyword-local.ts'
 
 // What an order froze about its price (jobs.local_volume_order.plan). Never keywords or places.
 export const Plan = z.strictObject({
+  linked: z.literal(true).optional(),
   channel: z.enum(['selfhost', 'cloud', 'connect']),
   simulated: z.boolean(),
   grantId: z.uuid(),
@@ -185,7 +186,7 @@ export async function settle(db: Database, { id, generation }: Held, result: Set
 
 // Paid answers we could not read. Each is tried once after every start.
 const Kept = Claim.pick({ id: true, language: true, place: true, phrases: true })
-  .extend({ answer: z.string() })
+  .extend({ answer: z.string(), sentAt: Claim.shape.sentAt.unwrap() })
   .nullable()
 export async function keptAnswer(db: Database, before: number) {
   return db.process(async (tx) => {

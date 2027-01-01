@@ -1,6 +1,6 @@
 {
-  "version": "0.0.6",
-  "published": "2026-12-30",
+  "version": "0.0.7",
+  "published": "2026-12-31",
   "automation": "manual",
   "downtimeMinutes": 0,
   "en": {
@@ -14,6 +14,8 @@
       "Where Connect offers visitor measurement, confirm the domain and data location once. Your own installation can stay private."
     ],
     "fixes": [
+      "Audits read more sitemap entries and more deeply nested pages. A linked page that is too large no longer stops the crawl.",
+      "AI answers keep link labels when an address contains square brackets.",
       "The provider list shows successful Google and Bing sign-in checks for the current credentials.",
       "Free keyword research can save Google Web suggestions without a market service. Run an earlier search again to pick up missing suggestions.",
       "If a Polar refund loses its reply, the app checks the original request before the operator can decide again. A receipt for another payment or refund cannot end this check.",
@@ -21,6 +23,7 @@
       "A refund already received when a Polar payment is first confirmed can no longer make the refunded balance briefly available."
     ],
     "security": [
+      "Documents and HTML folders are now read separately from the app with fixed limits. Please update soon.",
       "Review which programs and keys have access to a website, check their permissions and last use, and revoke access when needed."
     ],
     "breaking": [],
@@ -40,6 +43,8 @@
       "Wenn Connect die Besuchermessung anbietet, bestätigst du einmal Domain und Speicherort. Deine eigene Installation kann privat bleiben."
     ],
     "fixes": [
+      "Die Prüfung liest mehr Adressen aus Sitemaps und tiefer verschachtelte Seiten. Eine zu große verlinkte Seite hält den Crawl nicht mehr an.",
+      "In KI-Antworten bleiben Linktexte auch bei eckigen Klammern in der Adresse lesbar.",
       "Die Anbieterliste zeigt erfolgreiche Probeanmeldungen bei Google und Bing für die aktuellen Zugangsdaten.",
       "Kostenlose Recherchen speichern Google-Web-Vorschläge auch ohne Marktdienst. Wiederhole eine frühere Suche, um fehlende Vorschläge abzurufen.",
       "Bleibt die Antwort auf eine Polar-Erstattung aus, prüft die App den ursprünglichen Auftrag vor der nächsten Entscheidung. Der Beleg einer anderen Buchung beendet diese Prüfung nicht.",
@@ -47,6 +52,7 @@
       "Liegt bei der ersten Zahlungsbestätigung von Polar schon eine Erstattung vor, bleibt der erstattete Betrag durchgehend gesperrt."
     ],
     "security": [
+      "Dokumente und HTML-Ordner liest die App jetzt getrennt und mit festen Grenzen. Bitte zeitnah aktualisieren.",
       "Prüfe für jede Website, welche Programme und Schlüssel Zugriff haben, was sie dürfen und wann sie zuletzt aktiv waren. Bei Bedarf kannst du den Zugriff widerrufen."
     ],
     "breaking": [],

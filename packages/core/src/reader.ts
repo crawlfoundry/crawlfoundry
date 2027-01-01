@@ -1,4 +1,4 @@
-import type { AuditId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import { UrlId, type AuditId, type WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   WebsiteContext,
   RunInfo,
@@ -14,7 +14,9 @@ import {
 import { ListTarget, type Rule } from '@crawlfoundry/contracts/evidence'
 import {
   addresses,
+  auditExport,
   auditQueries,
+  auditReader,
   evidence,
   type Database,
   type Principal,
@@ -23,6 +25,7 @@ import {
 } from '@crawlfoundry/database'
 import { workspaceQuery, Fault, digest } from './access.ts'
 import { appPaths } from './addresses.ts'
+import { trafficOf } from './audit-traffic.ts'
 
 type RunRow = Awaited<ReturnType<typeof auditQueries.runIndex>>[number]
 // Readable run addresses (ADR 0010). The UUIDs stay in the summary for agents.
@@ -102,7 +105,10 @@ export function auditUrls(db: Database, actor: Principal, input: UrlWindowInput)
     const window = await evidence.urlWindow(tx, s, auditId, query)
     if (!window.rows.length && Number(query.page ?? 1) > 1) throw new Fault('not_found')
     if (run.summary.source === 'export') for (const row of window.rows) row.status = null
-    return { run, ...window }
+    const ids = window.rows.map((row) => row.urlId)
+    const hosts = await auditReader.pageHosts(tx, s, auditId, ids)
+    const rows = window.rows.map((row) => ({ ...row, ...hosts.get(row.urlId) }))
+    return { run, ...window, rows }
   })
 }
 export function urlEvidence(db: Database, actor: Principal, input: UrlInput) {
@@ -111,12 +117,28 @@ export function urlEvidence(db: Database, actor: Principal, input: UrlInput) {
     const run = await load(tx, s, auditId)
     if (run.details === 'expired') throw new Fault('detail_expired')
     const page = (await evidence.detail(tx, s, auditId, { urlId }))?.pages[0]
-    return page ? { run, page } : undefined
+    if (!page) return undefined
+    const hosts = await auditReader.pageHosts(tx, s, auditId, [urlId])
+    return { run, page: { ...page, ...hosts.get(urlId) } }
   })
 }
 
 // Cursors detect mixed runs or filters. Every page still checks the current
 // principal and the workspace independently in the same read transaction.
+function cursors(
+  s: Scope,
+  current: AuditId,
+  previous: AuditId | null,
+  rule: Rule | undefined,
+  cursor: string | undefined,
+) {
+  const token = (offset: number) =>
+    offset + '.' + digest(JSON.stringify([s.site, current, previous, rule ?? null, offset]))
+  const offset = cursor ? Number.parseInt(cursor, 10) : 0
+  if (cursor && cursor !== token(offset)) throw new Fault('invalid_request')
+  const next = (shown: number, total: number) => (offset + shown < total ? token(offset + shown) : null)
+  return { offset, next }
+}
 async function slice(
   tx: Tx,
   s: Scope,
@@ -126,21 +148,66 @@ async function slice(
   limit = 10,
   cursor?: string,
 ) {
-  const token = (offset: number) =>
-    offset + '.' + digest(JSON.stringify([s.site, current, previous, rule ?? null, offset]))
-  const offset = cursor ? Number.parseInt(cursor, 10) : 0
-  if (cursor && cursor !== token(offset)) throw new Fault('invalid_request')
+  const { offset, next } = cursors(s, current, previous, rule, cursor)
   const rows = await evidence.slice(tx, s, current, previous, rule, offset, limit)
+  for (const [id, side] of [
+    [current, 'later'],
+    [previous, 'earlier'],
+  ] as const) {
+    if (!id) continue
+    const ids = rows.flatMap((row) => (row[side] ? [row[side].urlId] : []))
+    const hosts = await auditReader.pageHosts(tx, s, id, ids)
+    for (const row of rows) {
+      const proof = row[side]
+      if (proof) row[side] = { ...proof, ...hosts.get(proof.urlId) }
+    }
+  }
   const total = rows[0]?.total ?? 0
   if (offset && !total) throw new Fault('invalid_request')
-  const end = offset + rows.length
-  return { rows, total, nextCursor: end < total ? token(end) : null }
+  return { rows, total, nextCursor: next(rows.length, total) }
 }
-export function auditFindings(db: Database, actor: Principal, input: FindingsInput) {
+
+type Traffic = Awaited<ReturnType<typeof trafficOf>>
+// The pages of one rule by their clicks from Google. The clicks live in another store, so
+// the addresses of all pages are ranked and only the shown ones are read in full.
+async function byClicks(
+  tx: Tx,
+  s: Scope,
+  id: AuditId,
+  rule: Rule,
+  traffic: Traffic,
+  limit = 10,
+  cursor?: string,
+) {
+  const { offset, next } = cursors(s, id, null, rule, cursor)
+  const pages = await auditExport.findingPages(tx, s, id, -1, 10000, rule)
+  const clicks = new Map(
+    pages.map(({ urlId, path, host }) => [urlId, traffic.of(path, host ?? undefined).clicks ?? -1]),
+  )
+  const total = pages.length
+  if (offset && offset >= total) throw new Fault('invalid_request')
+  const ids = [...clicks]
+    .sort((a, b) => b[1] - a[1])
+    .slice(offset, offset + limit)
+    .map(([urlId]) => UrlId.parse(urlId))
+  const found = await evidence.observed(tx, s, id, ids, rule)
+  const hosts = await auditReader.pageHosts(tx, s, id, ids)
+  const findings = found.map((proof) => ({
+    observation: { ...proof, ...hosts.get(proof.urlId) },
+    affectedPages: total,
+    nextAction: 'review_finding' as const,
+  }))
+  return { total, nextCursor: next(ids.length, total), findings }
+}
+export async function auditFindings(db: Database, actor: Principal, input: FindingsInput) {
   const { workspaceId, auditId, rule, limit, cursor } = FindingsInput.parse(input)
+  // Only a person sees the clicks beside the pages. Agents keep the stored order.
+  const traffic = rule && actor.kind === 'session' ? await trafficOf(db, actor, workspaceId) : undefined
   return workspaceQuery(db, actor, workspaceId, FindingPage, async (tx, s) => {
     const run = await load(tx, s, auditId)
     if (run.details === 'expired') throw new Fault('detail_expired')
+    if (rule && traffic?.known)
+      return { run, ...(await byClicks(tx, s, auditId, rule, traffic, limit, cursor)) }
     const { rows, total, nextCursor } = await slice(tx, s, auditId, null, rule, limit, cursor)
     const findings = rows.map(({ affected, later }) => {
       if (!later) throw new Fault('internal_error')

@@ -5,10 +5,12 @@ import { Placement } from '@crawlfoundry/contracts/evidence'
 import { LinkFilter } from '@crawlfoundry/contracts/audit-insights'
 import { usePage, type Search } from './context.ts'
 import type { Label } from './messages.ts'
-import { AuditDepth } from './audit-depth.tsx'
+import { DepthPages } from './audit-depth.tsx'
+import { AuditStructure } from './audit-structure.tsx'
 import { LinkTable } from './audit-link-table.tsx'
-import { LinkOverview, Sources } from './audit-link-overview.tsx'
-import { StackedBars, type StackedRow, type Tone } from './audit-statistics-charts.tsx'
+import { LinkOverview } from './audit-link-overview.tsx'
+import { runShort } from './audit-compare.tsx'
+import { StackedBars, type DepthTone, type StackedRow } from './audit-statistics-charts.tsx'
 import { measuredRuns, useAuditStats } from './audit-statistics-data.tsx'
 import { LinkExplorer } from './audit-link-explorer.tsx'
 import { LinksNotStored, useLinksReduced } from './audit-link-retention.tsx'
@@ -151,7 +153,7 @@ function LinkViews({ auditId, view }: { auditId: AuditId; view: View }) {
         { value: 'overview', label: t('overview') },
         { value: 'explorer', label: t('axExplorer') },
         { value: 'all', label: t('axAllLinks') },
-        { value: 'depth', label: t('auDepth') },
+        { value: 'depth', label: t('fdStructure') },
       ]}
       change={(next) => openSite(site, '/audit', targets[next])}
     />
@@ -212,6 +214,16 @@ export function AuditLinks({
   const focus = UrlId.optional().safeParse(search.url)
   if (!focus.success) return <AuditUnavailable />
   const filters = linkFilters(search, focus.data)
+  if (view === 'depth')
+    return search.filter || search.auditFolder ? (
+      <DepthPages run={run} sampled={sampled} />
+    ) : (
+      <div className="stack as-root">
+        <AuditStructure run={run} views={<LinkViews auditId={auditId} view={view} />}>
+          <DepthRuns run={run} />
+        </AuditStructure>
+      </div>
+    )
   return (
     <div className="stack ax-links">
       {/* Every link view keeps the same tool row: views first, filters at the end. */}
@@ -229,12 +241,6 @@ export function AuditLinks({
         <LinkViews auditId={auditId} view={view} />
       </PageTools>
       {view === 'overview' && <LinkOverview auditId={auditId} run={run} />}
-      {view === 'depth' && (
-        <Panel className="audit-table audit-depth-panel ax-depth-panel">
-          <AuditDepth auditId={auditId} sampled={sampled} />
-          <DepthRuns auditId={auditId} run={run} />
-        </Panel>
-      )}
       {view === 'explorer' && (
         <>
           <LinkExplorer
@@ -253,41 +259,29 @@ export function AuditLinks({
   )
 }
 
+// The colours of the structure above: up to three clicks in steps of green.
 const depthGroups = [
   ['zero', 'asDepthStart', 'teal'],
   ['one', 'asDepthOne', 'teal'],
-  ['two', 'asDepthTwo', 'blue'],
-  ['three', 'asDepthThree', 'purple'],
+  ['two', 'asDepthTwo', 'near2'],
+  ['three', 'asDepthThree', 'near3'],
   ['fourFive', 'asDepthFourFive', 'amber'],
   ['sixPlus', 'asDepthSixPlus', 'red'],
-  ['unreachable', 'asDepthUnreachable', 'neutral'],
-] as const satisfies readonly (readonly [string, Label, Tone])[]
+  ['unreachable', 'fdNoWay', 'neutral'],
+] as const satisfies readonly (readonly [string, Label, DepthTone])[]
 
-// Second chart below the click depth: the depth mix of every stored run, or
-// the referring pages per page while there is only one run.
-function DepthRuns({ auditId, run }: { auditId: AuditId; run: AuditSummary }) {
+// Below the structure: the depth mix of every stored run.
+function DepthRuns({ run }: { run: AuditSummary }) {
   const { t, locale, site, openSite } = usePage()
   const series = useAuditStats({ part: 'series' })
-  const selected = useAuditStats({ part: 'run', auditId })
   if (!series.data) return null
   const runs = measuredRuns(series.data.runs.filter((r) => r.checkedAt <= run.checkedAt)).filter(
     (r) => r.stats.depth,
   )
-  const time = new Intl.DateTimeFormat(locale, {
-    day: '2-digit',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-  if (runs.length < 2)
-    return (
-      <div className="ax-depth-extra as-root">
-        <Sources auditId={auditId} stats={selected.data?.run.stats} />
-      </div>
-    )
+  if (runs.length < 2) return null
   const rows: StackedRow[] = runs.slice(-6).map((r) => ({
     key: r.auditId,
-    label: time.format(r.checkedAt),
+    label: runShort(r, t, locale),
     parts: depthGroups.map(([key, label, tone]) => ({
       key,
       label: t(label),
@@ -305,8 +299,7 @@ function DepthRuns({ auditId, run }: { auditId: AuditId; run: AuditSummary }) {
     })),
   }))
   return (
-    <section className="ax-depth-extra">
-      <h3>{t('asDepthRuns')}</h3>
+    <Panel className="ax-depth-extra" title={t('asDepthRuns')}>
       <StackedBars rows={rows} label={t('asDepthRuns')} />
       <div className="as-legend small" aria-hidden="true">
         {/* The start page is one page and shares the colour of the first click. */}
@@ -317,7 +310,7 @@ function DepthRuns({ auditId, run }: { auditId: AuditId; run: AuditSummary }) {
           </span>
         ))}
       </div>
-    </section>
+    </Panel>
   )
 }
 

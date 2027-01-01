@@ -5,8 +5,7 @@ import { test } from 'node:test'
 import type { AgentArea } from '@crawlfoundry/contracts/agent/common'
 import type { ConnectionRights } from '@crawlfoundry/contracts/agent/connections'
 import { agentConnections, digest, exportService, exportSources } from '@crawlfoundry/core'
-import type { Principal } from '@crawlfoundry/database'
-import { sql } from 'drizzle-orm'
+import { exportFiles, type Principal } from '@crawlfoundry/database'
 import { agentServer, everyRight, origin, without, type Program } from '../agent.ts'
 import { setup } from '../setup.ts'
 import { resolveScope } from '../../packages/core/src/access.ts'
@@ -53,6 +52,7 @@ await test('every kind of file closes with its own area and with no other', asyn
   await using server = await agentServer(t)
   const program = await server.connect('api')
   // The kind of a file and the area it belongs to. Without a website it is one of the organization.
+  const members = { kind: 'team.members', area: 'team', site: null } as const
   const kinds = [
     { kind: 'keywords.list', area: 'keywords', site: a },
     { kind: 'behavior.pages', area: 'visitors', site: a },
@@ -60,28 +60,43 @@ await test('every kind of file closes with its own area and with no other', asyn
     { kind: 'ai_visibility.answers', area: 'ai_visibility', site: a },
     { kind: 'ai_visibility.check', area: 'ai_visibility', site: null },
     { kind: 'backlinks.check', area: 'backlinks', site: null },
-    { kind: 'team.members', area: 'team', site: null },
+    members,
   ] as const
+  const change = (rights: ConnectionRights) =>
+    agentConnections.changeConnection(t.app, owner, org, program.connection.id, { rights })
+  const actor = { ...reading(program, 'keywords'), area: 'any' } as Principal
+  const create = ({ kind, site }: (typeof kinds)[number]) =>
+    t.app.write(actor, async (tx) => {
+      if (site) await resolveScope(tx, site, 'read')
+      const id = await exportFiles.open(tx, site ? { site } : { org }, {
+        kind,
+        format: 'csv',
+        name: 'liste.csv',
+      })
+      await exportFiles.close(tx, id, 0)
+      return id
+    })
+  const broad = await create(members)
+  const legacy = await create(members)
+  await t.admin.query('UPDATE app.export_file SET team_access=NULL WHERE id=$1', [legacy])
+  const find = (id: string) => t.app.read(actor, (tx) => exportFiles.find(tx, { org }, id))
+  assert.equal(await find(legacy), null)
+  assert.ok(await find(broad))
+
+  // Organization files remember every right held at creation. Isolate each area.
   const files = new Map<string, string>()
-  for (const { kind, site } of kinds) {
-    const { rows } = await t.admin.query<{ id: string }>(
-      `INSERT INTO app.export_file(workspace_id,organization_id,kind,format,name,actor,binding,at,expires_at,rows,bytes)
-       SELECT $1,$2,$3,'csv','liste.csv',g.user_id,'grant:'||g.id,x.at,x.at+86400000,0,0
-       FROM app.access_grant g,(SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS at) x WHERE g.id=$4 RETURNING id`,
-      [site, site ? null : org, kind, program.connection.id],
-    )
-    files.set(kind, rows[0]?.id ?? assert.fail())
+  for (const entry of kinds) {
+    if (!entry.site) await change({ [entry.area]: ['read'] })
+    files.set(entry.kind, await create(entry))
   }
+  await change(everyRight)
+  assert.ok(await find(broad))
   const opens = async () => {
     const open: string[] = []
     for (const { kind, site } of kinds) {
-      const actor = { ...reading(program, 'keywords'), area: 'any' } as Principal
       const found = await t.app.read(actor, async (tx) => {
         if (site) await resolveScope(tx, site, 'read')
-        const { rows } = await tx.execute(
-          sql`SELECT app.export_find(${site},${site ? null : org},${files.get(kind)}) AS file`,
-        )
-        return rows[0]?.file
+        return exportFiles.find(tx, site ? { site } : { org }, files.get(kind)!)
       })
       if (found) open.push(kind)
     }
@@ -90,9 +105,8 @@ await test('every kind of file closes with its own area and with no other', asyn
   const all = kinds.map(({ kind }) => kind)
   assert.deepEqual(await opens(), all)
   for (const area of new Set(kinds.map((entry) => entry.area))) {
-    await agentConnections.changeConnection(t.app, owner, org, program.connection.id, {
-      rights: without(area, 'read'),
-    })
+    await change(without(area, 'read'))
+    assert.equal(await find(broad), null, area)
     assert.deepEqual(
       await opens(),
       kinds.filter((entry) => entry.area !== area).map(({ kind }) => kind),

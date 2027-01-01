@@ -387,6 +387,54 @@ await test('agents read the confirmed company state and people decide about prop
         )
         return { status: response.status, json: (await response.json()) as Record<string, unknown> }
       }
+      const source = async (who: typeof owner, body: string) => {
+        const [scope] = await t.app.read(who, (tx) => listScopes(tx, a))
+        const request = new Request(`${origin}/api/v1/workspaces/${a}/documents/read-source`, {
+          method: 'POST',
+          headers: {
+            host: '127.0.0.1:3100',
+            origin,
+            'X-Crawl-Session': digest(who.sessionId),
+            'X-Crawl-Access': scope?.stamp ?? 'none',
+            'content-type': 'application/json',
+            'content-length': String(Buffer.byteLength(body)),
+          },
+          body,
+        })
+        const response = await server.app.request(request)
+        return { status: response.status, used: request.bodyUsed }
+      }
+      const denied = await source(other, '{')
+      assert.ok([403, 404].includes(denied.status))
+      assert.equal(denied.used, false)
+      const plain = JSON.stringify({ name: 'text.txt', base64: Buffer.from('Text').toString('base64') })
+      assert.equal((await source(editor, plain)).status, 200)
+      const upload = (length: number) => {
+        const bytes = Buffer.alloc(length, 32)
+        // Exercise the file size limit with a short page below the text limit.
+        const text = 'BT /F1 12 Tf (Unser Gartenbetrieb stellt sich vor.) Tj ET'
+        bytes.write(
+          [
+            '%PDF-1.7',
+            '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+            '2 0 obj << /Type /Pages /Count 1 /Kids [3 0 R]',
+            '/Resources << /Font << /F1 5 0 R >> >> >> endobj',
+            '3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj',
+            '4 0 obj << /Length ' + text.length + ' >>',
+            'stream',
+            text,
+            'endstream',
+            'endobj',
+            '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj',
+            '%%EOF',
+          ].join('\n'),
+        )
+        return JSON.stringify({ name: 'text.pdf', base64: bytes.toString('base64') })
+      }
+      assert.equal((await source(editor, upload(5_000_000))).status, 200)
+      assert.equal((await source(editor, upload(5_000_001))).status, 413)
+      assert.equal((await source(editor, ' '.repeat(7_000_001))).status, 413)
+
       const seen = await call(owner, '')
       assert.equal(seen.status, 200)
       assert.equal((seen.json.profile as { version: number }).version, 1)

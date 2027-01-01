@@ -4,11 +4,29 @@ import { mkdir } from 'node:fs/promises'
 import type { Page } from 'playwright'
 import { ListPreviewQuery, MutationResult } from '@crawlfoundry/contracts/keywords'
 import { featureClient, ok } from '../features.ts'
-import { accessibility, verifyLayout } from './checks.ts'
+import { accessibility, verifyColumn, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 // Screens of the keyword database at the widths of the template, light and dark.
 const shots = '.agent-work/staging/keyword-database/built/'
+const longPhrase = 'gartenschere für besonders dicke äste mit ausziehbaren griffen'
+
+async function demandFits(page: Page) {
+  await verifyColumn(page, '.kl-main > .kt', '.kt-col-aiRequests')
+  const table = page.locator('.kl-main > .kt')
+  assert.equal(await table.locator('th.kt-col-aiRequests').innerText(), 'KI-Anfragen')
+  assert.equal(await table.locator('tbody .kt-col-aiRequests').first().innerText(), '–')
+  const phrase = table.getByRole('button', { name: longPhrase, exact: true })
+  assert.equal(await phrase.getAttribute('title'), longPhrase + ' öffnen')
+  assert.ok(
+    await phrase.evaluate(
+      (node) =>
+        node.scrollWidth > node.clientWidth && getComputedStyle(node).textOverflow === 'ellipsis',
+    ),
+  )
+}
+
 // A dialog keeps the page's own primary action behind it, so only the page
 // itself is held to one primary action.
 async function shoot(page: Page, name: string, widths = [1480, 1100, 375], modal = false) {
@@ -18,6 +36,7 @@ async function shoot(page: Page, name: string, widths = [1480, 1100, 375], modal
     for (const width of widths) {
       await page.setViewportSize({ width, height: 900 })
       if (!modal) await verifyLayout(page, name + ' ' + theme + ' ' + width)
+      if (name === '03-twelve') await demandFits(page)
       await page.screenshot({
         path: shots + name + '-' + theme + '-' + width + '.png',
         fullPage: width === 375,
@@ -148,7 +167,7 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
   // quick filter counts what lacks data and the price comes before any purchase.
   const phrases = [
     'hochbeet anlegen',
-    'gartenschere',
+    longPhrase,
     'gartenteich',
     'gartenhaus metall',
     'gartenhaus ideen',
@@ -228,7 +247,7 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
     .getByRole('img', { name: 'Nachfrage im Jahresverlauf · 8 Keywords verglichen' })
     .waitFor()
   await rail.getByRole('button', { name: /Ratgeber\s*4/ }).waitFor()
-  await shoot(page, '03-twelve')
+  await shoot(page, '03-twelve', [1480, 1100, 375, 390, 1280, 1440, 1920])
 
   // Detail: the Google view shows each hit's move and the domain's figures.
   for (const [age, order] of [
@@ -296,12 +315,20 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
   await main.getByRole('button', { name: /Spalten/ }).click()
   await dialog.getByText('Spalten und Ansichten', { exact: true }).waitFor()
   await dialog.getByRole('checkbox', { name: 'CPC' }).check()
+  await dialog.getByRole('button', { name: 'Reihenfolge', exact: true }).click()
+  await dialog.getByRole('button', { name: /^KI-Anfragen verschieben/ }).press('ArrowUp')
   await shoot(page, '04-columns', [1480, 375], true)
   await dialog.getByRole('button', { name: 'Als neue Ansicht' }).click()
   await dialog.getByRole('textbox', { name: 'Name der Ansicht' }).fill('Mit CPC')
   await dialog.getByRole('button', { name: 'Ansicht speichern' }).click()
   await main.getByRole('columnheader', { name: /CPC/ }).waitFor()
   assert.match(page.url(), /saved=Mit/)
+  const views = main.getByRole('combobox', { name: 'Ansicht', exact: true })
+  await views.selectOption({ label: 'Standard' })
+  await main.locator('.kt th.kt-col-volume + th.kt-col-aiRequests').waitFor()
+  await views.selectOption({ label: 'Mit CPC' })
+  await main.locator('.kt th.kt-col-aiRequests + th.kt-col-volume').waitFor()
+  await main.getByRole('columnheader', { name: /CPC/ }).waitFor()
 
   // The status opens the list of the product and changes the stage in place.
   const stage = rows.nth(1).getByRole('combobox')
@@ -319,6 +346,12 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
   await dialog.getByRole('button', { name: 'Top 3' }).click()
   await dialog.getByRole('button', { name: '1 Keyword anzeigen' }).waitFor()
   await condition('Volumen').click()
+  const volumeFrom = dialog.getByRole('spinbutton', { name: 'von' })
+  await volumeFrom.fill('9'.repeat(23))
+  assert.ok(await volumeFrom.evaluate((el) => (el as HTMLInputElement).validity.rangeOverflow))
+  await volumeFrom.fill('10')
+  assert.ok(await volumeFrom.evaluate((el) => (el as HTMLInputElement).validity.valid))
+  await volumeFrom.fill('')
   // The bars follow the other conditions: only the ranked keyword is left.
   await dialog.locator('.filter-bars span[title="15.000–19.999: 1 Keyword"]').waitFor()
   await shoot(page, '05-filter', [1480, 375], true)
@@ -355,8 +388,9 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
 
   // Smart list dialog with live preview.
   await rail.getByRole('button', { name: 'Smart-Liste erstellen' }).click()
-  await dialog.getByRole('table', { name: 'Erste Treffer' }).waitFor()
   await dialog.getByRole('textbox', { name: 'Name' }).fill('Leichte Ziele')
+  await dialog.getByRole('button', { name: 'Weiter' }).click()
+  await dialog.getByRole('table', { name: 'Erste Treffer' }).waitFor()
   await shoot(page, '05-smart-list', [1480, 375], true)
   const preview = page.waitForRequest('**/list-preview')
   await dialog.getByRole('combobox', { name: 'Feld', exact: true }).first().selectOption('cpc')
@@ -368,6 +402,7 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
   assert.equal(await currency.inputValue(), 'USD')
   await currency.selectOption({ label: 'Alle' })
   assert.equal(await currency.inputValue(), '')
+  await click('Zurück')
   await click('Abbrechen')
 
   // Matrix and board.
@@ -504,8 +539,8 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
   await page.getByRole('button', { name: 'Auswahl aufheben' }).click()
 
   // Language switch keeps the state and translates the frame.
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await page.getByRole('navigation', { name: 'Lists, tags and status' }).waitFor()
-  await click('Change language · DE')
+  await switchLanguage(page, 'DE')
   p.clean()
 })

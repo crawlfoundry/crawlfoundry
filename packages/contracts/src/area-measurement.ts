@@ -47,8 +47,8 @@ export const coordinateKey = (p: Coordinate) => p.lat + ',' + p.lon
 const roundCoord = (value: number) => Math.round(value * 1e6) / 1e6
 
 export function normalizeLon(lon: number) {
-  const wrapped = ((((lon + 180) % 360) + 360) % 360) - 180
-  return wrapped === 180 ? -180 : roundCoord(wrapped)
+  const wrapped = roundCoord(((((lon + 180) % 360) + 360) % 360) - 180)
+  return wrapped === 180 ? -180 : wrapped
 }
 
 export function gridPointCount(grid: AreaGridSize | 'point'): number {

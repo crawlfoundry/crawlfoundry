@@ -162,6 +162,7 @@ await test('a paid answer in an unknown shape keeps its receipt', () => {
   assert.deepEqual(read(answer([line('notdienst', { location_code: 1 })])), paid)
   assert.deepEqual(read(answer([line('notdienst', { keyword: 7 })])), paid)
   assert.deepEqual(read(answer({ rows: [] })), paid)
+  assert.deepEqual(read(answer(undefined)), paid)
 })
 
 await test('one unusable row never costs the other keywords', () => {
@@ -234,7 +235,7 @@ await test('keywords that would fail the whole order are kept out of it', () => 
     "women's shoes",
     'c++',
     'c#',
-    'bmw e46',
+    'wfx e46',
     'iphoneケース',
     'a'.repeat(80),
     'c++ ' + 'a'.repeat(76),
@@ -246,7 +247,7 @@ await test('keywords that would fail the whole order are kept out of it', () => 
     'zahnarzt 🦷',
     'was kostet das?',
     // Harmless once normalized, but sent as written.
-    'adidas™ schuhe',
+    'wiesen™ schuhe',
     '𝐳𝐚𝐡𝐧𝐚𝐫𝐳𝐭 münchen',
     '100% baumwolle',
     'a'.repeat(81),

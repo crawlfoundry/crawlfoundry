@@ -1,6 +1,7 @@
 import './repository.css'
 import type { ReactNode } from 'react'
 import type { PackageId } from '@crawlfoundry/contracts/access'
+import type { TaskDetail } from '@crawlfoundry/contracts/agents'
 import type {
   PublicationReason,
   PublicationStage,
@@ -11,7 +12,18 @@ import { useTaskDetail } from './action-api.ts'
 import { displayName } from './agents-labels.ts'
 import { euro, when } from './agents-labels.ts'
 import { errorLabel, RequestError } from './api.ts'
+import {
+  ConflictActions,
+  correction,
+  Entries,
+  isOutdated,
+  Outcome,
+  Outdated,
+  Reviewed,
+  type Pair,
+} from './content-review.tsx'
 import { usePage } from './context.ts'
+import { Paged } from './paged.tsx'
 import { useCommand, useExpired } from './evidence.tsx'
 import { pagePath } from './export-values.ts'
 import type { Label } from './messages.ts'
@@ -37,7 +49,10 @@ export function publicationLabel({ stage, canApprove }: Pick<Publication, 'stage
 type Said = { icon: SymbolName; tone: 'amber' | 'teal' | 'blue'; title: Label; text: ReactNode }
 
 const stops: Partial<Record<PublicationReason, [Label, Label]>> = {
+  content: ['acCheckChanged', 'acCheckAgainHint'],
   checks: ['ghStoppedChecks', 'ghStoppedChecksHint'],
+  merge_unreadable: ['ghRulesUnreadable', 'ghRulesUnreadableHint'],
+  merge_restricted: ['ghRulesRestricted', 'ghRulesRestrictedHint'],
   preview: ['ghStoppedPreview', 'ghStoppedPreviewHint'],
   revision: ['ghStoppedRevision', 'ghStoppedRevisionHint'],
   expired: ['ghStoppedExpired', 'ghStoppedExpiredHint'],
@@ -51,12 +66,17 @@ const why: Partial<Record<PublicationReason, Label>> = {
   recheck: 'ghPublishedOld',
 }
 
-function useSaid({ stage, reason, checkedAt }: RepositoryResult): Said | undefined {
+function useSaid(
+  { stage, reason, checkedAt, files }: RepositoryResult,
+  maker: boolean,
+): Said | undefined {
   const { t, locale, site } = usePage()
   const { domain } = site
   switch (stage) {
     case 'ready':
-      return undefined
+      return files && maker
+        ? { icon: 'warning', tone: 'amber', title: 'ghUntested', text: t('ghUntestedHint') }
+        : undefined
     case 'in_progress':
       if (reason === 'preview')
         return { icon: 'warning', tone: 'amber', title: 'ghUnread', text: t('ghUnreadHint') }
@@ -100,31 +120,7 @@ function useSaid({ stage, reason, checkedAt }: RepositoryResult): Said | undefin
   }
 }
 
-type Pair = { place: string; before?: string | undefined; after?: string | undefined }
-function Compare({ rows, code = false }: { rows: Pair[]; code?: boolean }) {
-  const { t } = usePage()
-  const mono = code ? 'code' : undefined
-  return (
-    <ul className="gh-both">
-      {rows.map(({ place, before, after }, i) => (
-        <li key={i}>
-          <bdi className="url-path">{place}</bdi>
-          <span className="old">
-            <small>{t('ghBefore')}</small>
-            <span className={mono}>{before || t('ghNothingBefore')}</span>
-          </span>
-          <Icon name="right" />
-          <span className="new">
-            <small>{t('ghAfter')}</small>
-            <span className={mono}>{after || t('ghRemoved')}</span>
-          </span>
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-// What the files change beyond the listed pages. Always complete, never folded.
+// What the files change beyond the listed pages. The places themselves open the list.
 function Rest({ rest }: { rest: NonNullable<RepositoryResult['review']>['rest'] }) {
   const { t } = usePage()
   if (rest === null)
@@ -145,12 +141,7 @@ function Rest({ rest }: { rest: NonNullable<RepositoryResult['review']>['rest'] 
         </span>
       </p>
     )
-  return (
-    <section className="stack compact">
-      <Notice icon="warning" tone="amber" title={t('ghMore')} description={t('ghMoreHint')} />
-      <Compare code rows={rest.map(({ path, ...row }) => ({ place: path, ...row }))} />
-    </section>
-  )
+  return <Notice icon="warning" tone="amber" title={t('ghMore')} description={t('ghMoreHint')} />
 }
 
 type Step = { label: Label; at: 'done' | 'current' | 'open' | 'next'; note?: Label }
@@ -211,9 +202,11 @@ function Way({ result }: { result: RepositoryResult }) {
 }
 
 // A refused or lost request. The task may have moved on since the dialog opened.
-function Problem({ error }: { error: unknown }) {
+// Only somebody who already saw the check can have it outdated.
+function Problem({ error, seen }: { error: unknown; seen: boolean }) {
   const { t } = usePage()
   if (error === undefined || error === null) return null
+  if (seen && isOutdated(error)) return <Outdated expired={false} />
   const code = error instanceof RequestError ? error.code : undefined
   const [title, text]: [Label, Label?] =
     code === 'forbidden'
@@ -236,7 +229,7 @@ function Problem({ error }: { error: unknown }) {
 
 // A refusal may come from the connection and not from the rights of this person, for
 // example after a restore. Then the cause and the next step stand here instead.
-function useRefusal(problem: unknown, close: () => void) {
+function useRefusal(problem: unknown, seen: boolean, close: () => void) {
   const { t, site, openSite } = usePage()
   const refused = problem instanceof RequestError && ['forbidden', 'unavailable'].includes(problem.code)
   const { data, isPending } = useRepository(refused)
@@ -254,7 +247,7 @@ function useRefusal(problem: unknown, close: () => void) {
     ) : outage ? (
       <Notice alert icon="warning" tone="amber" title={outage.title} description={outage.hint} />
     ) : (
-      <Problem error={problem} />
+      <Problem error={problem} seen={seen} />
     ),
     next: outage?.next ? (
       <Button variant="primary" icon="plug" onClick={connect}>
@@ -282,7 +275,67 @@ function Outlook({ result, agent }: { result: RepositoryResult; agent: string | 
   )
 }
 
+// What changes, and in front of an approval everything else worth knowing.
+function Content({
+  result,
+  review,
+  rows,
+  heading,
+  agent,
+}: {
+  result: RepositoryResult | undefined
+  review: Review
+  rows: readonly Pair[]
+  heading: string
+  agent: string | undefined
+}) {
+  const { t } = usePage()
+  const code = (review?.rest ?? []).map(({ path, ...row }) => ({ place: path, ...row }))
+  return (
+    <>
+      {review && <Rest rest={review.rest} />}
+      {rows.length > 0 || code.length > 0 ? (
+        <section className="stack compact">
+          <h3 className="as-title">{heading}</h3>
+          <Entries code={code} rows={rows} />
+        </section>
+      ) : (
+        result && <Paged items={[result.summary]}>{([text]) => <p className="gh-text">{text}</p>}</Paged>
+      )}
+      {result && review && (
+        <>
+          <Outcome content={review.content} />
+          {review.publishes === false && (
+            <Notice icon="warning" tone="amber" title={t('ghNoAuto')} description={t('ghNoAutoHint')} />
+          )}
+          <Outlook result={result} agent={agent} />
+        </>
+      )}
+    </>
+  )
+}
+
+type Review = RepositoryResult['review']
 const headings: Partial<Record<PublicationStage, Label>> = { live: 'ghIsLive' }
+const headingOf = (result: RepositoryResult | undefined, review: Review): Label =>
+  (result && headings[result.stage]) ??
+  (review?.publishes ? 'ghGoesLive' : review?.publishes === false ? 'ghWillMerge' : 'ghChanges')
+// Nobody approves past what the agent did not mention.
+const unlisted = ({ rest }: NonNullable<Review>): Label | undefined =>
+  rest === null ? 'ghUnknownRest' : rest.length ? 'ghMore' : undefined
+// The changed places, as long as the task still holds the same proposal.
+function places(
+  proposal: TaskDetail['proposal'] | undefined,
+  result: RepositoryResult | undefined,
+  domain: string,
+): Pair[] {
+  if (!proposal || (result && proposal.proposalId !== result.proposalId)) return []
+  return proposal.instruction.pages.flatMap(({ url, before, after }) =>
+    before === undefined && after === undefined
+      ? []
+      : [{ place: pagePath(url, domain) ?? url, before, after }],
+  )
+}
 
 // Shows one finished change of the website, takes the only approval and follows
 // it until it is found on the live website. `improve` hands the task back.
@@ -295,29 +348,23 @@ export function ChangeDialog({
   packageId: PackageId
   title: string
   close: () => void
-  improve?: () => void
+  // Opens the instruction, with words to start from if there are any.
+  improve?: (draft?: string) => void
 }) {
   const { t, site } = usePage()
   const { query, approve, again } = useChange(packageId, true)
   const detail = useTaskDetail(packageId).data?.detail
   const command = useCommand('repository-change')
   const result = query.data
-  const said = useSaid(result ?? ({ stage: 'ready' } as RepositoryResult))
+  const maker = detail?.results
+    .find((r) => r.proposalId === result?.proposalId)
+    ?.actor.startsWith('agent:')
+  const said = useSaid(result ?? ({ stage: 'ready' } as RepositoryResult), !!maker)
   const review = result?.stage === 'ready' ? result.review : undefined
   const expired = useExpired(review?.expiresAt ?? 0) && !!review
   const problem = command.error ?? (query.isError ? query.error : undefined)
-  const { outage, asking, notice, next } = useRefusal(problem, close)
-  const proposal = detail?.proposal
-  const pages =
-    proposal && (!result || proposal.proposalId === result.proposalId) ? proposal.instruction.pages : []
-  const rows = pages.flatMap(({ url, before, after }) =>
-    before === undefined && after === undefined
-      ? []
-      : [{ place: pagePath(url, site.domain) ?? url, before, after }],
-  )
-  const heading =
-    (result && headings[result.stage]) ??
-    (review?.publishes ? 'ghGoesLive' : review?.publishes === false ? 'ghWillMerge' : 'ghChanges')
+  const { outage, asking, notice, next } = useRefusal(problem, !!review, close)
+  const rows = places(detail?.proposal, result, site.domain)
   const worker = detail?.worker
   const busy = command.busy || query.isFetching
   const check = (label: Label, primary = true) => (
@@ -333,7 +380,12 @@ export function ChangeDialog({
   const forbidden = problem instanceof RequestError && problem.code === 'forbidden'
   const handBack = (label: Label, primary = false) =>
     improve && (
-      <Button variant={primary ? 'primary' : 'plain'} icon="bot" disabled={busy} onClick={improve}>
+      <Button
+        variant={primary ? 'primary' : 'plain'}
+        icon="bot"
+        disabled={busy}
+        onClick={() => improve()}
+      >
         {t(label)}
       </Button>
     )
@@ -344,7 +396,22 @@ export function ChangeDialog({
     if (problem) return check('ghCheckAgain')
     switch (result!.stage) {
       case 'ready':
-        if (!review || expired) return check('ghReviewAgain')
+        if (!review || expired) return check(expired ? 'ghCheckAgain' : 'ghReviewAgain')
+        if (review.content.state === 'review')
+          return (
+            <ConflictActions
+              busy={busy}
+              label={
+                review.publishes
+                  ? 'ghOverrideLive'
+                  : review.publishes === false
+                    ? 'ghOverrideMerge'
+                    : 'ghOverridePull'
+              }
+              approve={() => command.run(() => approve(review.token, true))}
+              giveBack={improve && (() => improve(correction(t, review.content, site.domain)))}
+            />
+          )
         return (
           <>
             {(review.rest === null || review.rest.length > 0) && handBack('ghImprove')}
@@ -373,6 +440,7 @@ export function ChangeDialog({
       case 'not_live':
         return check('ghCheckAgain')
       case 'stopped':
+        if (result!.reason === 'content') return check('ghCheckAgain')
         return over(result!.reason) ? (
           handBack('ghRework', true)
         ) : (
@@ -395,20 +463,19 @@ export function ChangeDialog({
           <Notice icon={said.icon} tone={said.tone} title={t(said.title)} description={said.text} />
         )}
         {!result && !problem && <Notice icon="loading" title={t('ghAsking')} />}
-        {rows.length > 0 ? (
-          <section className="stack compact">
-            <h3 className="as-title">{t(heading, { domain: site.domain })}</h3>
-            <Compare rows={rows} />
-          </section>
-        ) : (
-          result && <p>{result.summary}</p>
-        )}
-        {deciding && <Rest rest={review.rest} />}
-        {deciding && review.publishes === false && (
-          <Notice icon="warning" tone="amber" title={t('ghNoAuto')} description={t('ghNoAutoHint')} />
+        {deciding && expired && <Outdated expired />}
+        {(rows.length > 0 || result) && (
+          <Reviewed content={deciding ? review.content : undefined} warning={review && unlisted(review)}>
+            <Content
+              result={result}
+              review={deciding ? review : undefined}
+              rows={rows}
+              heading={t(headingOf(result, review), { domain: site.domain })}
+              agent={worker ? displayName(t, worker) : undefined}
+            />
+          </Reviewed>
         )}
         {result && !problem && <Way result={result} />}
-        {deciding && <Outlook result={result!} agent={worker ? displayName(t, worker) : undefined} />}
         <div className="gh-foot">
           {result?.pullUrl && (
             <a className="btn link" href={result.pullUrl} target="_blank" rel="noreferrer">

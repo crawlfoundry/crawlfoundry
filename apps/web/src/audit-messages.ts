@@ -73,24 +73,24 @@ export const auditMessages = {
   ],
   auFieldProductName: ['Gib den Namen des Produkts als Text an.', 'Provide the product name as text.'],
   auFieldProductOffers: [
-    'Ergänze mindestens ein Angebot, eine Rezension oder eine Gesamtbewertung.',
-    'Add an offer, a review or an aggregate rating.',
+    'Prüfe das Angebot oder die Bewertung. Gib bei Rezensionen den Namen und bei Gesamtbewertungen die Anzahl an.',
+    'Check the offer or rating. Include the author for reviews and a count for aggregate ratings.',
   ],
   auFieldProductOffersPrice: [
-    'Prüfe den Preis im jeweiligen Angebot oder in dessen priceSpecification. Bei AggregateOffer gilt lowPrice.',
-    'Check the price in each offer or its priceSpecification. Use lowPrice for an AggregateOffer.',
+    'Prüfe den Preis jedes Angebots. Der niedrigste Preis darf den höchsten nicht übersteigen.',
+    'Check each offer price. The lowest price must not exceed the highest.',
   ],
   auFieldProductOffersPriceCurrency: [
-    'Ergänze den dreistelligen Währungscode beim zugehörigen Preis.',
-    'Provide the three-letter currency code alongside the corresponding price.',
+    'Gib beim Preis eine gültige Währung an, etwa EUR.',
+    'Give a valid currency with the price, such as EUR.',
   ],
   auFieldBreadcrumbListItemListElement: [
     'Gib mindestens zwei Stationen des Navigationspfads an.',
     'Provide at least two entries in the breadcrumb trail.',
   ],
   auFieldBreadcrumbListPosition: [
-    'Jede Station benötigt eine eigene positive ganzzahlige Position.',
-    'Give each breadcrumb a distinct positive integer position.',
+    'Nummeriere die Stationen ab 1 ohne Lücken oder Wiederholungen.',
+    'Number the steps from 1 without gaps or duplicates.',
   ],
   auFieldBreadcrumbListName: [
     'Gib jeder Station einen Namen, direkt oder im zugehörigen item.',
@@ -102,8 +102,8 @@ export const auditMessages = {
   ],
   auFieldEventName: ['Gib den Namen der Veranstaltung als Text an.', 'Provide the event name as text.'],
   auFieldEventLocation: [
-    'Prüfe den Veranstaltungsort und ergänze die Ortsangaben.',
-    'Check the venue and supply location details.',
+    'Gib den Namen und die Anschrift des Orts an. Für eine Online-Veranstaltung brauchst du den Link.',
+    'Give the venue name and address. For an online event, include the link.',
   ],
   auFieldEventStartDate: [
     'Prüfe das Startdatum. Verwende ein gültiges ISO-Datum mit optionaler Uhrzeit.',
@@ -114,7 +114,10 @@ export const auditMessages = {
     'Check the previous start date for a rescheduled event.',
   ],
   auFieldRecipeName: ['Gib den Namen des Gerichts als Text an.', 'Provide the dish name as text.'],
-  auFieldRecipeImage: ['Ergänze ein Bild des fertigen Gerichts.', 'Add an image of the finished dish.'],
+  auFieldRecipeImage: [
+    'Prüfe die Bildadresse des fertigen Gerichts.',
+    'Check the image address for the finished dish.',
+  ],
   auFieldVideoObjectName: ['Gib den Titel des Videos als Text an.', 'Provide the video title as text.'],
   auFieldVideoObjectThumbnailUrl: [
     'Ergänze die Adresse des Vorschaubilds.',
@@ -128,7 +131,10 @@ export const auditMessages = {
     'Gib den Geschäftsnamen als Text an.',
     'Provide the business name as text.',
   ],
-  auFieldLocalBusinessAddress: ['Ergänze die Geschäftsadresse.', 'Supply the business address.'],
+  auFieldLocalBusinessAddress: [
+    'Gib Straße und Ort des Geschäfts an.',
+    'Give the street and town of the business.',
+  ],
 
   auPromptCopy: ['Anleitung kopieren', 'Copy instructions'],
   auVisibleGuide: [
@@ -173,8 +179,7 @@ export const auditMessages = {
     'Speichere die Texte im CMS und prüfe die Seiten erneut.',
     'Save the descriptions in your CMS and check the pages again.',
   ],
-  auAuditTrail: ['Pfad im Site Audit', 'Site audit navigation'],
-  auAuditSummary: ['Zur Übersicht dieses Crawls', 'Back to this crawl’s overview'],
+  auCrawlOf: ['Crawl vom {date}', 'Crawl from {date}'],
   auPerformance: ['Leistung', 'Performance'],
   auStructured: ['Strukturierte Daten', 'Structured data'],
   auLinks: ['Links', 'Links'],
@@ -232,7 +237,6 @@ export const auditMessages = {
   auWhy: ['Warum wichtig', 'Why it matters'],
   auFix: ['So beheben', 'How to fix it'],
   auAffectedUrls: ['Betroffene URLs', 'Affected URLs'],
-  auBackFindings: ['Zurück zu den Befunden', 'Back to findings'],
   auTarget: ['Zum Beleg', 'View evidence'],
   auHigh: ['Hoch', 'High'],
   auMedium: ['Mittel', 'Medium'],
@@ -248,10 +252,6 @@ export const auditMessages = {
   auNoneGroup: ['Keine Befunde mit diesem Schweregrad.', 'No findings at this severity.'],
   auMeasure: ['Messwert', 'Measurement'],
   auClearSelection: ['Auswahl aufheben', 'Clear selection'],
-  auConfirmFix: [
-    'Lege ein Arbeitspaket für die URL an. Bestätige die Korrektur nach der Umsetzung und starte die Nachprüfung.',
-    'Create a work package for this URL. Confirm the change once applied and start the recheck.',
-  ],
   auVerifyExport: [
     'Speichere den neuen HTML-Export mit denselben Pfaden und prüfe ihn im Arbeitspaket erneut.',
     'Save a fresh HTML export with the same paths and recheck it in the work package.',
@@ -262,6 +262,7 @@ export const auditMessages = {
     'The selection applies to this page of the table.',
   ],
   auSearchClicks: ['Klicks', 'Clicks'],
+  auPriorities: ['Was zuerst zählt', 'What matters first'],
   auClickScope: [
     'Klicks stammen aus der Search Console für den Zeitraum {range}. Ohne eindeutige Zuordnung bleibt der Wert offen.',
     'Clicks come from Search Console for {range}. A dash means no unambiguous match.',
@@ -381,6 +382,7 @@ export const auditMessages = {
   auWithFindings: ['Mit Befund', 'With findings'],
   auInventory: ['Seiteninventar', 'Page inventory'],
   auLens: ['Spalten-Vorlage', 'Column preset'],
+  auVisibleSearch: ['Gib sichtbare Zeichen ein.', 'Enter visible characters.'],
   auPathSearch: ['URL durchsuchen', 'Search URLs'],
   auSearchLinks: ['URL oder Ankertext', 'URL or anchor text'],
   auMeta: ['Meta-Beschreibung', 'Meta description'],
@@ -441,12 +443,12 @@ export const auditMessages = {
     'Correct the JSON in the script. Check quotes, commas and brackets.',
   ],
   auNoTypeHint: [
-    'Der Block enthält keine Typangabe. Prüfe, ob das beschriebene Objekt einen passenden @type benötigt.',
-    'The block has no type declaration. Check whether the described object needs an appropriate @type.',
+    'Prüfe, welches Objekt noch einen Typ braucht.',
+    'Check which item still needs a type.',
   ],
   auSkippedHint: [
-    'Ein Teil der Auszeichnung war zu groß oder zu tief verschachtelt. Die Angaben sind unvollständig.',
-    'Some of the markup was too large or deeply nested. These results are incomplete.',
+    'Die Prüfung endet bei 64 Blöcken, 128 KiB je Block, 256 KiB insgesamt oder 8.192 Einträgen. Übersprungene Blöcke bleiben ungeprüft.',
+    'The limits are 64 blocks, 128 KiB per block, 256 KiB total and 8,192 entries. Skipped blocks remain unchecked.',
   ],
   auUnknownHint: [
     'Seltene oder benutzerdefinierte Typen werden gezählt. Ihre Namen und Werte werden nicht gespeichert.',

@@ -15,10 +15,15 @@ import { sourceDigest } from '../../deploy/hash.ts'
 import { packagePredecessors } from '../../tools/release-package.ts'
 import { signedBundle } from './signed-bundle.ts'
 
-await test('only shipped service definitions can gain the renderer state and restart policy', () => {
+await test('only shipped service definitions can gain the new settings', () => {
   const compose = readFileSync('deploy/templates/compose.yaml', 'utf8').replaceAll('\r\n', '\n')
   const state = '      CF_JAVASCRIPT_STATE: ${CF_JAVASCRIPT_STATE:-missing}\n'
-  const beforeState = compose.replace(state, '')
+  assert.match(compose, /^ {2}browser:\n(?: {4}.*\n)*? {4}mem_limit: 512m$/m)
+  const beforeComputer = compose.replace(/^ +CF_COMPUTER_.*\n/gm, '')
+  assert.ok(compose.includes('CF_COMPUTER_PACKAGE: ${CF_COMPUTER_PACKAGE:-}'))
+  assert.ok(compose.includes('CF_COMPUTER_SUBSCRIPTION: ${CF_COMPUTER_SUBSCRIPTION:-1}'))
+  const beforeMemory = beforeComputer.replace('    mem_limit: 512m', '    mem_limit: 256m')
+  const beforeState = beforeMemory.replace(state, '')
   const renderer = readFileSync('deploy/templates/renderer.yaml', 'utf8')
   const nginx = readFileSync('deploy/templates/nginx.yaml', 'utf8').replaceAll('\r\n', '\n')
   const beforeGoogle = nginx.replace("    environment:\n      CF_GOOGLE_EGRESS: '1'\n", '')
@@ -27,7 +32,9 @@ await test('only shipped service definitions can gain the renderer state and res
     "    # The controller checks each start and stops after three failures.\n    restart: 'no'",
   )
   for (const [file, current, old] of [
+    ['compose.yaml', compose, beforeComputer],
     ['compose.yaml', compose, beforeState],
+    ['compose.yaml', compose, beforeMemory],
     ['renderer.yaml', renderer, previous],
     ['nginx.yaml', nginx, beforeGoogle],
   ] as const) {
@@ -117,7 +124,8 @@ await test('packaging derives one predecessor from an older signed bundle and pr
   ]
   assert.deepEqual(packagePredecessors(next, history, home, env), expected)
   assert.deepEqual(packagePredecessors(next, manifest.migrations, home, env), expected)
-  assert.deepEqual(packagePredecessors(next, history, home, {}), [
+  assert.deepEqual(packagePredecessors(next, history, home, {}), [])
+  assert.deepEqual(packagePredecessors(next, history, home, { CF_ISOLATED_INSTALL_TEST: 'yes' }), [
     { version: '0.0.0', schema: 1, fixture: true, webCompatible: true },
   ])
   assert.throws(() => packagePredecessors(next, history, home, { CF_PREDECESSOR_DIST: bundle }))

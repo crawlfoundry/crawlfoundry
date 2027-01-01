@@ -1,0 +1,48 @@
+// The field in the top bar that searches the open website.
+export const searchFieldMessages = {
+  seekField: ['Suchen', 'Search'],
+  seekOrAsk: ['Suchen oder fragen', 'Search or ask'],
+  seekHelp: [
+    'Pfeiltasten wählen, Eingabe öffnet, Entf nimmt einen Eintrag aus „Zuletzt“.',
+    'Use the arrow keys to choose, Enter to open and Delete to remove a recent entry.',
+  ],
+  seekKeys: ['Strg K', 'Ctrl K'],
+  seekOpen: ['Suche öffnen', 'Open search'],
+  seekClose: ['Suche schließen', 'Close search'],
+  seekEmpty: ['Suchtext löschen', 'Clear search text'],
+  seekHits: ['Vorschläge', 'Suggestions'],
+  seekCount: [
+    '{n, plural, one {# Vorschlag} other {# Vorschläge}}',
+    '{n, plural, one {# suggestion} other {# suggestions}}',
+  ],
+  seekQuestion: ['„{text}“', '“{text}”'],
+  seekAsk: ['Mit KI fragen', 'Ask AI'],
+  // Behind the typed text.
+  seekAskVerb: ['mit KI fragen', 'ask AI'],
+  // While nobody can ask yet: what the entry leads to, or why it ends there.
+  seekAskSwitch: ['einschalten', 'turn on'],
+  seekAskSetUp: ['einrichten', 'set up'],
+  seekAskOff: ['ausgeschaltet', 'turned off'],
+  seekAskRight: ['Recht fehlt', 'no access'],
+  seekAskClosed: ['nicht verfügbar', 'not available'],
+  seekRecent: ['Zuletzt', 'Recent'],
+  seekJump: ['Häufige Ziele', 'Popular places'],
+  seekAreas: ['Bereiche', 'Areas'],
+  seekSettings: ['Einstellungen', 'Settings'],
+  seekChecks: ['Prüfungen im Site Audit', 'Site audit checks'],
+  seekSites: ['Websites', 'Websites'],
+  seekKeywords: ['Keywords', 'Keywords'],
+  seekPages: ['Gecrawlte Seiten', 'Crawled pages'],
+  seekTasks: ['Aufgaben', 'Tasks'],
+  seekReports: ['Berichte', 'Reports'],
+  seekPosition: ['Position {n}', 'Position {n}'],
+  seekForget: ['Aus „Zuletzt“ entfernen', 'Remove from recent'],
+  seekForgetAll: ['Verlauf leeren', 'Clear history'],
+  seekRunning: ['Wird gesucht …', 'Searching…'],
+  seekNone: ['Keine Treffer in {site}', 'No matches in {site}'],
+  // What helps when nothing was found.
+  seekKeyword: ['„{text}“ als Keyword recherchieren', 'Research “{text}” as a keyword'],
+  seekDomain: ['{domain} öffnen', 'Open {domain}'],
+  seekMore: ['Schreib mindestens zwei Zeichen.', 'Type at least two characters.'],
+  seekPartial: ['{kinds}: Die Suche hat zu lange gedauert.', '{kinds}: the search took too long.'],
+} as const

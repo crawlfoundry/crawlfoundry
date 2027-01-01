@@ -1,7 +1,8 @@
 import { z } from 'zod'
+import { rankDepths } from './settings.ts'
 import { DataSupplier } from './supplier-names.ts'
 import { Cents, OrganizationId, Revision, WorkspaceId } from './access.ts'
-import { Budget, BudgetUsage, DecimalAmount as decimal } from './order-money.ts'
+import { PurchaseLimit, Budget, BudgetUsage, DecimalAmount as decimal } from './order-money.ts'
 import { bulkLimit, KeywordId, KeywordSelection } from './keywords.ts'
 import { ErrorCode, reasonEnum } from './errors.ts'
 
@@ -13,7 +14,7 @@ export const RedeliveryOrder = z.union([OrderId, stamp])
 export const Measurement = z.enum(['metrics', 'serp', 'tracking'])
 export type Measurement = z.infer<typeof Measurement>
 // Results per search in pages of ten. The supplier charges each page.
-export const rankDepths = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100] as const
+export { rankDepths }
 export const RankDepth = z.literal(rankDepths)
 export type RankDepth = z.infer<typeof RankDepth>
 const target = z.strictObject({ id: KeywordId, version: Revision })
@@ -98,6 +99,7 @@ export const KeywordQuote = storedQuote.extend({
   breakdown: z
     .strictObject({ request: amount, lookup: amount, protection: amount.optional() })
     .optional(),
+  limit: PurchaseLimit.nullable().optional(),
   availability: KeywordAvailability.optional(),
 })
 export type KeywordQuote = z.infer<typeof KeywordQuote>
@@ -209,6 +211,8 @@ export const BatchQuote = z
     // The first price to expire ends the preview. Null without anything to buy.
     expiresAt: instant.nullable(),
     quotes: z.array(KeywordQuote).max(batchOrders),
+    limit: PurchaseLimit.nullable().optional(),
+    blocked: z.literal('limit').nullable().optional(),
     // For purchases of programs: who pays, the oldest and newest stored value that is
     // reused, and the orders that fetch the pending ones.
     channel,

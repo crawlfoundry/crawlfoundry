@@ -75,6 +75,9 @@ export function changes(pairs: readonly Pair[]) {
   }
 }
 
+export const mentionShare = (total: { answers: number; mentioned: number }) =>
+  Math.round((100 * total.mentioned) / total.answers)
+
 export function tally(pairs: readonly Pair[]) {
   const sum = (key: 'answers' | 'mentioned' | 'cited') =>
     pairs.reduce((total, pair) => total + pair[key], 0)
@@ -101,10 +104,7 @@ export const provokes =
   (questions: Questions, spelling: BrandSpelling | null) =>
   (pair: { prompt: string; question: string | null }) => {
     const question = questions.get(pair.prompt)
-    return (
-      !!question &&
-      names(pair.question ?? question.text, { names: ownNames(question.brand, spelling).names })
-    )
+    return !!question && names(pair.question ?? question.text, ownNames(question.brand, spelling))
   }
 
 type VoiceInput = {

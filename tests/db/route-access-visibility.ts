@@ -13,6 +13,10 @@ export function visibilityRequests(
     'POST site/documents/visibility-summary': { body: { period } },
     'POST site/documents/visibility-measurements': { body: {} },
     'POST site/documents/visibility-measured-questions': { body: {} },
+    'POST site/keywords/from-questions': { body: { promptIds: [x.promptId], list: 'Fragen' } },
+    'POST site/documents/visibility-from-keywords': {
+      body: { keywordIds: [x.keywordId], brand: 'Garten' },
+    },
     'POST site/documents/visibility-questions': {
       body: { action: 'track', prompts: [x.promptId], tracked: true },
     },

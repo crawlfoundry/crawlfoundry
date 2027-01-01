@@ -1,6 +1,14 @@
 import './business-profiles.css'
 import { useRef, useState } from 'react'
-import { Button, EmptyState, GhostTable, Loading, PageHeader, Select } from '@crawlfoundry/ui'
+import {
+  Button,
+  EmptyState,
+  GhostTable,
+  Loading,
+  PageHeader,
+  Select,
+  ToolButton,
+} from '@crawlfoundry/ui'
 import { ListingKey, type ProfileBoard, type ProfileQuery } from '@crawlfoundry/contracts/evaluations'
 import { MapsPlan } from './area-plan.tsx'
 import { useAreaTabs } from './area-tabs.ts'
@@ -63,34 +71,33 @@ export function BusinessProfiles() {
           ) : undefined
         }
         context={
-          chosen ? (
-            <>
-              {named.length > 1 && chosen.key && (
-                <Select
-                  className="select lp-business"
-                  label={t('lpBusiness')}
-                  value={chosen.key}
-                  options={named.map((business) => ({
-                    value: business.key ?? '',
-                    label: labelOf(business, named),
-                  }))}
-                  change={(key) =>
-                    change({
-                      ...{ lpBusiness: key, lpAgainst: undefined },
-                      ...{ lpShow: undefined, lpText: undefined },
-                    })
-                  }
-                />
-              )}
-              {site.canStart && (
-                <Button icon="refresh" onClick={() => load()}>
-                  {t('lpRefresh')}
-                </Button>
-              )}
-            </>
-          ) : undefined
+          named.length > 1 &&
+          chosen?.key && (
+            <Select
+              className="select lp-business"
+              label={t('lpBusiness')}
+              value={chosen.key}
+              options={named.map((business) => ({
+                value: business.key ?? '',
+                label: labelOf(business, named),
+              }))}
+              change={(key) =>
+                change({
+                  ...{ lpBusiness: key, lpAgainst: undefined },
+                  ...{ lpShow: undefined, lpText: undefined },
+                })
+              }
+            />
+          )
         }
-        actions={<MapsPlan />}
+        actions={
+          <>
+            {chosen && site.canStart && (
+              <ToolButton icon="refresh" label={t('lpRefresh')} onClick={() => load()} />
+            )}
+            <MapsPlan />
+          </>
+        }
       />
       {asked.business && query.error instanceof RequestError && query.error.code === 'not_found' ? (
         <EmptyState

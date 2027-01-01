@@ -1,3 +1,4 @@
+import { MetricMoney, metricUsd, unitPrice } from './order-money.tsx'
 import { useState } from 'react'
 import { Button, Segments, SourcedValue, spokenTip, type Column } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
@@ -154,13 +155,25 @@ export function OverviewTab({ shared }: { shared: Shared }) {
                   const style = kpiStyle[k.key]
                   const tone = k.key === 'authority' ? authorityTone(k.value) : 'neutral'
                   const info = t(style.info) + (k.coarse ? ' · ' + t(coarseNote(k)) : '')
+                  const source = k.second?.tip ?? k.tip
+                  const tip =
+                    k.key === 'value' && k.value != null && fmt.eurPerUsd
+                      ? {
+                          title: source?.title ?? info,
+                          rows: [
+                            ...(source?.rows ?? []),
+                            { name: t('mrOriginalPrice'), value: unitPrice(metricUsd(k.value), locale) },
+                          ],
+                          note: source?.note,
+                        }
+                      : source
                   const tile = (
                     <Button
                       key={k.key}
                       variant="ghost"
                       className={'dv-kpi' + (k.key === chosen.key ? ' on' : '')}
                       aria-pressed={k.key === chosen.key}
-                      {...(k.tip ? { 'aria-description': spokenTip(k.tip) } : { title: info })}
+                      {...(tip ? { 'aria-description': spokenTip(tip) } : { title: info })}
                       onClick={() => setMetric(k.key)}
                     >
                       <span className="dv-kpi-label">
@@ -192,8 +205,8 @@ export function OverviewTab({ shared }: { shared: Shared }) {
                       />
                     </Button>
                   )
-                  return k.tip ? (
-                    <SourcedValue key={k.key} tile="button" tip={k.second?.tip ?? k.tip}>
+                  return tip ? (
+                    <SourcedValue key={k.key} tile="button" tip={tip}>
                       {tile}
                     </SourcedValue>
                   ) : (
@@ -329,6 +342,7 @@ export function Distribution({ shared, span }: { shared: Shared; span: 4 | 6 }) 
     return <Missing shared={shared} block="rankings" title={t('dvDistribution')} span={span} />
   const total = values.reduce((s, v) => s + v, 0)
   const top10 = values[0]! + values[1]!
+  const share = (value: number) => shared.fmt.pct(total ? (value / total) * 100 : null)
   return (
     <Card
       title={t('dvDistribution')}
@@ -348,10 +362,12 @@ export function Distribution({ shared, span }: { shared: Shared; span: 4 | 6 }) 
       }
     >
       <div className="dv-lead">
-        <Num big text={shared.fmt.big(top10)} tone={top10 / (total || 1) >= 0.2 ? 'good' : 'warn'} />
-        <span className="sub">
-          {t('dvOnPageOne', { share: shared.fmt.pct((top10 / (total || 1)) * 100) })}
-        </span>
+        <Num
+          big
+          text={shared.fmt.big(top10)}
+          tone={!total ? 'neutral' : top10 / total >= 0.2 ? 'good' : 'warn'}
+        />
+        <span className="sub">{t('dvOnPageOne', { share: share(top10) })}</span>
       </div>
       <Stack
         label={t('dvDistribution')}
@@ -376,7 +392,7 @@ export function Distribution({ shared, span }: { shared: Shared; span: 4 | 6 }) 
           sub: second ? (
             <BandValue index={i} text={shared.fmt.big(v)} second={second} shared={shared} />
           ) : (
-            shared.fmt.pct((v / (total || 1)) * 100)
+            share(v)
           ),
           second: second?.values[i],
           color: bandColors[i],
@@ -702,7 +718,7 @@ export function TopPages({
             title: t('dvValue'),
             numeric: true,
             sort: pageSorts.value,
-            display: (p: PageRow) => shared.fmt.money(p.valueUsd),
+            display: (p: PageRow) => <MetricMoney value={p.valueUsd} rate={shared.fmt.eurPerUsd} />,
           },
         ]
       : []),

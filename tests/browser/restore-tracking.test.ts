@@ -6,6 +6,7 @@ import { analyticsFixture } from '../tracking.ts'
 import { windowFits } from './checks.ts'
 import { guided } from './guide.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 for (const de of [true, false]) {
   const language = de ? 'de' : 'en'
@@ -40,7 +41,7 @@ for (const de of [true, false]) {
     assert.equal(websites.get(id), 'garten.example')
     calls.length = 0
     await page.reload()
-    if (!de) await click('Sprache wechseln · EN')
+    if (!de) await switchLanguage(page, 'EN')
     const notice = page.getByText(de ? /Die Messung pausiert nach/ : /Measurement is paused after/)
     await notice.first().waitFor()
     await click(de ? 'Beheben' : 'Fix')

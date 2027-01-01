@@ -16,7 +16,9 @@ import {
   sharedReports,
   storeDocument,
 } from '@crawlfoundry/core'
-import { listScopes, organizations } from '@crawlfoundry/database'
+import { printReport } from '@crawlfoundry/core/worker'
+import { agentServer } from '../agent.ts'
+import { listScopes, mail, organizations } from '@crawlfoundry/database'
 import { domainProfileService } from '@crawlfoundry/core/domain-profile'
 import { setup } from '../setup.ts'
 import { marketReceipt } from './market-channel-fixture.ts'
@@ -218,7 +220,7 @@ await test('supplier evidence is checked for each market channel, source, grant 
   )
   await suite.test(
     'only a new customer link or assigned recipient can use the report agreement',
-    async () => {
+    async (linksSuite) => {
       const body = {
         kind: 'report',
         language: 'en',
@@ -383,6 +385,73 @@ await test('supplier evidence is checked for each market channel, source, grant 
       const sent = await send('reader@demo.example')
       assert.equal(sent.queued, 1)
       assert.ok(await frozen(sent.link.id))
+      await linksSuite.test(
+        'PDF admission binds purchased links to the live REST or MCP reader',
+        async () => {
+          await using server = await agentServer(t)
+          const worker = await t.worker()
+          const previous = process.env.CF_RENDER_ENABLED
+          const exportGrant = await contract('export', customerA)
+          try {
+            process.env.CF_RENDER_ENABLED = '1'
+            for (const channel of ['api', 'mcp'] as const) {
+              const program = await server.connect(channel)
+              const grant = program.connection.id
+              const permission = await contract(channel, grant)
+              const submit = async (action: 'editions' | 'send', confirm?: string) => {
+                const args = { recipients: ['reader@demo.example'], pdf: true, confirm }
+                const path = `/api/v1/sites/${a}/reports/${report.id}/`
+                const result =
+                  channel === 'mcp'
+                    ? await server.call(program, 'reports_send', {
+                        action,
+                        reportId: report.id,
+                        ...args,
+                      })
+                    : action === 'editions'
+                      ? await server.rest(program, 'PUT', path + 'editions', args)
+                      : await server.rest(program, 'POST', path + 'deliveries', args)
+                assert.equal(result.status, 200, result.text)
+                return result.body.data as { confirm: string; state: string; deliveryId: string }
+              }
+              const plan = await submit('editions')
+              assert.equal((await submit('editions', plan.confirm)).state, 'saved')
+              const saved = await t.admin.query(
+                `SELECT pdf_grant FROM app.report_plan WHERE workspace_id=$1 AND document_id=$2
+               AND pdf AND pdf_channel=$3 AND NOT ('unknownLinks'=ANY(pdf_hidden))`,
+                [a, report.id, channel],
+              )
+              assert.deepEqual(saved.rows, [{ pdf_grant: grant }])
+              for (const withdrawn of [false, true]) {
+                const preview = await submit('send')
+                const delivery = await submit('send', preview.confirm)
+                const task = await t.admin.query<{ job: string; id: string }>(
+                  `SELECT p.job,m.id FROM app.report_print p JOIN app.mail_outbox m ON m.report_id=p.delivery
+                 WHERE p.delivery=$1 AND p.grant_id=$2 AND p.channel=$3 AND NOT ('unknownLinks'=ANY(p.hidden))`,
+                  [delivery.deliveryId, grant, channel],
+                )
+                const { job, id } = task.rows[0] ?? assert.fail()
+                await printReport(
+                  worker,
+                  job,
+                  () => Promise.resolve({ ok: true, pdf: Buffer.from('%PDF-1.7') }),
+                  (page) => Promise.resolve(page.title),
+                )
+                if (withdrawn) await revoke(permission)
+                const claim = await mail.claim(worker, id)
+                assert.ok(claim && 'attachment' in claim)
+                assert.equal(claim.attachment?.name, withdrawn ? undefined : 'report.pdf')
+                assert.match(claim.text, /\/r\//)
+              }
+            }
+          } finally {
+            if (previous === undefined) delete process.env.CF_RENDER_ENABLED
+            else process.env.CF_RENDER_ENABLED = previous
+            await revoke(exportGrant)
+            await worker.close()
+          }
+        },
+      )
       // Only the note needs the agreement. The same report without it stays public.
       const searchOnly = await saveText(standard, {
         ...search,

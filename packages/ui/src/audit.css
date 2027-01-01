@@ -376,15 +376,11 @@
   overflow-wrap: anywhere;
 }
 .audit-url.btn.link {
-  font:
-    500 12.5px/1.5 'IBM Plex Mono',
-    monospace;
+  font-size: 13px;
+  font-weight: 480;
+  line-height: 1.5;
   text-align: left;
   overflow-wrap: anywhere;
-}
-.audit-screen .btn.audit-url {
-  font-family: 'IBM Plex Mono', monospace;
-  font-size: 12.5px;
 }
 .audit-screen .audit-clip {
   display: block;

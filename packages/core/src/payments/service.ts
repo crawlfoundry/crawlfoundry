@@ -19,13 +19,15 @@ import {
 } from '@crawlfoundry/contracts/payments'
 import {
   addresses,
+  connectLinks,
   customerInvoices,
   payments,
   type Database,
   type Principal,
   type Tx,
 } from '@crawlfoundry/database'
-import { appPaths, appUrl } from '../addresses.ts'
+import { appPaths, appUrl, paymentReturnPath } from '../addresses.ts'
+import { sellsConnect } from '../connect-cloud.ts'
 import { Fault, ProviderError } from '../fault.ts'
 import { logEvent, logged } from '../log.ts'
 import { ProviderResponse } from '../providers/provider-http.ts'
@@ -102,6 +104,11 @@ export function paymentService(db: Database, { origin, key, providers }: Options
   }
 
   // ---------- Customer ----------
+  async function destination(tx: Tx, team: OrganizationId, path: string | null, link: string | null) {
+    if (link && (!sellsConnect(db) || !(await connectLinks.cloudLinks.origin(tx, team, link))))
+      return { returnPath: null, connectId: null }
+    return { returnPath: await paymentReturnPath(tx, team, path, !!link), connectId: link }
+  }
   async function start(
     actor: Principal,
     team: OrganizationId,
@@ -109,7 +116,8 @@ export function paymentService(db: Database, { origin, key, providers }: Options
   ): Promise<StartedPayment> {
     const input = StartPayment.parse(raw)
     const made = await db.write(buyer(actor), async (tx) => {
-      const order = await payments.begin(tx, team, input)
+      const page = await destination(tx, team, input.returnPath ?? null, input.connectId ?? null)
+      const order = await payments.begin(tx, team, { ...input, ...page })
       if ('error' in order) return order
       const { organizations } = await addresses.slugs(tx)
       return { ...order, slug: organizations[team], buyer: await payments.buyer(tx, team) }
@@ -121,11 +129,8 @@ export function paymentService(db: Database, { origin, key, providers }: Options
       const url = await reached(target.provider.resume(target.account, made.session))
       return url ? { ok: true, id: made.id, url } : { ok: false, reason: 'conflict' }
     }
-    const back = (value: string) =>
-      appUrl(
-        origin,
-        appPaths.funds(made.slug!) + '?' + new URLSearchParams({ payment: value }).toString(),
-      )
+    const back = (left?: typeof target.account.mode) =>
+      appUrl(origin, appPaths.payment(made.slug!, made.id, left))
     const { profile, email } = made.buyer
     const opened = await reached(
       target.provider
@@ -135,8 +140,8 @@ export function paymentService(db: Database, { origin, key, providers }: Options
           netCents: input.netCents,
           tax: made.taxCents === null ? null : { cents: made.taxCents, version: made.taxVersion },
           locale: input.locale,
-          successUrl: back(made.id),
-          cancelUrl: back('cancelled'),
+          successUrl: back(),
+          cancelUrl: back(target.account.mode),
           buyer: {
             email,
             ...(input.business &&
@@ -163,12 +168,24 @@ export function paymentService(db: Database, { origin, key, providers }: Options
     if (!bound) throw new Fault('conflict')
     return { ok: true, id: made.id, url: opened.url }
   }
-  async function status(actor: Principal, team: OrganizationId, raw: string, check: boolean) {
+  async function status(
+    actor: Principal,
+    team: OrganizationId,
+    raw: string,
+    check: boolean,
+    claimCelebration = false,
+  ) {
     const id = CheckoutId.parse(raw)
-    if (check) await db.write(buyer(actor), (tx) => payments.check(tx, team, id))
-    const found = await db.read(buyer(actor), (tx) => payments.status(tx, team, id))
-    if (!found) throw new Fault('not_found')
-    return PaymentStatus.strip().parse(found)
+    const read = async (tx: Tx) => {
+      if (check) await payments.check(tx, team, id)
+      const found = await payments.status(tx, team, id)
+      if (!found) throw new Fault('not_found')
+      const page = await destination(tx, team, found.returnPath, found.connectId)
+      const celebrate =
+        claimCelebration && found.state === 'paid' && (await payments.claimCelebration(tx, team, id))
+      return PaymentStatus.parse({ ...found, ...page, celebrate })
+    }
+    return check || claimCelebration ? db.write(buyer(actor), read) : db.read(buyer(actor), read)
   }
   async function document(
     actor: Principal,
@@ -176,7 +193,7 @@ export function paymentService(db: Database, { origin, key, providers }: Options
     raw: string,
   ): Promise<PaymentDocument> {
     const id = CheckoutId.parse(raw)
-    const found = await db.read(buyer(actor), (tx) => payments.status(tx, team, id))
+    const found = await db.write(buyer(actor), (tx) => payments.documentSource(tx, team, id))
     if (!found) throw new Fault('not_found')
     if (!found.paymentId || !found.accountId) return { state: 'none' }
     const target = await account(found.accountId)

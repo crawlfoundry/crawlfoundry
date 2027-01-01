@@ -5,9 +5,11 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import type { Missing } from '@crawlfoundry/contracts/agent/common'
 import {
+  addReading,
   briefMarkdown,
   createBrief,
   digest,
+  importKeywords,
   prepareBrief,
   readBrief,
   writingPlan,
@@ -34,6 +36,31 @@ const website = {
   '/sortiment/hochbeete': html('<title>Bausätze kaufen</title>', 'Aus Lärche'),
   '/ratgeber/rosen-duengen': html(`<title>${order}</title>`, 'Im März'),
 }
+
+await test('a manual volume in a briefing is not a purchase', async () => {
+  await using t = await setup()
+  const { owner, a } = t.fixture
+  const { ids } = await importKeywords(t.app, owner, a, {
+    ...market,
+    source: 'manual',
+    list: null,
+    tracked: false,
+    maximumCents: 0,
+    entries: [{ phrase, topic: null }],
+  })
+  await addReading(t.app, owner, a, {
+    id: ids[0]!,
+    reading: {
+      kind: 'metrics',
+      source: 'manual',
+      costCents: 0,
+      observedAt: Date.now() - 1000,
+      value: { volume: 90, difficulty: 5, competition: null, cpc: null, intent: null, trend: [] },
+    },
+  })
+  const { body } = await prepareBrief(t.app, owner, a, { keyword: phrase, market })
+  assert.partialDeepStrictEqual(body.volume, { value: 90, source: 'manual', purchased: false })
+})
 
 await test('a briefing for a keyword nobody saved', async (suite) => {
   await using t = await setup()

@@ -10,6 +10,8 @@ import { sampleSource } from '@crawlfoundry/worker/sample'
 import { local } from '../../tools/local.ts'
 import { launch } from './browser.ts'
 import { verifyLayout, accessibility } from './checks.ts'
+import { switchLanguage } from './language.ts'
+import { back as up } from './shell.ts'
 
 await test('10,000 stored URLs are filtered and sorted before paging, with one authorized evidence request and no new crawl', async (suite) => {
   await using t = await local({ worker: false, web: true })
@@ -119,22 +121,21 @@ await test('10,000 stored URLs are filtered and sorted before paging, with one a
     .getByRole('button', { name: 'Befunde' })
     .click()
   await page.getByRole('button', { name: /Arbeitspaket anlegen/ }).waitFor()
-  // The breadcrumb leads back to the list the URL was opened from.
-  await page.getByRole('navigation', { name: 'Pfad im Site Audit' }).getByRole('button').nth(1).click()
+  // The path leads back to the list the URL was opened from.
+  await up(page, 'Seiten')
   await page.waitForURL(back)
   await rows.first().waitFor()
   await click('Befunde')
   await page.getByLabel('Prüfregel auswählen').selectOption('title_missing')
   await page.getByRole('button', { name: /Arbeitspaket anlegen · Seitentitel fehlt/ }).waitFor()
-  await page.getByRole('button', { name: /Sprache.*EN/ }).click()
+  assert.deepEqual(calls, [])
+  await switchLanguage(page, 'EN')
   await page.getByRole('heading', { level: 1, name: /title/i }).waitFor()
-  await page
-    .getByRole('navigation', { name: 'Site audit navigation' })
-    .getByRole('button', { name: /Back to findings/ })
-    .click()
+  await up(page, 'Findings')
   await page.getByLabel('Choose a rule').waitFor()
   await verifyLayout(page, 'Findings EN')
-  assert.deepEqual(calls, [])
+  // Only the chosen language is saved with the account.
+  assert.deepEqual(calls, ['POST ' + new URL('/api/v1/account', page.url()).href])
   await admin.query('UPDATE data.audit SET checked_at=1 WHERE id=$1', [auditId])
   assert.equal((await context.request.get(root + '/urls')).status(), 410)
   assert.equal((await context.request.get(root + '/urls/' + one.urlId)).status(), 410)

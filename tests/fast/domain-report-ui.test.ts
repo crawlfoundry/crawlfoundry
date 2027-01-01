@@ -258,6 +258,14 @@ await test('a recovered receipt confirms only the quoted module', () => {
   const found = marketReceipt(page({ type: 'gap', rival }), workspaceId, selection, quote)
   assert.deepEqual(found?.report, { type: 'gap', rival })
   assert.equal(found?.documentId, documentId)
+  const paid = page({ type: 'gap', rival })
+  const detail = paid.rows[0]!.detail
+  assert.ok(detail.channel === 'market')
+  detail.simulated = false
+  detail.payer = 'wallet'
+  const offer = { ...quote, simulated: false, payer: 'wallet' as const }
+  assert.equal(marketReceipt(paid, workspaceId, selection, offer)?.payer, 'wallet')
+  assert.equal(marketReceipt(paid, workspaceId, selection, { ...offer, payer: 'connect' }), undefined)
   assert.equal(
     marketReceipt(page({ type: 'gap', rival: 'other.example' }), workspaceId, selection, quote),
     undefined,

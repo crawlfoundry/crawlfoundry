@@ -42,6 +42,7 @@ const PurchaseItem = z.strictObject({
   review: z.boolean(),
 })
 export type PurchaseItem = z.infer<typeof PurchaseItem>
+const CreditShare = z.strictObject({ balanceCents: Cents, availableCents: Cents })
 export const PaymentView = z.strictObject({
   organizationId: OrganizationId,
   asOf: instant,
@@ -58,11 +59,34 @@ export const PaymentView = z.strictObject({
   confirmed: z.boolean(),
   availableCents: Cents,
   debtCents: Cents,
+  credit: z
+    .strictObject({
+      sources: z.partialRecord(z.enum(['paid', 'start', 'bonus', 'other']), CreditShare),
+      qualifyUntil: instant.nullable(),
+    })
+    .nullish(),
   items: z.array(PurchaseItem).max(25),
   total: z.int().nonnegative(),
 })
 export type PaymentView = z.infer<typeof PaymentView>
 
+// Only a page, never a query, fragment or absolute URL.
+function pageWord(part: string) {
+  try {
+    const word = decodeURIComponent(part)
+    return !!word && word !== '.' && word !== '..' && !/[\\/%?#\p{Cc}]/u.test(word)
+  } catch {
+    return false
+  }
+}
+const ReturnPath = z
+  .string()
+  .max(1024)
+  .refine((path) => {
+    if (path === '/') return true
+    if (!path.startsWith('/') || /[^\w%./~-]/.test(path)) return false
+    return path.slice(1).split('/').every(pageWord)
+  })
 export const StartPayment = z.strictObject({
   requestId: z.uuid().toLowerCase(),
   accountId: z.uuid(),
@@ -71,6 +95,8 @@ export const StartPayment = z.strictObject({
   grossCents: Cents.nullable(),
   business: z.boolean(),
   locale: z.enum(['de', 'en']),
+  returnPath: ReturnPath.optional(),
+  connectId: z.uuid().optional(),
 })
 export type StartPayment = z.infer<typeof StartPayment>
 export const PaymentBlock = z.enum([
@@ -88,6 +114,8 @@ export const StartedPayment = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(false), reason: PaymentBlock }),
 ])
 export type StartedPayment = z.infer<typeof StartedPayment>
+export const CheckPayment = z.strictObject({ claimCelebration: z.boolean().optional() })
+const PostingBalance = z.strictObject({ balanceCents: Cents, availableCents: Cents })
 export const PaymentStatus = z.strictObject({
   id: CheckoutId,
   provider: PaymentSource,
@@ -95,7 +123,24 @@ export const PaymentStatus = z.strictObject({
   netCents: Cents,
   // A trial purchase in a real installation never becomes spendable.
   usable: z.boolean(),
-  state: z.enum(['checking', 'paid', 'review']),
+  state: z.enum(['checking', 'paid', 'failed', 'cancelled', 'expired', 'review']),
+  // Only an explicit provider guarantee could set this.
+  notCharged: z.literal(true).optional(),
+  seller: Seller,
+  paidCents: Cents.nullable(),
+  creditedCents: Cents,
+  bonusCents: Cents,
+  bonusIncluded: z.boolean(),
+  before: PostingBalance.nullable(),
+  after: PostingBalance.nullable(),
+  refundedGrossCents: Cents,
+  refundedNetCents: Cents,
+  reversedBonusCents: Cents,
+  pendingCents: Cents,
+  dispute: PurchaseItem.shape.dispute,
+  returnPath: ReturnPath.nullable(),
+  connectId: z.uuid().nullable(),
+  celebrate: z.boolean(),
 })
 export type PaymentStatus = z.infer<typeof PaymentStatus>
 export const RefundRequest = z.strictObject({ version: Revision, netCents: z.int().min(1).max(20000) })
@@ -244,6 +289,7 @@ export const PaymentBoard = z.strictObject({
       mode: PaymentMode,
       seller: Seller,
       paidAt: instant,
+      requestedAt: instant,
       netCents: Cents,
       grossCents: Cents,
       // Approved before, but the provider did not take it.

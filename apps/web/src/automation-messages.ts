@@ -43,6 +43,7 @@ export const automationMessages = {
   autoOnDay: ['am {day}.', 'on day {day}'],
   autoTimeOfDay: ['Uhrzeit', 'Time'],
   autoTimezone: ['Zeitzone', 'Time zone'],
+  autoEndBeforeStart: ['Das Ende liegt vor dem Start.', 'The end date is before the start date.'],
   autoStartDate: ['Startdatum', 'Start date'],
   autoEndDate: ['Endet am', 'Ends on'],
   autoTrackingSelected: [
@@ -50,7 +51,26 @@ export const automationMessages = {
     '{count, plural, one {# selected keyword} other {# selected keywords}}',
   ],
   autoAuditMode: ['Prüfmodus', 'Audit mode'],
-  autoAuditModeSite: ['Website crawlen', 'Crawl website'],
+  autoAuditInvalid: [
+    'Prüfe Auswahl, Seitenlimit und Pfade. Nutze nur Pfade dieser Website wie /blog.',
+    'Check the selection, page limit and paths. Use only paths on this site such as /blog.',
+  ],
+  autoAuditShorten: [
+    'Die Auswahl ist zu lang. Kürze die Liste.',
+    'The selection is too long. Shorten the list.',
+  ],
+  autoAuditLimitOnly: [
+    'Hier kannst du nur das Seitenlimit wählen. Gib höchstens {limit} Seiten an und schalte alle Zusatzprüfungen aus.',
+    'Only the page limit is available here. Choose up to {limit} pages and turn off all extra checks.',
+  ],
+  autoAuditScope: ['Seitenauswahl', 'Page selection'],
+  autoAuditUnsupported: ['Bitte neu wählen', 'Choose again'],
+  autoAuditList: ['Bis zu 200 Pfade, einer pro Zeile', 'Up to 200 paths, one per line'],
+  autoAuditInclude: ['Nur diese Ordner (bis zu 20)', 'Only these folders (up to 20)'],
+  autoAuditExclude: ['Diese Ordner auslassen (bis zu 20)', 'Skip these folders (up to 20)'],
+  autoAuditAssets: ['Bis zu 500 Dateien je Lauf prüfen', 'Check up to 500 files per run'],
+  autoAuditModeSite: ['Links und Sitemap', 'Links and sitemap'],
+  autoAuditHtml: ['Ohne Skripte prüfen', 'Check without scripts'],
   autoRunNumber: ['Lauf {number}', 'Run {number}'],
   autoPagesChecked: [
     '{count, plural, one {# Seite} other {# Seiten}}',
@@ -69,7 +89,7 @@ export const automationMessages = {
     '{count, plural, one {# Tag} other {# Tage}}',
     '{count, plural, one {# day} other {# days}}',
   ],
-  autoTrackingAll: ['Alle getrackten Keywords', 'All tracked keywords'],
+  autoTrackingAll: ['Alle beobachteten Keywords', 'All tracked keywords'],
   autoTrackingStarred: ['Priorisierte Keywords', 'Priority keywords'],
   autoTrackingTag: ['Liste oder Thema', 'List or topic'],
   autoTrackingTagPlaceholder: ['z. B. Brand, Core', 'e.g. Brand, Core'],
@@ -85,6 +105,7 @@ export const automationMessages = {
     'Visibility lost in percentage points from',
   ],
   autoThresholdLinksLost: ['Verlorene wichtige Domains ab', 'Important domains lost from'],
+  autoThresholdLinksGained: ['Neue wichtige Domains ab', 'Important domains gained from'],
   autoThresholdIndexDropped: ['Herausgefallene Seiten ab', 'Pages dropped from'],
   autoThresholdTop10: ['Keywords aus den Top 10 gefallen ab', 'Keywords that left the top 10 from'],
   autoThresholdTarget: ['Keywords mit falscher Seite ab', 'Keywords with the wrong page from'],
@@ -174,8 +195,12 @@ export const automationMessages = {
     'Alerts when the visibility of the same keywords falls by at least this many percentage points.',
   ],
   autoThresholdLinksHint: [
-    'Meldet, wenn mindestens so viele Domains mit einer Autorität ab 30 nicht mehr auf deine Website verlinken. Domains nur mit Nofollow-Links oder mit hohem Spam-Wert zählen nicht. Verglichen werden nur vollständige Listen bis 1.000 Domains.',
-    'Alerts when at least this many domains with an authority of 30 or more stop linking to your website. Domains with only nofollow links or a high spam score do not count. Only complete lists of up to 1,000 domains are compared.',
+    'Jede verlorene Domain zählt einmal. Autorität ab 30, Spam-Wert unter 60, nicht nur Nofollow. Bei gekürzten Listen zeigt dir die Zusatzliste die Zahl verlorener Links. Jede Liste umfasst bis zu 1.000 Einträge.',
+    'Each lost domain counts once. Authority of at least 30, spam score below 60 and more than just nofollow links. For shortened lists, the extra list shows how many links were lost. Each list holds up to 1,000 entries.',
+  ],
+  autoThresholdGainedHint: [
+    'Zählt neue Domains nur bei zwei vollständigen Listen mit bis zu 1.000 Einträgen. Autorität ab 30, Spam-Wert unter 60, nicht nur Nofollow.',
+    'Counts new domains only across two complete lists of up to 1,000 entries. Authority of at least 30, spam score below 60 and more than just nofollow links.',
   ],
   autoThresholdIndexHint: [
     'Meldet, wenn seit dem letzten Lauf mindestens so viele Seiten aus dem Google-Index gefallen sind. Eine Seite zählt erst nach einer zweiten Prüfung an einem anderen Tag.',
@@ -211,9 +236,18 @@ export const automationMessages = {
     '{phrase} ({before} → not in the top {depth})',
   ],
   autoAlertLinks: [
-    '{count, plural, one {Eine wichtige Domain verlinkt} other {# wichtige Domains verlinken}} nicht mehr auf deine Website: {list}.',
-    '{count, plural, one {One important domain no longer links} other {# important domains no longer link}} to your website: {list}.',
+    'Verloren · {count, plural, one {eine wichtige Domain} other {# wichtige Domains}} · {list}.',
+    'Lost {count, plural, one {one important domain} other {# important domains}} · {list}.',
   ],
+  autoAlertLostLinks: [
+    'Verloren · {count, plural, one {ein wichtiger Link} other {# wichtige Links}} · {list}.',
+    'Lost {count, plural, one {one important link} other {# important links}} · {list}.',
+  ],
+  autoAlertGained: [
+    'Neu · {count, plural, one {eine wichtige Domain} other {# wichtige Domains}} · {list}.',
+    'Gained {count, plural, one {one important domain} other {# important domains}} · {list}.',
+  ],
+  autoLostExcerpt: ['Die Verlustliste ist nur ein Auszug.', 'The loss list is only an excerpt.'],
   autoAlertLinksRow: ['{domain} (Autorität {authority})', '{domain} (authority {authority})'],
   autoAlertIndex: [
     '{count, plural, one {Eine Seite ist} other {# Seiten sind}} nicht mehr im Google-Index: {list}.',
@@ -336,6 +370,14 @@ export const automationMessages = {
     '{used} von {limit} verwendet · {planned} geplant',
     '{used} of {limit} used · {planned} planned',
   ],
+  autoQuotaMismatch: [
+    '{scope} · In einem Monat sind {runs} Läufe geplant, erlaubt sind {limit}. Wähle längere Abstände oder pausiere einen anderen Plan.',
+    '{scope} · One month has {runs} runs planned against a limit of {limit}. Space runs further apart or pause another schedule.',
+  ],
+  autoBlockedRun: [
+    'Letzter Lauf gesperrt. Du hast die Monatsgrenze erreicht. Plane seltener.',
+    'Last run blocked. You reached the monthly limit. Schedule fewer runs.',
+  ],
   autoQuotaWarn: [
     'Geplante Ausführungen überschreiten das monatliche Site-Audit-Kontingent.',
     'Scheduled runs exceed the monthly Site Audit quota.',
@@ -437,11 +479,17 @@ export const automationMessages = {
   autoMonthly: ['je Monat', 'per month'],
   autoSearchSchedules: ['Zeitplan oder Website', 'Schedule or website'],
   autoAllStates: ['Alle Zustände', 'All states'],
-  autoListTotal: ['{count} Zeitpläne · {amount} in 4 Wochen', '{count} schedules · {amount} in 4 weeks'],
-  autoDayTotal: ['{count} Läufe · {amount} an diesem Tag', '{count} runs · {amount} on this day'],
+  autoListTotal: [
+    '{count, plural, one {# Zeitplan} other {# Zeitpläne}} · {amount} in 4 Wochen',
+    '{count, plural, one {# schedule} other {# schedules}} · {amount} in 4 weeks',
+  ],
+  autoDayTotal: [
+    '{count, plural, one {# Lauf} other {# Läufe}} · {amount} an diesem Tag',
+    '{count, plural, one {# run} other {# runs}} · {amount} on this day',
+  ],
   autoSelectedTotal: [
-    '{count} von {total} Zeitplänen · {amount}',
-    '{count} of {total} schedules · {amount}',
+    '{count} von {total, plural, one {# Zeitplan} other {# Zeitplänen}} · {amount}',
+    '{count} of {total, plural, one {# schedule} other {# schedules}} · {amount}',
   ],
   autoColToolScope: ['Werkzeug und Umfang', 'Tool and scope'],
   autoColWindowCost: ['Kosten 4 Wochen', 'Cost 4 weeks'],
@@ -573,6 +621,12 @@ export const automationMessages = {
   ],
   autoMaxTotal: ['Höchstbetrag', 'Maximum'],
   autoEdit: ['Bearbeiten', 'Edit'],
+  autoLostList: ['Verlorene Links zusätzlich prüfen', 'Also check lost links'],
+  autoLostListHint: [
+    'Nur bei gekürzter Domainliste kaufst du die Verlustliste dazu. Beide Listen müssen in dein Budget passen.',
+    'You only buy the loss list if the domain list is shortened. Both lists must fit your budget.',
+  ],
+  autoLostRows: ['Verlorene Links bei gekürzter Liste', 'Lost links if the list is shortened'],
   autoLinksRows: ['Verweisende Domains', 'Referring domains'],
   autoLinksRowsMax: ['bis zu {count, number}', 'up to {count, number}'],
   autoLinksScope: ['Geprüft wird', 'Checks'],

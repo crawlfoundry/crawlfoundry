@@ -11,6 +11,15 @@ export const bulkCheckMessages = {
   dcFirstRun: ['Deine erste Prüfung läuft', 'Your first check is running'],
   dcAll: ['Alle', 'All'],
   dcUnnamed: ['Prüfung {number}', 'Check {number}'],
+  dcChooseList: [
+    'Der Name passt zu zwei Listen. Wähle die Liste erneut aus.',
+    'This name matches two lists. Select the list again.',
+  ],
+  dcAllLists: ['Alle Listen anzeigen', 'Show all lists'],
+  dcSeparateTargets: [
+    'Gib jede öffentliche Adresse vollständig und einzeln ein.',
+    'Enter each full public address separately.',
+  ],
   dcTarget: ['Domain oder Seite', 'Domain or page'],
   dcVisitors: ['Besucher', 'Visitors'],
   dcVisitorsHint: ['Geschätzte Besucher im Monat über Google', 'Estimated visitors a month from Google'],
@@ -107,12 +116,12 @@ export const bulkCheckMessages = {
   dcChosen: ['Ausgewählt', 'Selected'],
   dcSuggested: ['Vorschläge', 'Suggestions'],
   dcSuggestedHint: [
-    'Autorität ab 40, ab 5.000 Besucher, wenig Spam',
-    'Authority from 40, 5,000 visitors, little spam',
+    'Autorität ab 40, mindestens 5.000 Besucher und Spam-Wert unter 40',
+    'Authority of at least 40, at least 5,000 visitors and a spam score below 40',
   ],
   dcSuggestedNone: [
-    'Hier ist noch keine Domain mit Autorität ab 40 und 5.000 Besuchern dabei. Wähle Punkte in der Wolke aus.',
-    'No domain here has an authority from 40 and 5,000 visitors yet. Choose points in the plot.',
+    'Vorschläge brauchen mindestens 40 Punkte Autorität, 5.000 Besucher und einen Spam-Wert unter 40.',
+    'Suggestions require an authority of at least 40, 5,000 visitors and a spam score below 40.',
   ],
   dcTakeAll: ['Alle auswählen', 'Select all'],
   dcClear: ['Leeren', 'Clear'],
@@ -179,8 +188,8 @@ export const bulkCheckMessages = {
     'One per line or separated by commas. Duplicates count once.',
   ],
   dcPasteUnread: [
-    '{count, plural, one {Ein Eintrag ist} other {# Einträge sind}} keine Domain: {names}',
-    '{count, plural, one {One entry is} other {# entries are}} not a domain: {names}',
+    '{count, plural, one {Ein Eintrag ist} other {# Einträge sind}} keine Domain: {names}. Gib jede Adresse vollständig und einzeln ein.',
+    '{count, plural, one {One entry is} other {# entries are}} not a domain: {names}. Enter each full address separately.',
   ],
   dcTaken: [
     '{count, plural, one {Ein Ziel} other {# Ziele}} ausgewählt',

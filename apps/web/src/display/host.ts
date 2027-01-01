@@ -11,6 +11,7 @@ type Message = {
   error?: { message?: string }
 }
 export type Context = {
+  displayMode?: 'inline' | 'compact'
   locale?: string
   timeZone?: string
   theme?: string
@@ -33,7 +34,7 @@ const version = '2026-01-26'
 export const isPlain = (value: unknown): value is Plain =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-export async function connect(events: Events) {
+export async function connect(events: Events, mode: 'inline' | 'compact' = 'inline') {
   const program = window.parent
   const waiting = new Map<string | number, (message: Message) => void>()
   let last = 0
@@ -70,7 +71,7 @@ export async function connect(events: Events) {
   const { hostContext, hostCapabilities } = await request('ui/initialize', {
     protocolVersion: version,
     appInfo: { name: 'crawl-foundry', version: '1' },
-    appCapabilities: { availableDisplayModes: ['inline'] },
+    appCapabilities: { availableDisplayModes: [mode] },
   })
   events.context(isPlain(hostContext) ? hostContext : {})
   post({ method: 'ui/notifications/initialized' })

@@ -78,11 +78,12 @@ export function GuideDialog({
       entered={entered}
       dismissible
     >
-      {(leave, id) => (
+      {(leave, id, returnToPage) => (
         <div className="guide-view" data-list={list}>
           <p className="guide-top">{name}</p>
           <Trail steps={steps} at={at} jump={jump} />
           <header className="guide-say">
+            {returnToPage}
             <h2 id={id} ref={heading} tabIndex={-1}>
               {title}
             </h2>

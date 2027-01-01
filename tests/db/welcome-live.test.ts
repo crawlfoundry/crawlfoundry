@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { sql } from 'drizzle-orm'
+import { WelcomeOverview } from '@crawlfoundry/contracts/signup'
+import { operatorBoardService } from '@crawlfoundry/core/operator-board'
 import { organizations, type Principal } from '@crawlfoundry/database'
 import { setup, type TestSystem } from '../setup.ts'
 import { as, denied, inCloud, people, sha, sweep, visit } from './signup-fixture.ts'
@@ -64,10 +66,12 @@ await test('welcome gift: one per person and address, operator decides on risk, 
   assert.equal(await claim(other, foreignOrg, 'b', true), 'review')
   assert.equal(await claim(other, foreignOrg, 'b', false), 'review')
   await assert.rejects(claim(other, org, 'b'))
-  const view = await as(t, operator, sql`SELECT billing.operator_welcome() AS v`)
+  const reviews = async () =>
+    WelcomeOverview.parse(await as(t, operator, sql`SELECT billing.operator_welcome() AS v`)).reviews
+  const pending = await reviews()
   assert.deepEqual(
-    (view.reviews as { userId: string }[]).map((r) => r.userId),
-    [other.subject],
+    pending.map(({ userId, reason }) => ({ userId, reason })),
+    [{ userId: other.subject, reason: 'address' }],
   )
   await assert.rejects(
     as(t, reader, sql`SELECT billing.decide_welcome(${other.subject},true,'ok') AS v`),
@@ -142,8 +146,22 @@ await test('welcome gift: one per person and address, operator decides on risk, 
   assert.equal(await second(), null)
   const first = await transfer(owner, org, 2000, 'x')
   assert.ok(Number(await second()) > Date.now())
-  await transfer(owner, org, 1000, 'y')
+  const next = await transfer(owner, org, 1000, 'y')
+  const receipt = async (id: string) =>
+    as(t, await actor(owner, org), sql`SELECT billing.payment_status(${org},${id}::uuid) AS v`)
+  assert.partialDeepStrictEqual(await receipt(first), {
+    paidCents: 2380,
+    creditedCents: 2000,
+    bonusCents: 500,
+    bonusIncluded: true,
+    before: { balanceCents: 500, availableCents: 200 },
+    after: { balanceCents: 3000, availableCents: 3000 },
+  })
+  assert.equal((await receipt(next)).bonusCents, 0)
   assert.equal(await gifts(), 3)
+  const giftBalance = async () =>
+    (await operatorBoardService(t.app).figures(operator, { from: 0, until: 1 })).balanceGiftCents
+  assert.equal(await giftBalance(), 1500)
 
   // Only what stays paid counts. The bonus goes once less than 10 euros net are left of the
   // purchase that earned it, and only when the operator has sent the money back.
@@ -201,6 +219,16 @@ await test('welcome gift: one per person and address, operator decides on risk, 
   await refund(owner, org, first, 1)
   assert.deepEqual(await bonus(org), taken)
   assert.equal(await balance(org), before - 501)
+  assert.partialDeepStrictEqual(await receipt(first), {
+    refundedNetCents: 1001,
+    reversedBonusCents: 500,
+    after: { balanceCents: 3000, availableCents: 3000 },
+  })
+  assert.equal(await giftBalance(), 1000)
+  assert.deepEqual(
+    (await reviews()).map(({ userId, reason }) => ({ userId, reason })),
+    [{ userId: owner.subject, reason: 'refund' }],
+  )
   // Another refund of the same purchase takes nothing twice, and a new purchase brings no new bonus.
   await refund(owner, org, first, 99)
   assert.deepEqual(await bonus(org), taken)

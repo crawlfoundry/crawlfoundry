@@ -18,7 +18,15 @@
   font-weight: 200 900;
   font-display: swap;
 }
+/* A hundredth of the window for sizes inside a page. Beside the open bar it is a hundredth of
+   the frame that stands for the window there (side-dock.css). */
+@property --page-vw {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0px;
+}
 :root {
+  --page-vw: 1vw;
   --bg: hsl(216 29% 97.4%);
   --surface: #fff;
   --inset: hsl(215 30% 98%);
@@ -336,9 +344,14 @@ html {
   scrollbar-color: var(--strong) transparent;
   scroll-padding-top: calc(var(--header) + 10px);
   scrollbar-gutter: stable;
+  /* The top bar is always in view. With that distance every letter typed into its field would
+     move the page. */
+  &:has(.top :focus) {
+    scroll-padding-top: 0;
+  }
 }
 #root {
-  container-type: inline-size;
+  container: page / inline-size;
 }
 body,
 h1,
@@ -352,6 +365,8 @@ dd {
 body {
   min-width: 0;
   letter-spacing: -0.009em;
+  /* A word longer than its line breaks instead of leaving its box. */
+  overflow-wrap: break-word;
 }
 button,
 input,
@@ -375,6 +390,8 @@ h2 {
   font-size: 1.09rem;
   line-height: 1.4;
   letter-spacing: -0.018em;
+  /* A title may be one long word. It never widens the page, the window or the card. */
+  overflow-wrap: anywhere;
 }
 strong {
   font-weight: 570;
@@ -424,7 +441,8 @@ button:disabled {
   outline-offset: 3px;
 }
 h1:focus,
-main:focus {
+main:focus,
+.dialog-heading > h2:focus {
   outline: none;
 }
 html[data-hidden='true'] .shell {

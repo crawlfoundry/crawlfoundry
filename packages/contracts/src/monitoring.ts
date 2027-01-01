@@ -1,9 +1,12 @@
 import { z } from 'zod'
 import { Day, Window, SearchValue, SearchDimension, VisitorDimension } from './analytics.ts'
+import { SearchAi } from './search-ai.ts'
+export * from './search-ai.ts'
 import { aiServices } from './ai-services.ts'
 import { shortText } from './market-link.ts'
 import { PeriodBinding } from './settings.ts'
 export { PeriodBinding }
+import { previousYear } from './period-data.ts'
 export * from './period-data.ts'
 export * from './measured-period.ts'
 
@@ -224,17 +227,21 @@ export function dashboardStart(lastDay: number, span: number) {
 }
 
 // The window that ends on a given last day and the equally long window right before it.
-export function windowEnding(lastDay: number, span: number) {
+export function windowEnding(lastDay: number, span: number, compare: 'previous' | 'year' = 'previous') {
   const from = dashboardStart(lastDay, span)
   const window = (start: number) => ({ from: dayOf(start), to: dayOf(start + (span - 1) * dayLength) })
-  return { current: window(from), previous: window(from - span * dayLength) }
+  const current = window(from)
+  return {
+    current,
+    previous: compare === 'year' ? previousYear(current) : window(from - span * dayLength),
+  }
 }
 
 // The window of a step as of now. It ends yesterday, the last complete day. A source
 // that has not delivered its newest days yet keeps this window: those days are open,
 // never zero.
-export function periodWindow(span: number, now: number) {
-  return windowEnding(now - dayLength, span)
+export function periodWindow(span: number, now: number, compare: 'previous' | 'year' = 'previous') {
+  return windowEnding(now - dayLength, span, compare)
 }
 export const SavedPeriod = z.strictObject({ span: DashboardSpan, at: z.int().positive() })
 export type SavedPeriod = z.infer<typeof SavedPeriod>
@@ -278,6 +285,7 @@ export type SearchDailyGroup = z.infer<typeof SearchDailyGroup>
 export const SearchSection = z.union([SearchGroup, z.enum(['queryPage', 'date', 'previous'])])
 export type SearchSection = z.infer<typeof SearchSection>
 export const GoogleReport = z.strictObject({
+  searchAi: SearchAi.optional(),
   unavailable: z.array(SearchSection).max(10).optional(),
   limited: z.array(SearchSection).max(10).optional(),
   kind: z.literal('search'),

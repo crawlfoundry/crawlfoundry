@@ -18,9 +18,8 @@ const choices = '[aria-pressed], [role="radio"], [role="option"], [role="checkbo
 
 // What somebody entered in a window. A field counts from its first change until it holds
 // its former value again. Fields of an earlier step stay counted after they are gone, and
-// so does a field the window emptied itself, as after adding a row. A window inside the
-// window counts for itself.
-export function useEntries(ref: RefObject<HTMLDialogElement | null>, settled: boolean) {
+// so does a field the window emptied itself, as after adding a row. Each page counts for itself.
+export function useEntries(ref: RefObject<HTMLElement | null>, settled: boolean) {
   const changed = useRef(new Set<Entry>())
   const chosen = useRef(false)
   const dropped = useRef(false)
@@ -29,7 +28,7 @@ export function useEntries(ref: RefObject<HTMLDialogElement | null>, settled: bo
     if (!dialog) return
     const before = new WeakMap<Entry, string>()
     const own = (target: EventTarget | null) =>
-      target instanceof Element && target.closest('dialog') === dialog
+      target instanceof Element && target.closest('dialog, .dialog-page') === dialog
     const meet = (target: EventTarget | null) => {
       const field = asEntry(target)
       if (field && !before.has(field))
@@ -38,6 +37,7 @@ export function useEntries(ref: RefObject<HTMLDialogElement | null>, settled: bo
     const enter = (event: Event) => {
       const field = asEntry(event.target)
       if (!field || !own(field)) return
+      delete field.dataset.kept
       if (valueOf(field) === before.get(field)) changed.current.delete(field)
       else changed.current.add(field)
     }
@@ -47,7 +47,7 @@ export function useEntries(ref: RefObject<HTMLDialogElement | null>, settled: bo
         chosen.current = true
     }
     const drop = (event: DragEvent) => {
-      if (event.dataTransfer?.files.length) dropped.current = true
+      if (own(event.target) && event.dataTransfer?.files.length) dropped.current = true
     }
     // The field that has the focus from the start never tells that it got it.
     meet(document.activeElement)
@@ -75,8 +75,10 @@ export function useEntries(ref: RefObject<HTMLDialogElement | null>, settled: bo
     const fields = [...changed.current].filter((field) => field.isConnected)
     return fields.length > 0 && fields.every((field) => field.matches(':disabled'))
   }
+  // Saved on its own or no longer needed while the window stays open (data-kept).
+  const isKept = (field: Entry) => field.dataset.kept !== undefined
   // Something would be lost.
-  const any = () => (changed.current.size > 0 || dropped.current) && !isSaving()
+  const any = () => (![...changed.current].every(isKept) || dropped.current) && !isSaving()
   // Something was at least chosen, so a click beside the window is no way out.
   return { any, touched: () => any() || chosen.current }
 }

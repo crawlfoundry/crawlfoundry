@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
   Button,
   Dialog,
@@ -13,13 +13,13 @@ import type { DocumentId } from '@crawlfoundry/contracts/documents'
 import { answerLinks, unknownPage } from '@crawlfoundry/contracts/visibility'
 import type { MeasuredQuestion, MeasuredQuestions } from '@crawlfoundry/contracts/visibility-measured'
 import type { AnswerDetail } from '@crawlfoundry/contracts/visibility-export'
+import { useComparisonEntry } from './content-comparison-entry.ts'
 import { displayDate, usePage } from './context.ts'
 import { RemoveDocument, useDocument } from './documents.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
 import { BuyButton, measureOrder, useBuy, useRetry } from './visibility-buy.tsx'
 import { EditQuestion } from './visibility-editor.tsx'
-import { type Names } from './visibility-figures.ts'
 import { useAnswer, useQuestions, type Area } from './visibility-measured.ts'
 import { CellValue, gaps, Rated, relatedQuestions, speakerName, toneOf } from './visibility-parts.tsx'
 import { DeleteQuestions, useChangeQuestions } from './visibility-question-change.tsx'
@@ -68,8 +68,10 @@ function Shown({
   row,
   close,
 }: Props & { data: MeasuredQuestions; row: MeasuredQuestion; close: () => void }) {
-  const { t, locale, site } = usePage()
-  const { page, providers, measured } = area
+  const { t, locale, site, href, openSite } = usePage()
+  const names = new Intl.ListFormat(locale)
+  const compareQuestion = useComparisonEntry()
+  const { page, providers } = area
   const watched = page.questions.some((question) => question.prompt === id)
   const [dialog, show] = useState<'edit' | 'delete'>()
   const [wanted, choose] = useState<string>()
@@ -100,6 +102,16 @@ function Shown({
           <Step icon="right" label={t('kvNext')} to={after} open={open} />
           {site.canStart && (
             <>
+              {compareQuestion && (
+                <Button
+                  variant="ghost"
+                  icon="compare"
+                  className="icon-only"
+                  aria-label={t('cvOpen')}
+                  title={t('cvOpen')}
+                  onClick={() => compareQuestion({ phrase: row.question })}
+                />
+              )}
               <Button
                 variant="ghost"
                 icon="edit"
@@ -171,12 +183,7 @@ function Shown({
       {cell && speaker && (
         <section className="kv-part" aria-label={t('kvAnswer')}>
           {cell.answer ? (
-            <Reader
-              key={cell.answer.id}
-              id={cell.answer.id}
-              names={measured.names}
-              name={speakerName(speaker)}
-            />
+            <Reader key={cell.answer.id} id={cell.answer.id} name={speakerName(speaker)} />
           ) : (
             <p className="sub">
               {cell.state === 'failed'
@@ -190,6 +197,26 @@ function Shown({
         </section>
       )}
       <History data={data} />
+      {row.keyword && (
+        <section className="kv-part kf-counterpart" aria-label={t('kfKeyword')}>
+          <span>
+            {row.keyword.lists.length > 0
+              ? t('kfInLists', {
+                  count: row.keyword.lists.length,
+                  lists: names.format(row.keyword.lists),
+                })
+              : t('kfIsSaved')}
+          </span>
+          <Button
+            variant="link"
+            icon="right"
+            href={href('/keyword', { site: site.workspaceId, term: row.keyword.id })}
+            onClick={() => openSite(site, '/keyword', { term: row.keyword?.id })}
+          >
+            {t('kfToKeyword')}
+          </Button>
+        </section>
+      )}
       {dialog === 'delete' && (
         <DeleteQuestions ids={[id]} close={() => show(undefined)} done={close} say={say} />
       )}
@@ -316,23 +343,19 @@ function Dots({ track, assistant }: { track: MeasuredQuestions['track']; assista
   )
 }
 
-function Reader({ id, names, name }: { id: DocumentId; names: Names; name: string }) {
+function Reader({ id, name }: { id: DocumentId; name: string }) {
   const query = useAnswer(id)
-  return (
-    <ResultPanel query={query}>
-      {(detail) => <Read detail={detail} names={names} name={name} />}
-    </ResultPanel>
-  )
+  return <ResultPanel query={query}>{(detail) => <Read detail={detail} name={name} />}</ResultPanel>
 }
 
-function Read({ detail, names, name }: { detail: AnswerDetail; names: Names; name: string }) {
+function Read({ detail, name }: { detail: AnswerDetail; name: string }) {
   const { t, locale } = usePage()
   const [view, look] = useState<'text' | 'links' | 'words'>('text')
   const answer = detail.record.body
   const { citationUrls, sourceUrls } = answerLinks(answer)
   const google = relatedQuestions(detail.provider)
   const words = [...new Set(answer.followUps)]
-  const named = (detail.brands ?? []).filter((row) => row.named)
+  const { marks } = detail
   return (
     <>
       <div className="kv-reader-head">
@@ -349,20 +372,16 @@ function Read({ detail, names, name }: { detail: AnswerDetail; names: Names; nam
           ]}
           change={look}
         />
-        {view === 'text' && named.length > 0 && (
+        {view === 'text' && marks.length > 0 && (
           <span className="kv-legend sub">
-            {named.some((row) => brandIsOwn(names, row.domain)) && (
-              <span className="own">{t('kvYou')}</span>
-            )}
-            {named.some((row) => !brandIsOwn(names, row.domain)) && (
-              <span className="rival">{t('kvRivals')}</span>
-            )}
+            {marks.some((mark) => mark.own) && <span className="own">{t('kvYou')}</span>}
+            {marks.some((mark) => !mark.own) && <span className="rival">{t('kvRivals')}</span>}
           </span>
         )}
       </div>
       {view === 'text' && (
         <blockquote className="kv-text" lang="">
-          <Marked text={answer.response} names={names} />
+          <Marked text={answer.response} marks={marks} />
         </blockquote>
       )}
       {view === 'links' &&
@@ -400,9 +419,6 @@ function Read({ detail, names, name }: { detail: AnswerDetail; names: Names; nam
   )
 }
 
-const brandIsOwn = (names: Names, domain: string) =>
-  names.some((row) => row.own && row.domain === domain)
-
 function Links({ title, urls }: { title: string; urls: string[] }) {
   const { t } = usePage()
   if (!urls.length) return null
@@ -428,28 +444,19 @@ function Links({ title, urls }: { title: string; urls: string[] }) {
   )
 }
 
-const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-// The brands inside the text, the longest name first so a short one never splits it.
-function Marked({ text, names }: { text: string; names: Names }): ReactNode {
-  const parts = useMemo(() => {
-    const known = names.flatMap(({ name, own }) => (name ? [{ name, own }] : []))
-    if (!known.length) return [{ text, own: null }]
-    const words = known.map((row) => escaped(row.name)).sort((a, b) => b.length - a.length)
-    const pattern = new RegExp(`(?<![\\p{L}\\p{N}])(${words.join('|')})(?![\\p{L}\\p{N}])`, 'giu')
-    return text.split(pattern).map((part, i) => ({
-      text: part,
-      own: i % 2 ? known.some((row) => row.own && row.name.toLowerCase() === part.toLowerCase()) : null,
-    }))
-  }, [text, names])
-  return parts.map((part, i) =>
-    part.own === null ? (
-      part.text
-    ) : (
-      <mark key={i} className={part.own ? 'own' : 'rival'}>
-        {part.text}
-      </mark>
-    ),
-  )
+function Marked({ text, marks }: { text: string; marks: AnswerDetail['marks'] }) {
+  const parts: ReactNode[] = []
+  let from = 0
+  for (const { start, end, own } of marks) {
+    parts.push(
+      text.slice(from, start),
+      <mark key={start} className={own ? 'own' : 'rival'}>
+        {text.slice(start, end)}
+      </mark>,
+    )
+    from = end
+  }
+  return [...parts, text.slice(from)]
 }
 
 function History({ data: { track, assistants } }: { data: MeasuredQuestions }) {

@@ -1,3 +1,4 @@
+import { FromKeywords, KeywordsWatched } from '@crawlfoundry/contracts/agent/ai-visibility'
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   MeasuredQuestions,
@@ -16,6 +17,7 @@ import {
 import { QuestionBatch, QuestionBatchResult } from '@crawlfoundry/contracts/visibility-export'
 import {
   changeQuestions,
+  watchKeywords,
   exportMeasuredSources,
   readMeasuredQuestions,
   readMeasuredSource,
@@ -39,6 +41,22 @@ export const measuredRoutes = ({ db, actor }: Services) =>
           c,
           MeasuredQuestions,
           await readMeasuredQuestions(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/visibility-from-keywords',
+      validator('json', (raw) => input(FromKeywords, raw)),
+      async (c) =>
+        respond(
+          c,
+          KeywordsWatched,
+          await watchKeywords(
             db,
             await actor(c.req.raw),
             input(WorkspaceId, c.req.param('workspaceId')),

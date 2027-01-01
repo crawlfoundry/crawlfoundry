@@ -1,16 +1,25 @@
+import { setPurchaseChannel } from '../../packages/database/src/purchase-channel.ts'
+import { monthlyBill } from './connect-linked-fixture.ts'
+import type { ConnectService } from '@crawlfoundry/core/connect-installation'
 import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { KeywordDelivery } from '@crawlfoundry/contracts/keyword-orders'
 import { reviewDiscoveryReceipt } from '@crawlfoundry/core/worker'
-import { discoveryRunner, type KeywordDiscovery, keywordDiscoveryService } from '@crawlfoundry/core'
+import { RelayUnavailable } from '@crawlfoundry/core/connect-relay'
+import {
+  cancelOrder,
+  discoveryRunner,
+  type KeywordDiscovery,
+  keywordDiscoveryService,
+} from '@crawlfoundry/core'
 import {
   installationMeter,
   providerHub,
   providerSettingsService,
 } from '@crawlfoundry/core/provider-settings'
 import type { ProviderRequest } from '@crawlfoundry/core/providers'
-import { trash, type Database, type Principal } from '@crawlfoundry/database'
+import { readSpending, trash, type Database, type Principal } from '@crawlfoundry/database'
 import type { DiscoveryBudget, DiscoveryQuote } from '@crawlfoundry/contracts/keyword-discovery'
 import { priceReply } from '../dataforseo-rates.ts'
 import type { setup } from '../setup.ts'
@@ -102,7 +111,7 @@ const openaiReply = JSON.stringify({
 })
 
 // ChatGPT on OpenRouter reports the searches it ran.
-const routerReply = JSON.stringify({
+export const routerReply = JSON.stringify({
   id: 'resp_2',
   model: 'openai/gpt-6-luna',
   openrouter_metadata: { is_byok: false },
@@ -245,7 +254,15 @@ export async function world(t: System, hooks: Hooks = {}): Promise<World> {
     channel: () => hooks.channel ?? 'selfhost',
     send,
   })
-  const runner = discoveryRunner(worker, {
+  const aiRunner = discoveryRunner(t.app, {
+    aiOnly: true,
+    profile: hub.profile,
+    autocomplete: () => undefined,
+    meter: installationMeter(t.app),
+    supplier: () => undefined,
+    send,
+  })
+  const market = discoveryRunner(worker, {
     profile: () => workerHub.profile(),
     autocomplete: () => ({ direct: 'google-web' as const }),
     meter: installationMeter(worker),
@@ -253,6 +270,10 @@ export async function world(t: System, hooks: Hooks = {}): Promise<World> {
     receiptDelays: hooks.receiptDelays ?? [],
     send,
   })
+  const runner = {
+    sweep: market.sweep,
+    step: async (id: string | null = null) => (await market.step(id)) || aiRunner.step(id),
+  }
   const drain = async () => {
     for (let i = 0; i < 50; i++) if (!(await runner.step())) return
     throw new Error('Discovery tasks did not settle')
@@ -408,3 +429,182 @@ export const confirmedReceipt = {
   unconfirmed: 0,
 }
 export const openReceipt = { ...confirmedReceipt, confirmed: 0, unconfirmed: 1 }
+
+export function questionAnswer(model: { calls: number; answer: string }) {
+  model.calls++
+  return Promise.resolve(
+    JSON.stringify({
+      id: 'sim-question-' + model.calls,
+      choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: model.answer } }],
+      usage: { prompt_tokens: 120, completion_tokens: 10, cost: 0.002 },
+    }),
+  )
+}
+
+// Interrupt the real two-database path at a transport boundary, then hand the lease to another server.
+export async function connectQuestions(
+  own: System,
+  cloud: System,
+  service: ConnectService,
+  profile: ReturnType<typeof providerHub>['profile'],
+  upkeep: () => Promise<unknown>,
+  balance: () => Promise<number>,
+  model: { answer: string; calls: number },
+) {
+  const { owner, a, org, customerA } = own.fixture
+  await setPurchaseChannel(cloud.admin, {
+    channel: 'connect',
+    supplier: 'openrouter',
+    open: true,
+    by: 'operator',
+  })
+  await service.act(owner, { action: 'refresh' })
+  const { app, admin } = own
+  const deps = {
+    profile,
+    connect: service,
+    autocomplete: () => undefined,
+    meter: installationMeter(app),
+  }
+  const shop = keywordDiscoveryService(app, deps)
+  const run = await shop.create(owner, a, { seeds: ['Filter'], language: 'de', market: 'DE' })
+  const { models } = await shop.models(owner, a)
+  const selected = models[0]
+  assert.ok(selected)
+  async function buy(prompt: string) {
+    const offer = await shop.quote(owner, a, run.number, {
+      ...fanout,
+      prompts: [prompt],
+      models: [{ provider: selected!.provider, model: selected!.model }],
+    })
+    const task = await shop.confirm(owner, a, run.number, randomUUID(), {
+      id: offer.id,
+      maximumCents: offer.maximumCents,
+      priceVersion: offer.priceVersion,
+      confirmed: true,
+    })
+    const held = await admin.query(
+      `SELECT maximum,state FROM billing.connect_order
+      WHERE organization_id=$1 AND source='discovery' AND text_intent->>'task'=$2`,
+      [org, task.id],
+    )
+    assert.deepEqual(held.rows, [{ maximum: offer.maximumCents, state: 'open' }])
+    return task.id
+  }
+  const interrupted: Database = {
+    ...app,
+    async entry(run) {
+      const result = await app.entry(run)
+      await admin.query(
+        `UPDATE data.discovery_task t SET lease_until=1
+        WHERE t.organization_id=$1 AND t.workspace_id=$2 AND t.kind='fanout' AND t.state='running'
+          AND EXISTS(SELECT FROM data.discovery_send s WHERE s.task_id=t.id AND s.state='answered')`,
+        [org, a],
+      )
+      return result
+    },
+  }
+  const runner = (stop?: string) =>
+    discoveryRunner(stop === 'settled' ? interrupted : app, {
+      ...deps,
+      aiOnly: true,
+      supplier: () => undefined,
+      connect: {
+        textProof: service.textProof,
+        async textClient(grant, collect) {
+          const client = await service.textClient(grant, collect)
+          if (!client || !stop) return client
+          const interrupt = (at: string) => {
+            if (at === stop) throw new RelayUnavailable()
+          }
+          return {
+            ...client,
+            async open(input) {
+              interrupt('intent')
+              const reply = await client.open(input)
+              interrupt('open')
+              return reply
+            },
+            async sendText(...args) {
+              const reply = await client.sendText(...args)
+              interrupt('fetch')
+              return reply
+            },
+            async close(...args) {
+              interrupt('save')
+              const reply = await client.close(...args)
+              interrupt('close')
+              return reply
+            },
+          }
+        },
+      },
+    })
+  const read = async (id: string) =>
+    (
+      await admin.query<object>(
+        `SELECT t.state,t.held_cents,o.state AS sale,o.charged,
+    f.state AS cell,(SELECT count(*)::int FROM data.discovery_candidate c WHERE c.run_id=t.run_id
+      AND c.provenance @> jsonb_build_array(jsonb_build_object('order',t.id))) AS keywords
+    FROM data.discovery_task t JOIN billing.connect_order o ON o.text_intent->>'task'=t.id::text
+    LEFT JOIN data.discovery_fanout f ON f.order_id=t.id WHERE t.id=$1 AND t.organization_id=$2`,
+        [id, org],
+      )
+    ).rows
+  const start = await balance()
+  const cancelled = await buy('Cancel?')
+  await cancelOrder(app, owner, a, 'discovery', cancelled)
+  assert.equal(await runner().step(cancelled), false)
+  assert.deepEqual(await read(cancelled), [
+    { state: 'cancelled', held_cents: 0, sale: 'failed', charged: 0, cell: null, keywords: 0 },
+  ])
+  let paid = 0
+  for (const at of ['intent', 'open', 'fetch', 'save', 'close', 'settled', 'late', 'empty', 'invalid']) {
+    const before = model.calls
+    model.answer =
+      at === 'empty' ? '[]' : at === 'invalid' ? 'not JSON' : '```json\n["Filter coffee",42]\n```'
+    const id = await buy(at + '?')
+    assert.equal(await runner(at === 'late' ? 'save' : at).step(id), true)
+    const free = ['intent', 'open', 'invalid'].includes(at)
+    const stored = ['save', 'close', 'settled', 'late'].includes(at)
+    if (at !== 'empty' && at !== 'invalid') {
+      assert.partialDeepStrictEqual(await read(id), [
+        { sale: at === 'settled' ? 'complete' : 'open', keywords: Number(stored) },
+      ])
+      assert.equal(await balance(), start - paid - Number(at === 'close' || at === 'settled'))
+      await admin.query('UPDATE data.discovery_task SET lease_until=1, attempts=$2 WHERE id=$1', [
+        id,
+        at === 'late' ? 5 : 1,
+      ])
+      const race = await Promise.all([runner().step(id), runner().step(id)])
+      assert.deepEqual(race.sort(), [false, true])
+      if (at === 'late') await Promise.all([upkeep(), upkeep()])
+    }
+    await upkeep()
+    assert.equal(await runner().step(id), false)
+    assert.equal(model.calls - before, Number(at !== 'intent' && at !== 'open'))
+    paid += Number(!free)
+    assert.equal(await balance(), start - paid)
+    assert.deepEqual(await read(id), [
+      {
+        state: free ? 'failed' : 'completed',
+        held_cents: 0,
+        sale: free ? 'failed' : 'complete',
+        charged: Number(!free),
+        cell: free ? 'failed' : at === 'empty' ? 'no_search' : 'stated',
+        keywords: Number(!free && at !== 'empty'),
+      },
+    ])
+  }
+  const bill = await admin.query(
+    `SELECT service,sum(cents)::int AS cents FROM billing.connect_usage($1,0,billing.now_ms()+1)
+    WHERE customer=$2 AND service='discovery' GROUP BY service`,
+    [org, customerA],
+  )
+  assert.deepEqual(bill.rows, [{ service: 'discovery', cents: paid }])
+  const { lines } = await monthlyBill(own)
+  assert.ok(lines.some((line) => line.service === 'website_analysis' && line.basis === 'platform'))
+  assert.ok(lines.some((line) => line.service === 'discovery' && line.basis === 'platform'))
+  const spending = await app.read(owner, (tx) => readSpending(tx, org, { zone: 'Europe/Berlin' }))
+  assert.equal(spending.tools.find((row) => row.tool === 'discovery')?.cents, paid)
+}

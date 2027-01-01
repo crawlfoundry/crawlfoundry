@@ -1,8 +1,8 @@
 import { z } from 'zod'
-import { OrganizationId, Revision, Site, WorkspaceId } from './access.ts'
+import { Identity, OrganizationId, Revision, Site, WorkspaceId } from './access.ts'
 import { reasonEnum, type FailureFamily } from './errors.ts'
-import { MailAddress } from './mail.ts'
-import { DocumentId, DocumentTitle, Report, ReportBrand } from './documents.ts'
+import { MailAddress, ReportConsent } from './mail.ts'
+import { DocumentId, DocumentTitle, plainText, Report, ReportBrand } from './documents.ts'
 import { TemplateId } from './report-service.ts'
 import { reportChapterMessages, reportSectionMessages, serpMessages as serp } from './report-text.ts'
 export * from './report-text.ts'
@@ -40,7 +40,28 @@ export const SharedReportSummary = z.strictObject({
   domain: Site.shape.domain,
   period: Report.shape.period,
 })
+const Question = plainText(1000)
+export const ReportReply = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('approve') }),
+  z.strictObject({ kind: z.literal('question'), text: Question }),
+])
+export type ReportReply = z.infer<typeof ReportReply>
+export const ReplyState = z.strictObject({ approved: z.boolean(), questions: z.int().min(0).max(3) })
+export type ReplyState = z.infer<typeof ReplyState>
+export const AnswerQuery = z.strictObject({ ids: z.array(DocumentId).min(1).max(50) })
+export const ReportAnswers = z.array(
+  z.strictObject({
+    reportId: DocumentId,
+    version: Revision,
+    person: Identity.shape.name,
+    kind: z.enum(['approve', 'question']),
+    text: Question.nullable(),
+    at: z.int().positive(),
+  }),
+)
+export type ReportAnswers = z.infer<typeof ReportAnswers>
 export const SharedReport = SharedReportSummary.extend({
+  answer: ReplyState.optional(),
   language: Report.shape.language.unwrap(),
   layout: Report.shape.layout,
   intro: Report.shape.intro,
@@ -64,7 +85,13 @@ export const SharedReport = SharedReportSummary.extend({
     .max(20),
 })
 export type SharedReport = z.infer<typeof SharedReport>
-export const ReportPreview = SharedReport.omit({ key: true })
+// Keep the release key when comparing editions. Replies may change between reads.
+export const reportEdition = (report: SharedReport): Omit<SharedReport, 'answer'> => {
+  const edition = { ...report }
+  delete edition.answer
+  return edition
+}
+export const ReportPreview = SharedReport.omit({ key: true, answer: true })
 export type ReportPreview = z.infer<typeof ReportPreview>
 // A stored report for whoever reads it. A connection gets no purchased data that may not leave
 // the application on its way. Such a section keeps its place and its heading.
@@ -278,7 +305,9 @@ const Recipients = z
   .array(MailAddress)
   .max(recipientLimit)
   .refine((list) => new Set(list.map((a) => a.toLowerCase())).size === list.length)
+export const ReportPdf = z.boolean().optional()
 export const SendReport = z.strictObject({
+  pdf: ReportPdf,
   delivery: z.uuid().optional(),
   recipients: Recipients.min(1),
   note: z.string().trim().min(1).max(2000).optional(),
@@ -286,9 +315,28 @@ export const SendReport = z.strictObject({
   confirmed: z.literal(true),
 })
 export type SendReport = z.infer<typeof SendReport>
+export const reportMailFamily = {
+  ...reportSendFamily,
+  unresolved: 'user',
+  server_changed: 'user',
+} as const satisfies Record<string, FailureFamily>
+export const ReportMailFailure = reasonEnum(reportMailFamily)
+export const ReportMailWay = z.enum(['connect', 'smtp']).nullable()
+export const ReportMailStatus = z.strictObject({
+  askedAt: z.int().positive().optional(),
+  nextAttemptAt: z.int().positive().optional(),
+  waiting: z.enum(['unavailable', 'delayed', 'limit', 'recipient_limit', 'confirmation']).optional(),
+  unclear: z.literal(true).optional(),
+  consent: ReportConsent,
+  sentAt: z.int().positive().nullable(),
+  failure: ReportMailFailure.nullable(),
+})
 export const SentReport = z.strictObject({
   link: CreatedPublicLink,
-  // Without a configured mail server the request fails as unavailable and stores nothing.
+  connect: z
+    .array(ReportMailStatus.extend({ address: MailAddress }))
+    .max(recipientLimit)
+    .optional(),
   queued: z.int().nonnegative(),
 })
 export type SentReport = z.infer<typeof SentReport>
@@ -303,8 +351,15 @@ export const DeliveredReport = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('waiting'), recipients: z.array(MailAddress).min(1) }),
 ])
 export type DeliveredReport = z.infer<typeof DeliveredReport>
+export const reportPdfFamily = {
+  print_failed: 'transient',
+  too_large: 'user',
+  not_shared: 'user',
+} as const satisfies Record<string, FailureFamily>
+export const ReportPdfFailure = reasonEnum(reportPdfFamily)
 const mailState = z.enum(['pending', 'sent', 'failed'])
 export const ReportDeliveries = z.strictObject({
+  way: ReportMailWay,
   workspaceId: WorkspaceId,
   documentId: DocumentId,
   items: z
@@ -316,7 +371,15 @@ export const ReportDeliveries = z.strictObject({
         note: z.string().nullable(),
         linkId: PublicLinkId.nullable(),
         failure: ReportSendFailure.nullable(),
-        recipients: z.array(z.strictObject({ address: MailAddress, state: mailState })),
+        pdf: ReportPdf,
+        recipients: z.array(
+          z.strictObject({
+            address: MailAddress,
+            state: mailState,
+            connect: ReportMailStatus.optional(),
+            pdfFailure: ReportPdfFailure.nullable().optional(),
+          }),
+        ),
       }),
     )
     .max(100),
@@ -325,6 +388,7 @@ export type ReportDeliveries = z.infer<typeof ReportDeliveries>
 
 // Addresses that may receive reports of a website. Only a person decides.
 export const ReportRecipients = z.strictObject({
+  way: ReportMailWay,
   workspaceId: WorkspaceId,
   canDecide: z.boolean(),
   items: z
@@ -335,6 +399,7 @@ export const ReportRecipients = z.strictObject({
         at: z.int().positive(),
         by: z.string().nullable(),
         connection: z.string().nullable(),
+        connect: ReportMailStatus.optional(),
         lastSentAt: z.int().positive().nullable(),
       }),
     )
@@ -357,7 +422,13 @@ export const ReportActivity = z.strictObject({
         firstViewedAt: z.int().positive().nullable(),
         sentAt: z.int().positive().nullable(),
         recipients: z
-          .array(z.strictObject({ address: MailAddress, state: mailState }))
+          .array(
+            z.strictObject({
+              address: MailAddress,
+              state: mailState,
+              connect: ReportMailStatus.optional(),
+            }),
+          )
           .max(recipientLimit),
       }),
     )
@@ -369,6 +440,7 @@ export const RecipientSuggestions = z.array(MailAddress).max(20)
 // Recipients of the editions of a scheduled report (docs/reports.md). Readers get an
 // empty plan with canManage false.
 export const ReportPlan = z.strictObject({
+  pdf: ReportPdf,
   mailReady: z.boolean().optional(),
   workspaceId: WorkspaceId,
   documentId: DocumentId,
@@ -381,6 +453,7 @@ export const ReportPlan = z.strictObject({
 })
 export type ReportPlan = z.infer<typeof ReportPlan>
 export const SaveReportPlan = z.strictObject({
+  pdf: ReportPdf,
   version: z.int().min(0),
   recipients: Recipients,
   note: z.string().trim().min(1).max(2000).nullable(),
@@ -390,6 +463,7 @@ export type SaveReportPlan = z.infer<typeof SaveReportPlan>
 // A schedule that starts from a template: the first report, its rhythm and its recipients.
 export const ScheduleFromTemplate = z
   .strictObject({
+    pdf: ReportPdf,
     id: DocumentId,
     template: TemplateId,
     title: DocumentTitle.optional(),
@@ -419,6 +493,7 @@ export const ReportDirectoryQuery = z.strictObject({
 })
 export type ReportDirectoryQuery = z.input<typeof ReportDirectoryQuery>
 export const ReportEntry = z.strictObject({
+  answers: ReportAnswers.optional(),
   id: DocumentId,
   workspaceId: WorkspaceId,
   domain: Site.shape.domain,

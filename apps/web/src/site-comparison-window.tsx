@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Button, DataTable, Dialog, Layers, type Column } from '@crawlfoundry/ui'
+import { Button, DataTable, Dialog, Layers, Segments, Select, type Column } from '@crawlfoundry/ui'
 import {
   ComparedMeasure,
   type ComparedPage,
@@ -9,6 +9,7 @@ import { PagePath, SpeedState } from './chrome-speed-parts.tsx'
 import { DomainName } from './competitors-parts.tsx'
 import type { Side } from './competitors-data.ts'
 import { usePage } from './context.ts'
+import { Paged } from './paged.tsx'
 import {
   CleanShare,
   measureNames,
@@ -21,8 +22,8 @@ import { unreadLabel } from './unread-label.ts'
 
 export type ComparedRow = SiteComparison['sites'][number] & { side: Side }
 
-// Every website with all values, and below the pages of the chosen one. The pages of all websites
-// lie behind each other, so the window keeps its size whichever is chosen.
+// Every website with all values, or the pages of the chosen one. All of them lie behind each other,
+// so the window keeps its size whichever is shown.
 export function ComparisonWindow({
   rows,
   first,
@@ -33,8 +34,13 @@ export function ComparisonWindow({
   close: () => void
 }) {
   const { t, locale } = usePage()
-  const [host, choose] = useState(first)
+  const [host, look] = useState(first)
+  const [view, show] = useState<'sites' | 'pages'>('pages')
   const websites = useMemo((): Column<ComparedRow>[] => {
+    const choose = (name: string) => {
+      look(name)
+      show('pages')
+    }
     const heads = ComparedMeasure.options.map((measure) => ({
       ...{ id: measure, title: t(measureNames[measure]), numeric: true },
       ...{ mobile: measure === 'response', header: <Head measure={measure} /> },
@@ -103,41 +109,92 @@ export function ComparisonWindow({
     ],
     [t],
   )
+  const read = rows.filter(({ total }) => total > 0)
   const chosen = rows.find((row) => row.host === host)
   return (
-    <Dialog title={t('pgcTitle')} close={close} closeLabel={t('close')}>
+    <Dialog
+      title={t('pgcTitle')}
+      close={close}
+      closeLabel={t('close')}
+      actions={
+        <Segments
+          label={t('pgcTitle')}
+          value={view}
+          change={show}
+          options={[
+            { value: 'pages', label: t('acPages') },
+            { value: 'sites', label: t('orgAllSites'), count: rows.length.toLocaleString(locale) },
+          ]}
+        />
+      }
+    >
       <div className="stack sc-window">
-        <div className="sc-sites">
-          <DataTable
-            caption={t('pgcTitle')}
-            rows={rows}
-            columns={websites}
-            identify={({ host: name }) => name}
-            marked={(row) => row === chosen}
-            pick={({ host: name, total }) => total > 0 && choose(name)}
-            empty={null}
-          />
-        </div>
         <Layers
-          at={host}
-          of={rows
-            .filter(({ total }) => total > 0)
-            .map((row) => ({
-              key: row.host,
+          at={view}
+          of={[
+            {
+              key: 'pages',
               node: (
-                <section className="sc-pages" aria-label={t('pgcPagesOf', { host: row.host })}>
-                  <h3>{row.host}</h3>
-                  <Findings row={row} />
-                  <DataTable
-                    caption={t('pgcPagesOf', { host: row.host })}
-                    rows={row.list}
-                    columns={pages}
-                    identify={(page) => page.url ?? ''}
-                    empty={null}
+                <div className="stack compact">
+                  <Select
+                    label={t('csWebsite')}
+                    value={host}
+                    change={look}
+                    options={read.map((row) => ({
+                      value: row.host,
+                      label: row.side.label ?? row.host,
+                    }))}
                   />
-                </section>
+                  <Layers
+                    at={host}
+                    of={read.map((row) => ({
+                      key: row.host,
+                      node: (
+                        <section className="sc-pages" aria-label={t('pgcPagesOf', { host: row.host })}>
+                          <Findings row={row} />
+                          <Paged items={row.list} most={10}>
+                            {(shown) => (
+                              <DataTable
+                                caption={t('pgcPagesOf', { host: row.host })}
+                                rows={[...shown]}
+                                columns={pages}
+                                identify={(page) => page.url ?? ''}
+                                empty={null}
+                              />
+                            )}
+                          </Paged>
+                        </section>
+                      ),
+                    }))}
+                  />
+                </div>
               ),
-            }))}
+            },
+            {
+              key: 'sites',
+              node: (
+                <Paged items={rows} most={10}>
+                  {(shown) => (
+                    <div className="sc-sites">
+                      <DataTable
+                        caption={t('pgcTitle')}
+                        rows={[...shown]}
+                        columns={websites}
+                        identify={({ host: name }) => name}
+                        marked={(row) => row === chosen}
+                        pick={({ host: name, total }) => {
+                          if (!total) return
+                          look(name)
+                          show('pages')
+                        }}
+                        empty={null}
+                      />
+                    </div>
+                  )}
+                </Paged>
+              ),
+            },
+          ]}
         />
         <p className="hint">{t('pgcKey')}</p>
       </div>

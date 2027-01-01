@@ -1,3 +1,4 @@
+import { MetricMoney } from './order-money.tsx'
 import type { ReactNode } from 'react'
 import { Notice, Table } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
@@ -143,7 +144,17 @@ function MarketDistribution({ shared }: { shared: Shared }) {
           </>
         }
         row={(side) => {
-          const bands = bandsOf(shared.markets.get(side.host))
+          const market = shared.markets.get(side.host)
+          const bands = bandsOf(market)
+          if (!bands && market?.organic)
+            return (
+              <>
+                <td>–</td>
+                <td className="number">
+                  <b className="ca-num">{fmt.big(market.organic.keywords)}</b>
+                </td>
+              </>
+            )
           if (!bands)
             return (
               <td colSpan={2} className="ca-row-fetch">
@@ -171,7 +182,7 @@ function MarketDistribution({ shared }: { shared: Shared }) {
                 </span>
               </td>
               <td className="number">
-                <b className="ca-num">{fmt.big(shared.markets.get(side.host)?.organic?.keywords)}</b>
+                <b className="ca-num">{fmt.big(market?.organic?.keywords)}</b>
               </td>
             </>
           )
@@ -405,7 +416,10 @@ export function PaidCard({ shared, span }: { shared: Shared; span: string }) {
               </td>
               <td className="number">
                 <b className="ca-num">
-                  {fmt.money(v.organic === null || v.paid === null ? null : v.organic + v.paid)}
+                  <MetricMoney
+                    value={v.organic === null || v.paid === null ? null : v.organic + v.paid}
+                    rate={fmt.eurPerUsd}
+                  />
                 </b>
               </td>
             </>

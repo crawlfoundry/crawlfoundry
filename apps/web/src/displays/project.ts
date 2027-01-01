@@ -1,3 +1,4 @@
+import type { Compact } from '../display/compact.ts'
 import type { AgentRight } from '@crawlfoundry/contracts/agent/common'
 import type {
   AreaOverview,
@@ -7,6 +8,7 @@ import type {
 } from '@crawlfoundry/contracts/agent/sites'
 import type { VisibilityProvider } from '@crawlfoundry/contracts/visibility'
 import { h, type Child } from '../display/dom.ts'
+import { displayName } from '../display/format.ts'
 import { areaNames, figureNames, nameWords, plainName, rightNames } from '../display/names.ts'
 import {
   button,
@@ -103,6 +105,7 @@ const words = {
   ai_answers: ['Antworten von KI-Assistenten', 'Answers of AI assistants'],
   ai_check: ['KI-Prüfung', 'AI check'],
   paKeywords: ['Keywords', 'Keywords'],
+  paLostKeywords: ['Verlorene Keywords', 'Lost keywords'],
   paPaid: ['Keywords mit Anzeigen', 'Keywords with ads'],
   paFigures: ['Kennzahlen', 'Figures'],
   paHistory: ['Verlauf', 'History'],
@@ -166,6 +169,7 @@ function entries({ t, draw }: V, title: string, list: Entry[], open: Set<string>
 const partNames: Record<NonNullable<PurchasedData['part']>, keyof typeof words> = {
   keywords: 'paKeywords',
   paid_keywords: 'paPaid',
+  lost_keywords: 'paLostKeywords',
   figures: 'paFigures',
   history: 'paHistory',
   pages: 'paPages',
@@ -202,8 +206,8 @@ function purchases(view: V, first: Answer<Purchases>): Paint {
     [
       domain,
       kind === 'ai_answers' ? providerName(detail as VisibilityProvider) : detail,
-      market && f.country(market),
-      language && f.language(language),
+      market && displayName(view.locale, 'region', market),
+      language && displayName(view.locale, 'language', language),
       device === 'mobile' && t('phone'),
     ].filter(Boolean)
   return () =>
@@ -242,7 +246,7 @@ function purchases(view: V, first: Answer<Purchases>): Paint {
               { key: 'until', title: t('lasts'), cell: until },
             ],
             list.rows,
-            { label: t('bought'), id: (row) => JSON.stringify([row.kind, row.part, about(row)]) },
+            { label: t('bought') },
           )
         : notice(t('boughtNone')),
       first.data.hidden.map(({ area, reason }) =>
@@ -275,8 +279,8 @@ function context(view: V, answer: Answer<ProjectContext>, go: Go): Paint {
   const bought = purchased ? purchased.current + purchased.partly + purchased.outdated : 0
   const open = new Set<string>()
   const market = t('market', {
-    market: f.country(website.market),
-    language: f.language(website.language),
+    market: displayName(view.locale, 'region', website.market),
+    language: displayName(view.locale, 'language', website.language),
   })
   return () =>
     card(
@@ -390,7 +394,7 @@ function overview(view: V, answer: Answer<Overview>, go: Go): Paint {
 }
 
 // Who the project is for, what is agreed and how every area stands.
-export default display({
+export default /* @__PURE__ */ display({
   shows: ['project_context', 'sites_overview'],
   calls: ['sites_overview', 'project_context'],
   words,
@@ -402,3 +406,26 @@ export default display({
       return () => plainCard(view, answer)
     }),
 })
+
+export const compact: Compact = (answer, { t, locale }) => {
+  const data = typed<ProjectContext | Overview>(answer).data
+  const title = t('project')
+  if ('areas' in data)
+    return {
+      title,
+      label: t('area'),
+      metric: t('metrics'),
+      rows: data.areas.map(({ area, figures }) => [
+        nameWords[areaNames[area]][locale === 'de' ? 0 : 1],
+        figures.length,
+      ]),
+    }
+  return {
+    title,
+    label: t('area'),
+    metric: t('count'),
+    rows: (['goals', 'rules', 'decisions', 'facts'] as const)
+      .filter((key) => data[key]?.length)
+      .map((key) => [t(key), data[key].length]),
+  }
+}

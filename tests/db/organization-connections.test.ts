@@ -5,6 +5,10 @@ import { sql } from 'drizzle-orm'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { presetRights, type ChangeConnection } from '@crawlfoundry/contracts/agent/connections'
 import { agentConnections } from '@crawlfoundry/core'
+import { capabilities } from '@crawlfoundry/core/capabilities'
+import { execute, type ConnectionCaller } from '@crawlfoundry/core/capabilities/execute'
+import { knowledge } from '../../apps/server/src/seo-knowledge.ts'
+import { codeFor } from '../../apps/server/src/transport.ts'
 import type { Principal } from '@crawlfoundry/database'
 import { agentServer, type Program } from '../agent.ts'
 import { setup, type TestSystem } from '../setup.ts'
@@ -28,6 +32,13 @@ await test('50 websites share one key, each call stays with its customer', async
   const sites = [a, b, ...(await add(48, 0))]
   const key = await connect(t, server.origin, 'selected', { sites })
   assert.equal(key.connection.sites.length, 50)
+  const figures = await server.rest(
+    key,
+    'GET',
+    '/api/v1/organizations/' + org + '/sites/figures?areas=audit&limit=50',
+  )
+  assert.equal((figures.body.data as { items: unknown[] }).items.length, 10)
+  assert.partialDeepStrictEqual(figures.body.page, { total: 50 })
   assert.deepEqual(
     new Set(key.connection.sites.map((s) => s.customerId)),
     new Set([customerA, customerB]),
@@ -187,6 +198,77 @@ await test('a transfer to another organization removes the website from every se
     )
     assert.equal((await server.rest(key, 'GET', '/api/v1/sites/' + b + '/keywords')).status, 404)
   }
+})
+
+await test('figures authorize each website for both transports', async () => {
+  await using t = await setup()
+  await using server = await agentServer(t)
+  const { a, b, org, foreignOrg } = t.fixture
+  const path = (team: string) => '/api/v1/organizations/' + team + '/sites/figures?areas=audit'
+  const rest = await connect(t, server.origin, 'selected', { sites: [a, b] })
+  const mcp = await connect(t, server.origin, 'selected', { channel: 'mcp', sites: [a, b] })
+  const response = await server.rest(rest, 'GET', path(org))
+  assert.equal(response.status, 200)
+  const rows = response.body.data as { items: { workspaceId: string }[] }
+  assert.deepEqual(new Set(rows.items.map((row) => row.workspaceId)), new Set([a, b]))
+  assert.equal((await server.rest(rest, 'GET', path(foreignOrg))).status, 404)
+  const compared = await server.call(mcp, 'sites_figures', { areas: ['audit'] })
+  assert.deepEqual(compared.body.data, rows)
+  const first = await server.call(mcp, 'sites_figures', { areas: ['audit'], limit: 1 })
+  const { next, total } = first.body.page as { next: string; total: number }
+  assert.ok(next)
+  assert.equal(total, 2)
+  assert.deepEqual(first.body.data, { items: rows.items.slice(0, 1) })
+  const second = await server.call(mcp, 'sites_figures', { areas: ['audit'], cursor: next, limit: 1 })
+  assert.deepEqual(second.body.data, { items: rows.items.slice(1) })
+  assert.partialDeepStrictEqual(second.body.page, { next: null, total: 2 })
+  const limited = await server.rest(rest, 'GET', path(org) + '&limit=1')
+  assert.deepEqual(limited.body.data, first.body.data)
+  assert.partialDeepStrictEqual(limited.body.page, { total: 2 })
+  await agentConnections.changeConnection(t.app, t.fixture.owner, org, mcp.connection.id, {
+    removeSites: [b],
+  })
+  const remaining = await server.call(mcp, 'sites_figures', { areas: ['audit'] })
+  assert.deepEqual(remaining.body.data, { items: rows.items.filter((row) => row.workspaceId === a) })
+
+  // The directory was read just before one site was removed.
+  const actor = await actorOf(t, rest)
+  assert.ok(actor.kind === 'api')
+  const directory = await agentConnections.openConnection(t.app, actor)
+  assert.ok(directory)
+  await agentConnections.changeConnection(t.app, t.fixture.owner, org, rest.connection.id, {
+    removeSites: [b],
+  })
+  const figures = capabilities.capabilities.find((entry) => entry.id === 'sites.figures')
+  assert.ok(figures)
+  const caller: ConnectionCaller = {
+    ...directory,
+    db: t.app,
+    actor,
+    channel: 'api',
+    origin: server.origin,
+    knowledge,
+    codeFor,
+    purchases: new Proxy(
+      {},
+      { get: () => assert.fail('Figures are free') },
+    ) as ConnectionCaller['purchases'],
+  }
+  const stale = await execute(caller, figures, { organization: org }, { areas: ['audit'] })
+  const items = (stale.data as typeof rows).items
+  assert.deepEqual(
+    items.find((row) => row.workspaceId === a),
+    rows.items.find((row) => row.workspaceId === a),
+  )
+  assert.deepEqual(
+    items.find((row) => row.workspaceId === b),
+    {
+      workspaceId: b,
+      domain: null,
+      missing: 'no_right',
+      areas: [{ area: 'audit', figures: [], asOf: null, missing: 'no_right' }],
+    },
+  )
 })
 
 await test('a website from another organization counts as new', async () => {

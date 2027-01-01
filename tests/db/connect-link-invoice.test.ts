@@ -362,6 +362,32 @@ await test('a supplier invoice is checked against the sales of a lasting link', 
     })
   })
 
+  await suite.test('uncollected texts and agent turns still need their supplier receipts', async () => {
+    const own = await link('Texte')
+    billed = []
+    for (const product of ['text', 'agent']) {
+      const { operation, saleId } = await open(own, 'visibility', '0.01')
+      await store.partOpen(own, {
+        operation,
+        n: 1,
+        hash: hash('question'),
+        path: 'chat/completions',
+        tags: [],
+        maximumUsd: '0.01',
+      })
+      const id = 'gen-' + randomUUID()
+      const usd = '0.004'
+      await store.partClose(saleId, 1, 'answered', usd, [{ id, usd, base: null }], '{}')
+      await sql.query('UPDATE billing.connect_sale SET product=$2 WHERE id=$1', [saleId, product])
+      assert.partialDeepStrictEqual(await close(own, operation), { state: 'failed', chargedCents: 0 })
+      billed.push({ provider: 'openrouter', externalId: id, amountUsd: usd })
+      assert.deepEqual((await check(own.link)).findings, [])
+      await sql.query('UPDATE billing.connect_part SET served_at=closed_at WHERE sale_id=$1', [saleId])
+      assert.ok(issues(await check(own.link), saleId).includes('receipt'))
+      await sql.query('UPDATE billing.connect_part SET served_at=NULL WHERE sale_id=$1', [saleId])
+    }
+  })
+
   await suite.test('an unclear purchase stays unclear', async () => {
     const own = await link('Agentur West')
     billed = []

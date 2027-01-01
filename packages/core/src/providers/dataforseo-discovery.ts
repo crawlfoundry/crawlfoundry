@@ -1,10 +1,12 @@
+import { DiscoveryLanguage } from '@crawlfoundry/contracts/keyword-discovery'
+import { googleQuestionFields } from './dataforseo-questions.ts'
 import { z } from 'zod'
 import { isDeepStrictEqual } from 'node:util'
 import type { ProviderReceipt } from '@crawlfoundry/contracts/provider-settings'
 import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
 import { normalize, type Market, type Statistics } from '@crawlfoundry/contracts/keywords'
 import { decimal, scale, units } from '../amount.ts'
-import { invoiceJson, taskId } from './dataforseo-protocol.ts'
+import { emptyResult, invoiceJson, taskId, withMarket } from './dataforseo-protocol.ts'
 import { providerReceipt } from './receipt.ts'
 import { findReceipts } from './dataforseo-lookup.ts'
 import type { Transport } from './provider-http.ts'
@@ -27,7 +29,13 @@ import { asksMarket, marketCall, type MarketRequest } from './dataforseo-orders.
 
 export type DiscoveryRequest =
   | { product: 'metrics'; keywords: string[] }
-  | { product: 'relatedKeywords' | 'keywordSuggestions'; keyword: string; limit: number }
+  | { product: 'relatedKeywords'; keyword: string; limit: number }
+  | {
+      product: 'keywordSuggestions'
+      keyword: string
+      limit: number
+      questions?: 'pattern' | 'volume' | undefined
+    }
   | { product: 'keywordIdeas'; keywords: string[]; limit: number }
   | { product: 'domainSnapshot'; domain: string; limit: number }
   | { product: 'gap'; domain: string; own: string; limit: number }
@@ -65,8 +73,17 @@ export function body(request: PaidRequest, market: Pick<Market, 'market'>, langu
           include_seed_keyword: false,
         },
       ]
-    case 'keywordSuggestions':
-      return [{ ...place, keyword: request.keyword, limit: request.limit, include_seed_keyword: false }]
+    case 'keywordSuggestions': {
+      const base = {
+        ...place,
+        keyword: request.keyword,
+        limit: request.limit,
+        include_seed_keyword: false,
+      }
+      if (!request.questions) return [base]
+      const { filters, order_by } = googleQuestionFields(DiscoveryLanguage.parse(language))
+      return [{ ...base, filters: request.questions === 'pattern' ? filters[0] : filters, order_by }]
+    }
     case 'keywordIdeas':
       return [{ ...place, keywords: request.keywords, limit: request.limit }]
     case 'domainSnapshot':
@@ -134,15 +151,6 @@ const resultGroup = z.object({
   target: z.string().nullish(),
   target1: z.string().nullish(),
   target2: z.string().nullish(),
-})
-// For a term without observations the Labs endpoints return explicit nulls
-// instead of the market. Only the echo of our own request supplies it then.
-const emptyGroup = z.looseObject({
-  location_code: z.null(),
-  language_code: z.null(),
-  total_count: z.literal(0).nullish(),
-  items_count: z.literal(0),
-  items: z.tuple([]).nullable(),
 })
 const row = z.object({
   ...marketFields,
@@ -281,7 +289,8 @@ function matchesGroup(order: Order, group: z.infer<typeof resultGroup>) {
     group.language_code !== sent.language_code ||
     count !== (group.items?.length ?? 0) ||
     count > requestRows(request) ||
-    (group.total_count == null ? group.total_count === null && count > 0 : group.total_count < count)
+    (group.total_count != null && group.total_count < count) ||
+    (!count && group.total_count)
   )
     return false
   if (
@@ -306,13 +315,14 @@ function matchesGroup(order: Order, group: z.infer<typeof resultGroup>) {
 // its phrase. Metrics are bought for exactly these figures and stay strict.
 const expanding = new Set<ProductKey>(['relatedKeywords', 'keywordSuggestions', 'keywordIdeas'])
 
-function rowsOf(order: Order, result: unknown, base: boolean): DiscoveredRow[] | undefined {
-  const [first] = z.tuple([z.unknown()]).safeParse(result).data ?? []
-  const { location_code, language_code } = order.sent
-  const none = base ? emptyGroup.safeParse(first).data : undefined
-  const group = resultGroup.safeParse(none ? { ...none, location_code, language_code } : first).data
+function rowsOf(order: Order, first: unknown, base: boolean): DiscoveredRow[] | undefined {
+  const list = withMarket(first, order.sent)
+  const group = resultGroup.safeParse(list).data
   if (!group || !matchesGroup(order, group)) return
   const { request } = order
+  // Without its own market, or for questions, an empty list only counts at the base price.
+  const doubtful = list !== first || (request.product === 'keywordSuggestions' && !!request.questions)
+  if (!group.items_count && !base && doubtful) return
   const wanted = request.product === 'metrics' ? new Set(request.keywords.map(normalize)) : null
   const nested = ['domainSnapshot', 'gap', 'relatedKeywords'].includes(request.product)
   const rows: DiscoveredRow[] = []
@@ -338,7 +348,27 @@ function rowsOf(order: Order, result: unknown, base: boolean): DiscoveredRow[] |
       ...competitor(request, ranked),
     })
   }
+  if (request.product === 'keywordSuggestions' && request.questions) {
+    if (
+      rows.some(
+        (entry) => !entry.stats || (request.questions === 'volume' && (entry.stats.volume ?? 0) <= 0),
+      )
+    )
+      return
+  }
   return rows
+}
+
+// A matching task can deliver one group or explicitly confirm that it has none.
+function delivery(data: z.infer<typeof reply>) {
+  const [task] = data.tasks
+  if (task.status_code === 40102)
+    return emptyResult(task) || (task.result_count == null && task.result == null) ? null : undefined
+  if (task.status_code !== 20000 || data.tasks_error) return
+  if (emptyResult(task)) return null
+  if (task.result_count === 0) return
+  const [first] = z.tuple([z.unknown()]).safeParse(task.result).data ?? []
+  return first ?? undefined
 }
 
 export function read(raw: string, order: Order, domain?: string): DiscoveryReading {
@@ -372,23 +402,24 @@ export function read(raw: string, order: Order, domain?: string): DiscoveryReadi
     return { ...failure, receipt, problem: 'overspend', code }
   // A term without observations is a delivered answer, but it cannot bill rows.
   const base = units(task.cost) <= units(products[product].baseUsd)
-  const nothing = !task.result_count && (task.result === null || isDeepStrictEqual(task.result, []))
   if (call?.later)
     return code === 20100
       ? { ok: true, costUsd: task.cost, rows: [], ticket: task.id, receipt }
       : { ...pending, problem: 'envelope', code }
-  if (call && (nothing ? [20000, 40102].includes(code) : code === 20000)) {
-    const [first] = z.tuple([z.unknown()]).safeParse(task.result).data ?? [nothing ? null : undefined]
-    const bought = call.read(first, where(order.market, order.language), domain)
+  const first = delivery(data)
+  if (call && (code === 20000 || code === 40102)) {
+    if (first === undefined) return { ...failure, receipt, problem: 'result', code }
+    const value = product === 'historicalSerps' ? withMarket(first, order.sent) : first
+    const bought = call.read(value, where(order.market, order.language), domain)
     return bought
       ? { ok: true, costUsd: task.cost, rows: [], bought, receipt }
       : { ...failure, receipt, problem: 'result', code }
   }
-  if (base && nothing && (code === 40102 || (code === 20000 && expanding.has(product))))
+  if (first === null && base && task.result_count === 0)
     return { ok: true, costUsd: task.cost, rows: [], receipt }
   if (code !== 20000 || data.tasks_error || task.result_count !== 1)
     return { ...pending, problem: 'envelope', code }
-  const rows = rowsOf(order, task.result, base)
+  const rows = rowsOf(order, first, base)
   return rows
     ? { ok: true, costUsd: task.cost, rows, receipt }
     : { ...failure, receipt, problem: 'result', code }
@@ -404,17 +435,15 @@ export function readLater(raw: string, order: Order, ticket: string): Bought | '
   } catch {
     return 'waiting'
   }
-  const task = reply.safeParse(json).data?.tasks[0]
-  if (!task || task.id !== ticket) return 'waiting'
+  const data = reply.safeParse(json).data
+  if (!data || data.tasks[0].id !== ticket) return 'waiting'
+  const [task] = data.tasks
   // Handed over, in the queue, or a slip of the supplier that the next look may not meet.
   if (task.status_code === 40601 || task.status_code === 40602 || task.status_code >= 50000)
     return 'waiting'
   const call = marketCall(request)
   if (!call.matches(order.sent, task.data)) return
-  if (task.status_code === 40102) return call.read(null, where(order.market, order.language), undefined)
-  if (task.status_code !== 20000) return
-  const [first] = z.tuple([z.unknown()]).safeParse(task.result).data ?? []
-  return first === undefined
-    ? undefined
-    : call.read(first, where(order.market, order.language), undefined)
+  const first = delivery(data)
+  if (first === undefined) return
+  return call.read(first, where(order.market, order.language), undefined)
 }

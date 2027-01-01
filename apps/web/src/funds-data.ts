@@ -1,4 +1,3 @@
-import type { Funds } from '@crawlfoundry/contracts/funds'
 import {
   SpendResult,
   type SpendTool,
@@ -11,16 +10,16 @@ import {
 import type { Search } from './context.ts'
 import type { Label, Locale, Translate } from './messages.ts'
 import { triggerName } from './organization-activity.ts'
-import { euro, usd } from './order-money-data.ts'
+import { euro, exportEuro, supplierAmount } from './order-money-data.ts'
 
 // What the bars, breakdowns and figures count. The two currencies are never added.
 export type Unit = 'cents' | 'usd' | 'jobs'
 export type Split = 'tool' | 'site'
 
 export const size = (sum: SpendSum, unit: Unit) => (unit === 'usd' ? Number(sum.usd) : sum[unit])
-export const show = (sum: SpendSum, unit: Unit, locale: Locale) =>
+export const show = (sum: SpendSum, unit: Unit, locale: Locale, rate?: string) =>
   unit === 'usd'
-    ? usd(sum.usd, locale)
+    ? supplierAmount(sum.usd, locale, rate)
     : unit === 'cents'
       ? euro(sum.cents, locale)
       : sum.jobs.toLocaleString(locale)
@@ -37,9 +36,13 @@ const tools: Record<SpendTool, Label> = {
   discovery: 'fundsDiscovery',
   area: 'fundsArea',
   agent: 'fundsAgent',
+  chat: 'fundsChat',
   companyBrief: 'odBrief',
   reviewAnswer: 'odReviewAnswer',
   websiteAnalysis: 'odWebsiteAnalysis',
+  answerLab: 'odAnswerLab',
+  contentComparison: 'odContentComparison',
+  studyWording: 'odStudyWording',
   localVolume: 'odVolume',
   connect: 'koConnect',
 }
@@ -124,9 +127,10 @@ export function axis(peak: number, unit: Unit) {
     marks: Array.from({ length: count + 1 }, (_, i) => (top * (count - i)) / count),
   }
 }
-export function mark(value: number, unit: Unit, locale: Locale) {
+export function mark(value: number, unit: Unit, locale: Locale, rate?: string) {
   if (unit === 'jobs') return { text: value.toLocaleString(locale), unit: '' }
-  const text = unit === 'usd' ? usd((value / 100).toFixed(2), locale) : euro(value, locale)
+  const text =
+    unit === 'usd' ? supplierAmount((value / 100).toFixed(2), locale, rate) : euro(value, locale)
   // A narrow screen drops the currency of the marks.
   const parts = /^(.*\d)(\s\D+)$/.exec(text)
   return parts ? { text: parts[1]!, unit: parts[2]! } : { text, unit: '' }
@@ -161,21 +165,6 @@ export function course({ days, month }: SpendingReport) {
   }
 }
 
-// ---------- Limits ----------
-export type Limit = Funds['limits'][number]
-export function limits({ limits }: Funds) {
-  const money = (period: Limit['period']) =>
-    limits.find((limit) => !limit.domain && limit.unit === 'cents' && limit.period === period)
-  const [monthly, daily] = [money('monthly'), money('daily')]
-  const parallel = limits.filter((limit) => limit.period === 'parallel')
-  return {
-    monthly,
-    daily,
-    parallel,
-    others: limits.filter((limit) => limit !== monthly && limit !== daily && !parallel.includes(limit)),
-  }
-}
-
 // ---------- Filter in the address ----------
 // day: filter, tool: term, website: entry, result: status, split: ansicht.
 export type SpendFilter = {
@@ -207,7 +196,7 @@ export const jobsFilter = ({ result, ...filter }: SpendFilter) =>
 // ---------- Export ----------
 export function jobRows(
   jobs: SpendingJob[],
-  { wallet, supplier }: Pick<SpendingReport, 'wallet' | 'supplier'>,
+  { wallet, supplier, eurPerUsd }: Pick<SpendingReport, 'wallet' | 'supplier' | 'eurPerUsd'>,
   t: Translate,
 ) {
   const time = (at: number | null) => (at === null ? null : new Date(at).toISOString())
@@ -222,10 +211,9 @@ export function jobRows(
       t('fundsBy'),
       t('fundsResult'),
       ...(wallet ? [t('fundsFromBalance') + ' (EUR)'] : []),
-      ...(supplier ? [t('fundsSupplierCost') + ' (USD)'] : []),
+      ...(supplier ? [t('fundsSupplierCost') + ' (EUR)', t('fundsSupplierCost') + ' (USD)'] : []),
       t('fundsReference'),
-      // A new column goes last. Someone may already read this file by position.
-      ...(supplier ? [t('fundsOpenCost') + ' (USD)'] : []),
+      ...(supplier ? [t('fundsOpenCost') + ' (EUR)', t('fundsOpenCost') + ' (USD)'] : []),
     ],
     ...jobs.map((job) => [
       job.date,
@@ -238,9 +226,9 @@ export function jobRows(
       t(results[job.result]),
       // Plain numbers, exact to the cent and to every stored decimal.
       ...(wallet ? [job.cents === null ? null : (job.cents / 100).toFixed(2)] : []),
-      ...(supplier ? [job.usd] : []),
+      ...(supplier ? [exportEuro(job.usd, eurPerUsd), job.usd] : []),
       job.operationId,
-      ...(supplier ? [job.openUsd] : []),
+      ...(supplier ? [exportEuro(job.openUsd, eurPerUsd, true), job.openUsd] : []),
     ]),
   ]
 }

@@ -14,9 +14,35 @@
 .period-picker .select {
   min-width: 7.5rem;
 }
-.btn.period-compare[aria-pressed='true'] {
+.btn.period-compare[data-on='true'] {
   background: var(--teal-bg);
   color: var(--teal);
+}
+.compare-menu {
+  width: min(272px, calc(100vw - 16px));
+}
+.ac-menu.compare-menu .btn {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  padding-block: 8px;
+  text-align: start;
+  white-space: normal;
+}
+.compare-mark {
+  display: grid;
+  place-items: center;
+  height: 1.4em;
+  color: var(--teal);
+}
+.compare-name {
+  display: grid;
+  line-height: 1.4;
+}
+.compare-name small {
+  color: var(--sub);
+  font-weight: 400;
 }
 
 /* Real pages below a table: range, page numbers, rows per page. */
@@ -240,12 +266,24 @@
   flex: 1 1 8rem;
   min-width: 0;
 }
+.table-filter-inline > .btn {
+  flex: 1 0 auto;
+}
 .table-filter-choices {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 14px;
-  max-height: 11rem;
-  overflow-y: auto;
+  min-width: 0;
+  /* A name without spaces takes a second line instead of widening the window. */
+  & > label,
+  & > label > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  & .table-choice-count {
+    flex: none;
+    white-space: nowrap;
+  }
 }
 .table-choice-count {
   color: var(--sub);
@@ -297,17 +335,36 @@
 dialog:has(.table-filter-form.wide) {
   width: min(720px, calc(100vw - 28px));
 }
-.table-filter-form.wide {
+.table-filter-form > .paged > .gh-paged {
+  display: grid;
+  gap: 14px;
+}
+.table-filter-form.wide > .paged > .gh-paged {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px 20px;
   align-items: start;
 }
-.table-filter-form.wide > :is(.table-filter-field.text, .table-filter-field.choice, .actions) {
+.wide > .paged > .gh-paged > :is(.table-filter-field.text, .table-filter-field.choice) {
   grid-column: 1 / -1;
 }
 /* An odd range at the end takes the whole row and leaves no gap. */
-.table-filter-form.wide > .table-filter-field.range:nth-child(odd of .range):not(:has(+ .range)) {
+.wide > .paged > .gh-paged > .range:nth-child(odd of .range):not(:has(+ .range)) {
   grid-column: 1 / -1;
+}
+/* Many conditions stand in two columns of about the same height. */
+@media (min-width: 701px) {
+  dialog:has(.table-filter-form.columns) {
+    width: min(760px, calc(100vw - 28px));
+  }
+  .table-filter-form.columns > .paged > .gh-paged {
+    display: block;
+    columns: 2;
+    column-gap: 24px;
+  }
+  .columns > .paged > .gh-paged > .table-filter-field {
+    break-inside: avoid;
+    margin-block-end: 14px;
+  }
 }
 .table-filter-field.range .table-filter-inline {
   flex-wrap: nowrap;
@@ -337,7 +394,6 @@ dialog:has(.table-filter-form.wide) {
 }
 .table-filter-choices.chips {
   gap: 6px;
-  max-height: 9.5rem;
 }
 .table-choice-chip {
   position: relative;
@@ -380,7 +436,7 @@ dialog:has(.table-filter-form.wide) {
   background: var(--look-hue);
 }
 @media (max-width: 640px) {
-  .table-filter-form.wide {
+  .table-filter-form.wide > .paged > .gh-paged {
     grid-template-columns: minmax(0, 1fr);
   }
 }

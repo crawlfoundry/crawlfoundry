@@ -1,3 +1,4 @@
+import { useTexts } from './use-text-draft.ts'
 import './agents.css'
 import { useState, type ReactNode } from 'react'
 import type { AgentModelsView, ModelSelection } from '@crawlfoundry/contracts/agent-model-catalog'
@@ -45,6 +46,7 @@ import {
   TeamSources,
 } from './agents-setup-parts.tsx'
 import { useLocked } from './empty-state-owner.tsx'
+import { useCrumb } from './page-path.ts'
 import type { Label } from './messages.ts'
 
 const steps = [
@@ -60,19 +62,12 @@ export function useSetupKey() {
 }
 
 function Head({ changing }: { changing: boolean }) {
-  const { t, site, openSite } = usePage()
+  const { t, site } = usePage()
+  const crumb = useCrumb()
+  const from = { site: site.workspaceId, action: changing ? 'agenten' : 'plan' } as const
   return (
     <PageHeader
-      lead={
-        <Button
-          icon="left"
-          variant="ghost"
-          className="icon-only"
-          aria-label={t('agBack')}
-          title={t('agBack')}
-          onClick={() => openSite(site, '/action', { action: changing ? 'agenten' : 'plan' })}
-        />
-      }
+      trail={[crumb(t('acTitle'), '/action', from)]}
       title={t(changing ? 'agChangeTeam' : 'agSetUp')}
     />
   )
@@ -256,9 +251,22 @@ function Setup({
   const commands = useAgentCommands()
   const command = useCommand('agent-setup')
   const key = useSetupKey()
-  const [initial] = useState(() => newDraft(view))
+  const texts = useTexts()
+  const goals = texts.field('goals')
+  const companyText = texts.field('company')
+  const [initial] = useState(() => {
+    const next = newDraft(view)
+    next.goals.text = goals.read() ?? ''
+    const text = companyText.read()
+    if (text) next.brief = { id: crypto.randomUUID(), text }
+    return next
+  })
   const draft = useSetupDraft(key) ?? initial
-  const change = (patch: Partial<SetupDraft>) => patchDraft(key, initial, patch)
+  const change = (patch: Partial<SetupDraft>) => {
+    if (patch.goals) goals.write(patch.goals.text)
+    if (patch.brief) companyText.write(patch.brief.text)
+    patchDraft(key, initial, patch)
+  }
   const place = draft.place ?? view.environment.kind
   const own = useComputer(place === 'own_computer')
   const paid = place === 'crawlfoundry'
@@ -276,6 +284,8 @@ function Setup({
   const wrong = noModel || noTotal || (!!pool && stuck(pool, teamModels(t, team)))
   const [starting, begin] = useState<FirstTask>()
   function leave() {
+    goals.clear()
+    companyText.clear()
     keepDraft(key, undefined)
     openSite(site, '/action', { action: 'plan' })
   }
@@ -313,6 +323,7 @@ function Setup({
         maximumCents: 0,
       })
       await client.save(entry)
+      if (note.id === rest.goals.id) goals.clear()
       rest = {
         ...rest,
         goals: note.id === rest.goals.id ? { id: crypto.randomUUID(), text: '' } : rest.goals,
@@ -321,6 +332,7 @@ function Setup({
       keepDraft(key, rest)
     }
     await company.confirm()
+    companyText.clear()
     // Read again, because an earlier try may have saved a part of it.
     const now = (await commands.agents()) ?? view
     if (place !== now.environment.kind)

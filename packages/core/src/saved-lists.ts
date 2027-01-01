@@ -21,10 +21,11 @@ import { moduleQuery } from './modules.ts'
 
 // A view read for a file. A file leaves the website, so every saved list behind it has to be
 // released to the customer, or to the program that asked for it.
-export type Reading = Scope & { file?: Principal['kind'] | false }
+export type Reading = Scope & { file?: Principal['kind'] | false; documents?: Set<string> }
 export async function release<T extends { id: string }>(tx: Tx, s: Reading, rows: T[]) {
   if (s.file && !(await domainProfile.released(tx, s, [...new Set(rows.map((row) => row.id))])))
     throw new Fault(s.file === 'session' ? 'forbidden' : 'not_shared')
+  if (s.documents) for (const row of rows) s.documents.add(row.id)
   return rows
 }
 

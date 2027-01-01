@@ -158,9 +158,14 @@ const notifications = capability({
     const found = await notificationsFor(db, actor, orgOf(call), { sites, unread })
     const { items, ...rest } = slice(page, found.items)
     const open = items.filter((item) => item.readAt === null).map((item) => item.id)
-    if (writer && open.length) await markNotifications(db, writer, orgOf(call), { sites, ids: open })
+    // Marked rows leave the unread list, so its next page starts at the front.
+    if (writer && unread && rest.next) rest.next = '0'
     return {
       ...rest,
+      ...(writer &&
+        open.length && {
+          markRead: () => markNotifications(db, writer, orgOf(call), { sites, ids: open }),
+        }),
       data: {
         items: items.map((item) => ({
           id: item.id,

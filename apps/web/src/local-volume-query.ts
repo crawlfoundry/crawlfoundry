@@ -4,6 +4,7 @@ import type { LocalVolumeOrder, AskLocalVolume } from '@crawlfoundry/contracts/l
 import { usePage } from './context.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { useOrderUpdates } from './keyword-orders.tsx'
+import { newDelivery } from './local-volume-hint.ts'
 
 export type LocalSource = AskLocalVolume['source']
 export const running = (order: LocalVolumeOrder) => order.state === 'queued' || order.state === 'sending'
@@ -24,16 +25,16 @@ export function useLocalOrders(enabled: boolean, delivered?: () => void) {
     refetch({ cancelRefetch: false }).catch(() => undefined)
   }
   useOrderUpdates(enabled && active, check)
-  const ready = orders.filter((order) => order.delivered > 0).length
-  const before = useRef<number>(undefined)
+  const before = useRef<LocalVolumeOrder[]>(undefined)
   useEffect(() => {
     if (!query.data) return
-    if (before.current !== undefined && ready > before.current) {
+    const previous = before.current
+    before.current = query.data.orders
+    if (previous && newDelivery(previous, query.data.orders)) {
       feed.refresh()
       delivered?.()
     }
-    before.current = ready
-  }, [query.data, ready, feed, delivered])
+  }, [query.data, feed, delivered])
   // Undefined until the server said whether anything can be bought here.
   return { orders, check, closed: query.data?.closed }
 }

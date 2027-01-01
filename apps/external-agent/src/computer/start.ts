@@ -91,7 +91,7 @@ export async function start(args: string[]) {
     // Connecting again keeps a sign-in that works. Without a code the person
     // asked to sign in again.
     const known = await signedIn(state.program, state.path)
-    if (known.state === 'in' && (state.subscription || known.method !== 'subscription')) {
+    if (known.state === 'in' && (state.subscription || known.method === 'key')) {
       say(text.already(state.label) + '\n\n' + text.done)
       return 0
     }
@@ -105,14 +105,21 @@ async function choose(state: Linked, text: Texts): Promise<Choice> {
   const { signIn } = adapters[state.program]
   if (!signIn) return 'key'
   if (!state.subscription) {
-    say(text.preview + '\n')
+    say(text.disabled + '\n')
     return 'key'
   }
   text.options.forEach((option, i) => say(`     ${i + 1}  ${option}`))
   const prompt = createInterface({ input: process.stdin, output: process.stdout })
-  const answer = (await prompt.question('\n' + text.pick)).trim()
-  prompt.close()
-  return answer === '2' ? 'subscription' : answer === '3' ? 'other' : 'key'
+  try {
+    for (;;) {
+      const answer = (await prompt.question('\n' + text.pick)).trim()
+      if (answer === '1') return 'key'
+      if (answer === '2') return 'subscription'
+      if (answer === '3') return 'other'
+    }
+  } finally {
+    prompt.close()
+  }
 }
 
 // The program talks to the person itself. We neither read nor copy it.
@@ -126,8 +133,12 @@ async function hand(state: Linked, args: string[], key?: string) {
   // Ctrl+C belongs to the program while it runs.
   const ignore = () => undefined
   process.on('SIGINT', ignore)
-  await once(child, 'close')
-  process.off('SIGINT', ignore)
+  try {
+    const closed: unknown[] = await once(child, 'close')
+    return closed[0] === 0
+  } finally {
+    process.off('SIGINT', ignore)
+  }
 }
 
 async function login(state: Linked, text: Texts) {
@@ -138,14 +149,18 @@ async function login(state: Linked, text: Texts) {
   const key = choice === 'key' ? await hidden(text.key) : ''
   if (choice === 'key' && !key) return fail('\n' + text.failed)
   await rm(keyFile(program), { force: true })
-  if (choice !== 'key') await hand(state, signIn![choice])
-  else if ('login' in kind) await hand(state, kind.login, key)
-  else {
+  if (choice !== 'key') {
+    if (!signIn || !(await hand(state, signIn[choice]))) return fail('\n' + text.failed)
+  } else if ('login' in kind) {
+    if (!(await hand(state, kind.login, key))) return fail('\n' + text.failed)
+  } else {
     // Creates the private folder of the program first.
     await environment(program)
     await writeFile(keyFile(program), key, { mode: 0o600 })
   }
-  if ((await signedIn(program, path)).state !== 'in') return fail('\n' + text.failed)
+  const known = await signedIn(program, path)
+  if (known.state !== 'in' || (choice === 'subscription' && known.method === 'key'))
+    return fail('\n' + text.failed)
   await writeFile(signFile(program), '')
   say('\n' + text.done)
   return 0

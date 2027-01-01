@@ -75,9 +75,14 @@ type Jobs = Parameters<Parameters<Database['write']>[1]>[1]
 // The services of the app inside a transaction that is open already.
 export const inside = (db: Database, tx: Tx, queue: Jobs): Database => ({
   ...db,
-  read: (actor, run) => (actor.kind === 'own_agent' ? Promise.reject(new Fault('forbidden')) : run(tx)),
+  read: (actor, run) =>
+    actor.kind === 'own_agent' || actor.kind === 'chat'
+      ? Promise.reject(new Fault('forbidden'))
+      : run(tx),
   write: (actor, run) =>
-    actor.kind === 'own_agent' ? Promise.reject(new Fault('forbidden')) : run(tx, queue),
+    actor.kind === 'own_agent' || actor.kind === 'chat'
+      ? Promise.reject(new Fault('forbidden'))
+      : run(tx, queue),
 })
 // Names what a guard of watching (measurement_opening.sql) refused.
 export const guarded = <T>(change: Promise<T>): Promise<T> =>

@@ -6,12 +6,15 @@ import { usePage } from './context.ts'
 // stays where it is and gets narrower. On a phone the details take its place.
 export function Split({
   head,
+  under,
   list,
   label,
   detail,
 }: {
   // Search and filters above both halves.
   head: ReactNode
+  // A row of its own between the tools and the list.
+  under?: ReactNode
   list: ReactNode
   label: string
   detail: ReactNode
@@ -19,6 +22,7 @@ export function Split({
   return (
     <section className={'panel kv-split' + (detail ? ' open' : '')} aria-label={label}>
       <div className="kv-tools">{head}</div>
+      {under && <div className="kv-under">{under}</div>}
       <div className="kv-halves">
         <div className="kv-list">{list}</div>
         {detail}

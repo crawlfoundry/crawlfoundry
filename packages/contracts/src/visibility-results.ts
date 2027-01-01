@@ -1,12 +1,14 @@
 import { z } from 'zod'
 import { Revision, WorkspaceId } from './access.ts'
 import { Interval } from './agent/common.ts'
+import { Payer } from './agent/purchases.ts'
 import { Day, Window } from './analytics.ts'
 import { Answer, DocumentId, DocumentInfo, Prompt, shortText } from './documents.ts'
 import { CheckNumber } from './domain-checks.ts'
 import {
   AnswerOrigin,
   BrandSpelling,
+  NewQuestion,
   Observation,
   promptLimit,
   Topic,
@@ -127,6 +129,7 @@ export const AnswerDetail = z.strictObject({
   }).shape,
   // The place among the brands of the answer. Null without a mention or while the order is not known.
   rank: z.int().positive().nullable(),
+  marks: z.array(z.strictObject({ start: count, end: z.int().positive(), own: z.boolean() })),
   // The own brand first, then the stored competitors the person may see. Null until counted.
   brands: z
     .array(
@@ -325,14 +328,14 @@ export const TopicUndo = z.strictObject({
 export type TopicUndo = z.infer<typeof TopicUndo>
 export const TopicUndone = z.strictObject({ workspaceId: WorkspaceId, questions: count })
 export type TopicUndone = z.infer<typeof TopicUndone>
-export const RenameTopic = z.strictObject({ from: Topic, to: Topic })
+export const RenameTopic = z.strictObject({ from: Topic, to: NewQuestion.shape.topic.unwrap() })
 export type RenameTopic = z.infer<typeof RenameTopic>
 export const ClearTopic = z.strictObject({ topic: Topic })
 export type ClearTopic = z.infer<typeof ClearTopic>
 // Several topics become one, or their questions lose the topic (null). All of it or nothing.
 export const MoveTopics = z.strictObject({
   topics: z.array(Topic).min(1).max(promptLimit),
-  to: Topic.nullable(),
+  to: NewQuestion.shape.topic.unwrap().nullable(),
 })
 export type MoveTopics = z.infer<typeof MoveTopics>
 // merged: the new name was in use already, both are one topic now.
@@ -413,7 +416,10 @@ export type NamedRivals = z.infer<typeof NamedRivals>
 
 const target = { prompts: questionIds }
 // Null takes the topic off.
-export const AssignTopic = z.strictObject({ ...target, topic: Topic.nullable() })
+export const AssignTopic = z.strictObject({
+  ...target,
+  topic: NewQuestion.shape.topic.unwrap().nullable(),
+})
 export type AssignTopic = z.infer<typeof AssignTopic>
 export const QuestionBatch = z.discriminatedUnion('action', [
   z.strictObject({
@@ -422,8 +428,7 @@ export const QuestionBatch = z.discriminatedUnion('action', [
       .array(
         z.strictObject({
           id: DocumentId,
-          ...Prompt.omit({ kind: true }).shape,
-          topic: Topic.optional(),
+          ...NewQuestion.shape,
         }),
       )
       .min(1)
@@ -434,9 +439,9 @@ export const QuestionBatch = z.discriminatedUnion('action', [
     action: z.literal('adopt'),
     check: CheckNumber,
     id: DocumentId,
-    brand: Prompt.shape.brand.optional(),
+    brand: NewQuestion.shape.brand.optional(),
     tracked: z.boolean(),
-    topic: Topic.optional(),
+    topic: NewQuestion.shape.topic,
   }),
   z.strictObject({ action: z.literal('track'), ...target, tracked: z.boolean() }),
   z.strictObject({ action: z.literal('topic'), ...AssignTopic.shape }),
@@ -446,6 +451,19 @@ export type QuestionBatch = z.infer<typeof QuestionBatch>
 // Why one question stayed as it was. The others are done.
 export const QuestionRefusal = z.enum(['duplicate', 'limit', 'running', 'missing'])
 export type QuestionRefusal = z.infer<typeof QuestionRefusal>
+// The running paid schedules. Empty: watching costs nothing by itself.
+export const FedSchedules = z.array(
+  z.strictObject({
+    name: z.string(),
+    // The questions its next run asks every assistant.
+    questions: count,
+    // The most one run costs, never above the confirmed limit.
+    perRunCents: z.strictObject({ before: count, after: count }),
+    limitCents: z.int().nullable(),
+    payer: Payer,
+  }),
+)
+export type FedSchedules = z.infer<typeof FedSchedules>
 export const QuestionBatchResult = z.strictObject({
   workspaceId: WorkspaceId,
   done: z.array(DocumentId).max(promptLimit),
@@ -463,6 +481,7 @@ export const QuestionBatchResult = z.strictObject({
     .max(promptLimit),
   watched: count,
   limit: z.literal(promptLimit),
+  schedules: FedSchedules,
   // Only after a change of the topic.
   undo: TopicUndo.optional(),
 })

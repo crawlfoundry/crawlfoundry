@@ -15,9 +15,10 @@ export function cancelAudit(
   CancelAudit.parse(input)
   const id = OperationId.parse(operationId)
   return workspaceCommand(db, actor, WorkspaceId.parse(workspaceId), async (tx, scope) => {
+    if (!(await auditQueries.recent(tx, scope, id)).length) throw new Fault('not_found')
     if (!(await auditQueries.cancelAudit(tx, scope, id))) throw new Fault('conflict')
     const [job] = await auditQueries.recent(tx, scope, id)
-    if (!job) throw new Fault('forbidden')
+    if (!job) throw new Fault('not_found')
     return Operation.parse(job)
   })
 }

@@ -1,12 +1,15 @@
+import { assetRequestLimit } from '@crawlfoundry/contracts/fetch'
 import { PeriodPicker, useSince } from './audit-period.tsx'
 import type { ReactNode } from 'react'
-import { Badge, Button, Panel } from '@crawlfoundry/ui'
+import { Button, Panel } from '@crawlfoundry/ui'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import { usePage, type Search } from './context.ts'
 import { trendBaseline, useInsights, type Insight } from './audit-state.tsx'
 import { auditGroups, Delta, IssueTable, PriorGroups } from './audit-issues.tsx'
 import { auditTime } from './audit-time.ts'
+import { samePages, sharedBasis, whyApart } from './audit-compare.tsx'
 import {
+  completeComparison,
   healthLevel,
   healthHistory,
   levelCounts,
@@ -19,18 +22,18 @@ import {
 import { ruleLevel } from '@crawlfoundry/contracts/evidence'
 import type { IssueRow } from './audit-rule.ts'
 import { coverageLabel } from './audit-source.ts'
-import { Breakdown, Change, Donut, Meter, RunAreas, percent } from './audit-statistics-charts.tsx'
+import { Breakdown, Change, Donut, RunAreas, percent } from './audit-statistics-charts.tsx'
 import {
   categories,
   comparison,
   gradeTone,
-  healthNote,
   httpErrors,
   ruleRows,
   useAuditStats,
 } from './audit-statistics-data.tsx'
 import { DepthRows } from './audit-statistics.tsx'
 import { HealthCard } from './audit-health-card.tsx'
+import { AuditPriorities } from './audit-priorities.tsx'
 import { useDevice } from './audit-devices.tsx'
 import type { DeviceSummary } from '@crawlfoundry/contracts/devices'
 
@@ -83,7 +86,8 @@ function ShareChange({
 }) {
   const { t, locale, site, openSite } = usePage()
   const previous = useInsights(prior.auditId, { part: 'overview' })
-  if (!previous.data) return null
+  const pair = useAuditStats({ part: 'compare', before: prior.auditId, after: snapshot.result.auditId })
+  if (!previous.data || !completeComparison(pair.data)) return null
   const was = clearShare(previous.data.totals)
   if (was === null) return null
   const label = t('auCompareShare', { was, share, date: auditTime(prior.checkedAt, locale) })
@@ -93,7 +97,7 @@ function ShareChange({
       title={label}
       onClick={() =>
         openSite(site, '/audit', {
-          ansicht: 'history',
+          ansicht: 'vergleich',
           entry: prior.auditId,
           report: snapshot.result.auditId,
         })
@@ -211,8 +215,7 @@ function Health({ snapshot }: { snapshot: Snapshot }) {
   )
 }
 
-// Errors, warnings and notices of the run. The baseline shares the rule set
-// (priorRuns), so its rule counts compare directly.
+// Compare totals only when every finding has a matching check.
 function SeverityRows({ snapshot }: { snapshot: Snapshot }) {
   const { t, site, openSite, locale } = usePage()
   const prior = trendBaseline(snapshot.summary)
@@ -221,7 +224,10 @@ function SeverityRows({ snapshot }: { snapshot: Snapshot }) {
     { part: 'overview' },
     prior !== undefined,
   )
-  const before = prior && previous.data ? levelCounts(previous.data.totals.rules) : undefined
+  const after = snapshot.result.auditId
+  const pair = useAuditStats({ part: 'compare', before: prior?.auditId ?? after, after }, !!prior)
+  const before =
+    previous.data && completeComparison(pair.data) ? levelCounts(previous.data.totals.rules) : undefined
   const counts = levelCounts(snapshot.summary.totals.rules)
   const errors = snapshot.result.findingCount - snapshot.result.warningCount
   const warnings = snapshot.result.warningCount - counts.notice
@@ -354,20 +360,76 @@ function deviceStats(stats: RunStats, shift: DeviceShift | undefined): RunStats 
   }
 }
 
+// The run before when both can be compared. Otherwise the reason, once it is known.
+type Baseline = {
+  run: RunPoint | undefined
+  reason: string | undefined
+  pending: boolean
+  // The change of the health score over what both runs checked, when nothing else compares.
+  health?: number | undefined
+}
+function useBaseline(previous: RunPoint | undefined, run: Live): Baseline {
+  const { t } = usePage()
+  const readable = !!previous?.details && run.details
+  const pair = useAuditStats(
+    { part: 'compare', before: previous?.auditId ?? run.auditId, after: run.auditId },
+    readable,
+  )
+  if (!previous) return { run: undefined, reason: undefined, pending: false }
+  if (pair.data && completeComparison(pair.data))
+    return { run: previous, reason: undefined, pending: false }
+  if (readable && pair.loading) return { run: undefined, reason: undefined, pending: true }
+  const reason = pair.data ? whyApart(pair.data) : readable ? 'fdWhyFailed' : 'fdWhyDetails'
+  // With other pages the score moves without any change to the website.
+  const shared = pair.data && samePages(pair.data) ? sharedBasis(pair.data) : null
+  const [then, now] = [shared?.before.health ?? null, shared?.after.health ?? null]
+  const health = then === null || now === null ? undefined : now - then
+  return { run: undefined, reason: t(reason), pending: false, health }
+}
+
+// A change since the last run. Its place stays while the runs are compared, and a dash
+// names the reason when they cannot be.
+function RunChange({
+  base,
+  value,
+  hint,
+}: {
+  base: Baseline
+  value: number | undefined
+  hint?: string | undefined
+}) {
+  const { t } = usePage()
+  if (base.run && value !== undefined)
+    return (
+      <span title={hint}>
+        <Change value={value} />
+      </span>
+    )
+  if (base.pending) return <span className="as-change neutral">{'\u00a0'}</span>
+  if (!base.reason) return null
+  return (
+    <span className="as-change neutral" title={base.reason}>
+      <span className="sr">{t('axNotComparable')}</span>
+      <span aria-hidden="true">–</span>
+    </span>
+  )
+}
+
 function HealthOverview({
   run,
   runs,
-  previous,
-  next,
+  base,
   shift,
+  imported,
 }: {
   run: Live
   runs: RunPoint[]
-  previous: RunPoint | undefined
-  next: IssueRow | undefined
+  base: Baseline
   shift: DeviceShift | undefined
+  // An imported folder has no server and so no answers.
+  imported: boolean
 }) {
-  const { t, locale, site, openSite, search } = usePage()
+  const { t, locale } = usePage()
   const stats = deviceStats(run.stats, shift)
   const score = runHealth(stats) ?? 0
   const level = healthLevel(score)
@@ -376,8 +438,8 @@ function HealthOverview({
   const share = (value: number) => (checked > 0 ? Math.round((100 * value) / checked) : 0)
   const n = (value: number) => value.toLocaleString(locale)
   const desktop = useDevice() === 'desktop'
-  const note = desktop ? undefined : healthNote(t, previous, run)
-  const prior = !desktop && !note && previous?.stats ? runHealth(previous.stats) : null
+  const reason = desktop ? undefined : base.reason
+  const prior = !desktop && base.run?.stats ? runHealth(base.run.stats) : null
   const history = healthHistory(runs).map(({ fresh, ...point }) => ({
     ...point,
     note: fresh === undefined ? undefined : fresh ? t('asFreshRules', { count: fresh }) : t('asFresh'),
@@ -388,16 +450,24 @@ function HealthOverview({
       statusLabel={t(level === 'good' ? 'asGood' : level === 'fair' ? 'asFair' : 'asWeakLevel')}
       statusTone={gradeTone[level]}
       previousScore={prior}
-      note={note}
+      delta={desktop ? undefined : base.health}
+      deltaHint={t('fdSharedHealth')}
+      note={reason && base.health === undefined ? t('axNotComparable') : undefined}
+      noteHint={reason}
       locale={locale}
-      facts={{ crawled: checked, httpErrors: broken, errorPages: stats.errors }}
+      facts={{ crawled: checked, httpErrors: imported ? null : broken, errorPages: stats.errors }}
+      unmeasured={t('fdImportNoAnswers')}
       breakdown={[
         {
           key: 'reachable',
           label: t('asPartReachable'),
-          percent: share(checked - broken),
-          count: broken,
-          countLabel: `${n(broken)} ${t('auFailedRequests')}`,
+          ...(imported
+            ? { percent: null }
+            : {
+                percent: share(checked - broken),
+                count: broken,
+                countLabel: `${n(broken)} ${t('auFailedRequests')}`,
+              }),
         },
         {
           key: 'indexable',
@@ -422,25 +492,6 @@ function HealthOverview({
         },
       ]}
       history={history}
-      fixFirst={
-        next?.rule
-          ? {
-              label: t(next.title),
-              count: next.count,
-              countLabel: t('asPagesCount', { count: next.count }),
-              tone: next.severity === 'error' ? 'red' : next.severity === 'warning' ? 'amber' : 'blue',
-              onClick: run.details
-                ? () =>
-                    openSite(site, '/audit', {
-                      report: run.auditId,
-                      ansicht: 'findings',
-                      rule: next.rule,
-                      device: search.device,
-                    })
-                : undefined,
-            }
-          : undefined
-      }
       labels={{
         title: t('asHealth'),
         scoreScale: '/ 100',
@@ -466,11 +517,37 @@ function HealthOverview({
           httpErrors: t('auFailedRequests'),
           errorPages: t('asErrorPagesShort'),
         },
-        fixFirstKicker: t('asPriorityOne'),
-        fixFirstAction: t('asCheckNow'),
       }}
     />
   )
+}
+
+// Up to one second is good, above two seconds the server keeps Google and people waiting.
+function answerTimes(
+  { bounds, counts }: { bounds: number[]; counts: number[] },
+  t: ReturnType<typeof usePage>['t'],
+  locale: string,
+) {
+  const limits = [500, 1000, 2000]
+  const tones = ['teal', 'teal', 'amber', 'red'] as const
+  const name = (ms: number) => (ms / 1000).toLocaleString(locale) + ' s'
+  const values = tones.map(() => 0)
+  counts.forEach((count, i) => {
+    const end = bounds[i] ?? Infinity
+    const at = limits.findIndex((limit) => end <= limit)
+    values[at < 0 ? limits.length : at]! += count
+  })
+  return tones.map((tone, i) => ({
+    key: String(i),
+    label:
+      i === 0
+        ? t('fdUpTo', { time: name(limits[0]!) })
+        : i === limits.length
+          ? t('fdOver', { time: name(limits.at(-1)!) })
+          : t('fdBetween', { from: name(limits[i - 1]!), to: name(limits[i]!) }),
+    value: values[i]!,
+    tone,
+  }))
 }
 
 function PagesCard({ result, run }: { result: AuditSummary; run: Live }) {
@@ -480,6 +557,18 @@ function PagesCard({ result, run }: { result: AuditSummary; run: Live }) {
   const action = run.details
     ? () => openSite(site, '/audit', { report: run.auditId, ansicht: 'urls' })
     : undefined
+  const files = run.stats.assets
+  const filesNote =
+    files && t('auFileCoverage', { ...files }) + ' ' + t('auFileLimit', { limit: assetRequestLimit })
+  const elapsed = run.stats.charts?.elapsed
+  const timed = elapsed?.counts.reduce((sum, count) => sum + count, 0) ?? 0
+  // An imported folder has no server. The rows stay and say that nothing was measured.
+  const unmeasured = result.source === 'export' ? t('fdImportNoAnswers') : undefined
+  const times = unmeasured
+    ? answerTimes({ bounds: [], counts: [] }, t, locale)
+    : elapsed && timed > 0
+      ? answerTimes(elapsed, t, locale)
+      : undefined
   const crit = (auditCriterion: 'http_4xx' | 'http_5xx') =>
     run.details
       ? () =>
@@ -491,11 +580,7 @@ function PagesCard({ result, run }: { result: AuditSummary; run: Live }) {
           })
       : undefined
   return (
-    <Panel
-      className="as-card"
-      title={t('asCrawled')}
-      tools={<Badge tone={scope ? 'amber' : 'teal'}>{t(scope ?? 'full')}</Badge>}
-    >
+    <Panel className="as-card" title={t('asCrawled')}>
       <div className="as-big">
         {action ? (
           <Button variant="link" className="as-figure-link" onClick={action}>
@@ -504,13 +589,15 @@ function PagesCard({ result, run }: { result: AuditSummary; run: Live }) {
         ) : (
           <strong>{checked.toLocaleString(locale)}</strong>
         )}
-        <span className="sub">{t('asOfLimit', { limit: run.pageLimit })}</span>
+        <span className="sub" title={files && filesNote}>
+          {t(scope ?? 'full')}, {t('asOfLimit', { limit: run.pageLimit })}
+        </span>
       </div>
-      <Meter value={checked} total={run.pageLimit} tone="blue" />
       <h3 className="as-label-head">{t('auHttpMix')}</h3>
+      {unmeasured && <p className="sub">{unmeasured}</p>}
       <Breakdown
-        bars={false}
         total={checked}
+        unmeasured={unmeasured}
         rows={[
           { key: 'ok', label: t('auHttpOk'), value: http.ok, tone: 'teal' },
           { key: 'redirect', label: t('auHttpRedirect'), value: http.redirect, tone: 'blue' },
@@ -528,7 +615,7 @@ function PagesCard({ result, run }: { result: AuditSummary; run: Live }) {
             tone: 'red',
             open: crit('http_5xx'),
           },
-          ...(http.unknown
+          ...(http.unknown && !unmeasured
             ? [
                 {
                   key: 'unknown',
@@ -540,6 +627,31 @@ function PagesCard({ result, run }: { result: AuditSummary; run: Live }) {
             : []),
         ]}
       />
+      {times && (
+        <>
+          <h3 className="as-label-head">{t('fdAnswerTime')}</h3>
+          <Breakdown total={timed} rows={times} unmeasured={unmeasured} />
+        </>
+      )}
+      {files && files.checked + files.unchecked > 0 && (
+        <>
+          <h3 className="as-label-head" title={filesNote}>
+            {t('fdFiles')}
+          </h3>
+          <Breakdown
+            total={files.checked + files.unchecked}
+            rows={[
+              { key: 'checked', label: t('fdFilesChecked'), value: files.checked, tone: 'teal' },
+              {
+                key: 'unchecked',
+                label: t('fdFilesUnchecked'),
+                value: files.unchecked,
+                tone: 'neutral',
+              },
+            ]}
+          />
+        </>
+      )}
     </Panel>
   )
 }
@@ -547,7 +659,8 @@ function PagesCard({ result, run }: { result: AuditSummary; run: Live }) {
 // Errors, warnings and notices of the run. Changes count only rules the previous
 // run checked alike. Pages with findings stay in the donut without a change,
 // because their count mixes rules a new rule set added.
-function IssuesCard({ run, previous }: { run: Live; previous: RunPoint | undefined }) {
+function IssuesCard({ run, base }: { run: Live; base: Baseline }) {
+  const previous = base.run
   const { t, locale, site, openSite } = usePage()
   const counts = levelCounts(run.stats.rules)
   const errors = run.findingCount - run.warningCount
@@ -586,11 +699,11 @@ function IssuesCard({ run, previous }: { run: Live; previous: RunPoint | undefin
               <strong>{f.value.toLocaleString(locale)}</strong>
             )}
             <span className="sub">{f.label}</span>
-            {f.change !== undefined && (
-              <span title={f.fresh ? t('asFreshLeftOut', { count: f.fresh }) : undefined}>
-                <Change value={f.change} />
-              </span>
-            )}
+            <RunChange
+              base={base}
+              value={f.change}
+              hint={f.fresh ? t('asFreshLeftOut', { count: f.fresh }) : undefined}
+            />
           </div>
         ))}
       </div>
@@ -627,10 +740,10 @@ function IssuesCard({ run, previous }: { run: Live; previous: RunPoint | undefin
   )
 }
 
-function DepthCard({ run, previous }: { run: Live; previous: RunPoint | undefined }) {
+function DepthCard({ run, base }: { run: Live; base: Baseline }) {
   const { t, locale } = usePage()
   const depth = run.stats.depth
-  const before = previous?.stats?.depth
+  const before = base.run?.stats?.depth
   const tiles = depth
     ? ([
         ['asMedian', depth.median, before?.median],
@@ -647,7 +760,7 @@ function DepthCard({ run, previous }: { run: Live; previous: RunPoint | undefine
               <div key={key}>
                 <span className="sub">{t(key)}</span>
                 <strong>{value.toLocaleString(locale)}</strong>
-                {was !== undefined && <Change value={value - was} />}
+                <RunChange base={base} value={was === undefined ? undefined : value - was} />
               </div>
             ))}
           </div>
@@ -664,7 +777,10 @@ function DepthCard({ run, previous }: { run: Live; previous: RunPoint | undefine
 // new rule set does not look like growth. The legend keeps the run's own counts.
 function RunsCard({ run, runs }: { run: Live; runs: RunPoint[] }) {
   const { t, locale, site, openSite } = usePage()
-  const shown = [...runs].sort((a, b) => a.checkedAt - b.checkedAt).slice(-12)
+  const shown = runs
+    .filter((r) => r.ruleVersion === run.ruleVersion)
+    .sort((a, b) => a.checkedAt - b.checkedAt)
+    .slice(-12)
   const { levels, fresh } = comparison(shown, run)
   const errors = run.findingCount - run.warningCount
   const warnings = run.warningCount - levelCounts(run.stats.rules).notice
@@ -699,71 +815,6 @@ function RunsCard({ run, runs }: { run: Live; runs: RunPoint[] }) {
           }))}
           open={(id) => openSite(site, '/audit', { report: id })}
         />
-      )}
-    </Panel>
-  )
-}
-
-const levelLabel = { error: 'issueError', warning: 'issueWarning', info: 'auHint' } as const
-const levelTone = { error: 'red', warning: 'amber', info: 'blue' } as const
-
-function FixFirst({
-  run,
-  rows,
-  previous,
-}: {
-  run: Live
-  rows: IssueRow[]
-  previous: RunPoint | undefined
-}) {
-  const { t, locale, site, openSite } = usePage()
-  const before = previous?.stats?.rules
-  const compared = previous && comparison([previous, run], run)
-  return (
-    <Panel
-      className="as-card as-fix"
-      title={t('asFixFirst')}
-      tools={
-        <Button
-          variant="ghost"
-          onClick={() => openSite(site, '/audit', { ansicht: 'findings', report: run.auditId })}
-        >
-          {t('auAllIssues', { count: rows.length })}
-        </Button>
-      }
-    >
-      {rows.length ? (
-        <ul className="as-fix-list">
-          {rows.slice(0, 6).map((row) => (
-            <li key={row.key}>
-              <Button
-                variant="row"
-                disabled={!run.details}
-                onClick={() =>
-                  openSite(site, '/audit', { ansicht: 'findings', report: run.auditId, rule: row.rule })
-                }
-              >
-                <span className={'as-dot ' + levelTone[row.severity]} aria-hidden="true" />
-                <span className="as-severity">{t(levelLabel[row.severity])}</span>
-                <span className="as-label">{t(row.title)}</span>
-                <span className="as-count">
-                  {t('asAffected', { count: row.count.toLocaleString(locale) })}
-                </span>
-                {before &&
-                  row.rule &&
-                  (compared?.keep(row.rule) ? (
-                    <Change value={row.count - (before[row.rule] ?? 0)} />
-                  ) : (
-                    <span className="as-fresh" title={t('asFreshHint')}>
-                      {t('asFresh')}
-                    </span>
-                  ))}
-              </Button>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="as-empty sub">{t('asNoIssues')}</p>
       )}
     </Panel>
   )
@@ -818,20 +869,27 @@ function LiveOverview({
   runs: RunPoint[]
   previous: RunPoint | undefined
 }) {
+  const base = useBaseline(previous, run)
   const rows = ruleRows(run.stats)
   const since = useSince()
   const charted = runs.filter((r) => r.checkedAt >= since)
   const shift = useDevice() === 'desktop' ? result.device?.desktop : undefined
   return (
     <div className="stack as-root">
+      <AuditPriorities result={result} details={run.details} stats={run.stats} rows={rows} />
       <div className="as-grid mosaic">
-        <HealthOverview run={run} runs={charted} previous={previous} next={rows[0]} shift={shift} />
+        <HealthOverview
+          run={run}
+          runs={charted}
+          base={base}
+          shift={shift}
+          imported={result.source === 'export'}
+        />
         <PagesCard result={result} run={run} />
-        <IssuesCard run={run} previous={previous} />
-        <DepthCard run={run} previous={previous} />
+        <IssuesCard run={run} base={base} />
+        <DepthCard run={run} base={base} />
         <CategoryGrid run={run} rows={rows} />
         <RunsCard run={run} runs={charted} />
-        <FixFirst run={run} rows={rows} previous={previous} />
       </div>
     </div>
   )

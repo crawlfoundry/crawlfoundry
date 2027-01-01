@@ -81,11 +81,8 @@ export async function cells(
 ) {
   if (!q.prompts.length) return { total: 0, rows: [] }
   const known = await ordered(tx, s)
-  const { rows } = await tx.execute(sql`SELECT x.*,count(*) OVER () AS total,
-      coalesce((d.body->>'mentionRank')::integer,${ownPlace(s, known, sql`x.id`)}) AS "mentionRank",
-      ${localRuns ? sql`data.visibility_origin(${s.site},x.id)` : sql`NULL`} AS "localRun",
-      (SELECT count(*) FROM data.visibility_citation c WHERE c.workspace_id=${s.site} AND c.answer=x.id AND c.kind='cited') AS citations,
-      (SELECT count(*) FROM data.visibility_citation c WHERE c.workspace_id=${s.site} AND c.answer=x.id AND c.kind='read') AS sources
+  const { rows } = await tx.execute(sql`WITH shown AS MATERIALIZED (
+    SELECT x.*,count(*) OVER () AS total,d.body->>'mentionRank' AS stated
     FROM (SELECT ${filter.every ? sql`` : sql`DISTINCT ON (a.prompt,${who})`} a.answer AS id,a.prompt,a.provider,a.model,a.origin,a.measured_at AS "observedAt",
         a.mentioned,a.cited
       FROM data.visibility_answer a WHERE ${chosen(s, q)} AND a.mentioned IS NOT NULL
@@ -97,7 +94,21 @@ export async function cells(
         ? sql`AND EXISTS(SELECT FROM data.visibility_citation c WHERE c.workspace_id=${s.site} AND c.answer=x.id AND c.domain=${filter.domain})`
         : sql``
     }
-    ORDER BY x."observedAt" DESC,x.id LIMIT ${most}::integer OFFSET ${filter.offset ?? 0}::integer`)
+    ORDER BY x."observedAt" DESC,x.id LIMIT ${most}::integer OFFSET ${filter.offset ?? 0}::integer
+  ), linked AS (
+    SELECT c.answer,count(*) FILTER (WHERE c.kind='cited') AS citations,
+      count(*) FILTER (WHERE c.kind='read') AS sources
+    FROM data.visibility_citation c WHERE c.workspace_id=${s.site} AND c.answer IN (SELECT id FROM shown)
+    GROUP BY c.answer
+  ), ranks AS (
+    ${places(s, known)} AND m.answer IN (SELECT id FROM shown WHERE stated IS NULL)
+  )
+  SELECT x.*,coalesce(x.stated::int,r.place) AS "mentionRank",o.origin AS "localRun",
+    coalesce(l.citations,0) AS citations,coalesce(l.sources,0) AS sources
+  FROM shown x LEFT JOIN linked l ON l.answer=x.id
+  LEFT JOIN ranks r ON r.answer=x.id AND r.own
+  LEFT JOIN data.visibility_run_origins(${s.site},ARRAY(SELECT id FROM shown)) o ON o.answer=x.id
+  ORDER BY x."observedAt" DESC,x.id`)
   return {
     total: z.object({ total: n }).optional().parse(rows[0])?.total ?? 0,
     rows: z.array(Cell).parse(rows),
@@ -122,12 +133,19 @@ const Named = z.object({
   sources: z.array(z.string()),
 })
 export async function named(tx: Tx, s: Scope, answers: readonly DocumentId[]) {
-  const { rows } = await tx.execute(sql`SELECT a.answer,
-      ARRAY(SELECT m.domain FROM data.visibility_mention m WHERE m.workspace_id=a.workspace_id AND m.answer=a.answer
-        AND m.named AND NOT m.own ORDER BY m.domain) AS competitors,
-      ARRAY(SELECT DISTINCT c.domain FROM data.visibility_citation c WHERE c.workspace_id=a.workspace_id AND c.answer=a.answer
-        AND c.kind='cited' ORDER BY c.domain) AS sources
-    FROM data.visibility_answer a WHERE a.workspace_id=${s.site} AND a.answer IN ${ids(answers)}`)
+  const { rows } = await tx.execute(sql`WITH shown AS MATERIALIZED (
+      SELECT answer FROM data.visibility_answer WHERE workspace_id=${s.site} AND answer IN ${ids(answers)}
+    ), rivals AS (
+      SELECT m.answer,array_agg(m.domain ORDER BY m.domain) AS competitors FROM data.visibility_mention m
+      WHERE m.workspace_id=${s.site} AND m.answer IN (SELECT answer FROM shown) AND m.named AND NOT m.own
+      GROUP BY m.answer
+    ), links AS (
+      SELECT c.answer,array_agg(DISTINCT c.domain ORDER BY c.domain) AS sources FROM data.visibility_citation c
+      WHERE c.workspace_id=${s.site} AND c.answer IN (SELECT answer FROM shown) AND c.kind='cited'
+      GROUP BY c.answer
+    )
+    SELECT a.answer,coalesce(r.competitors,'{}') AS competitors,coalesce(l.sources,'{}') AS sources
+    FROM shown a LEFT JOIN rivals r USING(answer) LEFT JOIN links l USING(answer)`)
   return z.array(Named).parse(rows)
 }
 
@@ -188,6 +206,8 @@ const Source = z.object({
   ...ResultCell.pick({ origin: true, provider: true }).shape,
   localRun: z.enum(['once', 'scheduled']).nullable(),
   counted: z.boolean(),
+  cut: z.boolean(),
+  rivals: z.array(z.object({ names: z.array(z.string()) })),
   rank: z.int().positive().nullable(),
   brands: z.array(
     z.strictObject({
@@ -201,6 +221,14 @@ const Source = z.object({
 export async function source(tx: Tx, s: Scope, answer: DocumentId) {
   const known = await ordered(tx, s)
   const { rows } = await tx.execute(sql`SELECT a.origin,a.provider,a.counted_at IS NOT NULL AS counted,
+      data.visibility_answer_cut(${s.site},a.answer) AS cut,
+      (SELECT coalesce(jsonb_agg(x.rival),'[]') FROM (
+        SELECT DISTINCT ON (m.domain) jsonb_build_object('names',
+          jsonb_build_array(d.body->'brand') || coalesce(d.body->'names','[]'::jsonb)) AS rival
+        FROM data.visibility_mention m JOIN data.document d ON d.workspace_id=m.workspace_id
+          AND d.kind='competitor' AND d.body->>'domain'=m.domain AND d.body->>'brand' IS NOT NULL
+        WHERE m.workspace_id=a.workspace_id AND m.answer=a.answer AND m.named AND NOT m.own
+        ORDER BY m.domain,d.id) x) AS rivals,
       ${localRuns ? sql`data.visibility_origin(${s.site},a.answer)` : sql`NULL`} AS "localRun",
       (SELECT coalesce(jsonb_agg(jsonb_build_object('domain',m.domain,'named',m.named,'cited',m.cited,'rank',m.place) ORDER BY m.own DESC,m.domain),'[]')
         FROM (${places(s, known)} AND m.answer=${answer}) m) AS brands,${ownPlace(s, known, sql`a.answer`)} AS rank

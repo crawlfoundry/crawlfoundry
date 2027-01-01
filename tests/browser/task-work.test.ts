@@ -20,6 +20,7 @@ import { agentServer } from '../agent.ts'
 import { agent } from '../db/action-agent-fixture.ts'
 import { accessibility, windowEverywhere, windowFits } from './checks.ts'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 // A connected agent works on tasks. The person follows, answers and approves on
 // the page of the task. The work itself is the one of a second person here, only
@@ -83,7 +84,6 @@ await test('a person follows a connected agent, answers it and approves its resu
   const card = page.locator('.task-card').filter({ hasText: 'Ratgeber zum Kompost schreiben' })
   await card.getByText('Frage wartet auf deine Antwort').waitFor()
   await card.locator('.ac-open').click()
-  await click('Aufgabe öffnen')
   await page.getByRole('heading', { name: 'Ratgeber zum Kompost schreiben' }).waitFor()
   await visible('Claude Code am Laptop')
   await visible('Hat die Aufgabe übernommen')
@@ -121,7 +121,6 @@ await test('a person follows a connected agent, answers it and approves its resu
   await claim(other)
   await click('Action Center')
   await page.locator('.task-card .ac-open').filter({ hasText: 'Öffnungszeiten ergänzen' }).click()
-  await click('Aufgabe öffnen')
   await click('Lauf stoppen')
   await accept('Lauf stoppen')
   await dialog.waitFor({ state: 'detached' })
@@ -226,13 +225,15 @@ await test('one manual task measures every selected page once and keeps them whe
   for (const url of pages) await page.locator('.ac-found').getByText(url, { exact: true }).waitFor()
   await click('Als umgesetzt markieren')
   await page.getByRole('button', { name: 'Wieder öffnen', exact: true }).waitFor()
+  await page.locator('.ac-who').getByText('Dir oder deinem Team').waitFor()
+  assert.doesNotMatch(await page.locator('.ac-who').innerText(), /Noch niemand/)
   const { measurement } = await taskImpact(site.db, owner, a, packageId)
   assert.equal(measurement?.source, 'manual')
   assert.deepEqual(measurement?.pages, pages)
 
   await page.goto(site.origin + '/account')
-  await click('English')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await page.goto(site.origin + '/#/action?site=' + a)
   await page.locator('.page-head').getByRole('button', { name: 'Create task' }).click()
   await dialog.getByRole('textbox', { name: 'What should happen?' }).fill('Update prices')
@@ -252,7 +253,7 @@ await test('one manual task measures every selected page once and keeps them whe
   await accessibility(page)
   await list.press('Escape')
   await page
-    .getByRole('dialog', { name: 'Discard your entries?' })
+    .getByRole('group', { name: 'Discard your entries?' })
     .getByRole('button', { name: 'Discard', exact: true })
     .click()
   await dialog.waitFor({ state: 'detached' })
@@ -367,7 +368,6 @@ await test('a person confirms what a program wrote and sees the earlier task', a
 
   await page.goto(site.origin + '/#/action?site=' + a)
   await page.locator('.task-card .ac-open').filter({ hasText: matter.goal }).first().click()
-  await click('Aufgabe öffnen')
   await page.getByRole('heading', { name: matter.goal }).waitFor()
   await visible('Frühere Aufgabe dazu: Nr. ' + String(await numberOf(old.packageId)))
   await page.getByRole('button', { name: 'Auftrag bestätigen', exact: true }).waitFor()

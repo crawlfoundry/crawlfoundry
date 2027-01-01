@@ -12,6 +12,8 @@ export type Target = {
   canRefresh: boolean
   // The report of exactly the chosen step. The others only lend their days.
   exact: boolean
+  // Missing, it loads itself like the chosen step.
+  needed: boolean
   // The newest day of the source's own report.
   through: string
 }
@@ -20,7 +22,8 @@ const reportFor = (site: WorkspaceOverview, key: Metric) =>
 
 // Per website and source the report of the chosen step and, while that one may be
 // missing, the nearest saved longer and shorter steps to show their days meanwhile.
-export function targetsFor(sites: WorkspaceOverview[], period: Period) {
+// Against the year before every source also needs its longest report, whose days hold that year.
+export function targetsFor(sites: WorkspaceOverview[], period: Period, year = false) {
   const span = dashboardSpans.find((n) => String(n) === period)
   if (!span) return []
   const targets: Target[] = []
@@ -33,8 +36,9 @@ export function targetsFor(sites: WorkspaceOverview[], period: Period) {
         !report.history ||
         report.history.previousAccount ||
         !site.modules?.includes(feature) ||
-        Date.parse(report.current.period.from) ===
-          dashboardStart(Date.parse(report.current.period.to), span)
+        (!year &&
+          Date.parse(report.current.period.from) ===
+            dashboardStart(Date.parse(report.current.period.to), span))
       )
         continue
       const { key, saved, canRefresh } = report.history
@@ -42,9 +46,10 @@ export function targetsFor(sites: WorkspaceOverview[], period: Period) {
       const target = (step: typeof span, exact: boolean): Target => ({
         site,
         field,
-        request: { feature, key, span: step },
+        request: { feature, key, span: step, ...(exact && year && { compare: 'year' }) },
         canRefresh,
         exact,
+        needed: exact,
         through,
         at: saved.find((p) => p.span === step)?.at,
       })
@@ -53,6 +58,8 @@ export function targetsFor(sites: WorkspaceOverview[], period: Period) {
       const longer = steps.find((step) => step > span)
       const shorter = steps.findLast((step) => step < span)
       for (const step of [longer, shorter]) if (step) targets.push(target(step, false))
+      if (year && span !== 480 && !steps.includes(480))
+        targets.push({ ...target(480, false), needed: true })
     }
   return targets
 }

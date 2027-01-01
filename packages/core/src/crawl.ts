@@ -8,6 +8,8 @@ import {
 } from '@crawlfoundry/contracts/evidence'
 import { withinCrawl, type CrawlScope, type FetchPage } from '@crawlfoundry/contracts/fetch'
 import { splitKey } from '@crawlfoundry/contracts/site-hosts'
+import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { CrawlGraph } from './crawl-graph.ts'
 import type { PageSignals, Redirect } from './page-relations.ts'
 import { ruleVersion } from './rules.ts'
 import { CrawlQueue } from './crawl-queue.ts'
@@ -23,7 +25,7 @@ import {
   decode,
   journalEntry,
 } from './crawl-journal.ts'
-import { type Link, balanceLinks, finalize } from './crawl-evidence.ts'
+import { type LinkRow, linkRows, finalize } from './crawl-evidence.ts'
 
 export { requestLimit, defaultClickDepth, trapPath, variantKey, variantBudget } from './crawl-queue.ts'
 export { retryPauses, throttleBudget, addPoint } from './crawl-requests.ts'
@@ -63,7 +65,7 @@ export type Discovery = {
   retries?: readonly number[] | undefined
   // Receives the HTML of each freshly analyzed page and returns its resource
   // counts. The journal keeps them, and a replayed page hands them to restore.
-  measure?: ((path: string, html: string) => unknown) | undefined
+  measure?: ((path: string, html: string, nodes?: Tree.Element[]) => unknown) | undefined
   restore?: ((path: string, resources: unknown) => void) | undefined
   // Receives the live state about every crawlPulseEvery ms while the crawl runs.
   // A slow or failed write is skipped and never stops the crawl.
@@ -79,8 +81,8 @@ export type CrawlOutcome = {
   mode: CrawlMode
   stop?: CrawlStop | undefined
   // Total waiting for rate limited answers and how many answers asked for it.
-  paused: number
-  throttled: number
+  paused: number | null
+  throttled: number | null
   log: FetchLog[]
   // Paths robots.txt refused, counted per run with up to four examples.
   blocked: number
@@ -113,6 +115,7 @@ function crawlFailures(queue: CrawlQueue) {
   const blockedPaths: string[] = []
   const failedPages: FailedPage[] = []
   const blocked = new Set<string>()
+  const unknownPolicy = new Set<string>()
   const failed = new Set<string>()
   const looped = new Set<string>()
   let streak = 0
@@ -123,14 +126,25 @@ function crawlFailures(queue: CrawlQueue) {
     else streak = network ? streak + 1 : 0
   }
 
-  function refused(path: string, host: string | undefined, { reason }: Observation & { ok: false }) {
+  function refused(
+    path: string,
+    host: string | undefined,
+    { reason, redirectCause, unreadable }: Observation & { ok: false },
+  ) {
     // A failed start, cancellation or loss of permission stops publication.
-    if (path === queue.first) return { ok: false, reason } as const
+    if (path === queue.first)
+      return { ok: false, reason, ...(redirectCause && { redirectCause }) } as const
     const network = networkFailure(reason)
     track(host, network)
+    // The end stays open, so nothing is known about the page. Older journals name no cause.
+    if (redirectCause && redirectCause !== 'loop' && redirectCause !== 'missing') {
+      // Only a chain cut by our limit can hide a page. Another host is not part of the crawl.
+      queue.note('skipped', redirectCause === 'limit')
+      return 'next'
+    }
     if (network || reason === 'redirect') {
       failed.add(path)
-      if (reason === 'redirect') looped.add(path)
+      if (redirectCause === 'loop' || redirectCause === 'missing') looped.add(path)
       if (!host && failedPages.length < failedExamples)
         failedPages.push({
           path,
@@ -145,6 +159,12 @@ function crawlFailures(queue: CrawlQueue) {
       return 'next'
     }
     if (reason === 'robots' || reason === 'unsupported' || reason === 'oversize') {
+      // An unreadable policy proves no rule for this path, but hides the page.
+      if (unreadable) {
+        unknownPolicy.add(path)
+        queue.note('unreachable')
+        return 'next'
+      }
       if (reason === 'robots') {
         blocked.add(path)
         if (blocked.size <= blockedExamples && !host) blockedPaths.push(path)
@@ -159,6 +179,7 @@ function crawlFailures(queue: CrawlQueue) {
     recovered: (host: string | undefined) => track(host, false),
     refused,
     blocked,
+    unknownPolicy,
     blockedPaths,
     failed,
     failedPages,
@@ -177,7 +198,9 @@ function crawlReport(queue: CrawlQueue, discovery: Discovery, resolve: (path: st
   const log: FetchLog[] = []
   const signals = new Map<string, PageSignals>()
   const redirects = new Map<string, Redirect[]>()
-  const edges: Link[][] = []
+  const edges: LinkRow[] = []
+  const row = linkRows(queue.requestCap)
+  const graph = new CrawlGraph(queue.requestCap)
   let captured = 0
 
   function snapshot(interim: boolean) {
@@ -187,16 +210,24 @@ function crawlReport(queue: CrawlQueue, discovery: Discovery, resolve: (path: st
       : pages
     const { sitemaps, sitemapState } = queue
     const { blocked, failed, looped } = failures
-    const state = sitemapState && { ...sitemapState, blocked, failed }
+    const state = sitemapState && {
+      ...sitemapState,
+      blocked,
+      failed,
+      unknownPolicy: failures.unknownPolicy,
+    }
+    // A page robots.txt blocks passes no link on, so it leaves the link graph whole.
+    const whole = !interim && queue.whole && !queue.limited
     return finalize(
       records,
       edges,
+      graph,
       visited,
       signals,
       redirects,
       resolve,
       sitemaps,
-      !interim && queue.whole,
+      whole,
       state,
       looped,
     )
@@ -231,7 +262,8 @@ function crawlReport(queue: CrawlQueue, discovery: Discovery, resolve: (path: st
         status: reply.status,
         facts: null,
         outgoing: 0,
-        issues: [{ rule: 'http_error', severity: 'error' }],
+        // An empty answer (204) is no error, but it holds no page either.
+        issues: reply.status === 204 ? [] : [{ rule: 'http_error', severity: 'error' }],
       })
       log.push(entry)
       return
@@ -251,26 +283,24 @@ function crawlReport(queue: CrawlQueue, discovery: Discovery, resolve: (path: st
       interned.set(url, url)
       return [url]
     })
-    signals.set(reply.path, data.signals)
+    graph.add(from, data.signals, resolve)
+    signals.set(reply.path, { ...data.signals, links: null, layout: [], nofollow: [] })
     const { facts, issues, links, limited: trimmed } = data
-    queue.describe(path, facts)
+    queue.describe(path, reply.path, facts)
     if (trimmed) queue.note('skipped', true)
     pages.push({ path: reply.path, status: 200, facts, issues, outgoing: links.length })
     log.push(entry)
     // A replayed page gets the resource counts its first fetch measured.
     if (fromJournal && reply.resources !== undefined) discovery.restore?.(reply.path, reply.resources)
     queue.follow(path, links, resolve)
-    edges.push(links.map((link) => ({ from, ...link })))
+    edges.push(row(from, links))
     captured += links.length
-    if (captured > runLinkLimit) {
-      queue.note('skipped', true)
-      balanceLinks(edges)
-      captured = runLinkLimit
-    }
     return facts
   }
 
   function finish(details: CrawlData, requests: ReturnType<typeof crawlRequests>) {
+    // The evidence cap limits stored examples, not the measured link graph.
+    if (captured > runLinkLimit) queue.note('skipped', true)
     const { mode, stop, limited, variantsSkipped, sitemapUnchecked } = queue
     const { paused, throttled } = requests
     const crawl: CrawlOutcome = {
@@ -335,14 +365,23 @@ export async function collect(
     if (replaying) replayedPages = pages.length
     replaying = false
   }
-  const replayed = () => {
-    const entry = replaying ? journalEntry(journal?.replay[seq]) : undefined
+  let batch = journal?.replay ?? []
+  let offset = 0
+  const replayed = async () => {
+    if (!replaying) return
+    if (seq === offset + batch.length && journal?.read) {
+      batch = await journal.read(seq)
+      signal.throwIfAborted()
+      offset = seq
+    }
+    const entry = journalEntry(batch[seq - offset])
     if (!entry || entry.v !== ruleVersion) stopReplay()
     return replaying ? entry : undefined
   }
   const record = async (entry: JournalEntry) => {
     const position = seq++
-    if (journal && !replaying) await journal.record(position, entry)
+    if (journal && !replaying)
+      await journal.record(position, { ...entry, throttle: requests.snapshot() })
   }
 
   function checkpointDueNow() {
@@ -365,7 +404,7 @@ export async function collect(
     })
 
   async function loadSitemap(read: () => Promise<SitemapResult>): Promise<SitemapResult> {
-    const prior = replayed()
+    const prior = await replayed()
     if (prior && 'sitemap' in prior && !('fallback' in prior)) {
       seq++
       return 'denied' in prior.sitemap
@@ -379,6 +418,18 @@ export async function collect(
     return extra
   }
 
+  // Bound retained language pairs before writing a checkpoint or keeping the page.
+  let pairs = 0
+  function limitAlternates(reply: Observation) {
+    if (!reply.ok || !reply.analysis || reply.analysis === 'oversize') return
+    const { signals, facts } = reply.analysis
+    pairs += signals.pairs ?? signals.alternates?.size ?? 0
+    if (pairs > 50_000 && signals.pairs) {
+      signals.alternates = null
+      if (facts.technical) facts.technical.incompleteAlternates = true
+    }
+  }
+
   async function applyObservation(
     path: string,
     host: string | undefined,
@@ -387,6 +438,7 @@ export async function collect(
   ) {
     checked++
     const { planned } = queue
+    limitAlternates(reply)
     requests.completed(reply, fromJournal, planned)
     await record({
       v: ruleVersion,
@@ -397,10 +449,12 @@ export async function collect(
     })
     signal.throwIfAborted()
     if (!reply.ok) return failures.refused(path, host, reply)
+    if (reply.status === 204 && path === queue.first)
+      return { ok: false, reason: 'unsupported' } as const
     failures.recovered(host)
     const facts = report.accept(path, reply, fromJournal)
     if (typeof facts === 'string') return { ok: false, reason: facts } as const
-    if (facts && path === '/' && sitemap && queue.canReadSitemap) {
+    if (path === '/' && sitemap && queue.canReadSitemap) {
       const extra = await loadSitemap(sitemap)
       if ('denied' in extra) return { ok: false, reason: 'denied' } as const
       queue.sitemap(extra, facts)
@@ -423,7 +477,10 @@ export async function collect(
     if (remaining === undefined) return 'stop'
     const replay =
       prior && 'path' in prior && prior.path === path ? decode(prior.observation) : undefined
-    if (replay) return applyObservation(path, host, replay, true)
+    if (replay) {
+      requests.restore(prior?.throttle)
+      return applyObservation(path, host, replay, true)
+    }
     stopReplay()
     const reply = await requests.read(path, index, remaining, loadFallback)
     if (typeof reply !== 'string') return applyObservation(path, host, reply, false)
@@ -443,12 +500,13 @@ export async function collect(
         await progress(report.snapshot(true))
         signal.throwIfAborted()
       }
-      let prior = replayed()
+      let prior = await replayed()
       if (prior && 'fallback' in prior) {
+        requests.restore(prior.throttle)
         requests.fallBack(prior.sitemap)
         seq++
         if ('denied' in prior.sitemap) return { ok: false, reason: 'denied' } as const
-        prior = replayed()
+        prior = await replayed()
       }
       const result = await visit(path, index, prior)
       if (result === 'stop') break
@@ -458,6 +516,7 @@ export async function collect(
     await requests.finish()
   }
 
+  if (queue.mode === 'sitemap' && !queue.sitemaps?.size) queue.note('skipped', true)
   const details = report.snapshot(false)
   // Without a further candidate the loop ends before its next checkpoint.
   // Save the finished report once if the rule is due. A copy keeps the result intact.

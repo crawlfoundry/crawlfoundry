@@ -18,7 +18,7 @@ import { Progress, Start, useStartState } from './start.tsx'
 import { canApply } from './work-assignment.tsx'
 import { SearchComparison } from './search-comparison.tsx'
 
-const explanation = {
+export const explanation = {
   open: 'openInfo',
   waiting: 'waitingInfo',
   declined: 'declinedInfo',

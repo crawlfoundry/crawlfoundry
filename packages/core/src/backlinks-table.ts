@@ -136,7 +136,8 @@ const authorityWithin = ({ minAuthority, maxAuthority }: TableRead['query']) =>
     : (authority: number | null) =>
         authority !== null && authority >= (minAuthority ?? 0) && authority <= (maxAuthority ?? 100)
 
-export function readTable(read: TableRead): BacklinkTable {
+type Rows<T = BacklinkTable> = T extends BacklinkTable ? Omit<T, 'listId'> : never
+export function readTable(read: TableRead): Rows {
   const { data, at, window, query } = read
   const { target } = query
   const isNew = (first: string | null | undefined) => !!first && first >= window.current.from
@@ -152,11 +153,13 @@ export function readTable(read: TableRead): BacklinkTable {
         }
       | undefined,
     rest = 0,
+    loaded?: number,
   ) => ({
     workspaceId: read.workspaceId,
     domain: read.domain,
     date: saved?.date ?? null,
     reported: saved?.partial && saved.total !== undefined ? saved.total : null,
+    ...(saved?.partial && !target && loaded !== undefined && { partial: true, loaded }),
     ...(saved?.excerpt && {
       excerpt: { ...saved.excerpt, ...(rest && !inParts && { rest: Math.ceil(rest / partRows) }) },
     }),
@@ -201,7 +204,7 @@ export function readTable(read: TableRead): BacklinkTable {
     const rest = current?.excerpt ? besides(data, at, current.date).size : 0
     return {
       about: {
-        ...head(about, rest),
+        ...head(about, rest, current?.links.length),
         ...(target && { loaded: current?.links.length ?? 0, partial: !!current?.partial }),
       },
       rows: target ? rows.filter((row) => inTarget(row.to, read.domain, target)) : rows,
@@ -311,7 +314,7 @@ export function readTable(read: TableRead): BacklinkTable {
     }
     return {
       table: 'domains',
-      ...(links ? links.about : head(current, only.length)),
+      ...(links ? links.about : head(current, only.length, current?.report.rows.length)),
       ...paged<Row>(
         all,
         query,
@@ -414,7 +417,7 @@ export function readTable(read: TableRead): BacklinkTable {
     const rows: Row[] = links ? targetAnchors(links.rows, read.domain) : whole
     return {
       table: 'anchors',
-      ...(links ? links.about : head(current)),
+      ...(links ? links.about : head(current, 0, whole.length)),
       ...paged<Row>(
         rows,
         query,
@@ -445,7 +448,7 @@ export function readTable(read: TableRead): BacklinkTable {
   return pageTable(read)
 }
 
-function pageTable(read: TableRead): BacklinkTable {
+function pageTable(read: TableRead): Rows {
   const { data, at, query } = read
   const { target } = query
   const report = newest(data.reports.linkPages, at)
@@ -460,6 +463,7 @@ function pageTable(read: TableRead): BacklinkTable {
     domain: read.domain,
     date: current?.date ?? null,
     reported: report?.partial ? (report.total ?? null) : null,
+    ...(report?.partial && !target && { partial: true, loaded: whole.length }),
     ...(report?.excerpt && { excerpt: report.excerpt }),
     ...(target && { loaded: whole.length, partial: !!current?.partial }),
     ...paged<Row>(

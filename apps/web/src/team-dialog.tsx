@@ -8,16 +8,18 @@ import {
   type Spending,
   type TeamView,
 } from '@crawlfoundry/contracts/organization'
-import { Button, Dialog, Field, Icon, Loading } from '@crawlfoundry/ui'
+import { Button, Dialog, Field, Icon, StepDialog, type DialogStep } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
 import { orgApi } from './organization-api.ts'
 import { displayDate } from './context.ts'
+import { invitationUrl } from './paths.ts'
 import { useExpired } from './evidence.tsx'
 import type { Label } from './messages.ts'
 import type { OrganizationPage } from './organization-context.ts'
 import { assignable, forScope, memberPermission, samePermission, scopes } from './team-access.ts'
-import { Permissions, Rights, area, roleLabel } from './team-permissions.tsx'
+import { AccessField, AreaFields, choosesArea, Rights, area, roleLabel } from './team-permissions.tsx'
 import { useAllowance } from './team-spending.tsx'
+import { useNarrow } from './window-frame.tsx'
 
 export type Intent =
   | { action: 'invite'; email?: string }
@@ -94,13 +96,13 @@ function titleOf(intent: Intent, t: Page['t']) {
   return t(buttons[intent.action])
 }
 
-function InviteLink({
+export function InviteLink({
   page,
   link,
   email,
   close,
 }: {
-  page: Page
+  page: Pick<Page, 't' | 'locale'>
   link: Link
   email: string
   close: () => void
@@ -109,7 +111,7 @@ function InviteLink({
   const [copy, setCopy] = useState<Label>('tmCopy')
   const text = useRef<HTMLElement>(null)
   const expired = useExpired(link.expiresAt)
-  const url = new URL('/invite#' + link.token, location.origin).href
+  const url = invitationUrl(link.token)
   const copyLink = async () => {
     await navigator.clipboard.writeText(url)
     setCopy('copied')
@@ -212,6 +214,15 @@ function Consequence({
   )
 }
 
+function sendByMail(view: TeamView, intent: Intent) {
+  // With a mail server the invitation goes out directly. The link alone stays possible.
+  return (
+    view.mail &&
+    (intent.action === 'invite' ||
+      (intent.action === 'renew' && intent.invitation.delivery !== 'failed'))
+  )
+}
+
 type Props = {
   page: Page
   intent: Intent
@@ -235,11 +246,14 @@ export function TeamDialog({ page, intent, close }: Props) {
     intent.action === 'permissions' ? intent.member : undefined,
   )
   const { spending } = allowed
+  const fields = useRef<HTMLDivElement>(null)
+  const narrow = useNarrow(fields, 480)
   const [address, setAddress] = useState(intent.action === 'invite' ? (intent.email ?? '') : '')
   const [confirmation, setConfirmation] = useState('')
   const [failure, setFailure] = useState<Label>()
   const [link, setLink] = useState<Link>()
   const [busy, setBusy] = useState(false)
+  const [step, setStep] = useState(0)
   const submitting = useRef(false)
   const email =
     'member' in intent
@@ -252,8 +266,7 @@ export function TeamDialog({ page, intent, close }: Props) {
   }
   if (link) return <InviteLink page={page} link={link} email={email} close={dismiss} />
   const editing = intent.action === 'invite' || intent.action === 'permissions'
-  // With a mail server the invitation goes out directly. The link alone stays possible.
-  const mailing = view.mail && (action === 'invite' || action === 'renew')
+  const mailing = sendByMail(view, intent)
   const confirm = action === 'leave' ? organization.name : action === 'transferOwner' ? email : undefined
   const accessChanged =
     intent.action !== 'permissions' || !samePermission(memberPermission(intent.member), permission)
@@ -327,98 +340,137 @@ export function TeamDialog({ page, intent, close }: Props) {
       })
   }
 
-  return (
-    <Dialog title={titleOf(intent, t)} close={dismiss} closeLabel={t('close')}>
-      {stale ? (
-        busy ? (
-          <Loading label={t('loading')} />
-        ) : (
-          <p role="alert">{t('tmStale')}</p>
-        )
-      ) : (
-        <form
-          className="tm-dialog stack"
-          onSubmit={(event) => {
-            event.preventDefault()
-            submit(mailing)
-          }}
-        >
-          <div className="tm-scroll">
-            <fieldset className="stack" disabled={busy}>
-              {editing ? (
-                <div className="tm-access">
-                  <div className="stack">
-                    {action === 'invite' ? (
-                      <Field
-                        label={t('email')}
-                        type="email"
-                        name="email"
-                        autoComplete="off"
-                        value={address}
-                        change={setAddress}
-                      />
-                    ) : (
-                      <p className="tm-who">
-                        <strong>
-                          <bdi>{'member' in intent ? intent.member.name : email}</bdi>
-                        </strong>
-                        <span className="sub">
-                          <bdi>{email}</bdi>
-                        </span>
-                      </p>
-                    )}
-                    <Permissions value={permission} update={setPermission} t={t} view={view} />
-                    {allowed.field}
-                    {action === 'permissions' && accessChanged && (
-                      <p className="sub">{t('tmChangeHint')}</p>
-                    )}
-                  </div>
-                  <Rights access={permission} t={t} />
-                </div>
-              ) : (
-                <Consequence
-                  page={page}
-                  intent={intent}
-                  email={email}
-                  mailing={mailing}
-                  confirm={confirm}
-                  confirmation={confirmation}
-                  setConfirmation={setConfirmation}
+  const problem = failure && (
+    <p className="tm-failure" role="alert">
+      {t(failure)}
+    </p>
+  )
+  if (stale && !busy)
+    return (
+      <Dialog title={titleOf(intent, t)} close={dismiss} closeLabel={t('close')}>
+        <p role="alert">{t('tmStale')}</p>
+      </Dialog>
+    )
+  const linkOnly = !view.mail && (action === 'invite' || action === 'renew') && (
+    <p className="sub">{t('tmLinkOnly')}</p>
+  )
+  const hint = action === 'permissions' && accessChanged && <p className="sub">{t('tmChangeHint')}</p>
+  const asked = { value: permission, update: setPermission, t, view }
+  const wheres = editing && choosesArea(permission)
+  // On a phone the budget has a step of its own.
+  const apart = narrow && !!allowed.field
+  const editSteps = (): DialogStep[] => [
+    {
+      id: 'access',
+      label: t('tmKind'),
+      ready: (action !== 'invite' || address.trim() !== '') && (apart || spending !== null),
+      content: (
+        <>
+          {linkOnly}
+          <div className="tm-access" ref={fields}>
+            <div className="stack">
+              {action === 'invite' ? (
+                <Field
+                  label={t('email')}
+                  type="email"
+                  name="email"
+                  autoComplete="off"
+                  value={address}
+                  change={setAddress}
                 />
+              ) : (
+                <p className="tm-who">
+                  <strong>
+                    <bdi>{'member' in intent ? intent.member.name : email}</bdi>
+                  </strong>
+                  <span className="sub">
+                    <bdi>{email}</bdi>
+                  </span>
+                </p>
               )}
-            </fieldset>
+              <AccessField {...asked} />
+              {!apart && allowed.field}
+              {!wheres && hint}
+            </div>
+            <Rights access={permission} t={t} />
           </div>
-          {failure && (
-            <p className="tm-failure" role="alert">
-              {t(failure)}
-            </p>
-          )}
-          <div className="actions end">
-            {mailing && (
-              <Button
-                variant="link"
-                className="tm-only-link"
-                disabled={!valid || busy}
-                onClick={() => submit(false)}
-              >
-                {t('tmOnlyLink')}
-              </Button>
-            )}
-            <Button disabled={busy} onClick={dismiss}>
-              {t('cancel')}
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={!valid || busy}
-              className={editing || action === 'renew' ? '' : 'tm-destructive'}
-              icon={busy ? 'loading' : undefined}
-            >
-              {t(mailing ? (action === 'renew' ? 'tmResend' : 'tmSend') : buttons[action])}
-            </Button>
-          </div>
-        </form>
-      )}
-    </Dialog>
+          {!wheres && !apart && problem}
+        </>
+      ),
+    },
+    ...(apart
+      ? [
+          {
+            id: 'spending',
+            label: t('buTitle'),
+            ready: spending !== null,
+            content: (
+              <>
+                {allowed.field}
+                {!wheres && problem}
+              </>
+            ),
+          },
+        ]
+      : []),
+    ...(wheres
+      ? [
+          {
+            id: 'where',
+            label: t('sites'),
+            content: (
+              <>
+                <AreaFields {...asked} />
+                {hint}
+                {problem}
+              </>
+            ),
+          },
+        ]
+      : []),
+  ]
+  const steps = editing
+    ? editSteps()
+    : [
+        {
+          id: 'confirm',
+          label: titleOf(intent, t),
+          content: (
+            <>
+              {linkOnly}
+              <Consequence
+                page={page}
+                intent={intent}
+                email={email}
+                mailing={mailing}
+                confirm={confirm}
+                confirmation={confirmation}
+                setConfirmation={setConfirmation}
+              />
+              {problem}
+            </>
+          ),
+        },
+      ]
+  return (
+    <StepDialog
+      title={titleOf(intent, t)}
+      closeLabel={t('close')}
+      close={dismiss}
+      busy={busy}
+      steps={steps}
+      turned={setStep}
+      other={
+        mailing && step >= steps.length - 1
+          ? { label: t('tmOnlyLink'), ready: valid, run: () => submit(false) }
+          : undefined
+      }
+      finish={{
+        label: t(mailing ? (action === 'renew' ? 'tmResend' : 'tmSend') : buttons[action]),
+        ready: valid,
+        className: editing || action === 'renew' ? undefined : 'tm-destructive',
+        run: () => submit(mailing),
+      }}
+    />
   )
 }

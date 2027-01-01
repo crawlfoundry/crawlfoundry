@@ -215,7 +215,7 @@ export function FetchNote({ label }: { label: Label }) {
   const { t } = usePage()
   return (
     <span className="sub ca-muted">
-      {t(label)} {label === 'caNoSupplier' && <ProviderLinkAction />}
+      {t(label)} {label === 'caNoSupplier' && <ProviderLinkAction variant="plain" />}
     </span>
   )
 }
@@ -226,12 +226,15 @@ export function FetchButton({
   domain,
   label,
   small = false,
+  first = false,
 }: {
   shared: Shared
   lines: Line[]
   domain: string
   label?: string
   small?: boolean
+  // The action of an empty view.
+  first?: boolean
 }) {
   const { t } = usePage()
   const price = usePriceText(shared, lines)
@@ -244,9 +247,9 @@ export function FetchButton({
   const name = t('caFetchFor', { domain })
   return (
     <Button
-      variant="ghost"
+      variant={first ? 'primary' : 'ghost'}
       icon="download"
-      className={small ? 'ca-fetch small' : 'ca-fetch'}
+      className={first ? undefined : small ? 'ca-fetch small' : 'ca-fetch'}
       disabled={shared.busy}
       aria-label={label ? text + ' · ' + name : name}
       onClick={() => shared.buy(lines)}

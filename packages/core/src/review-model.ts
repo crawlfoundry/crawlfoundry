@@ -73,12 +73,13 @@ const Reply = z.object({ usable: z.boolean(), answer: z.string().nullish() })
 // Word stems of a promise that costs the company something.
 const promises =
   /erstatt|rückzahl|geld zurück|rabatt|gutschein|gutschrift|preisnachlass|entschädig|umtausch|ersatz|ersetz|garanti|kostenlos|kostenfrei|gratis|umsonst|refund|replac|guarant|reimburs|money back|discount|voucher|coupon|compensat|free of charge|for free|complimentary|rembours|remise|reembols|descuento|rimbors|sconto|terugbetal|korting/giu
-const amounts = /\d[\d.,]*\s?(?:%|prozent|percent|€|eur\b|euro|\$|usd|chf|£)|[€$£]\s?\d[\d.,]*/giu
+const amounts =
+  /(?<!\d)(?<!\d[.,]+)\d[\d.,]*\s?(?:%|prozent|percent|€|eur\b|euro|\$|usd|chf|£)|[€$£]\s?\d[\d.,]*/giu
 const contacts =
-  /\S+@\S+|(?:https?:\/\/|www\.)\S+|\b[\p{L}\d-]+\.(?:de|com|net|org|at|ch|eu|info|io|shop|app)\b|\+?\d(?:[\s/()-]*\d){5,}/giu
+  /(?<!\S)\S+@\S+|(?:https?:\/\/|www\.)\S+|\b(?<!\b[\p{L}\d-]+)[\p{L}\d-]+\.(?:de|com|net|org|at|ch|eu|info|io|shop|app)\b|\+?\d(?:[\s/()-]*\d){5,}/giu
 const people = /\b(?:Herrn?|Frau|Mrs?|Ms|Dr)\b\.?\s+\p{Lu}\p{L}+/gu
 const numbers = /\d+/gu
-const placeholders = /\[[^\]]*\]|\{[^}]*\}|<[^>]*>|_{3,}|\bXX+\b/u
+const placeholders = /\[[^[\]]*\]|\{[^{}]*\}|<[^<>]*>|_{3,}|\bXX+\b/u
 const denied = /\b(?:kein\p{L}*|nie|niemals|nicht|ohne|no|not|never|without|cannot|\p{L}+n['’]t)\b/iu
 const bare = (value: string) => value.toLowerCase().replace(/[\s.,]+/gu, '')
 const parts = (text: string, pattern: RegExp) => (text.match(pattern) ?? []).map(bare)

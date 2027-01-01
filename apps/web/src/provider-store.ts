@@ -1,3 +1,4 @@
+import { amountOf } from './order-money-data.ts'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { hc } from 'hono/client'
 import type { ProvidersApi } from '@crawlfoundry/server/providers'
@@ -88,10 +89,7 @@ const texts = (value: unknown) =>
 const decimal = (value: string) => value.trim().replace(',', '.')
 // An amount in euros as somebody types it, in cents. -1 is not an amount.
 export const cents = (value: string) => {
-  const amount = decimal(value)
-  if (!/^\d{1,7}(\.\d{1,2})?$/.test(amount)) return -1
-  const [whole = '0', fraction = ''] = amount.split('.')
-  return Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
+  return /^\d{1,7}(?:[.,]|$)/.test(value.trim()) ? (amountOf(value) ?? -1) : -1
 }
 const amount = (value: number) => (value % 100 ? (value / 100).toFixed(2) : String(value / 100))
 // An amount of a draft without needless decimals, such as 20 €.

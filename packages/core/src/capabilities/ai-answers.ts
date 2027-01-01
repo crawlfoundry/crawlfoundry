@@ -9,6 +9,8 @@ import {
   CitationsInput,
   CitedQuestions,
   CitedQuestionsInput,
+  ExplorationAnswer,
+  ExplorationInput,
   Explorations,
   ExplorationsInput,
   sample,
@@ -27,6 +29,7 @@ import {
   readAnswerDetail,
   readCitationQuestions,
   readCitations,
+  readExploration,
   readQuestion,
   storeDocument,
 } from '../index.ts'
@@ -147,7 +150,14 @@ const explorations = capability({
   input: ExplorationsInput,
   output: Explorations,
   rest: { method: 'GET', path: '/ai/explorations' },
-  untrusted: ['items.question', 'items.results.brands', 'items.results.excerpt', 'items.brand'],
+  untrusted: [
+    'items.question',
+    'items.results.label',
+    'items.results.model',
+    'items.results.brands',
+    'items.results.excerpt',
+    'items.brand',
+  ],
   example: {},
   async run({ db, actor, site, page, channel }, { search = '' }) {
     const start = offset(page)
@@ -161,18 +171,77 @@ const explorations = capability({
         items: items.map(({ results, ...row }) => ({
           ...{ id: row.id, question: row.text, brand: row.brand, market: row.market },
           ...{ language: row.language, askedAt: instant(row.createdAt), promptId: row.savedPromptId },
-          results: results.map(({ provider, label, model, state, response, ...result }) => ({
-            ...{ provider, label, model },
-            state: state === 'completed' && response === null ? ('not_shared' as const) : state,
-            mentioned: response === null ? null : result.mentioned,
-            cited: response === null ? null : result.cited,
-            ...{ brands: result.brands, citations: result.citations.length },
-            excerpt: response && response.slice(0, length),
-          })),
+          // The initial rows are placeholders until all models have returned.
+          ...(row.state === 'running' && { running: true as const }),
+          results: (row.state === 'running' ? [] : results).map(
+            ({ provider, label, model, state, response, ...result }) => ({
+              ...{ provider, label, model },
+              state: state === 'completed' && response === null ? ('not_shared' as const) : state,
+              mentioned: response === null ? null : result.mentioned,
+              cited: response === null ? null : result.cited,
+              ...{ brands: result.brands, citations: result.citations.length },
+              excerpt: response && response.slice(0, length),
+            }),
+          ),
         })),
       },
       ...{ total, next: next < total && items.length ? String(next) : null, source: 'mixed', link },
       asOf: items[0]?.createdAt,
+    }
+  },
+})
+
+const exploration = capability({
+  id: 'ai_visibility.exploration',
+  right: 'read',
+  title: { de: 'Antwort auf eine Einzelfrage', en: 'One model answer' },
+  text: {
+    de: 'Lies die Antwort eines Modells mit Zitaten und Quellen. Für weitere Seiten nutze textNext und linksNext.',
+    en: 'Read one model answer with citations and sources. Continue with textNext and linksNext.',
+  },
+  input: ExplorationInput,
+  output: ExplorationAnswer,
+  rest: { method: 'GET', path: '/ai/explorations/{explorationId}/{provider}' },
+  untrusted: ['question', 'model', 'text', 'citations', 'sources'],
+  example: { explorationId: sample.exploration, provider: 'local' },
+  async run({ db, actor, site, channel }, { explorationId, provider, textFrom = 0, linksFrom = 0 }) {
+    const row = await readExploration(db, actor, site.id, explorationId)
+    const result = row.results.find((item) => item.provider === provider)
+    if (!result) throw new Fault('not_found')
+    const state = row.state === 'running' ? ('running' as const) : result.state
+    if (state === 'completed' && result.response === null) throw new Fault('not_shared')
+    const { response, citations, sources } =
+      state === 'completed' ? result : { response: null, citations: [], sources: [] }
+    const { characters, links } = readable[channel]
+    const length = response?.length ?? 0
+    let end = textFrom + characters
+    if (response && end < length && /[\uD800-\uDBFF]/.test(response.charAt(end - 1))) end--
+    const until = linksFrom + links
+    return {
+      data: {
+        ...{
+          explorationId,
+          provider,
+          state,
+          model: result.model,
+          question: row.text,
+          askedAt: instant(row.createdAt),
+        },
+        ...{
+          text: response?.slice(textFrom, end) ?? null,
+          textFrom,
+          characters: length,
+          textNext: end < length ? end : null,
+        },
+        ...{ citationCount: citations.length, sourceCount: sources.length },
+        citations: citations.slice(linksFrom, until),
+        sources: sources.slice(linksFrom, until),
+        linksFrom,
+        linksNext: until < Math.max(citations.length, sources.length) ? until : null,
+      },
+      asOf: row.createdAt,
+      source: 'mixed',
+      link,
     }
   },
 })
@@ -382,13 +451,13 @@ export const answerTools = [
       name: 'ai_answers',
       title: { de: 'Antworten der KI-Assistenten', en: 'Answers of AI assistants' },
       text: {
-        de: 'Was KI-Assistenten wörtlich geantwortet haben. list: Antworten mit Auszug, filterbar nach Frage, Assistent und Nennung. origin app: die App, wie Menschen sie nutzen, search: Antworten in der Google-Suche, api: das Modell über seine Schnittstelle, was von der App abweichen kann. answer: eine Antwort im vollen Wortlaut mit Marken und Quellen. explorations: früher einzeln gestellte Fragen. cited_pages und cited_domains: Seiten und Domains, die Antworten verlinken. cited_questions: die Fragen hinter einer davon. Kostenlos.',
-        en: 'What AI assistants answered word for word. list: answers with an excerpt, by question, assistant or mention. origin app: the app people use, search: answers in Google Search, api: the model through its interface, which can differ from the app. answer: one answer in full with its brands and sources, long ones in parts through textFrom. explorations: questions asked one by one earlier. cited_pages and cited_domains: the pages and domains answers link to, owner=rival finds pages worth competing with, owner=own the pages that work already. cited_questions: the questions behind one page or domain, passed as item. Free. For figures use ai_visibility_get.',
+        de: 'Was KI-Assistenten wörtlich geantwortet haben. list: Antworten mit Auszug, filterbar nach Frage, Assistent und Nennung. origin app: die App, wie Menschen sie nutzen, search: Antworten in der Google-Suche, api: das Modell über seine Schnittstelle, was von der App abweichen kann. answer: eine Antwort im vollen Wortlaut mit Marken und Quellen. explorations: frühere Einzelfragen. Mit exploration, explorationId und provider liest du Text und Quellen seitenweise. cited_pages und cited_domains: Seiten und Domains, die Antworten verlinken. cited_questions: die Fragen hinter einer davon. Kostenlos.',
+        en: 'What AI assistants answered word for word. list: answers with an excerpt, by question, assistant or mention. origin app: the app people use, search: answers in Google Search, api: the model through its interface, which can differ from the app. answer: one answer in full with its brands and sources, long ones in parts through textFrom. explorations: earlier single questions. Use exploration with explorationId and provider, then pass textNext as textFrom and linksNext as linksFrom. cited_pages and cited_domains: the pages and domains answers link to, owner=rival finds pages worth competing with, owner=own the pages that work already. cited_questions: the questions behind one page or domain, passed as item. Free. For figures use ai_visibility_get.',
       },
     },
     {
       view: {
-        ...{ list, answer, explorations },
+        ...{ list, answer, explorations, exploration },
         ...{ cited_pages: pages, cited_domains: domains, cited_questions: questions },
       },
     },

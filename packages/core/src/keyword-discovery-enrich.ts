@@ -1,4 +1,5 @@
 import {
+  CandidateKey,
   CandidateQuery,
   type Candidate,
   type CandidateMetrics,
@@ -32,6 +33,7 @@ export function metricInput(
   measuredAt: number,
   fetchedAt = measuredAt,
 ) {
+  if (!CandidateKey.safeParse(key).success) return null
   const value = readingMetrics(stats)
   if (!value) return null
   return {
@@ -83,10 +85,15 @@ export function toCandidate(row: store.CandidateRow): Enriched {
     words: row.words,
     question: row.question,
     sources: row.sources as Candidate['sources'],
+    ...(row.origins?.length && { origins: row.origins }),
+    ...(row.sharedSearch && { sharedSearch: row.sharedSearch }),
     provenance: row.provenance as Candidate['provenance'],
     saved: row.saved,
     ...(row.hidden && { hidden: true as const }),
     metrics: toMetrics(row),
+    aiRequests: row.aiRequests ?? null,
+    aiRequestsReason: row.aiRequestsReason ?? (row.aiRequests ? null : 'unknown'),
+    citations: row.citations ?? [],
     position:
       row.position === null || row.position_source === null
         ? null
@@ -102,7 +109,7 @@ export function toCandidate(row: store.CandidateRow): Enriched {
 // The charge belongs to the discovery order, so the reading itself is free.
 // Figures of the second supplier stay under its name. A saved keyword reads them from there.
 export function purchasedReading(row: store.CandidateRow) {
-  if (!row.measured_at || row.supplier) return null
+  if (!row.measured_at || row.supplier || row.from_answer) return null
   const value = Statistics.safeParse({
     volume: row.volume,
     difficulty: row.difficulty,
@@ -125,16 +132,21 @@ export function purchasedReading(row: store.CandidateRow) {
   }
 }
 
-// The request filters in storage terms. Included and excluded words fold
-// like candidate keys.
+function filterKey(value: string, path: string) {
+  const key = fold(value)
+  if (!key) throw new Fault('invalid_request', { fields: [{ path, issue: 'use_letters_or_numbers' }] })
+  return key
+}
+
+// Exclusions keep punctuation, unlike candidate keys.
 export function candidateFilter(raw: unknown) {
   const q = CandidateQuery.parse(raw)
   return {
     ...q,
-    include: q.include?.map(fold).filter(Boolean),
-    exclude: q.exclude?.map(fold).filter(Boolean),
-    starts: q.starts ? fold(q.starts) || undefined : undefined,
-    exact: q.exact ? fold(q.exact) || undefined : undefined,
+    tab: q.groupedQuestions && q.tab === 'questions' ? ('all' as const) : q.tab,
+    include: q.include?.map((term, i) => filterKey(term, 'filter.include.' + i)),
+    starts: q.starts === undefined ? undefined : filterKey(q.starts, 'filter.starts'),
+    exact: q.exact === undefined ? undefined : filterKey(q.exact, 'filter.exact'),
   }
 }
 
@@ -181,7 +193,7 @@ export function stale(run: store.RunRow, now: number) {
 // fills in what nobody has computed for the current keywords yet, dated so that the next
 // person computes it again.
 function isProgram(actor: Principal) {
-  if (actor.kind === 'own_agent') throw new Fault('forbidden')
+  if (actor.kind === 'own_agent' || actor.kind === 'chat') throw new Fault('forbidden')
   return actor.kind !== 'session'
 }
 const programStamp = (run: store.RunRow) => run.updated_at - 1
@@ -231,7 +243,10 @@ export async function enrich(tx: Tx, s: Scope, run: store.RunRow, now: number) {
         url: position?.url ?? null,
         origin: position?.source ?? null,
         topic: topicOf.get(r.key) ?? null,
-        terms: [...new Set(tokens(r.phrase, run.language))].slice(0, 40),
+        terms: [...new Set(tokens(r.phrase, run.language).filter((term) => term.length <= 80))].slice(
+          0,
+          40,
+        ),
       }
     }),
     topics.slice(0, 5000).map((t, rank) => ({ id: t.id, rank, name: t.name.slice(0, 120) })),

@@ -5,13 +5,13 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { sql, type SQL } from 'drizzle-orm'
-import { z } from 'zod'
+import { sql } from 'drizzle-orm'
 import { changeAccount, importKeywords, personalAccount, trashService } from '@crawlfoundry/core'
+import { getSettings, updateSettings } from '@crawlfoundry/core'
 import { keywordDiscovery as store } from '@crawlfoundry/database'
 import { setup } from '../setup.ts'
-import { candidateFilter, refreshEnrichment } from '../../packages/core/src/keyword-discovery-enrich.ts'
-import { moduleCommand, moduleQuery } from '../../packages/core/src/modules.ts'
+import { pageCandidates } from './keyword-discovery-page.ts'
+import { moduleCommand } from '../../packages/core/src/modules.ts'
 import { code, denied, fanout, overview, world } from './keyword-discovery-fixture.ts'
 import {
   buyMetricsOnce,
@@ -218,6 +218,17 @@ await test('free sources collect in the worker and share the autocomplete cache'
     exactly.rows.map((r) => r.phrase),
     ['Kaffeemaschine test'],
   )
+  const { revision, tracking: before } = await getSettings(t.app, owner, a)
+  const excludeTerms = [...Array<string>(99).fill('nichtvorhanden'), 'Tést']
+  const tracking = { ...before, excludeTerms }
+  const saved = await updateSettings(t.app, owner, a, { revision, tracking })
+  const exact = 'Kaffeemaschine test'
+  assert.equal((await w.discovery.candidates(owner, a, 1, { exact })).total, 1)
+  assert.ok(
+    (await w.discovery.candidates(owner, a, 1, { pageSize: 200 })).rows.some((r) => r.phrase === exact),
+  )
+  assert.equal((await w.discovery.candidates(owner, a, 1, { exact, exclude: [] })).total, 1)
+  await updateSettings(t.app, owner, a, { revision, tracking: { ...saved.tracking, excludeTerms: [] } })
   // Paging in the database: two pages are the first page of double size.
   const first = await w.discovery.candidates(owner, a, 1, { sort: 'phrase', pageSize: 5 })
   const second = await w.discovery.candidates(owner, a, 1, { sort: 'phrase', pageSize: 5, page: 2 })
@@ -264,6 +275,12 @@ await test('discovery stays inside its workspace and organization', async () => 
   await denied('reader → delete run a/1', () => w.discovery.remove(reader, a, 1))
   await denied('other → delete run a/1', () => w.discovery.remove(other, a, 1))
   await denied('other → budget of a', () => w.discovery.budget(other, a))
+  await denied('other → question sources of a', () => w.discovery.questionSources(other, a))
+  await denied('missing visibility access', () => w.discovery.questionSources(owner, a, other))
+  assert.deepEqual(await w.discovery.questionSources(owner, a), {
+    googleQuestions: false,
+    aiMarkets: [],
+  })
   assert.equal((await w.discovery.get(reader, a, 1)).number, 1)
   // Readers page through stored enrichment without write access.
   assert.ok((await w.discovery.candidates(reader, a, 1, {})).total > 0)
@@ -379,6 +396,15 @@ await test('fanout keeps observed and stated searches apart and treats answers a
       .rowCount,
     0,
   )
+  const shared = () => w.discovery.candidates(owner, a, 1, { tab: 'fanout', multipleModels: true })
+  assert.equal((await shared()).total, 0)
+  await t.admin.query(
+    "UPDATE data.discovery_fanout SET state='ok' WHERE workspace_id=$1 AND state='stated'",
+    [a],
+  )
+  const common = (await shared()).rows.find((row) => row.phrase === 'kaffeemaschine vergleich 2026')
+  assert.equal(common?.sharedSearch?.models, 2)
+  assert.ok(common?.sharedSearch?.prompt)
   // The stated part costs 0.0003 USD × 0.92: the order rounds once to 1 ct.
   const orders = (await w.discovery.orders(owner, a, 1)).orders
   assert.ok(orders.every((o) => o.state === 'completed' && o.heldCents === 0))
@@ -665,92 +691,7 @@ await test('retention: expired quotes go, a site keeps 100 runs, quotes are rate
   )
 })
 
-await test('a page of 5,000 candidates is filtered, sorted and paged in the database', async () => {
-  await using t = await setup()
-  await using w = await world(t)
-  const { a, owner } = t.fixture
-  const run = await w.discovery.create(owner, a, {
-    seeds: ['Kaffee'],
-    market: 'DE',
-    language: 'de',
-    groups: ['base'],
-  })
-  await t.admin.query(
-    `INSERT INTO data.discovery_candidate(run_id,workspace_id,key,phrase,words,question,sources,provenance,created_at)
-     SELECT $1,$2,'kaffee '||n||' sorte '||(n%37),'Kaffee '||n||' Sorte '||(n%37),4,
-       CASE WHEN n%9=0 THEN 'wie' END,ARRAY['autocomplete'],'[]',$3::bigint+n
-     FROM generate_series(1,5000) n ON CONFLICT DO NOTHING`,
-    [run.id, a, Date.now()],
-  )
-  await t.admin.query('DELETE FROM data.discovery_candidate WHERE run_id=$1 AND key NOT LIKE $2', [
-    run.id,
-    'kaffee % sorte %',
-  ])
-  await t.admin.query(
-    `INSERT INTO data.discovery_metric(workspace_id,market,language,key,phrase,volume,difficulty,measured_at)
-     SELECT $1,'DE','de',key,phrase,(abs(hashtext(key))%50000),(abs(hashtext(key))%100),$2
-     FROM data.discovery_candidate WHERE run_id=$3 AND random()<0.8`,
-    [a, Date.now(), run.id],
-  )
-  await t.admin.query('UPDATE data.discovery_run SET enriched_at=NULL WHERE id=$1', [run.id])
-  // The enrichment of the run is computed and stored once after a change.
-  const started = performance.now()
-  assert.equal(await refreshEnrichment(t.app, owner, a, run.id), true)
-  const refresh = performance.now() - started
-  assert.equal(await refreshEnrichment(t.app, owner, a, run.id), false)
-  const first = await w.discovery.candidates(owner, a, run.number, { sort: 'opportunity' })
-  assert.equal(first.total, 5000)
-  // Several topics: a row matches one of them.
-  const named = (await w.discovery.topics(owner, a, run.number)).topics.slice(0, 2)
-  assert.equal(named.length, 2)
-  const inTopics = await w.discovery.candidates(owner, a, run.number, { topics: named.map((x) => x.id) })
-  assert.equal(
-    inTopics.total,
-    named.reduce((sum, x) => sum + x.count, 0),
-  )
-  assert.ok(inTopics.rows.every((r) => named.some((x) => x.id === r.topic)))
-  // Database time of each page, measured by the server itself so that load on
-  // the test machine does not count. The plan must look up metrics and rows by
-  // key: a scan of all metrics per candidate takes seconds.
-  const timings: number[] = []
-  for (const q of [
-    { sort: 'volume' as const },
-    { sort: 'opportunity' as const, page: 40 },
-    { sort: 'phrase' as const, include: ['sorte 3'] },
-    { tab: 'questions' as const, sort: 'difficulty' as const, volume: { min: 1000 } },
-  ]) {
-    const page = await w.discovery.candidates(owner, a, run.number, q)
-    assert.ok(page.rows.length > 0)
-    const filter = candidateFilter(q)
-    await moduleQuery('keywords', t.app, owner, a, z.unknown(), async (tx) => {
-      const stored = await store.runById(tx, a, run.id)
-      assert.ok(stored)
-      const explain = {
-        execute: async (inner: SQL) => {
-          const plan = await tx.execute(sql`EXPLAIN (ANALYZE, TIMING OFF, FORMAT JSON) ${inner}`)
-          const [root] = z
-            .array(z.object({ 'Execution Time': z.number() }))
-            .parse(plan.rows[0]?.['QUERY PLAN'])
-          timings.push(root?.['Execution Time'] ?? Infinity)
-          return { rows: [] }
-        },
-      }
-      await store.candidatePage(explain as never, a, stored, filter).catch(() => undefined)
-      return null
-    })
-  }
-  console.log(
-    'discovery page database time (ms): enrichment',
-    Math.round(refresh),
-    'pages',
-    timings.map(Math.round).join(' '),
-  )
-  // Run summary and topics read the same 5,000 rows by key.
-  assert.equal((await w.discovery.get(owner, a, run.number)).measured > 3000, true)
-  assert.ok((await w.discovery.topics(owner, a, run.number)).topics.length > 0)
-  assert.equal(timings.length, 4)
-  assert.ok(Math.max(...timings) < 1000)
-})
+await test('a page of 5,000 candidates is filtered, sorted and paged in the database', pageCandidates)
 
 await test('free Search Console, selected expansions, purchase origin and competitors', async () => {
   await using t = await setup()
@@ -900,6 +841,8 @@ await test('free Search Console, selected expansions, purchase origin and compet
   assert.deepEqual(related.sort(), gsc.rows.map((r) => r.phrase).sort())
   const bought = await w.discovery.candidates(owner, a, run.number, { order: order.id as never })
   assert.ok(bought.total >= 4)
+  const visible = await w.discovery.candidates(owner, a, run.number, { exclude: ['kaffeemaschine'] })
+  assert.ok(visible.rows.some((row) => row.phrase === 'kaffeemaschine test preis'))
   assert.ok(
     bought.rows.every((r) =>
       r.provenance.some((p) => p.source === 'related' && p.order === order.id && keys.length && p.seed),
@@ -993,6 +936,39 @@ await test('free Search Console, selected expansions, purchase origin and compet
   )
   await denied('other → competitors of a', () => w.discovery.competitors(other, a))
   assert.deepEqual((await w.discovery.competitors(owner, b)).competitors, [])
+
+  const terms = Array.from({ length: 25 }, (_, i) => 'Kran ' + i)
+  const region = { market: 'DE', language: 'de' } as const
+  const queries = [
+    ...terms.map((name) => ({ name, position: 4, impressions: 2000, clicks: 2, previous: null })),
+    ...snapshot.groups.query,
+  ]
+  await t.admin.query(
+    "UPDATE data.measurement_source SET snapshot=$2 WHERE workspace_id=$1 AND feature='googleSearch'",
+    [a, JSON.stringify({ ...snapshot, groups: { query: queries } })],
+  )
+  await importKeywords(t.app, owner, a, {
+    ...region,
+    entries: [...terms, 'kaffee mahlen'].map((phrase) => ({ phrase, topic: null })),
+    tracked: false,
+    maximumCents: 0,
+    source: 'manual',
+    list: null,
+    engine: 'google',
+    device: 'desktop',
+    location: null,
+  })
+  await t.admin.query(
+    "UPDATE data.keyword SET tracked=true WHERE workspace_id=$1 AND normalized LIKE 'kran %'",
+    [a],
+  )
+  const suggestions = await w.discovery.starts(owner, a, region)
+  assert.deepEqual(
+    suggestions.untracked?.map((r) => r.phrase),
+    ['beste kaffeemaschinen 2026', 'kaffeemaschine test', 'kaffee mahlen'],
+  )
+  assert.equal((await w.discovery.starts(owner, a, { ...region, market: 'AT' })).untracked?.length, 25)
+  await denied('other → untracked queries', () => w.discovery.starts(other, a, region))
 })
 
 // paid_cancel.sql: a person stops a paid task while its second request is out.
@@ -1000,3 +976,35 @@ await test(
   'a cancellation mid-run charges the answered request and the worker stores nothing after it',
   cancelDuringRun,
 )
+
+await test('an empty folded key cannot block reuse of other stored metrics', async () => {
+  await using t = await setup()
+  await using w = await world(t)
+  const { owner, a } = t.fixture
+  const region = { market: 'DE', language: 'de' } as const
+  await importKeywords(t.app, owner, a, {
+    ...region,
+    entries: ['???', 'Kette ölen'].map((phrase) => ({
+      phrase,
+      topic: null,
+      metrics: {
+        kind: 'metrics' as const,
+        source: 'file' as const,
+        costCents: 0 as const,
+        observedAt: Date.now() - 1000,
+        value: { volume: 500, difficulty: null, competition: null, cpc: null, intent: null, trend: [] },
+      },
+    })),
+    source: 'csv',
+    device: 'desktop',
+    engine: 'google',
+    location: null,
+    list: null,
+    tracked: false,
+    maximumCents: 0,
+  })
+  const run = await w.discovery.create(owner, a, { ...region, seeds: ['Kette ölen'], groups: ['base'] })
+  assert.ok(run.measured > 0)
+  const result = await w.discovery.candidates(owner, a, run.number, { exact: 'Kette ölen' })
+  assert.equal(result.rows[0]?.metrics?.volume, 500)
+})

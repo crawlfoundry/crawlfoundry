@@ -1,4 +1,5 @@
-import { parse, html, type DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { html, type DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { parse } from '../page-parser.ts'
 import type { CheckResult } from '@crawlfoundry/contracts/sources'
 
 export type ExpectedScript = {
@@ -47,7 +48,7 @@ export function checkScript(markup: string, expected: ExpectedScript): CheckResu
           ) === expected.proof
       }
     }
-    if ('childNodes' in node) stack.push(...node.childNodes)
+    if ('childNodes' in node) for (const child of node.childNodes) stack.push(child)
   }
   return count > 1 ? 'duplicate' : verified ? 'script' : matched ? 'installed' : 'missing'
 }

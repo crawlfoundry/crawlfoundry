@@ -15,6 +15,24 @@ export function candidateInput(row: Merged, language: store.RunRow['language']):
   }
 }
 
+export async function saveFound(
+  tx: Tx,
+  site: string,
+  run: store.RunRow,
+  found: Parameters<typeof merge>[1],
+) {
+  const { rows, rejected } = merge([], found, run.language)
+  await store.countRejected(tx, site, run.id, rejected)
+  return store.upsertCandidates(
+    tx,
+    site,
+    run.id,
+    rows.map((row) => candidateInput(row, run.language)),
+    Date.now(),
+    runLimits.candidates,
+  )
+}
+
 export type DiscoveryRow = {
   phrase: string
   stats: unknown
@@ -35,7 +53,7 @@ export async function storeDiscoveryRows(
   fetchedAt = at,
   measuredAt = fetchedAt,
 ) {
-  const { rows: merged } = merge(
+  const { rows: merged, rejected } = merge(
     [],
     strongestFirst(rows).map(({ phrase, rank, page }) => ({
       phrase,
@@ -44,7 +62,9 @@ export async function storeDiscoveryRows(
           ? { ...provenance, ...(rank && { position: rank }), ...(page && { page }) }
           : provenance,
     })),
+    run.language,
   )
+  await store.countRejected(tx, site, run.id, rejected)
   const keep = new Set(merged.map((r) => r.key))
   const candidates = merged.map((row) => candidateInput(row, run.language))
   const { inserted, changed } = await store.upsertCandidates(

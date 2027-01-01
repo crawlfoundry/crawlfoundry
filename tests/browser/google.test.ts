@@ -338,13 +338,13 @@ await test('Google consent returns to the right site, requires explicit property
   await page.locator('.kd-search').waitFor()
   // The research may start from the stored report of this website (free start
   // suggestions), never from example data and never with a request to Google.
-  assert.doesNotMatch(await page.locator('.kd-area').innerText(), /alpenrad\.de/i)
+  assert.doesNotMatch(await page.locator('.kd-area').innerText(), /alpenrad\./i)
   assert.equal(calls.length, beforeResearch)
   await page.goto(website)
   await connection.click()
   await accept('Verwalten')
   await guide.press('Trennen')
-  const drop = page.locator('dialog[open]').last()
+  const drop = page.locator('dialog[open] > .dialog-page')
   await drop.getByRole('button', { name: 'Google trennen', exact: true }).click()
   await visible('Noch keine Suchdaten')
   assert.deepEqual(refused, [])

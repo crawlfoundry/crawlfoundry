@@ -7,6 +7,7 @@ import { checkRest, checkTools } from './ai-checks.ts'
 import * as figures from './ai-figures.ts'
 import * as measured from './ai-measured.ts'
 import { promptActions, promptRest, promptTools } from './ai-prompts.ts'
+import { aiTerms } from './market-purchases.ts'
 import { aiPurchases } from './ai-purchases.ts'
 import { runRest } from './ai-runs.ts'
 import { area, capability, tool } from './registry.ts'
@@ -61,10 +62,12 @@ export const aiVisibility = area(
           view: {
             // The first one answers a call without a view.
             summary: figures.summary,
+            check_terms: aiTerms,
             measurements: measured.measurements,
             measured_questions: measured.measuredQuestions,
             measured_topics: measured.measuredTopics,
             measured_sources: measured.measuredSources,
+            export_sources: measured.exportSources,
             measured_source: measured.measuredSource,
             share_of_voice: figures.shareOfVoice,
             results: figures.results,
@@ -85,12 +88,17 @@ export const aiVisibility = area(
           name: 'ai_visibility_save',
           title: { de: 'Fragen und Marken speichern', en: 'Save questions and brands' },
           text: {
-            de: 'Verwaltet, was KI-Assistenten gefragt wird und welche Namen in ihren Antworten zählen. Fragt selbst nichts, kostenlos. defaults: Vorauswahl speichern. prompt_add: eine Frage. prompt_change: Text, Thema oder Beobachtung einer Frage. prompt_bulk: viele anlegen oder ändern. topic_rename: Thema umbenennen oder zusammenführen. topic_mark: Themen als wichtig markieren oder nicht mehr. answer_add: eine selbst gelesene Antwort festhalten. brand: Schreibweisen der eigenen Marke. competitor_adopt: bestätigte Wettbewerber mitzählen. competitor_change: Name und Schreibweisen eines Wettbewerbers. Ein laufender bezahlter Zeitplan stellt beobachtete Fragen beim nächsten Lauf mit, die Antwort nennt die Kosten.',
-            en: 'Manages what AI assistants are asked and which names count in their answers. It asks nobody by itself. Free. defaults: save default assistants. prompt_add: one question. prompt_change: wording, topic or watching of one. prompt_bulk: add or change many. topic_rename: rename a topic or join two. topic_mark: mark topics as important or no longer. answer_add: store an answer that a person or agent read in an assistant itself, never one that nobody saw. It counts in the figures from then on. brand: spellings and exclusions of the own brand. competitor_adopt: count confirmed competitors too. competitor_change: name and spellings of one competitor. Lists of names are replaced, so read them first with ai_visibility_get, view brand or competitors. A running paid schedule asks watched questions at its next run, so changing watching then needs the right to buy. The answer names the cost of that run.',
+            de: 'Verwaltet, was KI-Assistenten gefragt wird und welche Namen in ihren Antworten zählen. Fragt selbst nichts, kostenlos. defaults: Vorauswahl speichern. prompt_add: eine Frage. prompt_change: Text, Thema oder Beobachtung einer Frage. prompt_bulk: viele anlegen oder ändern. from_keywords: gespeicherte Fragen aus der Keyword-Datenbank beobachten. topic_rename: Thema umbenennen oder zusammenführen. topic_mark: Themen als wichtig markieren oder nicht mehr. answer_add: eine selbst gelesene Antwort festhalten. brand: Schreibweisen der eigenen Marke. competitor_adopt: bestätigte Wettbewerber mitzählen. competitor_change: Name und Schreibweisen eines Wettbewerbers. Ein laufender bezahlter Zeitplan stellt beobachtete Fragen beim nächsten Lauf mit, die Antwort nennt die Kosten.',
+            en: 'Manages what AI assistants are asked and which names count in their answers. It asks nobody by itself. Free. defaults: save default assistants. prompt_add: one question. prompt_change: wording, topic or watching of one. prompt_bulk: add or change many. from_keywords: watch saved keyword questions. topic_rename: rename a topic or join two. topic_mark: mark topics as important or no longer. answer_add: store an answer that a person or agent read in an assistant itself, never one that nobody saw. It counts in the figures from then on. brand: spellings and exclusions of the own brand. competitor_adopt: count confirmed competitors too. competitor_change: name and spellings of one competitor. Lists of names are replaced, so read them first with ai_visibility_get, view brand or competitors. A running paid schedule asks watched questions at its next run, so changing watching then needs the right to buy. The answer names the cost of that run.',
           },
         },
         {
-          action: { ...promptActions, answer_add: answerSave, ...brandActions, defaults: saveDefaults },
+          action: {
+            ...promptActions,
+            answer_add: answerSave,
+            ...brandActions,
+            defaults: saveDefaults,
+          },
         },
       ),
       ...answerTools,

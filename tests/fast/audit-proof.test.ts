@@ -9,12 +9,13 @@ async function read(pages: FixturePages, scope?: CrawlScope) {
 }
 
 function alternate(lang: string, path: string) {
-  return '<link rel="alternate" hreflang="' + lang + '" href="' + path + '">'
+  return '<link rel="alternate" hreflang="' + lang + '" href="https://studio.example' + path + '">'
 }
 
 await test('local language evidence distinguishes unresolved targets from measured failures and missing return links', async () => {
   const [page] = await read({
     '/':
+      alternate('nl', '/') +
       alternate('es', '/missing') +
       alternate('pt', '/absent') +
       alternate('en', '/gone') +
@@ -38,6 +39,7 @@ await test('local language evidence distinguishes unresolved targets from measur
     // Rule set 7 lists every alternate, unmeasured ones after the failures.
     { lang: 'es', path: '/missing', state: 'open' },
     { lang: 'pt', path: '/absent', state: 'open' },
+    { lang: 'nl', path: '/', state: 'self' },
   ])
 })
 
@@ -84,8 +86,17 @@ await test('asset and language samples obey include and exclude paths, redact al
   assert.deepEqual(r?.assets, [
     { kind: 'style', path: '/docs/a.css' },
     { kind: 'script', path: '/docs/a.js' },
-    // The cache query is cut, so ?q=private is the same file. Its missing alt text wins.
-    { kind: 'image', path: '/docs/a.png', alt: 'missing', width: null, height: null, lazy: false },
+    // The cache query is cut, so ?q=private shares the entry. Its missing alt text wins, and the
+    // mark says that no answer of the plain path speaks for both addresses.
+    {
+      kind: 'image',
+      path: '/docs/a.png',
+      variant: true,
+      alt: 'missing',
+      width: null,
+      height: null,
+      lazy: false,
+    },
     { kind: 'image', path: '/docs/b.png', alt: 'missing', width: null, height: null, lazy: false },
   ])
   assert.doesNotMatch(

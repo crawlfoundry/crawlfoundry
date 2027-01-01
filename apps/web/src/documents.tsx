@@ -1,6 +1,6 @@
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import { useState, type ReactNode } from 'react'
-import { Button, DataTable, Dialog, Field, Notice, Panel, Select } from '@crawlfoundry/ui'
+import { Button, DataTable, Dialog, Field, Notice, Panel, Select, ToolButton } from '@crawlfoundry/ui'
 import {
   DocumentId,
   SaveDocument,
@@ -109,12 +109,15 @@ export function RemoveDocument({
   record,
   done,
   label,
+  head = false,
   closed,
 }: {
   record: DocumentInfo
   // Receives the deleted record. The selection may have moved on while the request ran.
   done: (removed: DocumentInfo) => void
   label?: string
+  // Among the icons of a page head.
+  head?: boolean
   // Opened from a menu: the window alone, and what happens once it is closed.
   closed?: () => void
 }) {
@@ -136,20 +139,25 @@ export function RemoveDocument({
       closed?.()
     }
   }
+  function ask() {
+    clear()
+    setTarget(record)
+  }
   return (
     <>
-      {!closed && (
-        <Button
-          variant="ghost"
-          icon="trash"
-          aria-label={label ? t('drmDeleteLabel', { name: label }) : undefined}
-          onClick={() => {
-            clear()
-            setTarget(record)
-          }}
-        >
-          {t('docDelete')}
-        </Button>
+      {head ? (
+        <ToolButton icon="trash" label={t('docDelete')} onClick={ask} />
+      ) : (
+        !closed && (
+          <Button
+            variant="ghost"
+            icon="trash"
+            aria-label={label ? t('drmDeleteLabel', { name: label }) : undefined}
+            onClick={ask}
+          >
+            {t('docDelete')}
+          </Button>
+        )
       )}
       {target && (
         <Dialog closeLabel={t('close')} close={close} title={t('docDelete')}>

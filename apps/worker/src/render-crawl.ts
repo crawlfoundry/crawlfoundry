@@ -19,7 +19,8 @@ import {
   type Renderer,
 } from '@crawlfoundry/contracts/render'
 import {
-  analyze,
+  comparisonView,
+  PageBudgetExceeded,
   check,
   compareRender,
   rawSignals,
@@ -83,10 +84,8 @@ export function scriptSupply(origin: string, run: string, fetch: FetchPage, sign
     },
     async scripts(html: string, path: string, extra: readonly string[] = []) {
       const learned = [...chunks].toSorted((a, b) => b[1] - a[1]).map(([chunk]) => chunk)
-      const wanted = [...new Set([...scriptPaths(html, origin, path), ...extra, ...learned])].slice(
-        0,
-        scriptLimit,
-      )
+      const required = new Set([...scriptPaths(html, origin, path), ...extra])
+      const wanted = [...new Set([...required, ...learned])].slice(0, scriptLimit)
       const files = await Promise.all(wanted.map(get))
       const scripts: RenderInput['scripts'] = []
       const blocked: string[] = []
@@ -95,7 +94,7 @@ export function scriptSupply(origin: string, run: string, fetch: FetchPage, sign
         const script = wanted[index] ?? ''
         if (!file.ok) {
           if (file.reason === 'denied') throw new RenderDenied()
-          if (file.reason === 'robots' && !learned.includes(script)) blocked.push(script)
+          if (file.reason === 'robots' && !file.unreadable && required.has(script)) blocked.push(script)
           continue
         }
         const size = Buffer.byteLength(file.html)
@@ -104,7 +103,8 @@ export function scriptSupply(origin: string, run: string, fetch: FetchPage, sign
         total += file.html.length
         scripts.push({ path: script, source: file.html })
       }
-      return { scripts, blocked }
+      const missing = scripts.filter((s) => required.has(s.path)).length < required.size
+      return { scripts, blocked, missing }
     },
   }
 }
@@ -146,6 +146,18 @@ class Stop extends Error {
   constructor(reason: NonNullable<RenderSummary['stop']>) {
     super(reason)
     this.reason = reason
+  }
+}
+
+function diagnosticsFacts(d: RenderDiagnostics | undefined, blocked: string[]): Partial<RenderFacts> {
+  const proof = blocked.filter((path) => ProofPath.safeParse(path).success).slice(0, 4)
+  return {
+    ...(d && { ms: Math.min(d.responseMs + d.renderMs, 600_000) }),
+    ...(d?.counts.errors && { errors: d.counts.errors }),
+    ...(hydrationCount(d) && { hydration: hydrationCount(d) }),
+    ...(blocked.length && { blocked: blocked.length }),
+    ...(proof.length && { blockedPaths: proof }),
+    ...(d?.counts.requests && { unserved: d.counts.requests }),
   }
 }
 
@@ -214,11 +226,15 @@ export function renderCrawl(options: RenderCrawlOptions) {
       return RenderResult.parse(result)
     }
   }
+  function settledTree(facts: Partial<RenderFacts>) {
+    return !facts.blocked && !facts.unserved && !facts.errors && !facts.hydration
+  }
   async function render(reply: Page, why: RenderWhy) {
     // The renderer accepts documents up to documentBytes. A larger page keeps its HTML.
     if (Buffer.byteLength(reply.html) > documentBytes)
       return { facts: { why, failure: 'oversize' as const }, reasons: [], added: [], failed: true }
-    const raw = analyze(reply.html, origin, reply.path, reply.robots, options.scope)
+    const known = { robots: reply.robots, scope: options.scope, headLinks: reply.headLinks }
+    const raw = comparisonView(reply.html, origin, reply.path, known)
     const first = await supply.scripts(reply.html, reply.path)
     const input = (scripts: RenderInput['scripts']): RenderInput => ({
       origin,
@@ -230,27 +246,29 @@ export function renderCrawl(options: RenderCrawlOptions) {
     })
     let result = await call(input(first.scripts))
     // Chunks loaded at runtime: fetch them once through the gateway and render again.
+    const initial = result.diagnostics
     const supplied = new Set(first.scripts.map((s) => s.path))
     const wanted = (result.diagnostics?.wanted ?? []).filter((path) => !supplied.has(path))
     let blocked = first.blocked
+    let missing = first.missing
     if (wanted.length && result.ok) {
       supply.learn(wanted)
       const second = await supply.scripts(reply.html, reply.path, wanted)
-      if (second.scripts.length > first.scripts.length) {
+      blocked = [...new Set([...blocked, ...second.blocked])]
+      if (
+        second.scripts.length > first.scripts.length &&
+        second.scripts.some((s) => wanted.includes(s.path))
+      ) {
         result = await call(input(second.scripts))
-        blocked = second.blocked
-      }
+        missing = second.missing
+      } else missing = true
     }
     const d = result.diagnostics
     renderMs += (d?.responseMs ?? 0) + (d?.renderMs ?? 0)
-    const proof = blocked.filter((path) => ProofPath.safeParse(path).success).slice(0, 4)
-    const shared: Partial<RenderFacts> = {
-      ...(d && { ms: Math.min(d.responseMs + d.renderMs, 600_000) }),
-      ...(d?.counts.errors && { errors: d.counts.errors }),
-      ...(hydrationCount(d) && { hydration: hydrationCount(d) }),
-      ...(blocked.length && { blocked: blocked.length }),
-      ...(proof.length && { blockedPaths: proof }),
-      ...(d?.counts.requests && { unserved: d.counts.requests }),
+    const shared = diagnosticsFacts(d, blocked)
+    if (!result.ok && initial && initial !== d) {
+      if (!shared.errors && initial.counts.errors) shared.errors = initial.counts.errors
+      if (!shared.hydration && hydrationCount(initial)) shared.hydration = hydrationCount(initial)
     }
     // A script, refresh or history redirect is what a search engine follows.
     if (!result.ok && d?.redirect && d.redirect.by !== 'popup')
@@ -261,17 +279,23 @@ export function renderCrawl(options: RenderCrawlOptions) {
       }
     if (!result.ok)
       return { facts: { why, ...shared, failure: result.reason }, reasons: [], added: [], failed: true }
-    const after = analyze(result.html, origin, reply.path, reply.robots, options.scope)
-    const delta = compareRender(
-      { facts: raw.facts, links: raw.links.map((l) => l.path) },
-      { facts: after.facts, links: after.links.map((l) => l.path) },
-    )
+    const after = comparisonView(result.html, origin, reply.path, known)
+    const incomplete = missing || !d || result.settled !== 'quiet' || !!d.wanted?.length
+    const complete =
+      !incomplete && !shared.blocked && !shared.unserved && !shared.errors && !shared.hydration
+    const delta = compareRender(raw, after, complete)
     const added = delta.added.filter((path) => ProofPath.safeParse(path).success)
     const facts: RenderFacts = {
       why,
       ...delta.facts,
+      ...(result.settled === 'quiet' &&
+        settledTree(shared) && {
+          rawElements: raw.elements,
+          elements: after.elements,
+        }),
       ...(added.length && { addedPaths: added.slice(0, 4) }),
       ...shared,
+      ...(incomplete && { incomplete: true as const }),
       ...(result.settled === 'deadline' && { deadline: true as const }),
     }
     return { facts, reasons: delta.reasons, added: delta.added }
@@ -298,7 +322,8 @@ export function renderCrawl(options: RenderCrawlOptions) {
         else if (budget.aborted && !signal.aborted) halt('time')
         else {
           // An unparsable page or a broken answer fails this page only.
-          results.set(reply.path, { facts: { why, failure: 'unavailable' }, added: [] })
+          const failure = error instanceof PageBudgetExceeded ? 'oversize' : 'unavailable'
+          results.set(reply.path, { facts: { why, failure }, added: [] })
           planner.record(reply.path, { failed: true, reasons: [] })
         }
       } finally {

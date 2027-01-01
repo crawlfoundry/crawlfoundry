@@ -142,9 +142,6 @@ export function SearchComparison({ task }: { task: SearchWorkPackage }) {
         <Observation evidence={before} />
         {after?.state === 'retained' && <Observation evidence={after} baseline={before} />}
       </div>
-      <div className="sub">
-        {t('packageId')} <code>{packageId}</code> · {t('revision')} {revision}
-      </div>
       {decline && task.state === 'open' && (
         <Dialog title={t('declineTitle')} closeLabel={t('close')} close={() => setDecline(false)}>
           <div className="stack">

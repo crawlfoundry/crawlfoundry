@@ -128,6 +128,10 @@ function reading(t: Translate, locale: Locale, view: ImpactView, m: ImpactMeasur
     format(locale, metric, compared.before[metric]) +
       ' → ' +
       format(locale, metric, compared.after[metric])
+  const ai = (key: 'clicks' | 'impressions') => {
+    if (m.state !== 'done' || !before?.searchAi || !after?.searchAi) return null
+    return format(locale, key, before.searchAi[key]) + ' → ' + format(locale, key, after.searchAi[key])
+  }
   // Nothing before has no percentage.
   const change = (pair: ImpactMeasurement['context']['site']) =>
     pair?.before ? percent(locale, pair.after / pair.before - 1) : null
@@ -162,6 +166,8 @@ function reading(t: Translate, locale: Locale, view: ImpactView, m: ImpactMeasur
     ].filter((note) => !!note),
     facts: [
       { label: t('msImpressions'), value: running ? null : both('impressions') },
+      { label: t('kvAiClicks'), value: ai('clicks') },
+      { label: t('kvAiImpressions'), value: ai('impressions') },
       { label: t('msPosition'), value: running ? null : both('position') },
       { label: t('acImpactLastYear'), value: lastYear },
       {
@@ -195,7 +201,13 @@ function searchGap(t: Translate, view: ImpactView | null) {
 }
 
 // Whoever may connect does it right here. Everyone else reads whom to ask.
-function ConnectSearch({ view, primary = false }: { view: ImpactView | null; primary?: boolean }) {
+export function ConnectSearch({
+  view,
+  primary = false,
+}: {
+  view: ImpactView | null
+  primary?: boolean
+}) {
   const { t, site, openSite } = usePage()
   const connect = useConnect()
   return (
@@ -252,26 +264,24 @@ function measuring(t: Translate, view: ImpactView | null, done: number) {
   return view.measurements.some((m) => m.state === 'measuring') ? t('acStillMeasuringShort') : null
 }
 
-function Kpis({ tasks, view, now }: { tasks: ActionPackage[]; view: ImpactView | null; now: number }) {
+function Kpis({ waiting, view, now }: { waiting: number | null; view: ImpactView | null; now: number }) {
   const { t, locale } = usePage()
-  const months = view?.months.length
-    ? view.months.map((m) => ({ month: m.month, fixed: m.live }))
-    : monthlyWork(tasks, now).map((m) => ({ month: m.month, fixed: m.fixed + m.published }))
-  const current = months.at(-1)
-  const previous = months.at(-2)
-  const delta = current && previous ? current.fixed - previous.fixed : null
+  const current = view?.months.at(-1)
+  const previous = view?.months.at(-2)
+  const delta = current && previous ? current.live - previous.live : null
   const done = results(view)
   const { before, after } = clickSums(done)
   const clicks = before ? percent(locale, after / before - 1) : null
-  const waiting = tasks.filter((task) => task.state === 'waiting').length
   const signed = (value: number) =>
     new Intl.NumberFormat(locale, { signDisplay: 'exceptZero' }).format(value)
   return (
     <div className="panel ac-kpis">
       <Kpi
-        label={t('acFixedIn', { month: current ? monthName(locale, current.month) : '' })}
-        value={String(current?.fixed ?? 0)}
-        tone={current?.fixed ? 'good' : 'quiet'}
+        label={t('acFixedIn', {
+          month: monthName(locale, current?.month ?? new Date(now).toISOString().slice(0, 7)),
+        })}
+        value={current ? String(current.live) : '—'}
+        tone={current?.live ? 'good' : 'quiet'}
         // Fewer than last month is no failure, but no success either.
         noteTone={delta !== null && delta > 0 ? 'good' : 'quiet'}
         note={
@@ -280,7 +290,11 @@ function Kpis({ tasks, view, now }: { tasks: ActionPackage[]; view: ImpactView |
             : null
         }
       />
-      <Kpi label={t('acWaitingCrawl')} value={String(waiting)} tone={waiting ? 'warn' : 'quiet'} />
+      <Kpi
+        label={t('acWaitingCrawl')}
+        value={waiting === null ? '—' : String(waiting)}
+        tone={waiting ? 'warn' : 'quiet'}
+      />
       <Kpi
         label={t('acClicksChanged')}
         value={clicks ?? '—'}
@@ -539,17 +553,26 @@ function Work({ tasks, view, now }: { tasks: ActionPackage[]; view: ImpactView |
         // Live work from the agents where known, crawl confirmations from the packages.
         const rows = monthlyWork(tasks, now).map((m) => ({
           month: m.month,
-          live: view?.months.find((row) => row.month === m.month)?.live ?? m.published,
+          live: view?.months.find((row) => row.month === m.month)?.live ?? null,
           fixed: m.fixed,
         }))
-        const top = Math.max(1, ...rows.map((r) => Math.max(r.live, r.fixed ?? 0)))
+        const top = Math.max(1, ...rows.map((r) => Math.max(r.live ?? 0, r.fixed)))
         return (
           <ol className="ac-months">
             {rows.map((row) => (
               <li key={row.month}>
                 <span>{monthName(locale, row.month, 'short')}</span>
-                <Bar share={row.live / top} tone="info" />
-                <span>{t('acLiveCount', { count: row.live })}</span>
+                {row.live === null ? (
+                  <>
+                    <span />
+                    <span>—</span>
+                  </>
+                ) : (
+                  <>
+                    <Bar share={row.live / top} tone="info" />
+                    <span>{t('acLiveCount', { count: row.live })}</span>
+                  </>
+                )}
                 {row.fixed !== null && (
                   <>
                     <Bar share={row.fixed / top} />
@@ -817,16 +840,22 @@ function Work({ tasks, view, now }: { tasks: ActionPackage[]; view: ImpactView |
   )
 }
 
-export function Impact({ tasks }: { tasks: ActionPackage[] }) {
+export function Impact({
+  tasks,
+  waiting,
+}: {
+  tasks: ActionPackage[]
+  waiting: number | null | undefined
+}) {
   const { t, site, locale } = usePage()
   const [now] = useState(Date.now)
   const query = useImpact()
   const view = query.data?.view ?? null
   const failure = useReadFailure(query.error, () => query.refetch().catch(() => undefined))
   const gap = searchGap(t, view)
-  // Until a single measurement exists, the whole tab is one empty state. A
-  // recheck of a changed page counts as a measurement as well.
+  // A pending crawl also gives the tab something to show.
   const measured =
+    !!waiting ||
     tasks.some((task) => task.after?.state === 'retained') ||
     !!view?.search ||
     !!view?.measurements.length ||
@@ -863,8 +892,8 @@ export function Impact({ tasks }: { tasks: ActionPackage[] }) {
       />
     )
   return (
-    <div className="stack ac-impact" aria-busy={query.isPending || undefined}>
-      <Kpis tasks={tasks} view={view} now={now} />
+    <div className="stack ac-impact" aria-busy={query.isPending || waiting === undefined || undefined}>
+      <Kpis waiting={waiting ?? null} view={view} now={now} />
       <Brought query={query} tasks={tasks} />
       <Work tasks={tasks} view={view} now={now} />
     </div>

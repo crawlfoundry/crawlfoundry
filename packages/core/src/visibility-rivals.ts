@@ -39,11 +39,11 @@ export function adoptRivals(db: Database, actor: Principal, workspace: Workspace
       (await visibilitySummary.competitors(tx, s)).map(({ body }) => poolHost(body.domain)),
     )
     const market = await marketOf(tx, s, actor)
-    if (!market) throw new Fault('conflict')
+    if (!market) throw new Fault('not_configured', { fields: [{ path: 'market', issue: 'required' }] })
     let added = 0
     for (const host of wanted) {
       const row = pool.get(host)
-      if (!row) throw new Fault('conflict')
+      if (!row) throw new Fault('conflict', { reason: 'confirm_competitor' })
       if (stored.has(host)) continue
       const brand = row.label?.trim() || knownBrand(await competitors.titles(tx, s, host), host)
       await store(tx, s, {

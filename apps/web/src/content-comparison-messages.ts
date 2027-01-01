@@ -1,0 +1,608 @@
+// The guided comparison: what people want to know, who answers it, what is missing on the own page
+// and what to write. "Not found" is said about a page that was read, never about one that was not.
+export const contentComparisonMessages = {
+  cvTab: ['Content-Vergleich', 'Content comparison'],
+  cvOpen: ['Frage vergleichen', 'Compare a question'],
+  cvOpenPage: ['Seite vergleichen', 'Compare this page'],
+
+  // Start
+  cvAsk: ['Was suchen deine Kunden?', 'What do your customers search for?'],
+  cvWay1: ['Wir fragen Google und die KIs.', 'We ask Google and the AI assistants.'],
+  cvWay1Google: ['Wir holen die ersten Ergebnisse von Google.', 'We get the first results from Google.'],
+  cvWay2: ['Wir lesen die besten Seiten und deine.', 'We read the best pages and yours.'],
+  cvWay3: [
+    'Du siehst, was dir fehlt, und schreibst es gleich.',
+    'You see what is missing and write it right away.',
+  ],
+  cvPhrase: ['Suche oder Frage', 'Search or question'],
+  cvPhraseHint: [
+    'Zum Beispiel: Was kostet eine Inspektion?',
+    'For example: How much does an inspection cost?',
+  ],
+  cvWithPage: ['Verglichen wird {page}', 'Compared with {page}'],
+  cvWithAny: ['Passende Seite suchen', 'Find the best page'],
+  cvStart: ['Vergleichen', 'Compare'],
+  cvFree: ['kostenlos', 'free'],
+  cvAssistants: ['Wen wir fragen', 'Who we ask'],
+  cvGoogleAi: ['Google-KI', 'Google AI'],
+  cvAskMost: ['Höchstens drei auf einmal', 'Three at most at a time'],
+  cvPrice: ['Preis', 'Price'],
+  cvPriceEmpty: [
+    'Schreib deine Frage, dann steht hier der Preis mit allen Posten.',
+    'Write your question and the price with every item appears here.',
+  ],
+  cvPriceLoad: ['Preis wird berechnet', 'Calculating the price'],
+  cvAtMost: ['Höchstens', 'At most'],
+  cvTimes: ['{count} ×', '{count} ×'],
+  cvAvailable: ['{amount} verfügbar', '{amount} available'],
+  cvOwnKey: ['Dein eigener KI-Zugang', 'Your own AI access'],
+  cvPaid: ['Bezahlt aus: {payer}.', 'Paid from: {payer}.'],
+  cvOnlyUsed: ['Berechnet wird nur, was ankommt.', 'You only pay for what arrives.'],
+  cvValid: ['Der Preis gilt bis {time}.', 'The price is valid until {time}.'],
+  cvReusedRow: ['Schon vorhanden', 'Already here'],
+  cvWordsRow: ['Nach Wörtern vergleichen', 'Compare by words'],
+  cvNotNeeded: ['entfällt', 'not needed'],
+  cvNewPrice: [
+    'Der Preis hat sich geändert. Sieh ihn dir an und klick noch einmal.',
+    'The price changed. Have a look and click again.',
+  ],
+  cvNoPrice: [
+    'Gerade gibt es keinen Preis. Versuch es gleich noch einmal.',
+    'There is no price right now. Try again in a moment.',
+  ],
+  cvMoney: [
+    'Das Guthaben reicht nicht. Es fehlen {amount}.',
+    'The balance is too low. {amount} is missing.',
+  ],
+  cvMoneyAny: ['Das Guthaben reicht nicht.', 'The balance is too low.'],
+  cvLimit: [
+    'Eine Ausgabengrenze ist erreicht. Wer diese Website verwaltet, kann sie ändern.',
+    'A spending limit is reached. Whoever manages this website can change it.',
+  ],
+  cvNoBuy: [
+    'Du darfst hier nichts kaufen. Wer diese Website verwaltet, kann das ändern.',
+    'You may not buy anything here. Whoever manages this website can change that.',
+  ],
+  cvConnect: ['Anbieter verbinden', 'Connect provider'],
+  cvNoSupply: [
+    'Für Google-Ergebnisse ist noch kein Anbieter verbunden.',
+    'No provider for Google results is connected yet.',
+  ],
+  cvNoAi: [
+    'Dafür ist gerade kein KI-Zugang verbunden.',
+    'No AI access is connected for this right now.',
+  ],
+  cvSeveral: [
+    'Google-Ergebnisse und KI-Antworten bezahlen hier verschiedene Konten. Deshalb fragen wir nur Google.',
+    'Google results and AI answers are paid by different accounts here. So we only ask Google.',
+  ],
+  cvWordsOnly: [
+    'Verglichen wird nach Wörtern, ohne KI-Auswertung.',
+    'The comparison goes by words, without an AI evaluation.',
+  ],
+  cvWayOff: [
+    'Dein KI-Zugang passt hier nicht. Verglichen wird nach Wörtern.',
+    'Your AI access does not fit here. The comparison goes by words.',
+  ],
+  cvReadOnly: ['Noch kein Vergleich', 'No comparison yet'],
+  cvReadOnlyText: [
+    'Hier steht, was Suchende wissen wollen und was auf deiner Seite fehlt.',
+    'This shows what people want to know and what is missing on your page.',
+  ],
+  cvClosed: ['Dafür fehlt die Keyword-Recherche', 'This needs keyword research'],
+  cvClosedText: [
+    'Ohne sie gibt es keine Google-Ergebnisse. Eingeschaltet wird sie in den Einstellungen des Teams.',
+    'Without it there are no Google results. It is turned on in the settings of the team.',
+  ],
+
+  // List
+  cvRows: ['Deine Vergleiche', 'Your comparisons'],
+  cvState: ['Stand', 'Status'],
+  cvDate: ['Datum', 'Date'],
+  cvAsked: ['Gefragt', 'Asked'],
+  cvState_queued: ['Startet', 'Starting'],
+  cvState_asking: ['Fragt', 'Asking'],
+  cvState_reading: ['Liest', 'Reading'],
+  cvState_matching: ['Vergleicht', 'Comparing'],
+  cvState_ready: ['Fertig', 'Done'],
+  cvState_partial: ['Mit Lücken', 'With gaps'],
+  cvState_stopped: ['Gestoppt', 'Stopped'],
+  cvState_failed: ['Nicht gelungen', 'Failed'],
+  cvAll: ['Alle Vergleiche', 'All comparisons'],
+  cvAgain: ['Neu abrufen', 'Fetch again'],
+  cvAgainHint: ['Neu abrufen. Den Preis siehst du vorher.', 'Fetch again. You see the price first.'],
+  cvExport: ['Exportieren', 'Export'],
+  cvRemove: ['In den Papierkorb', 'Move to trash'],
+  cvRemoveOne: ['{phrase} in den Papierkorb', 'Move {phrase} to trash'],
+  cvGone: ['Diesen Vergleich gibt es nicht mehr', 'This comparison no longer exists'],
+
+  // Steps
+  cvSteps: ['Schritte', 'Steps'],
+  cvStep1: ['Was Suchende wissen wollen', 'What people want to know'],
+  cvStep2: ['Wer es beantwortet', 'Who answers it'],
+  cvStep3: ['Was bei dir fehlt', 'What is missing on your page'],
+  cvStep3Fine: ['Wie du dastehst', 'How your page does'],
+  cvStep3None: ['Warum du fehlst', 'Why you are missing'],
+  cvStep4: ['Was du schreibst', 'What you write'],
+  cvStep4Fine: ['Was du jetzt tust', 'What you do now'],
+  cvStep4New: ['Deine neue Seite', 'Your new page'],
+  cvBack: ['Zurück', 'Back'],
+  cvShort1: [
+    '{count, plural, =0 {Keine gemeinsame Frage} one {Eine Frage} other {# Fragen}}',
+    '{count, plural, =0 {No shared question} one {One question} other {# questions}}',
+  ],
+  cvShort2: ['{named} von {count} KIs nennen dich', '{named} of {count} AI assistants name you'],
+  cvShort2Pages: [
+    '{count, plural, one {Eine Website} other {# Websites}}',
+    '{count, plural, one {One website} other {# websites}}',
+  ],
+  cvShort3: ['{open} von {count} nicht gefunden', '{open} of {count} not found'],
+  cvShort3Fine: ['Alles beantwortet', 'Everything answered'],
+  cvShort3Little: ['{count} nur erwähnt', '{count} only mentioned'],
+  cvShort3None: ['Keine passende Seite', 'No matching page'],
+  cvShort3Unread: ['Seite nicht gelesen', 'Page not read'],
+  cvShort4: [
+    '{count, plural, one {Ein Absatz} other {# Absätze}}',
+    '{count, plural, one {One paragraph} other {# paragraphs}}',
+  ],
+  cvShort4New: [
+    '{count, plural, one {Ein Abschnitt} other {# Abschnitte}}',
+    '{count, plural, one {One section} other {# sections}}',
+  ],
+  cvShort4Fine: ['Nichts zu schreiben', 'Nothing to write'],
+
+  // Running
+  cvRun_queued: ['Gleich geht es los.', 'We are about to start.'],
+  cvRun_asking: ['Wir fragen gerade Google und die KIs.', 'We are asking Google and the AI assistants.'],
+  cvRun_askingGoogle: [
+    'Wir holen gerade die Ergebnisse von Google.',
+    'We are getting the results from Google.',
+  ],
+  cvRun_reading: ['Wir lesen gerade die besten Seiten.', 'We are reading the best pages.'],
+  cvRun_matching: ['Wir vergleichen gerade die Antworten.', 'We are comparing the answers.'],
+  cvDo1: ['Google und KIs fragen', 'Ask Google and AI assistants'],
+  cvDo1Google: ['Google fragen', 'Ask Google'],
+  cvDo2: ['Die besten Seiten lesen', 'Read the best pages'],
+  cvDo3: ['Deine passende Seite finden', 'Find your matching page'],
+  cvDo4: ['Antworten vergleichen', 'Compare the answers'],
+  cvDoLater: ['Kommt danach', 'Comes next'],
+  cvDoNow: ['Läuft', 'Running'],
+  cvDoDone: ['Erledigt', 'Done'],
+  cvDoneOf: ['{done} von {count} sind da', '{done} of {count} arrived'],
+  cvDoneFew: [
+    '{done} von {count} sind da, der Rest kam nicht an',
+    '{done} of {count} arrived, the rest did not',
+  ],
+  cvPagesOf: ['{done} von {count} Seiten', '{done} of {count} pages'],
+  cvPagesSoon: ['Gleich stehen die Seiten fest', 'The pages are being chosen'],
+  cvOwnNone: ['Keine Seite passt genau', 'No page matches closely'],
+  cvOwnNow: ['Deine Seiten werden durchsucht', 'Searching your pages'],
+  cvReceipt: [
+    'Ein Beleg fehlt noch. Wir warten darauf und kaufen nichts doppelt.',
+    'One receipt is still missing. We wait for it and buy nothing twice.',
+  ],
+  cvLeave: [
+    'Du kannst die Seite verlassen. Das Ergebnis wartet hier.',
+    'You can leave this page. The result waits here.',
+  ],
+  cvStop: ['Stoppen', 'Stop'],
+  cvStopHint: [
+    'Was schon bestellt ist, wird berechnet und bleibt gespeichert.',
+    'What is already ordered is charged and stays stored.',
+  ],
+
+  // Without a result
+  cvFailed: ['Dieser Vergleich ist nicht gelungen', 'This comparison did not work'],
+  cvStopped: ['Du hast diesen Vergleich gestoppt', 'You stopped this comparison'],
+  cvReason_no_results: [
+    'Google zeigt zu dieser Suche keine Ergebnisse. Versuch es mit anderen Worten.',
+    'Google shows no results for this search. Try other words.',
+  ],
+  cvReason_too_few_pages: [
+    'Es ließen sich zu wenige Seiten lesen. Eine allgemeinere Frage hilft meistens.',
+    'Too few pages could be read. A more general question usually helps.',
+  ],
+  cvReason_supplier: [
+    'Der Datenanbieter hat nicht geantwortet. Versuch es später noch einmal.',
+    'The data provider did not answer. Try again later.',
+  ],
+  cvReason_limit: [
+    'Für heute sind genug Seiten gelesen. Morgen geht es weiter.',
+    'Enough pages were read today. You can continue tomorrow.',
+  ],
+  cvReason_balance: ['Das Guthaben hat nicht gereicht.', 'The balance was too low.'],
+  cvReason_stopped: ['Es wird nichts mehr bestellt.', 'Nothing more is ordered.'],
+  cvReason_timeout: [
+    'Das hat zu lange gedauert. Versuch es noch einmal.',
+    'This took too long. Try again.',
+  ],
+  cvReason_model_unusable: ['Die Auswertung war nicht brauchbar.', 'The evaluation was not usable.'],
+  cvReason_operator: [
+    'Auf dem Server ist etwas schiefgelaufen. Der Betreiber weiß Bescheid.',
+    'Something went wrong on the server. The operator has been told.',
+  ],
+  cvNothingCharged: ['Es wurde nichts berechnet.', 'Nothing was charged.'],
+  cvCharged: ['Berechnet wurden {amount}.', '{amount} was charged.'],
+  cvTryAgain: ['Neu starten', 'Start again'],
+
+  // 1 What people want
+  cvWant: [
+    '{count, plural, one {Eine Frage kommt immer wieder vor.} other {Diese # Fragen kommen immer wieder vor.}}',
+    '{count, plural, one {One question comes up again and again.} other {These # questions come up again and again.}}',
+  ],
+  cvWantAnswered: [
+    '{count, plural, one {Eine Frage beantworten andere schon.} other {Diese # Fragen beantworten andere schon.}}',
+    '{count, plural, one {Others already answer one question.} other {Others already answer these # questions.}}',
+  ],
+  cvWantAsked: [
+    '{count, plural, one {Eine Frage gehört dazu.} other {Diese # Fragen gehören dazu.}}',
+    '{count, plural, one {One question belongs to it.} other {These # questions belong to it.}}',
+  ],
+  cvWantNone: ['Die Seiten haben hier keine gemeinsame Frage.', 'The pages share no question here.'],
+  cvWantNoneText: [
+    'Jede Seite schreibt über etwas anderes. Stell die Frage genauer, dann findet sich mehr.',
+    'Every page writes about something else. Ask more precisely to find more.',
+  ],
+  cvWantFew: [
+    'Mehr gemeinsame Fragen gab es nicht. Wenige klare Fragen sind völlig in Ordnung.',
+    'There were no more shared questions. A few clear questions are perfectly fine.',
+  ],
+  cvOfSources: ['{count} von {total} Quellen', '{count} of {total} sources'],
+  cvTipGoogle: [
+    '{count} von {total} gelesenen Google-Ergebnissen beantworten das',
+    '{count} of {total} Google results read cover this',
+  ],
+  cvTipCited: [
+    '{count} von {total} gelesenen Quellen der KIs beantworten das',
+    '{count} of {total} sources of the AI assistants read cover this',
+  ],
+  cvTipAnswers: [
+    '{count} von {total} KI-Antworten beantworten das',
+    '{count} of {total} AI answers cover this',
+  ],
+  cvKinds: ['Was Google dazu zeigt', 'What Google shows for it'],
+  cvKind_offer: ['Angebote', 'Offers'],
+  cvKind_guide: ['Ratgeber', 'Guides'],
+  cvKind_home: ['Startseiten', 'Home pages'],
+  cvKind_other: ['Andere Seiten', 'Other pages'],
+  cvKind_unread: ['Nicht lesbar', 'Not readable'],
+  cvKindTip_offer: ['Seiten, auf denen man kauft oder anfragt', 'Pages where people buy or enquire'],
+  cvKindTip_guide: ['Seiten, die etwas erklären', 'Pages that explain something'],
+  cvKindTip_home: ['Die erste Seite einer Website', 'The first page of a website'],
+  cvKindTip_other: ['Weder Angebot noch Ratgeber', 'Neither an offer nor a guide'],
+  cvKindTip_unread: [
+    'Diese Seiten ließen sich nicht lesen. Sie zählen nirgends mit.',
+    'These pages could not be read. They count nowhere.',
+  ],
+  cvIntent_offer: [
+    'Google zeigt vor allem Angebote. Die meisten suchen also einen Anbieter.',
+    'Google mostly shows offers. So most people look for a provider.',
+  ],
+  cvIntent_guide: [
+    'Google zeigt vor allem Ratgeber. Die meisten wollen sich erst informieren.',
+    'Google mostly shows guides. Most people want to read up first.',
+  ],
+  cvIntent_home: [
+    'Google zeigt vor allem Startseiten. Viele suchen eine bestimmte Firma.',
+    'Google mostly shows home pages. Many people look for a certain company.',
+  ],
+  cvIntent_other: [
+    'Google zeigt hier sehr verschiedene Seiten.',
+    'Google shows very different pages here.',
+  ],
+  cvIntent_mixed: [
+    'Google mischt Angebote und Ratgeber. Beides hat hier eine Chance.',
+    'Google mixes offers and guides. Both have a chance here.',
+  ],
+  cvFewResults: [
+    '{count, plural, one {Google zeigt hier nur ein Ergebnis.} other {Google zeigt hier nur # Ergebnisse.}}',
+    '{count, plural, one {Google shows only one result here.} other {Google shows only # results here.}}',
+  ],
+  cvNoResults: ['Google zeigt hier keine Ergebnisse.', 'Google shows no results here.'],
+  cvGapPlaces: [
+    '{count, plural, one {Ein Platz unter den ersten 10 ist unbekannt.} other {# Plätze unter den ersten 10 sind unbekannt.}}',
+    '{count, plural, one {One of the first 10 places is unknown.} other {# of the first 10 places are unknown.}}',
+  ],
+  cvByWords: ['Verglichen nach Wörtern', 'Compared by words'],
+  cvByWordsText: [
+    'Verglichen wurde nach Wörtern, ohne KI-Auswertung. Ähnlich gemeinte Sätze können fehlen.',
+    'The comparison went by words, without an AI evaluation. Sentences that mean the same may be missing.',
+  ],
+  cvPart_timeout: [
+    'Einige Seiten haben zu lange gebraucht. Sie zählen nicht mit.',
+    'Some pages took too long. They do not count.',
+  ],
+  cvPart_limit: [
+    'Für heute sind genug Seiten gelesen. Der Rest fehlt hier.',
+    'Enough pages were read today. The rest is missing here.',
+  ],
+  cvPart_supplier: ['Nicht alle Antworten sind angekommen.', 'Not all answers arrived.'],
+  cvPart_stopped: [
+    'Du hast gestoppt. Gezeigt wird, was schon da war.',
+    'You stopped. This shows what had already arrived.',
+  ],
+  cvPart_operator: [
+    'Auf dem Server ist etwas schiefgelaufen. Der Betreiber weiß Bescheid.',
+    'Something went wrong on the server. The operator has been told.',
+  ],
+  cvPart_pages: [
+    '{count, plural, one {Eine Seite ließ sich nicht lesen. Sie zählt nicht mit.} other {# Seiten ließen sich nicht lesen. Sie zählen nicht mit.}}',
+    '{count, plural, one {One page could not be read. It does not count.} other {# pages could not be read. They do not count.}}',
+  ],
+
+  // 2 Who answers
+  cvNamedAll: [
+    '{count, plural, one {Die KI nennt dich schon.} other {Alle # KIs nennen dich schon.}}',
+    '{count, plural, one {The AI assistant already names you.} other {All # AI assistants already name you.}}',
+  ],
+  cvNamedSome: [
+    '{named} von {count} KIs nennen dich schon.',
+    '{named} of {count} AI assistants already name you.',
+  ],
+  cvNamedNone: [
+    '{count, plural, one {Die KI antwortet ohne dich.} other {Alle # KIs antworten ohne dich.}}',
+    '{count, plural, one {The AI assistant answers without you.} other {All # AI assistants answer without you.}}',
+  ],
+  cvPagesAnswer: [
+    '{count, plural, =0 {Keine der Seiten beantwortet die Fragen klar.} one {Eine Website beantwortet die Fragen.} other {# Websites beantworten die Fragen.}}',
+    '{count, plural, =0 {None of the pages answers the questions clearly.} one {One website answers the questions.} other {# websites answer the questions.}}',
+  ],
+  cvNames: ['Nennt dich', 'Names you'],
+  cvNamesNot: ['Ohne dich', 'Without you'],
+  cvNamesTip: [
+    'Dein Name oder ein Link auf deine Website steht in der Antwort.',
+    'Your name or a link to your website is in the answer.',
+  ],
+  cvNamesNotTip: [
+    'Wir haben die Antwort nach {domain} und nach Links dorthin durchsucht.',
+    'We searched the answer for {domain} and for links to it.',
+  ],
+  cvNoOverview: ['Keine KI-Antwort', 'No AI answer'],
+  cvNoOverviewText: [
+    'Google zeigt hier keine KI-Antwort. Auch das ist ein Ergebnis.',
+    'Google shows no AI answer here. That is a result too.',
+  ],
+  cvNoAnswer: ['Keine Antwort', 'No answer'],
+  cvNoAnswerText: ['{name} hat nicht geantwortet.', '{name} did not answer.'],
+  cvWaiting: ['Beleg fehlt', 'Receipt missing'],
+  cvWaitingText: [
+    'Ob {name} geantwortet hat, ist noch offen. Wir warten auf den Beleg und kaufen nichts doppelt.',
+    'Whether {name} answered is still open. We wait for the receipt and buy nothing twice.',
+  ],
+  cvSkippedText: ['{name} wurde nicht gefragt.', '{name} was not asked.'],
+  cvRetry: ['Erneut fragen', 'Ask again'],
+  cvAnswerOf: ['Antwort von {name}', 'Answer of {name}'],
+  cvWho: ['Diese Websites beantworten die Fragen', 'These websites answer the questions'],
+  cvWhoSeen: ['Diese Websites haben wir gefunden', 'These are the websites we found'],
+  cvYourSite: ['Deine Website', 'Your website'],
+  cvPlace: ['Platz {place} bei Google', 'Position {place} on Google'],
+  cvPlace_outside: ['Nicht unter den ersten 10', 'Not in the first 10'],
+  cvPlace_unclear: ['Bei Google nicht gefunden', 'Not found on Google'],
+  cvPlace_unknown: ['Platz unbekannt', 'Place unknown'],
+  cvPlaceTip_unclear: [
+    'Einige Plätze unter den ersten 10 sind unbekannt. Diese Website kann dort stehen.',
+    'Some of the first 10 places are unknown. This website may be one of them.',
+  ],
+  cvPlaceTip_unknown: ['Die Google-Ergebnisse fehlen.', 'The Google results are missing.'],
+  cvUsedBy: ['Quelle für {names}', 'Source for {names}'],
+  cvOfQuestions: ['{count} von {total} Fragen', '{count} of {total} questions'],
+  cvNotRead: ['Nicht lesbar', 'Not readable'],
+  cvNotReadTip: [
+    'Diese Seite ließ sich nicht lesen. Ob sie antwortet, wissen wir nicht.',
+    'This page could not be read. Whether it answers is unknown.',
+  ],
+  cvOpenSource: ['{host} öffnen', 'Open {host}'],
+
+  // What did not arrive: the reason and the way on
+  cvLostGoogle: ['Google-Ergebnisse', 'Google results'],
+  cvAiOne: ['Die KI', 'The AI'],
+  cvLostText: ['KI-Textvergleich', 'AI text comparison'],
+  cvAskGoogle: ['Google erneut fragen', 'Ask Google again'],
+  cvAskOne: ['{name} erneut fragen', 'Ask {name} again'],
+  cvAskText: ['Texte erneut vergleichen', 'Compare the texts again'],
+  cvCheckProvider: ['Anbieter prüfen', 'Check provider'],
+  cvLostFree: ['Berechnet wurde dafür nichts.', 'Nothing was charged for it.'],
+  cvLostWords: ['Verglichen wurde nach Wörtern.', 'The comparison went by words.'],
+  cvWhy_provider_balance: [
+    'Das Konto beim Anbieter hat kein Guthaben mehr.',
+    'The account at the provider has no credit left.',
+  ],
+  cvDo_provider_balance: ['Lade es dort auf und frag dann erneut.', 'Top it up there, then ask again.'],
+  cvAsk_provider_balance: ['Bitte den Betreiber, es aufzuladen.', 'Ask the operator to top it up.'],
+  cvWhy_provider_access: ['Der Anbieter hat den Zugang abgelehnt.', 'The provider refused access.'],
+  cvDo_provider_access: ['Prüf den Schlüssel und frag dann erneut.', 'Check the key, then ask again.'],
+  cvAsk_provider_access: [
+    'Bitte den Betreiber, den Schlüssel zu prüfen.',
+    'Ask the operator to check the key.',
+  ],
+  cvWhy_provider_limit: [
+    'Das Ausgabenlimit beim Anbieter ist erreicht.',
+    'The spending limit at the provider is reached.',
+  ],
+  cvDo_provider_limit: ['Erhöh es dort und frag dann erneut.', 'Raise it there, then ask again.'],
+  cvAsk_provider_limit: ['Bitte den Betreiber, es zu erhöhen.', 'Ask the operator to raise it.'],
+  cvWhy_model_price: ['Der Preis dieses Modells hat sich geändert.', 'The price of this model changed.'],
+  cvDo_model_price: [
+    'Beim nächsten Versuch siehst du den neuen Preis.',
+    'The next try shows you the new price.',
+  ],
+  cvAsk_model_price: [
+    'Beim nächsten Versuch siehst du den neuen Preis.',
+    'The next try shows you the new price.',
+  ],
+  cvWhy_provider_busy: ['Der Anbieter war ausgelastet.', 'The provider was busy.'],
+  cvWhy_model_unavailable: ['Das Modell war nicht verfügbar.', 'The model was not available.'],
+  cvWhyLater: ['Versuch es später noch einmal.', 'Try again later.'],
+  cvThin: ['Für diesen Vergleich fehlt zu viel.', 'Too much is missing for this comparison.'],
+  cvThinText: [
+    'Ohne die Google-Ergebnisse lässt sich nicht sagen, was auf deiner Seite fehlt. Hol sie nach. Was schon da ist, bleibt erhalten.',
+    'Without the Google results nobody can say what is missing on your page. Fetch them again. What is already here stays.',
+  ],
+  cvThinOpen: [
+    'Ohne die Google-Ergebnisse lässt sich nicht sagen, was auf deiner Seite fehlt. Ihr Beleg steht noch aus. Was schon da ist, bleibt erhalten.',
+    'Without the Google results nobody can say what is missing on your page. Their receipt is still open. What is already here stays.',
+  ],
+  cvThinAll: ['Alles Fehlende holen', 'Fetch everything missing'],
+  cvKept: ['Was schon da ist', 'What is already here'],
+
+  // 3 What is missing
+  cvMiss: [
+    '{count, plural, one {Auf eine Frage haben wir bei dir keine Antwort gefunden.} other {Auf # Fragen haben wir bei dir keine Antwort gefunden.}}',
+    '{count, plural, one {We found no answer to one question on your page.} other {We found no answer to # questions on your page.}}',
+  ],
+  cvMissLittle: [
+    'Du sprichst alles an, aber nicht alles klar.',
+    'You touch on everything, but not everything clearly.',
+  ],
+  cvMissNone: ['Du beantwortest alle Fragen.', 'You answer every question.'],
+  cvMissUnread: ['Deine Seite ließ sich nicht ganz lesen.', 'Your page could not be read completely.'],
+  cvMissEmpty: [
+    'Ohne gemeinsame Frage gibt es nichts zu vergleichen.',
+    'Without a shared question there is nothing to compare.',
+  ],
+  cvOwn_no_match: ['Dazu hast du noch keine passende Seite.', 'You have no matching page for this yet.'],
+  cvOwn_no_crawl: ['Wir kennen deine Seiten noch nicht.', 'We do not know your pages yet.'],
+  cvOwn_blocked: ['Deine Seite ließ sich nicht lesen.', 'Your page could not be read.'],
+  cvOwnText_no_match: [
+    'Wir haben Titel und Texte deiner bekannten Seiten durchsucht. Keine passt genau genug.',
+    'We searched titles and texts of the pages we know. None matches closely enough.',
+  ],
+  cvOwnText_no_crawl: [
+    'Wähl deine Seite selbst aus. Nach einem Site Audit finden wir sie von allein.',
+    'Choose your page yourself. After a site audit we find it on our own.',
+  ],
+  cvOwnText_blocked: [
+    'Deine Website hat uns nicht gelassen, oder sie war nicht erreichbar. Wähl eine andere Seite oder versuch es später.',
+    'Your website refused us or was not reachable. Choose another page or try again later.',
+  ],
+  cvNearest: ['Diese Seiten kommen am nächsten', 'These pages come closest'],
+  cvHas: ['Passt: {words}', 'Matches: {words}'],
+  cvLacks: ['Nicht gefunden: {words}', 'Not found: {words}'],
+  cvChoosePage: ['Seite wählen', 'Choose page'],
+  cvOtherPage: ['Andere Seite', 'Other page'],
+  cvOtherPageHint: ['Mit einer anderen Seite von dir vergleichen', 'Compare with another page of yours'],
+  cvOwnPage: ['Deine Seite', 'Your page'],
+  cvRival: ['Vergleichen mit', 'Compare with'],
+  cvRivalPlace: ['{host}, Platz {place}', '{host}, position {place}'],
+  cvRivalNone: ['Niemand beantwortet das klar', 'Nobody answers this clearly'],
+  cvLevel_answered: ['Beantwortet', 'Answered'],
+  cvLevel_mentioned: ['Nur erwähnt', 'Only mentioned'],
+  cvLevel_absent: ['Nicht gefunden', 'Not found'],
+  cvLevel_unread: ['Nicht lesbar', 'Not readable'],
+  cvLevelTip_answered: ['Diese Stelle beantwortet die Frage.', 'This passage answers the question.'],
+  cvLevelTip_mentioned: [
+    'Das Thema kommt vor, eine klare Antwort fehlt an dieser Stelle.',
+    'The topic comes up, but this passage gives no clear answer.',
+  ],
+  cvLevelTip_absent: [
+    'Wir haben die ganze Seite gelesen und keine Antwort gefunden.',
+    'We read the whole page and found no answer.',
+  ],
+  cvLevelTip_unread: [
+    'Die Seite ließ sich nicht ganz lesen. Ob die Antwort dort steht, wissen wir nicht.',
+    'The page could not be read completely. Whether the answer is there is unknown.',
+  ],
+  cvMark_answered: ['{name} beantwortet das', '{name} answers this'],
+  cvMark_mentioned: ['{name} erwähnt es nur', '{name} only mentions it'],
+  cvMark_absent: ['Bei {name} nicht gefunden', 'Not found at {name}'],
+  cvMark_unread: ['{name} ließ sich nicht lesen', '{name} could not be read'],
+  cvMarkPlace: ['Platz {place}, {host}', 'Position {place}, {host}'],
+  cvHereNone: ['Auf deiner Seite nicht gefunden.', 'Not found on your page.'],
+  cvHereUnread: [
+    'Dieser Teil deiner Seite ließ sich nicht lesen.',
+    'This part of your page could not be read.',
+  ],
+  cvThereNone: ['Auf dieser Seite nicht gefunden.', 'Not found on this page.'],
+  cvThereUnread: ['Diese Seite ließ sich nicht ganz lesen.', 'This page could not be read completely.'],
+  cvReadAt: ['Gelesen am {date}', 'Read on {date}'],
+
+  // 4 What to write
+  cvWrite: [
+    '{count, plural, one {Dieser Absatz schließt die Lücke.} other {Diese # Absätze schließen die Lücken.}}',
+    '{count, plural, one {This paragraph closes the gap.} other {These # paragraphs close the gaps.}}',
+  ],
+  cvWriteLittle: ['Schreib diese Antworten deutlicher.', 'Write these answers more clearly.'],
+  cvWriteNew: [
+    '{count, plural, one {Diese Frage gehört auf die neue Seite.} other {Diese # Fragen gehören auf die neue Seite.}}',
+    '{count, plural, one {This question belongs on the new page.} other {These # questions belong on the new page.}}',
+  ],
+  cvWriteNone: [
+    'Lass die Seite so und behalte die Frage im Blick.',
+    'Leave the page as it is and keep an eye on the question.',
+  ],
+  cvWriteUnread: ['Erst muss sich deine Seite lesen lassen.', 'Your page has to be readable first.'],
+  cvWriteUnreadText: [
+    'Was fehlt, sagen wir erst, wenn wir die ganze Seite kennen. Versuch es später oder wähl eine andere Seite.',
+    'We only say what is missing once we know the whole page. Try again later or choose another page.',
+  ],
+  cvGap: ['Deine Antwort in einem Satz', 'Your answer in one sentence'],
+  cvGapTip: [
+    'Das steht auf keiner deiner Seiten. Trag es hier ein.',
+    'None of your pages says this. Enter it here.',
+  ],
+  cvFactTip: ['Steht so auf deiner Seite', 'Your page says so'],
+  cvFactKnowledge: ['Kommt aus deinem Wissen', 'Comes from your knowledge'],
+  cvMissing: [
+    '{count, plural, one {Eine Angabe fehlt noch} other {# Angaben fehlen noch}}',
+    '{count, plural, one {One detail is still missing} other {# details are still missing}}',
+  ],
+  cvFillFirst: [
+    'Trag zuerst deine Antwort ein, dann legen wir die Aufgabe an.',
+    'Enter your answer first, then we create the task.',
+  ],
+  cvSaved: ['Gespeichert', 'Saved'],
+  cvCopy: ['Text kopieren', 'Copy text'],
+  cvCopied: ['Kopiert', 'Copied'],
+  cvCopyFailed: ['Kopieren ging nicht', 'Copying did not work'],
+  cvTask: ['Aufgabe anlegen', 'Create task'],
+  cvTaskOpen: ['Aufgabe öffnen', 'Open task'],
+  cvTaskTip: [
+    'Legt Seite, Frage und Absatz ins Action Center.',
+    'Puts the page, the question and the paragraph into the action center.',
+  ],
+  cvTaskMade: ['Aufgabe angelegt', 'Task created'],
+  cvDraftAll: ['Alle als Entwurf', 'All as draft'],
+  cvDraftOne: ['Als Entwurf', 'As draft'],
+  cvDraftNew: ['Seite als Entwurf', 'Page as draft'],
+  cvDraftTip: [
+    'Öffnet den Text in Content. Auf deiner Website ändert sich nichts.',
+    'Opens the text in Content. Nothing changes on your website.',
+  ],
+  cvDraftGaps: [
+    'Öffnet den Text in Content. Was noch fehlt, bleibt darin markiert.',
+    'Opens the text in Content. What is missing stays marked in it.',
+  ],
+  cvDraftGap: ['Deine Antwort', 'Your answer'],
+  cvReplace: ['Text ersetzen?', 'Replace the text?'],
+  cvReplaceText: [
+    'In Content liegt noch ein anderer Text. Er geht dabei verloren.',
+    'There is another text in Content. It gets lost.',
+  ],
+  cvReplaceDo: ['Ersetzen', 'Replace'],
+  cvWatch: ['Frage beobachten', 'Watch question'],
+  cvWatchTip: [
+    'Öffnet deine beobachteten Fragen in der KI-Sichtbarkeit. Dort legst du fest, wie oft gemessen wird.',
+    'Opens your watched questions in AI visibility. There you choose how often it is measured.',
+  ],
+  cvSoThere: ['So steht es bei {host}', 'This is what {host} says'],
+
+  // Another own page
+  cvPick: ['Mit welcher Seite vergleichen?', 'Which page to compare?'],
+  cvPickField: ['Adresse deiner Seite', 'Address of your page'],
+  cvPickHint: ['/leistungen/inspektion/', '/services/inspection/'],
+  cvPickForeign: ['Das ist keine Seite von {domain}.', 'This is no page of {domain}.'],
+  cvPickDo: ['Seite vergleichen', 'Compare page'],
+  cvPickFree: [
+    'Google und die KIs werden dafür nicht noch einmal gefragt.',
+    'Google and the AI assistants are not asked again for this.',
+  ],
+
+  // File
+  cvFileAnswer: ['Stelle', 'Passage'],
+  cvFileLevel: ['Antwort', 'Answer'],
+  cvFileSource: ['Quelle', 'Source'],
+  cvFilePlace: ['Platz bei Google', 'Google position'],
+  cvFileAddress: ['Adresse', 'Address'],
+  cvFileQuestion: ['Frage', 'Question'],
+  cvFileDone: ['Datei ist da', 'File is ready'],
+} as const satisfies Record<string, readonly [string, string]>

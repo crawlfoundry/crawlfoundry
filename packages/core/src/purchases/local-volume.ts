@@ -19,7 +19,7 @@ import { currentRun } from '../keyword-discovery-runs.ts'
 import { buyLocalVolume, quoteLocalVolume } from '../local-volume.ts'
 import { moduleQuery } from '../modules.ts'
 import { usualPayer } from './payer.ts'
-import { savePhrases } from './keywords.ts'
+import { newKeywordCount, savePhrases } from './keywords.ts'
 import { purchaseSource, shortPrice, type PurchaseDeps } from './source.ts'
 
 // Search volume of one town. One order has one price, whatever the number of keywords.
@@ -34,7 +34,7 @@ const localVolume =
         const quote = await quoteLocalVolume(db, actor, site, { ...wish, refresh: fresh }, supplier)
         if (quote.closed) throw new Fault('not_configured')
         const { offer, ordered, stored, storedSince, waiting } = quote
-        const linked = offer?.payer === 'wallet' && !offer.simulated && db.serviceMode !== 'cloud'
+        const linked = offer?.payer === 'connect'
         const price = offer?.pricing?.externalUsd ?? decimal(BigInt(offer?.maximumCents ?? 0), 100n)
         const running = waiting
           ? await moduleQuery('keywords', db, actor, site, z.array(z.string()), async (tx, s) =>
@@ -60,12 +60,13 @@ const localVolume =
           running,
           maximumCents: offer?.maximumCents ?? 0,
           supplierUsd: offer?.pricing?.externalUsd ?? null,
+          eurPerUsd: offer?.pricing?.eurPerUsd,
           availableCents: offer?.availableCents ?? null,
           blocked: offer?.short ?? null,
           expiresAt: offer?.expiresAt ?? 0,
           quotes: offer ? [{ source: 'local_volume', id: offer.id }] : [],
           needs: [],
-          ...(offer && add && { newKeywords: add.phrases.length }),
+          ...(offer && add && { newKeywords: newKeywordCount(add) }),
           order: offer && {
             id: offer.id,
             confirmed: true as const,

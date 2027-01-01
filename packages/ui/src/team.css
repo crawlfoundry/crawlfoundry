@@ -6,9 +6,6 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.tm-page.stack {
-  gap: 20px;
-}
 .tm-table .panel-title .field {
   width: min(17rem, 100%);
   min-width: 0;
@@ -192,43 +189,27 @@
 .tm-dialog {
   overflow-wrap: anywhere;
 }
-dialog[open]:has(form.tm-dialog) {
-  display: flex;
-  flex-direction: column;
-}
-dialog:has(form.tm-dialog) .dialog-content {
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 0;
-}
-form.tm-dialog.stack {
-  min-height: 0;
-  gap: 0;
-}
-form.tm-dialog > .actions {
-  padding: 12px var(--pad);
-  border-top: 1px solid var(--line);
-}
-.tm-scroll {
-  overflow: auto;
-  min-height: 0;
-  padding: var(--pad);
-}
 .tm-failure {
-  padding: 8px var(--pad);
+  margin: 0;
 }
-.tm-scroll > fieldset,
+dialog:has(.tm-ask) {
+  min-height: min(570px, 88dvh);
+}
+.tm-request.stack,
+.tm-request > fieldset.stack {
+  gap: 10px;
+}
+.tm-request p {
+  margin: 0;
+}
+.tm-request > fieldset,
 .tm-targets {
   padding: 0;
   margin: 0;
   border: none;
   min-width: 0;
 }
-.tm-scroll > fieldset.stack {
-  gap: 14px;
-}
-.tm-dialog :is(.field, .field input, .select) {
+:is(.tm-access, .tm-request) :is(.field, .field input, .select) {
   width: 100%;
   min-width: 0;
 }
@@ -242,8 +223,6 @@ form.tm-dialog > .actions {
 }
 .tm-checks {
   display: grid;
-  max-height: min(185px, 24dvh);
-  overflow: auto;
   border: 1px solid var(--line);
   padding: 6px;
   border-radius: var(--control);
@@ -257,10 +236,11 @@ form.tm-dialog > .actions {
 .tm-checks .check-control:hover {
   background: var(--hover);
 }
+:is(.tm-dialog, .step-form) .tm-failure,
 .tm-dialog [role='alert'] {
   color: var(--viz-bad-text);
 }
-.tm-dialog .btn.primary.tm-destructive {
+.btn.primary.tm-destructive {
   background: var(--viz-bad-text);
   color: var(--surface);
 }
@@ -325,9 +305,6 @@ dialog:has(.tm-access) {
   display: grid;
   gap: 2px;
   margin: 0;
-}
-.tm-dialog .tm-only-link {
-  margin-right: auto;
 }
 .login .invite-choice {
   display: grid;

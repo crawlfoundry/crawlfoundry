@@ -1,12 +1,54 @@
+import type { NotificationListResponse } from '@crawlfoundry/contracts/automation'
+import type { automation } from '@crawlfoundry/database'
 import type { AlertDetail } from './automation-alerts.ts'
 
-// Words of notifications and mails. Every recipient reads their own language, German is the default.
+// In-app notifications. Every recipient reads their own language, German is the default.
 export type Language = 'de' | 'en'
 export type Words = Record<Language, string>
 export type Message = (language: Language) => { title: string; message: string }
 
+const mailMessages = {
+  de: {
+    upgrade: ['Nach der Aktualisierung wurde diese E-Mail nicht verschickt', 'Lies den Alarm hier.'],
+    confirmation: ['E-Mail bestätigen', 'Bestätige in deiner E-Mail, dass du Alarme erhalten möchtest.'],
+    expired: ['Bestätigung fehlt', 'Bestätige die E-Mail für künftige Alarme.'],
+    timeout: ['E-Mail nach zwei Tagen verfallen', 'Prüfe deine Verbindung.'],
+    unavailable: ['E-Mail nicht zugestellt', 'Prüfe deine Einstellungen.'],
+  },
+  en: {
+    upgrade: ['This email was skipped after an update', 'Read the alert here.'],
+    confirmation: ['Confirm email', 'Confirm in your email that you want to receive alerts.'],
+    expired: ['Confirmation missing', 'Confirm the email for future alerts.'],
+    timeout: ['Email expired after two days', 'Check your connection.'],
+    unavailable: ['Email not delivered', 'Check your settings.'],
+  },
+} as const
+
+export function notificationPage(
+  page: automation.NotificationPage,
+  bell = false,
+): NotificationListResponse {
+  return {
+    unreadCount: page.unreadCount,
+    items: page.items.map(({ mailStatus, mailLanguage, ...item }) => {
+      if (!mailStatus) return item
+      const [status, action] = mailMessages[mailLanguage][mailStatus]
+      // The bell shows the schedule label even for locally formatted threshold events.
+      return {
+        ...item,
+        scheduleName: bell ? status + ' · ' + item.scheduleName : item.scheduleName,
+        message: item.message + ' ' + status + '. ' + action,
+      }
+    }),
+  }
+}
+
 // Why a scheduled run did not start.
 const reasons: Record<string, Words> = {
+  crawl_scope_invalid: {
+    de: 'Der Crawl konnte mit dieser Auswahl nicht starten. Prüfe Seitenlimit, Pfade und Liste im Zeitplan.',
+    en: 'The crawl could not start with this selection. Check the page limit, paths and list in the schedule.',
+  },
   site_busy: {
     de: 'Für die Website lief bereits ein Crawl. Der Termin wurde übersprungen.',
     en: 'A crawl of the website was already running. The date was skipped.',
@@ -148,23 +190,38 @@ const low = {
 export const lowText = (keys: readonly (keyof typeof low)[], language: Language) =>
   keys.map((key) => low[key][language]).join(' ')
 
+const lostExcerpt = {
+  de: ' Die Verlustliste ist nur ein Auszug.',
+  en: ' The loss list is only an excerpt.',
+}
+
 export function finishedText(
-  { cents, partial, unchecked }: { cents: number; partial: boolean; unchecked: boolean },
+  outcome: {
+    cents: number
+    partial: boolean
+    lostPartial: boolean
+    lostMissing: boolean
+    noComparison: boolean
+    unchecked: boolean
+  },
   language: Language,
 ) {
+  const { cents, partial, lostPartial, lostMissing, noComparison, unchecked } = outcome
   if (language === 'de')
     return (
       `Automatisierter Lauf beendet (${cents} Cent).` +
-      (partial
-        ? ' Die Liste der verweisenden Domains ist nur ein Auszug. Verluste lassen sich damit nicht sicher erkennen.'
-        : '') +
+      (partial ? ' Die Liste der verweisenden Domains ist nur ein Auszug.' : '') +
+      (lostPartial ? lostExcerpt.de : '') +
+      (lostMissing ? ' Die zusätzliche Verlustliste fehlt.' : '') +
+      (noComparison ? ' Ein Vergleich war nicht möglich.' : '') +
       (unchecked ? ' Seit dem letzten Lauf wurde keine Seite geprüft.' : '')
     )
   return (
     `Scheduled run finished (${cents} cents).` +
-    (partial
-      ? ' The list of referring domains is only an excerpt. It cannot show losses reliably.'
-      : '') +
+    (partial ? ' The list of referring domains is only an excerpt.' : '') +
+    (lostPartial ? lostExcerpt.en : '') +
+    (lostMissing ? ' The extra loss list is missing.' : '') +
+    (noComparison ? ' A comparison was not possible.' : '') +
     (unchecked ? ' No page has been checked since the last run.' : '')
   )
 }
@@ -212,6 +269,31 @@ const fell =
       en: `${en}: ${values.en}${unit ? ' percent' : ''}.`,
     }
   }
+function linkText(
+  { count = 0, domains = [], lostPartial, lostLinkCount }: AlertDetail,
+  gained: boolean,
+) {
+  const rows = (word: string) =>
+    listed(
+      count,
+      domains.map((row) => `${row.domain} (${word} ${row.authority})`),
+    )
+  if (lostLinkCount) {
+    const de = lostLinkCount === 1 ? 'ein wichtiger Link' : `${lostLinkCount} wichtige Links`
+    const en = lostLinkCount === 1 ? 'one important link' : `${lostLinkCount} important links`
+    return {
+      de: `Verloren · ${de} · ${rows('Autorität').de}.${lostPartial ? lostExcerpt.de : ''}`,
+      en: `Lost ${en} · ${rows('authority').en}.${lostPartial ? lostExcerpt.en : ''}`,
+    }
+  }
+  const de = count === 1 ? 'eine wichtige Domain' : `${count} wichtige Domains`
+  const en = count === 1 ? 'one important domain' : `${count} important domains`
+  return {
+    de: `${gained ? 'Neu' : 'Verloren'} · ${de} · ${rows('Autorität').de}.${lostPartial ? lostExcerpt.de : ''}`,
+    en: `${gained ? 'Gained' : 'Lost'} ${en} · ${rows('authority').en}.${lostPartial ? lostExcerpt.en : ''}`,
+  }
+}
+
 const alerts: Record<AlertDetail['metric'], (detail: AlertDetail) => Words> = {
   errors_min: fell(
     'Mehr Fehler und Warnungen als erlaubt',
@@ -275,17 +357,8 @@ const alerts: Record<AlertDetail['metric'], (detail: AlertDetail) => Words> = {
       en: `For ${count === 1 ? 'one keyword' : `${count} keywords`} another page than the chosen one appears: ${rows.en}.`,
     }
   },
-  links_lost({ count = 0, domains = [] }) {
-    const rows = (word: string) =>
-      listed(
-        count,
-        domains.map((row) => `${row.domain} (${word} ${row.authority})`),
-      )
-    return {
-      de: `${count === 1 ? 'Eine wichtige Domain verlinkt' : `${count} wichtige Domains verlinken`} nicht mehr: ${rows('Autorität').de}.`,
-      en: `${count === 1 ? 'One important domain no longer links' : `${count} important domains no longer link`} to you: ${rows('authority').en}.`,
-    }
-  },
+  links_lost: (detail) => linkText(detail, false),
+  links_gained: (detail) => linkText(detail, true),
   index_dropped({ count = 0, pages = [] }) {
     const rows = listed(
       count,
@@ -329,21 +402,6 @@ const alerts: Record<AlertDetail['metric'], (detail: AlertDetail) => Words> = {
     en: 'A threshold was crossed.',
   }),
 }
-// What a mail and a client that does not read the detail say about a crossed limit.
+// Summary for clients that do not read the detail.
 export const alertText = (detail: AlertDetail, language: Language = 'de') =>
   alerts[detail.metric](detail)[language]
-
-export const mailText = (message: string, domain: string, schedule: string, language: Language) =>
-  `${message}\n\nWebsite: ${domain}\n${language === 'de' ? 'Zeitplan' : 'Schedule'}: ${schedule}`
-export const digestTexts = {
-  de: {
-    subject: (count: number) => `Automatisierungs-Zusammenfassung (${count})`,
-    intro: 'Zusammenfassung Ihrer geplanten Läufe:',
-    rest: (count: number) => `… und ${count} weitere Meldungen in Crawl Foundry.`,
-  },
-  en: {
-    subject: (count: number) => `Automation summary (${count})`,
-    intro: 'Summary of your scheduled runs:',
-    rest: (count: number) => `… and ${count} more notifications in Crawl Foundry.`,
-  },
-}

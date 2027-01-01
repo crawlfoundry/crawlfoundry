@@ -10,6 +10,8 @@ import {
   Loading,
   Notice,
   PageHeader,
+  ToolButton,
+  type Compare,
   type HeaderTabs,
 } from '@crawlfoundry/ui'
 import type { SourceState, Connection } from '@crawlfoundry/contracts/sources'
@@ -38,16 +40,18 @@ import { GoogleIndex } from './google-index.tsx'
 import { BehaviorPanel } from './behavior.tsx'
 import { SpanPicker } from './period-header.tsx'
 import { showsOverviewPeriod } from './period.ts'
+import { overviewAgainst } from './comparison.ts'
+import { useOverviewCompare } from './overview-comparison.tsx'
 
 // The period of all tabs. A longer one shows what is stored and loads the rest.
-function OverviewPeriod({ shown }: { shown?: boolean | undefined }) {
-  const { t, search, site, go, path } = usePage()
-  if (!(shown ?? showsOverviewPeriod({ search, site }))) return null
+function OverviewPeriod({ compare }: { compare: Compare }) {
+  const { t, search, go, path } = usePage()
   return (
     <SpanPicker
       t={t}
       label={search.tab ? 'gpWindow' : 'prLabel'}
       value={search.zeit}
+      compare={compare}
       // Paging and a chosen part belong to one period.
       change={(zeit) =>
         go(path, {
@@ -70,34 +74,39 @@ function Header({
   // Set by a tab that knows itself whether there is something to choose a period for.
   period?: boolean
 }) {
-  const { t, go } = usePage()
+  const { t, go, search, site } = usePage()
+  const { compare, told } = useOverviewCompare()
+  const shown = period ?? showsOverviewPeriod({ search, site })
   return (
-    <PageHeader
-      title={t('overview')}
-      tabs={tabs}
-      context={<OverviewPeriod shown={period} />}
-      actions={
-        <>
-          <Button
-            className="icon-only"
-            icon="jobs"
-            data-help="jobs"
-            aria-label={t('allJobs')}
-            title={t('allJobs')}
-            onClick={() => go('/dashboard', { ansicht: 'jobs' })}
-          />
-          {actions}
-        </>
-      }
-    />
+    <>
+      <PageHeader
+        title={t('overview')}
+        tabs={tabs}
+        period={shown && <OverviewPeriod compare={compare} />}
+        actions={
+          <>
+            {actions}
+            <ToolButton
+              icon="jobs"
+              data-help="jobs"
+              label={t('allJobs')}
+              onClick={() => go('/dashboard', { ansicht: 'jobs' })}
+            />
+          </>
+        }
+      />
+      {shown && told}
+    </>
   )
 }
 
 function Board({ tabs }: { tabs: OverviewTabs }) {
-  const { t } = usePage()
+  const page = usePage()
+  const { t } = page
+  const against = overviewAgainst(page)
   const native = useOverviewData()
-  const trafficWindow = useSourceWindow('monitoring', native.traffic, true, true)
-  const searchWindow = useSourceWindow('googleSearch', native.search, true, true)
+  const trafficWindow = useSourceWindow('monitoring', native.traffic, true, true, against)
+  const searchWindow = useSourceWindow('googleSearch', native.search, true, true, against)
   const profile = useOwnProfile()
   const data = { ...native, traffic: trafficWindow.source, search: searchWindow.source }
   return (
@@ -115,7 +124,9 @@ function Board({ tabs }: { tabs: OverviewTabs }) {
 }
 type Popup = { kind: 'install' | 'connection'; state: SourceState }
 function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTabs }) {
-  const { t, locale, go, path, search } = usePage()
+  const page = usePage()
+  const { t, locale, go, path, search } = page
+  const against = overviewAgainst(page)
   const google = kind === 'search'
   const query = useSource(google ? 'googleSearch' : 'monitoring')
   const [popup, set] = useState<Popup>()
@@ -134,6 +145,7 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
     state?.source,
     state?.canRefresh === true,
     true,
+    against,
   )
   const bing = useBingBeside(google, state?.canManage === true)
   const sync = useSourceRefresh(state, state?.source)
@@ -180,9 +192,13 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
       return <Notice icon="search" title={t('giReady')} description={t('giNoWeb')} />
     return <Notice title={t('scWaiting')} />
   }
+  // Another comparison changes the earlier figures only. It stays the source's own report,
+  // so its tables stay too.
+  const compared = (source: Connection) =>
+    alternate || !report ? source : { ...source, snapshot: report }
   function besideGoogle(state: SourceState, waiting: ReactNode) {
     if (!bing.shown) return null
-    const { source } = state
+    const source = state.source && compared(state.source)
     return (
       <SearchBeside
         bing={bing.shown}
@@ -225,7 +241,7 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
                 <MonitorReport
                   key={report.current.period.from}
                   data={report}
-                  source={source}
+                  source={compared(source)}
                   saved={saved}
                   partial={partial}
                   canRefresh={state.canRefresh === true && !previousAccount(source)}
@@ -313,7 +329,8 @@ export function Overview() {
   useLayoutEffect(() => {
     if (agents) go('/action', { site: site.workspaceId, action: 'agenten' }, true)
   }, [agents, go, site.workspaceId])
-  const selected: Tab = !search.tab || search.tab === 'agenten' ? 'overview' : search.tab
+  const selected: Tab =
+    !search.tab || search.tab === 'agenten' || search.tab === 'budget' ? 'overview' : search.tab
   const items: { id: Tab; label: string }[] = [{ id: 'overview', label: t('overviewTab') }]
   const visitors = site.modules?.includes('monitoring')
   const google = site.modules?.includes('googleSearch')

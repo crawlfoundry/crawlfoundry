@@ -194,7 +194,7 @@ export async function comparisonTask(
     ),
     rationale: [
       position === null
-        ? say('Die Seite steht nicht unter den Treffern.', 'The page is not among the results.')
+        ? say('Für die Seite wurde kein Platz gefunden.', 'No position was found for the page.')
         : say(`Die Seite steht auf Platz ${position}.`, `The page ranks ${position}.`),
       say(
         `Verglichen mit ${compared} Seiten der ersten zehn Treffer.`,

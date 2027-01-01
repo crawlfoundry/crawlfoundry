@@ -1,13 +1,12 @@
 import { z } from 'zod'
-import { AssetPath, ProofPath, ownedPageLimit } from './fetch.ts'
+import { largeAssetBytes, slowResponseMs, type FileRule } from './audit-rules.ts'
+import { AssetDelivery, AssetPath, ProofPath, ownedPageLimit } from './fetch.ts'
 
 // The fetch boundary owns path safety. Keep the previous entry point readable.
 export { AssetPath, ProofPath }
 export const proofLimit = 4
 // Resource evidence per page and kind (images, scripts, stylesheets). Each kind
 // has its own allowance, so images with alt problems never displace scripts.
-// About 150 bytes per entry: 150 entries are at most about 23 KB of JSON per
-// page, typical pages with 20 to 40 resources about 5 KB.
 export const assetProofLimit = 50
 export const assetKinds = ['image', 'script', 'style'] as const
 // Every declared language alternate of a page, correct ones and the page itself
@@ -44,24 +43,67 @@ const dimension = z.int().min(1).max(99999).nullable()
 // Absent: the resource status check was not chosen or the run predates it.
 // null: chosen, but no status was measured. Never a success or a missing file.
 const httpStatus = z.int().min(200).max(599).nullable().optional()
-const asset = z.discriminatedUnion('kind', [
-  z.strictObject({
-    kind: z.literal('image'),
-    path: ProofPath,
-    alt: z.enum(['missing', 'empty', 'present']),
-    width: dimension,
-    height: dimension,
-    lazy: z.boolean(),
-    httpStatus,
-  }),
-  z.strictObject({ kind: z.enum(['script', 'style']), path: ProofPath, httpStatus }),
-])
+export function restrictedAsset(status: number | null | undefined) {
+  return status === 401 || status === 403
+}
+export function brokenAsset({ httpStatus }: AssetProof) {
+  return (
+    (httpStatus ?? 0) >= 400 && !restrictedAsset(httpStatus) && httpStatus !== 429 && httpStatus !== 503
+  )
+}
+const unchecked = z.enum(['limit', 'robots', 'throttled', 'unreachable']).optional()
+const measurement = {
+  variant: z.literal(true).optional(),
+  httpStatus,
+  unchecked,
+  bytes: z.int().nonnegative().optional(),
+  delivery: AssetDelivery.optional(),
+}
+const asset = z
+  .discriminatedUnion('kind', [
+    z.strictObject({
+      kind: z.literal('image'),
+      candidate: z.literal(true).optional(),
+      path: ProofPath,
+      alt: z.enum(['missing', 'empty', 'present']),
+      width: dimension,
+      height: dimension,
+      lazy: z.boolean(),
+      ...measurement,
+    }),
+    z.strictObject({ kind: z.enum(['script', 'style']), path: ProofPath, ...measurement }),
+  ])
+  .refine((file) => !file.delivery || file.httpStatus === 200)
+  .refine((file) => !file.variant || file.httpStatus == null)
 export type AssetProof = z.infer<typeof asset>
+
+// Only a measured negative proves a pass. Keep in sync with data.asset_issue.
+export function assetIssue(rule: FileRule, file: AssetProof): boolean | undefined {
+  const { httpStatus, bytes, delivery, kind } = file
+  if (rule === 'asset_broken') {
+    if (brokenAsset(file)) return true
+    return httpStatus != null && httpStatus < 400 ? false : undefined
+  }
+  if (httpStatus !== 200) return undefined
+  switch (rule) {
+    case 'asset_large':
+      return bytes === undefined ? undefined : bytes > largeAssetBytes
+    case 'asset_empty':
+      return bytes === undefined ? undefined : bytes === 0
+    case 'asset_type':
+      return delivery?.type === undefined ? undefined : delivery.type !== kind
+    case 'asset_cache':
+      return delivery === undefined ? undefined : !delivery.cache
+    case 'asset_slow':
+      return delivery?.ttfb === undefined ? undefined : delivery.ttfb > slowResponseMs.warning
+  }
+}
 
 // Optional additions keep previous runs readable. Peers and redirects hold at most
 // four short paths each. Alternates and assets follow their own bounds above.
 export const PageRelations = z.strictObject({
   canonical: z.enum(['broken', 'redirect', 'noindex', 'ok']).optional(),
+  canonicalChain: z.enum(['chain', 'cycle']).optional(),
   hreflang: z
     .strictObject({ checked: peerCount, missing: z.int().nonnegative() })
     .refine(({ checked, missing }) => missing <= checked)
@@ -72,6 +114,9 @@ export const PageRelations = z.strictObject({
   canonicalTargets: z.int().positive().max(alternateProofLimit).optional(),
   title: peerCount.optional(),
   description: peerCount.optional(),
+  // Run-local groups for matching full texts behind clipped excerpts.
+  titleGroup: z.int().positive().max(ownedPageLimit).optional(),
+  descriptionGroup: z.int().positive().max(ownedPageLimit).optional(),
   h1: peerCount.optional(),
   content: peerCount.optional(),
   peers: z.array(peer).min(1).max(proofLimit).optional(),

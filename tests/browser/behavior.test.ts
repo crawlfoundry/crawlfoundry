@@ -1,3 +1,4 @@
+import { tools } from './export-pages.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
@@ -12,6 +13,7 @@ import { ok, featureClient } from '../features.ts'
 import { analyticsFixture } from '../tracking.ts'
 import { product } from './product.ts'
 import { accessibility, verifyLayout } from './checks.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 async function connect(site: Awaited<ReturnType<typeof product>>['site']) {
   const owner = await featureClient(site, 'owner')
@@ -121,7 +123,7 @@ await test('missing actions and extra scroll events stay explicit on the whole s
 
 await test('observed interactions rank pages in one request, open the relevant cell layer and vanish on withdrawal', async () => {
   await using p = await product(analyticsFixture().providers)
-  const { site, page, click, visible, screens } = p
+  const { site, page, visible, screens } = p
   const { owner, views, add, id } = await connect(site)
   const { a, b } = site.fixture
   const target = '/touren/rundfahrt'
@@ -210,6 +212,12 @@ await test('observed interactions rank pages in one request, open the relevant c
   await detail.getByText('/karte', { exact: true }).waitFor()
   await detail.getByText('8 von 24 Aufrufen', { exact: true }).waitFor()
   assert.deepEqual(requests, [null, target])
+  await summary.getByRole('button', { name: 'Exportieren' }).click()
+  const csv = await tools(page).csv()
+  assert.match(csv.name, /-behavior-/)
+  assert.equal(csv.lines.length, 101)
+  assert.match(csv.lines[0] ?? '', /reach_pct/)
+  assert.deepEqual(requests, [null, target, null])
   assert.equal(page.url().includes('rundfahrt'), false)
   assert.equal(await page.locator('.bh-pages a, .bh-detail a').count(), 0)
   const cells = detail.locator('.behavior-heat > span')
@@ -261,12 +269,12 @@ await test('observed interactions rank pages in one request, open the relevant c
   await page.setViewportSize({ width: 320, height: 780 })
   await checkPanels('Long path at 320px')
   await page.setViewportSize({ width: 1440, height: 940 })
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await visible('Interactions by page')
   await summary.getByRole('button', { name: 'Show click map for ' + target }).click()
   await detail.getByText('/karte', { exact: true }).waitFor()
   await detail.getByText('8 of 24 views', { exact: true }).waitFor()
-  await click('Dark theme')
+  await switchTheme(page, 'dark')
   await accessibility(page)
   await page.evaluate(() => window.scrollTo(0, 0))
   await screens('behavior-en')

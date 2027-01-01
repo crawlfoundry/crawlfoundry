@@ -132,13 +132,18 @@ test('refuses a wrong code, an unsafe address and an incomplete command', async 
 test('one command connects, loads and signs in with an API key', async () => {
   await set({ codes: { 'K7QF-93XM': 'claude' } })
   const key = 'sk-stand-in-key'
-  const done = await start(['http://lab:8080', 'K7QF-93XM'], { 'API-Schlüssel einfügen': key })
+  const done = await start(['http://lab:8080', 'K7QF-93XM'], {
+    'Gib 1, 2 oder 3 ein': '1',
+    'API-Schlüssel einfügen': key,
+  })
   assert.equal(done.code, 0, done.all)
   for (const line of [
     '1/3  Verbunden mit Alpenrad GmbH',
     '2/3  Claude Code 1.0.0 geladen und geprüft',
     '3/3  Bei Anthropic anmelden',
-    'Vorschau und hier noch ausgeschaltet',
+    '1  Mit einem API-Schlüssel',
+    '2  Mit deinem Abo',
+    '3  Andere Anmeldearten',
     'Fertig.',
   ])
     assert.ok(done.text.includes(line), line + '\n' + done.text)
@@ -151,11 +156,9 @@ test('one command connects, loads and signs in with an API key', async () => {
   assert.ok(!JSON.stringify(beat).includes('private@'))
   assert.equal((await order({ act: 'normal' })).outcome, 'completed')
 })
-test('a subscription works only while the installation allows the preview', async () => {
-  await set({ subscription: true })
-  await until('allowed', (state) => state.beats.length > 3)
-  await wait(1500)
-  const answers = { Eingabetaste: '2', 'Paste code': 'provider-code' }
+test('a subscription works by default and respects the emergency switch', async () => {
+  assert.equal((await get()).subscription, true)
+  const answers = { 'Gib 1, 2 oder 3 ein': '2', 'Paste code': 'provider-code' }
   const done = await start([], answers)
   assert.equal(done.code, 0, done.all)
   await until('subscription', (state) => last(state).signIn.method === 'subscription')
@@ -275,10 +278,12 @@ test('names a limit, a withdrawn sign-in, an old version and unexpected tools', 
   assert.equal((await order({ act: 'outdated' })).failure, 'device_outdated')
   await again()
   const before = (await get()).applied
-  assert.equal((await order({ act: 'switch' })).failure, 'device_blocked')
-  assert.equal((await get()).applied, before)
-  await until('blocked', (state) => last(state).problem?.code === 'blocked')
-  await again()
+  for (const act of ['switch', 'similar', 'late']) {
+    assert.equal((await order({ act })).failure, 'device_blocked')
+    assert.equal((await get()).applied, before)
+    await until('blocked', (state) => last(state).problem?.code === 'blocked')
+    await again()
+  }
 })
 test('renews its key and bridges an outage', async () => {
   await set({ renew: true })
@@ -322,11 +327,13 @@ for (const [program, label, maker, tokens] of [
   ['gemini', 'Gemini CLI', 'Google', 700],
 ])
   test(label + ' takes the same way with an API key', async () => {
-    await set({ codes: { NEXT: program }, subscription: false })
+    await set({ codes: { NEXT: program }, subscription: program === 'gemini' })
     const key = 'sk-stand-in-key'
     const done = await start(['http://lab:8080', 'NEXT'], { 'API-Schlüssel einfügen': key })
     assert.equal(done.code, 0, done.all)
     assert.ok(done.text.includes(`3/3  Bei ${maker} anmelden`))
+    assert.equal(done.text.includes('Abos sind hier ausgeschaltet'), program === 'codex')
+    assert.ok(!done.text.includes('Mit deinem Abo'))
     assert.ok(!done.all.includes(key))
     const beat = last(
       await until('signed in', (s) => last(s).program === program && last(s).signIn.state === 'in'),
@@ -338,6 +345,16 @@ for (const [program, label, maker, tokens] of [
       ['completed', 'Proposal delivered', tokens],
     )
     assert.equal((await order({ act: 'limit' })).failure, 'device_limit')
+    if (program === 'codex') {
+      await set({ subscription: true })
+      const changed = Date.now()
+      await until('switch restored', (s) => s.beats.at(-2)?.at > changed)
+      const signed = await start([], { 'Gib 1, 2 oder 3 ein': '2' })
+      assert.equal(signed.code, 0, signed.all)
+      assert.match(signed.text, /provider\.test\/device/)
+      await until('ChatGPT', (s) => last(s).signIn.method === 'subscription' && !last(s).problem)
+      assert.equal((await order({ act: 'normal' })).outcome, 'completed')
+    }
   })
 test('the logs contain neither credentials nor contents', async () => {
   const logs = await dc('logs', '--no-color', 'bridge', 'agent')

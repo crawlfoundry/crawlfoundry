@@ -13,7 +13,7 @@ import { Fault } from './access.ts'
 import type { PlatformCatalog } from '@crawlfoundry/contracts/agent-model-catalog'
 import type { ConnectAgents } from './agent-connect.ts'
 import { platformOrder, publishCatalog, readOffer } from './platform-catalog.ts'
-import { modelBlock, orderModel } from './agent-model-catalog.ts'
+import { modelBlock, orderModel, type ModelDesk } from './agent-model-catalog.ts'
 import { lastStart, nextStart } from './agent-schedule.ts'
 import { roleSpecs } from './agent-roles.ts'
 import { digest } from './digest.ts'
@@ -35,6 +35,16 @@ export const retryMs = 30 * 60_000
 const closed = new Set<StartOutcome>(['started', 'waiting', 'nothing_to_do', 'stopped'])
 // Starts one pass approves. The next pass takes the rest.
 const passStarts = 20
+
+export function cloudOrder(
+  desk: ModelDesk,
+  eurPerUsd: string,
+  input: Parameters<typeof platformOrder>[3],
+  confirmed?: Parameters<typeof platformOrder>[4],
+) {
+  const catalog = publishCatalog(desk.catalog, eurPerUsd, 'cloud', desk.rules)
+  return platformOrder(desk, catalog, 'cloud', input, confirmed)
+}
 
 export type DueStart = agents.PlannedAgent & { slot: number }
 // Only the latest planned time counts. Whatever was missed before it is gone.
@@ -164,15 +174,17 @@ export async function startPass(deps: {
         offer = relay
       } else {
         if (channel !== 'cloud' || (desk && !eurPerUsd)) return null
-        if (desk && eurPerUsd) offer = publishCatalog(desk.catalog, eurPerUsd, channel, desk.rules)
       }
-      if (desk && offer) {
-        const proof = platformOrder(desk, offer, channel, {
+      if (desk && (offer || channel === 'cloud')) {
+        const input = {
           agentId: due.agentId,
           role: due.role,
           policy: task.model,
           assignment: task.assignment,
-        })
+        }
+        const proof = offer
+          ? platformOrder(desk, offer, channel, input)
+          : !('connectGrant' in desk) && eurPerUsd && cloudOrder(desk, eurPerUsd, input)
         if (!proof || (task.models && !task.models.includes(proof.price.model))) return null
         const { model, inputUsdPer1M, outputUsdPer1M } = proof.price
         return { model, rates: { inputUsdPer1M, outputUsdPer1M, price: proof }, maximumCents }

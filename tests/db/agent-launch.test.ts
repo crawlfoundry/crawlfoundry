@@ -79,8 +79,8 @@ await test('one agent correction reaches the report with its measured page and s
   assert.ok(proposal?.state === 'ready' && proposal.runId === run)
   assert.equal(proposal.instruction.pages[0]?.after, link)
   const choice = { proposalId: proposal.proposalId, revision, briefVersion }
-  const review = TaskReview.parse(await post(path + '/review', choice))
-  const approval = { target: 'result', ...choice, ...review }
+  const { key, expiresAt } = TaskReview.parse(await post(path + '/review', choice))
+  const approval = { target: 'result', ...choice, key, expiresAt }
   await post(path + '/approve', approval, 403, reader)
   assert.equal(TaskApproved.parse(await post(path + '/approve', approval)).status, 'approved')
   const read = async () => (await taskImpact(app, owner, a, packageId)).measurement

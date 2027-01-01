@@ -36,6 +36,7 @@ export function supplierCommand(
 const sales = z.strictObject({ ...common, channel: z.string(), supplier: z.string() })
 const amount = z.strictObject({ ...common, euros: z.string().regex(/^[1-9][0-9]{0,6}$/) })
 export const agreementActions = [
+  'model-account',
   'record-agreement',
   'import-agreement',
   'end-agreement',
@@ -53,6 +54,9 @@ export function agreementCommand(
 ) {
   const confirmed = true
   switch (action) {
+    case 'model-account':
+      z.strictObject({ home: common.home }).parse(options)
+      return { action } as const
     case 'end-agreement':
       return EndAgreement.parse({ action, confirmed, id: revoke.parse(options).grant })
     case 'limit-connect':

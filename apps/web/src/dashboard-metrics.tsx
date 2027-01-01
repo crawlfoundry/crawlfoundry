@@ -47,14 +47,12 @@ export function stateTitle(value: State, short = false): Label {
   return stateLabel(value)
 }
 
-export function JobTag({ state, extra }: { state: State; extra?: number }) {
+export function JobTag({ state }: { state: State }) {
   const { t } = usePage()
-  const [label, tone, icon] = labels[state]
+  const [label, tone] = labels[state]
   return (
     <span className="db-tag" data-viz={tone}>
-      {extra !== undefined && <Icon name={icon} />}
       {t(label)}
-      {extra ? ' +' + extra : ''}
     </span>
   )
 }

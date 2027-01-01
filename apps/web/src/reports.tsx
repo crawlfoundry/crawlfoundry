@@ -1,4 +1,4 @@
-import { memo, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import {
   Button,
   DataTable,
@@ -8,14 +8,22 @@ import {
   GhostGrid,
   GhostKpis,
   GhostList,
+  HeadNote,
   Icon,
   PageHeader,
   Loading,
   Notice,
   Panel,
   Segments,
+  ToolButton,
 } from '@crawlfoundry/ui'
-import { documentPage, ReportStatus, type DocumentInfo } from '@crawlfoundry/contracts/documents'
+import {
+  documentPage,
+  ReportStatus,
+  type DocumentInfo,
+  type Report,
+  type Stored,
+} from '@crawlfoundry/contracts/documents'
 import {
   defaultReportSettings,
   periodLabel,
@@ -25,16 +33,18 @@ import {
 import { usePage } from './context.ts'
 import { useMarketExport } from './market-export.tsx'
 import { Pages, useDocument, useBrowse } from './documents.tsx'
+import { useReportAnswers } from './report-answers.tsx'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { ReportPage } from './shared-reports-document.tsx'
 import {
   PublicReportLinks,
   ReleasedPreview,
   ReportRelease,
+  useRelease,
   type ShowRelease,
 } from './shared-reports-manage.tsx'
 import { JobScheduleBackrefButton } from './automation-job-backref.tsx'
-import { AutomationHeadControl, AutomationToolView } from './automation-tool.tsx'
+import { AutomationHeadControl, AutomationToolView, useSchedulePlace } from './automation-tool.tsx'
 import { ReportEditions, ScheduleButton } from './shared-reports-schedule.tsx'
 import { deliveryApi } from './reports-api.ts'
 import { SourceBoard } from './reports-board.tsx'
@@ -42,7 +52,9 @@ import { CreateReportModal, PlanButton, useReportDraft, useSourceStatus } from '
 import { BrandModal } from './reports-brand.tsx'
 import { MeasurementCoverage } from './reports-measurement.tsx'
 import { NewRecipients, ReportMenu } from './reports-more.tsx'
-import { CreateReport, EditReport, ReportsBack } from './reports-editor.tsx'
+import { CreateReport, EditReport } from './reports-editor.tsx'
+import { focusTitle } from './page-path.ts'
+import { useReportsTrail } from './reports-trail.ts'
 
 type Row = {
   id: DocumentInfo['id']
@@ -66,7 +78,19 @@ function Status({ row, activity }: { row: Row; activity: Activity | undefined })
   ) : null
   if (row.draft) return <span className="sub">{t('rpDraft')}</span>
   const failed = activity?.recipients.some((r) => r.state === 'failed')
-  if (activity?.sentAt)
+  // Through Connect a report waits for an answer or for the news that it arrived.
+  const open = activity?.recipients.find((r) => r.state === 'pending' && r.connect)?.connect
+  if (open)
+    return (
+      <span className="rs-status">
+        <span>
+          <Icon name="clock" />
+          {t(open.unclear ? 'rsUnclear' : open.consent === 'asked' ? 'rxListWaiting' : 'rsQueued')}
+        </span>
+        {opened}
+      </span>
+    )
+  if (activity && (activity.sentAt || failed))
     return (
       <span className="rs-status">
         <span className={failed ? 'rs-failed' : 'rs-sent'}>
@@ -102,6 +126,7 @@ function List({ rows, total, pending }: { rows: Row[]; total: number; pending: b
   const filter = status === 'all' ? undefined : status
   const api = deliveryApi(data.identity.session, site)
   const ids = rows.map((r) => r.id)
+  const answers = useReportAnswers(ids)
   const activity = useSiteQuery(
     ['report-activity', ids],
     (signal) => api.activity(ids, signal),
@@ -112,18 +137,6 @@ function List({ rows, total, pending }: { rows: Row[]; total: number; pending: b
   return (
     <Panel className="table-panel rs-list">
       <div className="toolbar">
-        <Segments<ReportStatus>
-          label={t('rpFilterStatus')}
-          value={status}
-          options={[
-            { value: 'all', label: t('rpFilterAll') },
-            { value: 'ready', label: t('rpFilterReady') },
-            { value: 'draft', label: t('rpFilterDraft') },
-          ]}
-          change={(value) =>
-            openSite(site, '/berichte', { filter: value === 'all' ? undefined : value })
-          }
-        />
         <Field
           label={t('rpSearch')}
           value={filterText}
@@ -199,7 +212,12 @@ function List({ rows, total, pending }: { rows: Row[]; total: number; pending: b
             id: 'state',
             title: t('rpStatus'),
             mobile: true,
-            display: (r) => <Status row={r} activity={find(r.id)} />,
+            display: (r) => (
+              <div className="rp-byline">
+                <Status row={r} activity={find(r.id)} />
+                {answers(r.id)}
+              </div>
+            ),
           },
         ]}
         empty={
@@ -213,8 +231,8 @@ function List({ rows, total, pending }: { rows: Row[]; total: number; pending: b
       <div className="feature-row split rp-foot">
         <span className="sub" aria-live="polite">
           {t('rsRange', {
-            from: total ? (page - 1) * documentPage + 1 : 0,
-            to: (page - 1) * documentPage + rows.length,
+            from: rows.length ? (page - 1) * documentPage + 1 : 0,
+            to: rows.length ? (page - 1) * documentPage + rows.length : 0,
             count: total,
           })}
         </span>
@@ -333,6 +351,8 @@ function ReportsIndex() {
     openSite(site, '/berichte', { entry, page: search.page, filter: search.filter, zeit: search.zeit })
   const [creating, setCreating] = useState(false)
   const [branding, setBranding] = useState(false)
+  const planning = search.ansicht === 'automation'
+  const place = useSchedulePlace(t('rpTitle'))
   const page = Math.min(search.page ?? 1, 5000)
   const filter = filterText
   const status = ReportStatus.safeParse(search.filter).data ?? 'all'
@@ -363,52 +383,48 @@ function ReportsIndex() {
   return (
     <div className="stack">
       <PageHeader
-        title={t('rpTitle')}
+        {...place}
+        tabs={{
+          label: t('rpFilterStatus'),
+          // The schedule is none of them.
+          selected: planning ? ('' as ReportStatus) : status,
+          items: [
+            { id: 'all', label: t('rpFilterAll') },
+            { id: 'ready', label: t('rpFilterReady') },
+            { id: 'draft', label: t('rpFilterDraft') },
+          ],
+          change: (id) => openSite(site, '/berichte', { filter: id === 'all' ? undefined : id }),
+        }}
         actions={
           <>
-            {site.canStart && (
-              <Button icon="sliders" onClick={() => setBranding(true)}>
-                {t('rsBranding')}
-              </Button>
-            )}
             <AutomationHeadControl tool="reports" />
             {hasMeasurements(site.modules) && (
-              <Button icon="activity" onClick={() => open('messung')}>
-                {t('rpInspectData')}
-              </Button>
+              <ToolButton icon="activity" label={t('rpInspectData')} onClick={() => open('messung')} />
             )}
             {site.canStart && (
-              <Button icon="edit" onClick={() => open('new')}>
-                {t('rpNewDraft')}
-              </Button>
-            )}
-            {site.canStart && (
-              // The empty state below carries the primary action.
-              <Button
-                variant={empty ? 'plain' : 'primary'}
-                icon="plus"
-                data-help="new-report"
-                onClick={() => setCreating(true)}
-              >
-                {t('rpCreate')}
-              </Button>
+              <>
+                <ToolButton icon="sliders" label={t('rsBranding')} onClick={() => setBranding(true)} />
+                <ToolButton icon="edit" label={t('rpNewDraft')} onClick={() => open('new')} />
+              </>
             )}
           </>
         }
-      />
-      {search.ansicht === 'automation' ? (
-        <>
-          <div>
+        main={
+          site.canStart && (
+            // The empty state below carries the primary action.
             <Button
-              variant="link"
-              icon="left"
-              onClick={() => openSite(site, '/berichte', { page, filter: search.filter })}
+              variant={empty ? 'plain' : 'primary'}
+              icon="plus"
+              data-help="new-report"
+              onClick={() => setCreating(true)}
             >
-              {t('back')} · {t('rpTitle')}
+              {t('rpCreate')}
             </Button>
-          </div>
-          <AutomationToolView tool="reports" />
-        </>
+          )
+        }
+      />
+      {planning ? (
+        <AutomationToolView tool="reports" />
       ) : (
         <>
           <NewRecipients />
@@ -431,54 +447,67 @@ function ReportsIndex() {
   )
 }
 
-function Actions({
-  record,
-  draft,
-  preview,
-}: {
-  record: DocumentInfo
-  draft: boolean
-  preview: ShowRelease
-}) {
-  const { t, site, openSite, search } = usePage()
+function ReaderHead({ record, body, preview }: { record: Stored; body: Report; preview: ShowRelease }) {
+  const { t, locale, site, openSite, search } = usePage()
+  const trail = useReportsTrail()
   const output = useMarketExport(record.id + ':' + record.version)
+  const draft = !!body.draft
+  const released = !!useRelease(record).state.data?.releasedAt
+  const answers = useReportAnswers([record.id])
+  useEffect(() => {
+    focusTitle()
+  }, [])
   return (
-    <div className="actions">
-      {site.canStart && (
+    <PageHeader
+      title={<span dir="auto">{record.title}</span>}
+      trail={trail}
+      filters={
+        <span className="sub">
+          <span>{t(draft ? 'rpDraft' : released ? 'rpReleased' : 'rpReady')}</span> ·{' '}
+          {periodLabel(body.period, locale)}
+        </span>
+      }
+      actions={
+        <>
+          {answers(record.id)}
+          {!draft && <ReportRelease record={record} preview={preview} />}
+          {site.canStart && (
+            <ToolButton
+              icon={draft ? 'edit' : 'copy'}
+              label={t(draft ? 'rpEdit' : 'rpCopy')}
+              onClick={() =>
+                openSite(site, '/berichte', {
+                  entry: record.id,
+                  status: draft ? 'edit' : 'copy',
+                  page: search.page,
+                  filter: search.filter,
+                })
+              }
+            />
+          )}
+          {!draft && <PublicReportLinks record={record} />}
+          {!draft && <PlanButton report={record.id} />}
+          <ScheduleButton record={record} />
+          <ReportMenu record={record} draft={draft} removed={() => openSite(site, '/berichte')} />
+          <HeadNote>{output.problem}</HeadNote>
+        </>
+      }
+      main={
         <Button
-          icon={draft ? 'edit' : 'copy'}
+          variant="primary"
+          icon="print"
+          disabled={output.pending}
           onClick={() =>
-            openSite(site, '/berichte', {
-              entry: record.id,
-              status: draft ? 'edit' : 'copy',
-              page: search.page,
-              filter: search.filter,
+            output.run({
+              checks: [{ kind: 'report', id: record.id, revision: record.version }],
+              write: () => window.print(),
             })
           }
         >
-          {t(draft ? 'rpEdit' : 'rpCopy')}
+          {t('rpPrintInternal')}
         </Button>
-      )}
-      {!draft && <ReportRelease record={record} preview={preview} />}
-      {!draft && <PublicReportLinks record={record} />}
-      {!draft && <PlanButton report={record.id} />}
-      <ScheduleButton record={record} />
-      <JobScheduleBackrefButton workspaceId={site.workspaceId} jobId={record.id} />
-      {output.problem}
-      <Button
-        variant="primary"
-        disabled={output.pending}
-        onClick={() =>
-          output.run({
-            checks: [{ kind: 'report', id: record.id, revision: record.version }],
-            write: () => window.print(),
-          })
-        }
-      >
-        {t('rpPrintInternal')}
-      </Button>
-      <ReportMenu record={record} draft={draft} removed={() => openSite(site, '/berichte')} />
-    </div>
+      }
+    />
   )
 }
 
@@ -494,13 +523,18 @@ function Details({ entry }: { entry: string }) {
 function InternalReport({ entry, preview }: { entry: string; preview: ShowRelease }) {
   const { site, t, locale, search } = usePage()
   const query = useDocument('report', entry)
+  const head = <PageHeader title={t('rsReport')} trail={useReportsTrail()} />
   return (
     <>
-      {(!query.data || query.isError) && <ReportsBack />}
-      <ResultPanel query={query}>
+      <ResultPanel query={query} head={head}>
         {(record) => {
           if (record.body.kind !== 'report' || record.workspaceId !== site.workspaceId)
-            return <Notice title={t('notAvailable')} />
+            return (
+              <>
+                {head}
+                <Notice title={t('notAvailable')} />
+              </>
+            )
           if (
             site.canStart &&
             (search.status === 'copy' || (search.status === 'edit' && record.body.draft))
@@ -515,12 +549,16 @@ function InternalReport({ entry, preview }: { entry: string; preview: ShowReleas
             )
           return (
             <div className="stack rp-reader">
-              <div className="feature-row split rp-tools">
-                <ReportsBack />
-                <Actions record={record} draft={!!record.body.draft} preview={preview} />
-              </div>
+              <ReaderHead record={record} body={record.body} preview={preview} />
+              <JobScheduleBackrefButton workspaceId={site.workspaceId} jobId={record.id} />
               <ReportEditions record={record} />
-              <ReportPage domain={site.domain} locale={locale} title={record.title} body={record.body} />
+              <ReportPage
+                inside
+                domain={site.domain}
+                locale={locale}
+                title={record.title}
+                body={record.body}
+              />
             </div>
           )
         }}
@@ -531,6 +569,7 @@ function InternalReport({ entry, preview }: { entry: string; preview: ShowReleas
 
 export function Reports() {
   const { search, site, t, generation } = usePage()
+  const trail = useReportsTrail()
   if (search.entry === undefined) return <ReportsIndex />
   if (search.entry === 'messung')
     return hasMeasurements(site.modules) ? <MeasurementCoverage /> : <Notice title={t('notAvailable')} />
@@ -545,10 +584,7 @@ export function Reports() {
     <CreateReport key={[generation, site.workspaceId, site.accessRevision].join(':')} />
   ) : (
     <div className="stack">
-      <div>
-        <ReportsBack />
-      </div>
-      <PageHeader title={t('rpTitle')} />
+      <PageHeader title={t('rpCreate')} trail={trail} />
       <Notice title={t('forbidden')} />
     </div>
   )

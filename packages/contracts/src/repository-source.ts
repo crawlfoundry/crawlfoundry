@@ -14,6 +14,17 @@ export {
   RepositorySelection,
 } from './repository-selection.ts'
 
+const commit = RepositorySelection.shape.commit
+export const ReadFiles = z
+  .strictObject({ base: commit.optional(), paths: RepositoryPaths.optional() })
+  .refine(({ base, paths }) => !base === !paths)
+export const FileContent = z.strictObject({
+  path: RepositoryPath,
+  content: z.string().max(fileLimit('.json')),
+})
+export const TaskChange = z.strictObject({ base: commit, files: z.array(FileContent).min(1).max(16) })
+export type TaskChange = z.infer<typeof TaskChange>
+
 const utf8 = new TextEncoder()
 const credential =
   /-----BEGIN [^-]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|(?<![a-z])sk-|AKIA)[a-zA-Z0-9_-]{12,}|(?:password|token|secret|api[_-]?key)\s*["']?\s*[:=]\s*["'][^"']{4,}|(?:authorization|bearer)\s+\S{8,}|https?:\/\/[^/\s"\\]+:[^/\s"\\]+@/i

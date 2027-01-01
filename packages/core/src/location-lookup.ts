@@ -151,7 +151,7 @@ export async function resolveMapsLink(
       throw new Fault('unavailable')
     })
     if (!target) {
-      const title = /<title[^>]*>([^<]{1,280}?)\s+[-–]\s+Google (?:Maps|Search|Suche)<\/title>/i.exec(
+      const title = /<title[^<>]*>([^<]{1,280}?)\s+[-–]\s+Google (?:Maps|Search|Suche)<\/title>/i.exec(
         html,
       )
       return title?.[1] ? suggestion(title[1].replaceAll('&amp;', '&'), url) : null

@@ -5,8 +5,10 @@ import { test } from 'node:test'
 import {
   Rule as Rules,
   largeHtmlBytes,
+  pageLinkLimit,
   repeatedLinkMinimum,
   ruleCategory,
+  ruleComparable,
   ruleVersion,
   ruleLevel,
   ruleSeverity,
@@ -14,11 +16,195 @@ import {
   type Rule,
 } from '@crawlfoundry/contracts/evidence'
 import { contentWordMinimum, thinContentWords } from '@crawlfoundry/contracts/page-relations'
+import { foldWhitespace } from '@crawlfoundry/contracts/whitespace'
 import { collect } from '@crawlfoundry/core/worker'
-import { check } from '../../packages/core/src/rules.ts'
+import { pageLabels, parse } from '../../packages/core/src/page-parser.ts'
+import { pageLinks } from '../../packages/core/src/link-checks.ts'
+import { analyze, check } from '../../packages/core/src/rules.ts'
 
-type Item = string | 404 | { redirect: string; hops: number }
-const html = (item: Item | undefined) => (typeof item === 'string' ? item : '')
+await test('headings and links share the text available on a page', () => {
+  const root = parse('<h1>Shop <a href="/new">News</a></h1><a href="/more">More</a>').childNodes[0]
+  assert.ok(root && 'tagName' in root)
+  const body = root.childNodes.find((node) => 'tagName' in node && node.tagName === 'body')
+  assert.ok(body && 'tagName' in body)
+  const [heading, more] = body.childNodes
+  assert.ok(heading && 'tagName' in heading && more && 'tagName' in more)
+  const news = heading.childNodes[1]
+  assert.ok(news && 'tagName' in news)
+  const audit = pageLabels('audit', 11)
+  assert.equal(audit.collect(news), 'News')
+  assert.equal(audit.collect(heading), 'Shop Ne')
+  assert.equal(audit.collect(more), '')
+  const monitor = pageLabels('monitor', 6)
+  assert.equal(monitor.collect(news), 'News')
+  assert.equal(monitor.collect(more), 'Mo')
+})
+
+await test('decorative links do not need a name, visible links do', () => {
+  for (const [url, rule] of [
+    ['/inside', 'anchor_empty'],
+    ['https://outside.example/', 'external_anchor_empty'],
+  ] as const) {
+    const reported = (hidden: string) =>
+      analyze(
+        '<a href="' + url + '" aria-hidden="' + hidden + '"></a>',
+        'https://studio.example',
+        '/',
+      ).issues.some((issue) => issue.rule === rule)
+    assert.equal(reported('true'), false)
+    assert.equal(reported('false'), true)
+  }
+})
+
+await test('language versions and trailing slash variants do not invent findings', async () => {
+  const read = await audit({
+    '/': '<html lang="de"><h1>Studio</h1><a href="/info">Info</a></html>',
+    '/info': null,
+    '/info/': '<html lang="en"><h1>Studio</h1></html>',
+    '/extra': '<html lang="de"><h1>Studio</h1></html>',
+  })
+  assert.ok(read('/').rules.includes('heading_duplicate'))
+  assert.ok(!read('/info/').rules.includes('heading_duplicate'))
+  assert.equal(read('/info/').links?.incoming, 1)
+  assert.ok(!read('/extra').links?.incoming)
+})
+
+await test('article text keeps emoji and joins spaces across lines', () => {
+  const prefix = 'Rose '.repeat(6553) + 'ab'
+  assert.equal(foldWhitespace(prefix + '🌹\u2003\nRose', 'line'), prefix + '🌹 Rose')
+  assert.equal(foldWhitespace(prefix + '\u00a0\nRose'), prefix + ' Rose')
+  assert.equal(foldWhitespace(prefix + '\u{E0001}\tRose', 'excerpt'), prefix + ' Rose')
+})
+
+await test('an article directory keeps its heading and link captions', () => {
+  const site = 'https://studio.example'
+  const title = 'Growing roses, planting bulbs and keeping your garden in bloom from spring to autumn'
+  const captions = Array.from(
+    { length: 20_001 },
+    (_, i) => 'Article ' + String(i).padStart(5, '0') + ' - ' + title,
+  )
+  assert.equal(captions[0]?.length, 100)
+  const entries = captions.map((text, i) => '<a href="/news/' + i + '">' + text + '</a>')
+  const page = '<h1>All articles</h1>' + entries.join('')
+  const { facts, issues, links } = analyze(page, site, '/')
+  assert.equal(facts.headings, 1)
+  assert.equal(
+    issues.some(({ rule }) => rule === 'heading_missing'),
+    false,
+  )
+  assert.deepEqual(
+    links.map((link) => link.anchor),
+    captions.slice(0, pageLinkLimit),
+  )
+  const monitored = pageLinks(page, site)
+  assert.deepEqual(
+    monitored.map((link) => link.anchor),
+    captions,
+  )
+})
+
+await test('an indented caption keeps its last word', () => {
+  const page = '<a href="/p"><span>New</span>' + ' '.repeat(490) + '<b>Running shoes</b></a>'
+  assert.equal(analyze(page, 'https://studio.example', '/').links[0]?.anchor, 'New Running shoes')
+})
+
+await test('extra spaces in a long article keep the same content and topics', () => {
+  const article = 'Roses grow in sunny gardens. '.repeat(1200)
+  const read = (text: string) =>
+    analyze('<main><p>' + text + 'Contact garden@example.org</p></main>', 'https://studio.example', '/')
+      .signals
+  const plain = read(article)
+  const wrapped = read(article.replaceAll(' ', '   '))
+  assert.ok(plain.content)
+  assert.equal(wrapped.content, plain.content)
+  assert.equal(wrapped.profile, plain.profile)
+})
+
+await test('a legacy catalogue keeps the text of its colored paragraphs', () => {
+  const page = Array.from(
+    { length: 200 },
+    (_, i) => '<p><font color="#' + String(i).padStart(6, '0') + '">Rose',
+  ).join('')
+  assert.equal(analyze(page, 'https://studio.example', '/').facts.content?.words, 200)
+})
+
+await test('Googlebot restrictions preserve their source and leave general rules separate', () => {
+  const header = { noindex: false, nofollow: true, googlebot: { noindex: true, nofollow: false } }
+  const { facts } = analyze('<meta name="googlebot" content="none">', 'https://studio.example', '/', {
+    robots: header,
+  })
+  assert.equal(facts.noindex, false)
+  assert.equal(facts.technical?.nofollow, true)
+  const google = { noindex: true, nofollow: false }
+  const headerOnly = analyze('', 'https://studio.example', '/', {
+    robots: { noindex: false, nofollow: false, googlebot: google },
+  }).facts
+  assert.ok(check(headerOnly).some((issue) => issue.rule === 'noindex'))
+  assert.deepEqual(headerOnly.technical?.robots, {
+    header: { noindex: false, nofollow: false, googlebot: google },
+  })
+  assert.deepEqual(facts.technical?.robots?.header, header)
+  assert.deepEqual(facts.technical?.robots?.meta?.googlebot, { noindex: true, nofollow: true })
+  for (const rule of ['noindex', 'robots_nofollow'])
+    assert.ok(check(facts).some((issue) => issue.rule === rule))
+})
+
+await test('headings, text and robot directives keep their meaning across inline formatting', () => {
+  const paragraph = 'Water the roses in the evening. '.repeat(120)
+  const { facts } = analyze(
+    '<meta name="robots" content="max-image-preview  :  none, nofollow">' +
+      '<h1>Planting <em>roses</em></h1><p class="guide" lang="en">' +
+      paragraph +
+      '</p>',
+    'https://studio.example',
+    '/',
+  )
+  assert.equal(facts.noindex, false)
+  assert.equal(facts.technical?.nofollow, true)
+  assert.equal(facts.headings, 1)
+  assert.equal(facts.content?.words, 722)
+})
+
+await test('links in a footer keep their placement inside navigation', () => {
+  const page = '<footer><nav><a href="/news">News</a><a href="/shop">Shop</a></nav></footer>'
+  const { links } = analyze(page, 'https://studio.example', '/')
+  assert.deepEqual(
+    links.map((link) => link.placement),
+    ['footer', 'footer'],
+  )
+})
+
+await test('50,001 simple images stay a lower bound and the next page is still reported', async () => {
+  const result = await collect(
+    'https://studio.example',
+    randomUUID(),
+    2,
+    ({ path }) =>
+      Promise.resolve({
+        ok: true,
+        path,
+        status: 200,
+        redirects: 0,
+        html: path === '/' ? '<img>'.repeat(50_001) + '<a href="/next">Next</a>' : '<title>Next</title>',
+      }),
+    new AbortController().signal,
+  )
+  assert.ok(result.ok)
+  const [large, next] = result.details.pages
+  assert.equal(large?.facts?.technical?.images, 50_000)
+  assert.equal(large?.facts?.technical?.unsizedImages, 50_000)
+  assert.deepEqual(large?.facts?.technical?.clipped, ['images', 'unsizedImages'])
+  assert.equal(large?.facts?.missingAlt, 50_001)
+  assert.ok(large?.issues.some((issue) => issue.rule === 'alt_missing'))
+  assert.equal(next?.facts?.title, 'Next')
+  assert.equal(next?.facts?.technical?.clipped, undefined)
+})
+
+// null is a page robots.txt keeps closed.
+type Item = string | 404 | null | { redirect: string; hops: number }
+function html(item: Item | undefined) {
+  return typeof item === 'string' ? item : ''
+}
 async function audit(pages: Record<string, Item>) {
   const result = await collect(
     'https://studio.example',
@@ -27,6 +213,7 @@ async function audit(pages: Record<string, Item>) {
     ({ path }) => {
       const item = pages[path]
       assert.ok(item !== undefined, 'rules must not request additional pages')
+      if (item === null) return Promise.resolve({ ok: false, reason: 'robots' })
       return Promise.resolve({
         ok: true,
         path: typeof item === 'object' ? item.redirect : path,
@@ -58,20 +245,25 @@ const head = (title: string, extra = '') =>
   title +
   '</title><meta name="description" content="' +
   title +
-  '"><h1>' +
+  '">' +
+  extra +
+  '<h1>' +
   title +
-  '</h1>' +
-  extra
+  '</h1>'
 const words = (n: number, word = 'Garten') => '<main><p>' + (word + ' ').repeat(n) + '</p></main>'
 
 await test('measured canonical and language targets become findings, unmeasured ones do not', async () => {
   const alternate = (lang: string, path: string) =>
-    '<link rel="alternate" hreflang="' + lang + '" href="' + path + '">'
+    '<link rel="alternate" hreflang="' +
+    lang +
+    '" href="' +
+    new URL(path, 'https://studio.example').href +
+    '">'
   const read = await audit({
     '/': head('Start', '<link rel="canonical" href="/gone">'),
     '/gone': 404,
-    '/de': head('Deutsch', alternate('en', '/en') + alternate('fr', '/fr')),
-    '/en': head('English', alternate('de', '/de')),
+    '/de': head('Deutsch', alternate('de', '/de') + alternate('en', '/en') + alternate('fr', '/fr')),
+    '/en': head('English', alternate('en', '/en') + alternate('de', '/de')),
     '/fr': head('Français'),
     '/open': head('Open', '<link rel="canonical" href="/never">' + alternate('it', '/unknown')),
     '/foreign': head('Foreign', alternate('es', 'https://other.example/es')),
@@ -231,7 +423,15 @@ await test('the recheck uses the same thresholds as the parser', async () => {
     new URL('../../packages/database/migrations/audit_rule_template.sql', import.meta.url),
     'utf8',
   )
-  assert.equal(ruleVersion, 13)
+  assert.equal(ruleVersion, 16)
+  for (const rule of Rules.options) {
+    assert.equal(ruleComparable(14, 15, rule), false, rule)
+    assert.equal(ruleComparable(15, 14, rule), false, rule)
+    assert.equal(ruleComparable(15, 15, rule), true, rule)
+    assert.equal(ruleComparable(15, 16, rule), false, rule)
+    assert.equal(ruleComparable(16, 15, rule), false, rule)
+    assert.equal(ruleComparable(16, 16, rule), true, rule)
+  }
   // Rule set 9 adds rules from hsts_missing on (rule_set_nine.sql, audit-rules-nine.test.ts),
   // rule set 10 from external_link_broken on (rule_set_ten.sql, audit-rules-ten.test.ts),
   // rule set 11 from rendered_content_delta on (rule_set_eleven.sql, render-sampling.test.ts),
@@ -569,6 +769,8 @@ await test('coverage is partial only when the page limit, run time or an abort c
   assert.ok(cut.ok)
   assert.equal(cut.crawl.stop, 'limit')
   assert.equal(cut.coverage, 'partial')
+  assert.ok(cut.details.pages.every((page) => page.facts?.links?.incoming === undefined))
+  assert.ok(cut.details.pages.every((page) => !page.issues.some((i) => i.rule === 'links_orphan')))
   const late = await collect(
     'https://studio.example',
     randomUUID(),
@@ -582,4 +784,197 @@ await test('coverage is partial only when the page limit, run time or an abort c
   assert.ok(late.ok)
   assert.equal(late.crawl.stop, 'time')
   assert.equal(late.coverage, 'partial')
+})
+
+const inspectPage = (source: string) => analyze(source, 'https://studio.example', '/')
+
+await test('only values in the head count and whitespace takes one character', () => {
+  const misplaced = '<body><title>Shop</title><meta name="description" content="Shop">'
+  const body = inspectPage(misplaced).facts
+  assert.deepEqual([body.titles, body.descriptions], [0, 0])
+  assert.equal(body.technical?.misplacedTitles, 1)
+  assert.equal(body.technical?.misplacedDescriptions, 1)
+  const value = 'Mein' + ' '.repeat(70) + 'Shop'
+  const { facts, issues } = inspectPage(
+    '<head><title>' +
+      value +
+      '</title><meta name="description" content="' +
+      value +
+      '"></head>' +
+      misplaced,
+  )
+  assert.deepEqual([facts.titles, facts.descriptions], [1, 1])
+  assert.deepEqual([facts.technical?.titleChars, facts.technical?.descriptionChars], [9, 9])
+  for (const rule of ['title_short', 'description_short']) assert.ok(issues.some((i) => i.rule === rule))
+})
+
+await test('headings prefer readable text and share local names with anchors', () => {
+  const page = inspectPage(
+    '<h1 aria-label="Andere">Blumen</h1><h2 aria-labelledby="label"></h2>' +
+      '<a href="/beet" aria-label="Zum Beet"><b aria-hidden="true">+</b></a>' +
+      '<span id="label" hidden>Beete</span>',
+  )
+  assert.equal(page.facts.heading, 'Blumen')
+  assert.equal(page.facts.content?.subheadings, 1)
+  assert.ok(page.links[0])
+  assert.equal(page.links[0].emptyAnchor, undefined)
+  for (const html of ['<h1></h1>', '<h1 aria-label=" "></h1>', '<h1 hidden aria-label="Beet"></h1>'])
+    assert.ok(check(inspectPage(html).facts).some(({ rule }) => rule === 'heading_missing'))
+})
+
+await test('hidden headings and clipped text do not prove equality', () => {
+  const hidden = '<section hidden><h1>Hidden</h1></section>'
+  assert.equal(inspectPage(hidden).facts.headings, 0)
+  assert.equal(inspectPage('<h1 style="display:none">Shop</h1>').facts.headings, 0)
+  const page = inspectPage(
+    '<title>Shop</title>' + hidden + '<h1>Shop<span aria-hidden="true">!</span></h1>',
+  )
+  assert.equal(page.facts.headings, 1)
+  assert.equal(page.facts.technical?.titleHeading, true)
+  const prefix = 'A'.repeat(20_000)
+  const cut = inspectPage('<title>' + prefix + '</title><h1>' + prefix + 'B</h1>')
+  assert.equal(cut.facts.technical?.titleHeading, undefined)
+  assert.equal(cut.signals.h1, undefined)
+})
+
+await test('Shop on two languages or reciprocal pages is distinct, article headers matter', async () => {
+  const shop = (lang: string, extra = '') =>
+    '<html lang="' +
+    lang +
+    '"><title>Shop</title><meta name="description" content="Shop">' +
+    extra +
+    '<h1>Shop</h1>'
+  const article = (title: string) =>
+    '<article><header>' + title + '</header><p>' + 'Wort '.repeat(100) + '</p></article>'
+  const read = await audit({
+    '/': shop('de') + article('Rot'),
+    '/en': shop('en') + article('Blue'),
+    '/1': shop('de', '<link rel="next" href="/2">') + article('Grün'),
+    '/2': shop('de', '<link rel="prev" href="/1">') + article('Blau'),
+  })
+  for (const path of ['/', '/en', '/1', '/2'])
+    assert.ok(!read(path).rules.some((r) => r.endsWith('_duplicate')))
+  assert.ok(inspectPage(article('Rot')).signals.content)
+})
+
+await test('Chinese prose without spaces is not thin, uncertain counts stay neutral', () => {
+  const paragraph = '<main>' + '这是一篇关于城市花园和植物生长的文章。'.repeat(120) + '</main>'
+  for (const lang of ['zh', '']) {
+    const { facts, issues } = inspectPage('<html lang="' + lang + '">' + paragraph)
+    assert.ok((facts.content?.words ?? 0) > 300)
+    assert.ok(!issues.some((i) => i.rule === 'content_short' || i.rule === 'content_thin'))
+  }
+  assert.equal(inspectPage('<main>城市花园</main>').facts.content?.uncertainWords, true)
+})
+
+await test('a statistics script proves only its presence, inline apps also count', () => {
+  for (const script of ['<script src="/stats.js"></script>', '<script>startApp()</script>']) {
+    const page = inspectPage('<main></main>' + script)
+    assert.equal(page.facts.technical?.scripts, 1)
+    assert.ok(page.issues.some((i) => i.rule === 'content_script_only'))
+    assert.equal(page.facts.render, undefined)
+  }
+  assert.equal(inspectPage('<script type="application/json">{}</script>').facts.technical?.scripts, 0)
+})
+
+await test('abc is no refresh and initial-scale=1 declares no width', () => {
+  const { facts } = inspectPage(
+    '<meta http-equiv="refresh" content="abc"><meta name="viewport" content="initial-scale=1">',
+  )
+  assert.equal(facts.technical?.refresh, undefined)
+  assert.equal(facts.technical?.invalidRefresh, true)
+  assert.equal(facts.technical?.viewport, true)
+  assert.equal(facts.technical?.viewportFixed, undefined)
+  assert.equal(facts.technical?.viewportWidth, 'missing')
+})
+
+await test('a redirect back to the source counts without creating an incoming source', async () => {
+  const read = await audit({
+    '/': '<a href="/a">A</a>',
+    '/a': '<a href="/b">B</a>',
+    '/b': { redirect: '/a', hops: 1 },
+  })
+  assert.equal(read('/a').links?.redirected, 1)
+  assert.equal(read('/a').links?.incoming, 1)
+})
+
+await test('a later nofollow on the same menu target survives grouping', async () => {
+  const menu = (rel = '') => '<nav><a href="/shop" ' + rel + '>Shop</a></nav>'
+  const read = await audit({ '/': menu(), '/two': menu('rel="nofollow"'), '/shop': menu() })
+  assert.equal(read('/').links?.nofollow, undefined)
+  assert.equal(read('/two').links?.nofollow, 1)
+  assert.equal(read('/two').links?.nofollowOccurrences, 1)
+})
+
+await test('empty links need readable references and long labels compare before clipping', () => {
+  const prefix = 'Eine ausführliche Seite '.repeat(10).slice(0, 160)
+  const page = inspectPage(
+    '<a href="/a" aria-labelledby="unknown"></a>' +
+      '<a href="https://other.example/a" aria-labelledby="unknown"></a>' +
+      '<a href="/b" aria-labelledby="name"></a><span id="name">Shop</span>' +
+      '<a href="/c" aria-label="Alle Schuhe">Hier</a>' +
+      '<a href="/d">' +
+      prefix +
+      'links</a><a href="/e">' +
+      prefix +
+      'rechts</a>',
+  )
+  assert.equal(page.facts.links?.empty, 1)
+  assert.equal(page.facts.external?.empty, 1)
+  assert.equal(page.facts.links?.generic, undefined)
+  assert.equal(page.facts.links?.conflicts, undefined)
+  assert.equal(page.links[2]?.anchor, 'Hier')
+  assert.equal(page.links[3]?.anchor, page.links[4]?.anchor)
+})
+
+await test('article headers are content, self links do not lead onward and image maps do', () => {
+  const article = inspectPage('<article><header><a href="/shop">Shop</a></header></article>')
+  assert.equal(article.links[0]?.placement, 'content')
+  const self = inspectPage(words(100) + '<a href="/">Start</a>')
+  assert.equal(self.facts.links?.self, 1)
+  assert.ok(self.issues.some((i) => i.rule === 'link_body_missing'))
+  const map = inspectPage('<map><area href="/shop" alt="Shop"></map>')
+  assert.equal(map.facts.links?.none, undefined)
+  assert.equal(map.links[0]?.anchor, 'Shop')
+  const click = inspectPage('<a onclick="location.href=\'/shop\'">Shop</a>')
+  assert.equal(click.facts.technical?.clickLinks, 1)
+  assert.ok(click.issues.some((i) => i.rule === 'link_script'))
+  assert.deepEqual(click.links, [])
+})
+
+await test('a shared co.uk suffix neither proves ownership nor authorizes a request', () => {
+  const page = analyze('<a href="http://dev.b.co.uk">B</a>', 'https://shop.a.co.uk', '/')
+  assert.equal(page.facts.external?.insecure, 1)
+  assert.equal(page.facts.external?.environment, undefined)
+  assert.equal(page.facts.links?.http, undefined)
+  assert.deepEqual(page.signals.external, [])
+  assert.deepEqual(page.signals.http, [])
+})
+
+await test('media choices, posters and submit overrides use the effective base', () => {
+  const { facts } = inspectPage(
+    '<base href="http://studio.example/"><img srcset="http://other.example/x.jpg 2x">' +
+      '<video poster="http://other.example/poster.jpg"></video><img src="local.jpg">' +
+      '<form action="https://studio.example/"><button formaction="http://other.example/order"></button>' +
+      '<input type="submit" formaction="order"></form>',
+  )
+  assert.equal(facts.technical?.mixed, 3)
+  assert.equal(facts.technical?.forms, 2)
+  const orphan = inspectPage('<button formaction="http://other.example/order">Order</button>')
+  assert.equal(orphan.facts.technical?.forms, undefined)
+})
+
+await test('fallback alt and picture source sizes are checked separately', () => {
+  const { facts, signals } = inspectPage(
+    '<body><noscript><img src="/fallback.jpg"></noscript><picture>' +
+      '<source srcset="/wide.jpg" width="800" height="400">' +
+      '<img src="/square.jpg" alt="" width="400" height="400"></picture>',
+  )
+  assert.equal(facts.technical?.fallbackImages, 1)
+  assert.equal(facts.missingAlt, 1)
+  assert.equal(facts.technical?.unsizedImages, 1)
+  assert.equal(facts.technical?.emptyAlt, 1)
+  const wide = signals.assets.find((file) => file.path === '/wide.jpg')
+  assert.ok(wide?.kind === 'image' && wide.candidate)
+  assert.deepEqual([wide.width, wide.height], [800, 400])
 })

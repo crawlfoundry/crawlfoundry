@@ -254,7 +254,7 @@ await test('backlinks on a phone: every list, the opened row and the purchase st
   await page.locator('.ln-own-row').first().waitFor()
   for (const text of await page.locator('.ln-own-row .ln-row-text').all()) await read('own source', text)
   await page.getByRole('button', { name: 'Andere Domain ansehen' }).click()
-  const checks = dialog.getByRole('region', { name: 'Schon geprüft' })
+  const checks = dialog.locator('.dw-list')
   await checks.getByRole('listitem').first().waitFor()
   for (const text of await checks.getByRole('listitem').all()) await read('earlier check', text)
   assert.deepEqual(problems, [])

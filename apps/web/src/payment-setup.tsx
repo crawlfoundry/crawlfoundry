@@ -66,7 +66,18 @@ export function usePaymentSetup(
 
   const key = useGuideFields(
     [{ id: 'key', label: t('gdKeyHere'), ...(prefix && { prefix }), stored: account?.hint }],
-    async ({ key }) => outcome(fits, await ask(key ? api.save({ ...target, key }) : api.check(target))),
+    async ({ key }) => {
+      const answer = await ask(key ? api.save({ ...target, key }) : api.check(target))
+      // A new Polar account can have a valid key and an empty catalog.
+      if (
+        !key &&
+        !account?.product &&
+        answer.result === 'invalid' &&
+        answer.check?.reason === 'no_products'
+      )
+        return { state: 'ok', say: fits }
+      return outcome(fits, answer)
+    },
   )
 
   // One click creates at the provider what is still missing there.

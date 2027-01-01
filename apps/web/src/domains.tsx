@@ -9,6 +9,7 @@ import { usePage, type Search } from './context.ts'
 import { periodStart } from './period.ts'
 import { Library, Pages, RemoveDocument, useDocument, useDocuments } from './documents.tsx'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
+import { useCrumb } from './page-path.ts'
 import { useSiteOptions } from './site-options.ts'
 import { regionParams } from './keyword-region.ts'
 import { DomainAnswer } from './domain-field.tsx'
@@ -547,7 +548,8 @@ function Workspace({ settings, record }: { settings: Settings; record?: Entry })
 }
 
 export function Domains() {
-  const { site, t, search, openSite } = usePage()
+  const { site, t, search } = usePage()
+  const crumb = useCrumb()
   const settings = useSiteOptions()
   const record = useDocument('competitor', search.entry)
   // The analysis of the pool. Older links to one saved domain, a direct
@@ -572,14 +574,8 @@ export function Domains() {
   return (
     <div className="stack">
       <PageHeader
-        title={t('competition')}
-        actions={
-          search.entry && (
-            <Button icon="left" onClick={() => openSite(site, '/domains')}>
-              {t('docClose')}
-            </Button>
-          )
-        }
+        title={search.entry ? (record.data?.title ?? t('dmResult')) : t('competition')}
+        trail={search.entry ? [crumb(t('competition'), '/domains', { site: site.workspaceId })] : []}
       />
       <ResultPanel query={settings}>
         {(value) =>

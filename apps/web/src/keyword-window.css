@@ -158,7 +158,7 @@ tr:has(.kw-cover) :is(.check-control, .kw-outside, .btn:not(.kw-cover)) {
   height: 13px;
 }
 
-/* The window: only its rows scroll. Search, head and result stay in place. */
+/* The window keeps its height. Its list shows as many rows as fit and turns pages (Paged). */
 dialog[open]:has(.kw-window) {
   display: flex;
   flex-direction: column;
@@ -191,6 +191,7 @@ dialog:has(.kw-window) > .dialog-heading .btn {
   min-height: 34px;
 }
 .kw-window {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -209,9 +210,8 @@ dialog:has(.kw-window) > .dialog-heading .btn {
   gap: 12px;
   min-height: 0;
 }
-/* Without a result below, the list reaches the edge of the window. */
-.kw-body:last-child {
-  margin-bottom: calc(-1 * var(--pad));
+.kw-body > .paged {
+  flex: 1 0 auto;
 }
 .kw-tools {
   display: flex;
@@ -238,41 +238,36 @@ dialog:has(.kw-window) > .dialog-heading .btn {
   max-width: 24rem;
 }
 .dv-table.kw-rows {
-  flex: 1 1 0;
-  min-height: 8rem;
   margin: 0;
-  overflow: hidden auto;
   border-block: 1px solid var(--line);
-  scrollbar-width: thin;
-}
-.kw-body:last-child > .kw-rows {
-  border-bottom: 0;
 }
 .kw-rows .table-wrap {
   overflow: visible;
-}
-.kw-rows thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: var(--surface);
-  box-shadow: inset 0 -1px 0 var(--line);
 }
 .kw-rows .dv-quiet {
   margin: 0;
   padding: 20px var(--pad);
 }
-/* The bar floats inside the window. The last row scrolls above it. */
-.kw-window .floating-selection {
-  position: absolute;
-  bottom: 12px;
-  left: 50%;
-  max-width: calc(100% - 12px);
+/* The place of the bar below the list. Until a row is chosen it says what it is for. */
+.kw-hint {
+  display: none;
 }
-.kw-chosen > .kw-rows::after {
-  content: '';
-  display: block;
-  height: 68px;
+.kw-window .kw-hint,
+.kw-window .floating-selection {
+  flex: none;
+  height: 52px;
+  margin: 0;
+}
+.kw-window .kw-hint {
+  display: grid;
+  place-content: center;
+}
+.kw-window .floating-selection {
+  position: relative;
+  inset: auto;
+  align-self: center;
+  max-width: 100%;
+  transform: none;
 }
 
 /* The choice of a list right above the bar. */
@@ -301,8 +296,10 @@ dialog:has(.kw-window) > .dialog-heading .btn {
 .kw-lists {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  max-height: min(16rem, 40dvh);
-  overflow: auto;
+}
+.kw-lists .gh-paged {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 .kw-lists .btn {
   justify-content: space-between;
@@ -310,6 +307,9 @@ dialog:has(.kw-window) > .dialog-heading .btn {
   min-height: 38px;
   padding-inline: 8px;
   text-align: start;
+}
+.kw-lists .pager .btn {
+  justify-content: center;
 }
 .kw-lists .btn > :first-child {
   min-width: 0;
@@ -345,7 +345,16 @@ dialog:has(.kw-window) > .dialog-heading .btn {
   margin: 0;
 }
 
-/* The result of a change with its undo. */
+/* The result of a change with its undo, over the place of the bar or right above it. */
+.kw-window > .kw-note {
+  position: absolute;
+  inset: auto 0 2px;
+  z-index: 2;
+  min-height: 48px;
+}
+.kw-window:has(.floating-selection) > .kw-note {
+  bottom: 60px;
+}
 .kw-note {
   display: flex;
   align-items: center;
@@ -380,7 +389,7 @@ body:has(.floating-selection) .kw-toast {
 
 /* Below this width the cards stack, and a table without a height of its own
    would fold to nothing. */
-@media (max-width: 1100px) {
+@container page (max-width: 1085px) {
   .dv-fit {
     flex: none;
   }

@@ -7,7 +7,7 @@ import {
   BenchmarkView,
   PageProfile,
 } from './agent/serp-benchmarks.ts'
-import { ResultHistoryOrder, ResultPagesOrder } from './agent/serp-lookups.ts'
+import { CourseUnknown, ResultHistoryOrder, ResultPagesOrder } from './agent/serp-lookups.ts'
 import {
   ConfirmDiscovery,
   DiscoveryIssue,
@@ -16,7 +16,7 @@ import {
 } from './keyword-discovery.ts'
 import { Searched } from './keywords.ts'
 import { Market, NewPhrase } from './keyword-filters.ts'
-import { DecimalAmount } from './order-money.ts'
+import { Payer, PurchaseLimit, DecimalAmount } from './order-money.ts'
 import { SerpType } from './rank-features-schema.ts'
 import { TaskCreated } from './task-work.ts'
 
@@ -50,6 +50,7 @@ const row = z.strictObject({
   measuredAt: instant,
   // An unreadable place may still belong to the website.
   unknown: z.array(z.int().min(1).max(100)).optional(),
+  expired: z.boolean().optional(),
   position: place,
   depth: z.int().min(0),
 })
@@ -107,8 +108,15 @@ export const ResultCourse = z.strictObject({
   town,
   keywordId: z.uuid().nullable(),
   // Oldest first. at null: no page of this month is stored. archive: bought, not measured here.
-  months: z.array(z.strictObject({ month: text, at: instant.nullable(), archive: z.boolean() })),
-  // The own website first, then by the newest place. Null: not among the first ten.
+  months: z.array(
+    z.strictObject({
+      month: text,
+      at: instant.nullable(),
+      archive: z.boolean(),
+      unknown: CourseUnknown,
+    }),
+  ),
+  // The own website first, then by the newest place. Null: no confirmed position.
   sites: z.array(z.strictObject({ host: text, own: z.boolean(), positions: z.array(place) })),
   // An order that fetches the missing months.
   running: z.boolean(),
@@ -192,7 +200,7 @@ export type ResultOrderKind = z.infer<typeof ResultOrderKind>
 export const ResultQuote = z.strictObject({
   workspaceId: WorkspaceId,
   // supplier: the own account of this installation.
-  payer: z.enum(['wallet', 'supplier']),
+  payer: Payer,
   availableCents: cents.nullable(),
   // Phrases that are current already. They cost nothing.
   current: z.strictObject({ count: z.int().min(0), oldestAt: instant.nullable() }),
@@ -218,6 +226,7 @@ export const ResultQuote = z.strictObject({
         .max(4),
       // Only with the own account: the most its invoice shows.
       supplier: z.strictObject({ maximumUsd: DecimalAmount, eurPerUsd: DecimalAmount }).nullable(),
+      limit: PurchaseLimit.nullable().optional(),
       blocked: z.enum(['limit', 'balance']).nullable(),
     })
     .nullable(),

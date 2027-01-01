@@ -1,6 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { BulkFilter, Filter, SavedViewState } from '@crawlfoundry/contracts/keywords'
+import { BulkFilter, Filter, SavedViewState, SerpType } from '@crawlfoundry/contracts/keywords'
+import { serpNames } from '@crawlfoundry/contracts/shared-reports'
+import { searchSchema } from '../../apps/web/src/context.ts'
+import { keywordLibraryMessages } from '../../apps/web/src/keyword-library-messages.ts'
 import {
   cleared,
   filterKeys,
@@ -14,7 +17,7 @@ import {
   toView,
   writeRange,
 } from '../../apps/web/src/keyword-library-state.ts'
-import { manyAddress, readMany } from '../../apps/web/src/rankings-data.ts'
+import { joinMany, manyAddress, manyValue, readMany } from '../../apps/web/src/rankings-data.ts'
 
 const address = {
   kbIntent: 'commercial,unknown',
@@ -27,6 +30,7 @@ const address = {
   kbPotential: '100-',
   kbMomentum: '-20--1',
   kbCompetition: '0-33',
+  kbAi: '50-',
 }
 await test('ranges in the address keep open ends and signs', () => {
   assert.deepEqual(readRange('10-20'), { min: 10, max: 20 })
@@ -50,6 +54,11 @@ await test('names with a separator stay one name', () => {
   assert.deepEqual(readMany(manyAddress(names)), names)
   assert.equal(manyAddress([]), undefined)
 })
+await test('topic choices keep a literal tilde separate from the old empty selection', () => {
+  const topics = [null, '~', '%7E', 'A|B', 'A~B']
+  assert.deepEqual(readMany(joinMany(topics.map(manyValue))), topics)
+  assert.deepEqual(readMany('~|%257E|A%7CB|A~B'), [null, '%7E', 'A|B', 'A~B'])
+})
 await test('the address becomes a filter the server accepts', () => {
   const { filter } = readState(address, '', 10)
   assert.equal(Filter.safeParse(filter).success, true)
@@ -69,6 +78,7 @@ await test('the address becomes a filter the server accepts', () => {
     momentumMax: -1,
     competitionMin: 0,
     competitionMax: 33,
+    aiRequestsMin: 50,
   })
   // Typed by hand: values outside the limits are pulled in instead of refused.
   const odd = readState({ kbPosition: '0-900', kbCompetition: '-400', kbIntent: 'nonsense' }, '', 10)
@@ -123,4 +133,32 @@ await test('pages follow a smaller result or larger page after the response', ()
   assert.equal(lastPage(3, 25, 50), 2)
   assert.equal(lastPage(3, 50, 50), 1)
   assert.equal(lastPage(3, 50, 0), 1)
+})
+
+await test('both result type choices survive selection, saved views and clearing', () => {
+  for (const type of SerpType.options) {
+    assert.ok(serpNames[type] || Object.hasOwn(keywordLibraryMessages, 'klSerp_' + type), type)
+    assert.equal(searchSchema.parse({ kbSerp: 'with-' + type }).kbSerp, 'with-' + type)
+  }
+  assert.equal(searchSchema.parse({ kbSerp: 'without-unknown' }).kbSerp, undefined)
+  for (const kbSerp of ['with-ai_overview', 'without-ai_overview'] as const) {
+    const state = readState({ kbSerp }, '', 10)
+    const serp = { type: 'ai_overview', present: kbSerp === 'with-ai_overview' }
+    assert.deepEqual(BulkFilter.parse(selection(state.filter)).serp, serp)
+    const view = SavedViewState.parse(toView(state, ''))
+    const search = fromView('Google', view)
+    assert.equal(search.kbSerp, kbSerp)
+    assert.equal(readState({ ...search, ...cleared(filterKeys) }, '', 10).filter.serp, undefined)
+  }
+})
+
+await test('question filters survive saving, reopening and clearing', () => {
+  for (const kbQuestion of ['yes', 'no'] as const) {
+    const state = readState({ kbQuestion }, '', 10)
+    const view = SavedViewState.parse(toView(state, ''))
+    const search = fromView('Fragen', view)
+    assert.equal(search.kbQuestion, kbQuestion)
+    assert.equal(selection(state.filter).question, kbQuestion === 'yes')
+    assert.equal(readState({ ...search, ...cleared(filterKeys) }, '', 10).filter.question, undefined)
+  }
 })

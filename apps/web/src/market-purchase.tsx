@@ -1,14 +1,16 @@
 import { OperationId } from '@crawlfoundry/contracts/access'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { MarketOffers, MarketSelection } from '@crawlfoundry/contracts/market-library'
 import type { MarketOrder, MarketQuote } from '@crawlfoundry/contracts/market-orders'
 import { Badge, Button, Loading, Notice } from '@crawlfoundry/ui'
 import { api, RequestError } from './api.ts'
+import { limitOf } from './budget-data.ts'
+import { Hint } from './budget-parts.tsx'
 import { displayDate, usePage } from './context.ts'
 import { type useCommand, useSiteQuery } from './feature-state.tsx'
 import { useOrderUpdates } from './keyword-orders.tsx'
 import { marketReceipt } from './market-library-data.ts'
-import { BudgetAmounts, euro, unitPrice, usd, usdCeiling } from './order-money.tsx'
+import { BudgetAmounts, euro, invoiceOf, Price, SupplierAmount } from './order-money.tsx'
 import { OwnLimit } from './team-spending-request.tsx'
 import { MarketRows, validRows } from './market-series-rows.tsx'
 import {
@@ -30,6 +32,8 @@ type Props = Actions & {
   accepted: (quote: MarketQuote) => void
   retryQuote?: MarketQuote
   check: () => void
+  // Closes the window that holds nothing but this purchase.
+  close?: () => void
 }
 
 const states = {
@@ -41,7 +45,7 @@ const states = {
   cancelled: ['koCancelled', 'neutral'],
 } as const
 
-function DirectReceipt({ order }: { order: MarketOrder }) {
+function DirectReceipt({ order, exact }: { order: MarketOrder; exact: boolean }) {
   const { t, locale } = usePage()
   const { state, externalUsd, actualUsd, chargedCents } = order
   if (externalUsd === undefined) return null
@@ -49,16 +53,25 @@ function DirectReceipt({ order }: { order: MarketOrder }) {
   return (
     <>
       <dl className="confirmation">
-        <dt>{t('odEstimate')}</dt>
-        <dd>{usdCeiling(externalUsd, locale)}</dd>
-        <dt>{t('odExternal')}</dt>
-        <dd>
-          <strong>{actualUsd == null ? missing : usd(actualUsd, locale)}</strong>
-        </dd>
         {order.budget ? (
-          <BudgetAmounts budget={order.budget} missing={missing} />
+          <BudgetAmounts
+            budget={order.budget}
+            usd={externalUsd}
+            actualUsd={actualUsd}
+            missing={missing}
+          />
         ) : (
           <>
+            <dt>{t('odEstimate')}</dt>
+            <dd>
+              <SupplierAmount value={externalUsd} cents={order.maximumCents} maximum />
+            </dd>
+            <dt>{t('odExternal')}</dt>
+            <dd>
+              <strong>
+                {actualUsd == null ? missing : <SupplierAmount value={actualUsd} cents={chargedCents} />}
+              </strong>
+            </dd>
             <dt>{t('odBudgetUsed')}</dt>
             <dd>{chargedCents === null ? missing : euro(chargedCents, locale)}</dd>
           </>
@@ -67,7 +80,7 @@ function DirectReceipt({ order }: { order: MarketOrder }) {
       {state === 'failed' && actualUsd && /[1-9]/.test(actualUsd) && (
         <Notice tone="amber" title={t('odChargedWithoutData')} />
       )}
-      <p className="sub">{t('odBudgetNote')}</p>
+      <p className="sub">{t(exact ? 'odBudgetNote' : 'odDirect')}</p>
     </>
   )
 }
@@ -103,7 +116,7 @@ export function OrderSummary({
         )}
       </div>
       {order.externalUsd !== undefined ? (
-        <DirectReceipt order={order} />
+        <DirectReceipt order={order} exact={!!exact} />
       ) : (
         <>
           <strong>
@@ -115,7 +128,19 @@ export function OrderSummary({
                 ? t('koOpenAmount')
                 : t('koBilled') + ' · ' + euro(chargedCents, locale)}
           </strong>
-          {!order.simulated && <p className="sub">{t('mlDirectBilling')}</p>}
+          {!order.simulated && order.payer && (
+            <p className="sub">
+              {exact
+                ? t('mlDirectBilling', undefined, order.payer)
+                : t(
+                    order.payer === 'wallet'
+                      ? 'koCloud'
+                      : order.payer === 'connect'
+                        ? 'koConnect'
+                        : 'odDirect',
+                  )}
+            </p>
+          )}
         </>
       )}
       {state === 'unresolved' && <p>{t('mlUnresolved')}</p>}
@@ -244,8 +269,9 @@ export function MarketPurchase({
   retryQuote,
   finish,
   report,
+  close,
 }: Props) {
-  const { client, site, t, locale, feed, generation, linked } = usePage()
+  const { client, site, t, locale, feed, generation } = usePage()
   const [quote, show] = useState<MarketQuote | undefined>(retryQuote)
   const [expired, expire] = useState(false)
   const [refresh, setRefresh] = useState(false)
@@ -296,6 +322,8 @@ export function MarketPurchase({
 
   const documentId = quote?.documentId
   const short = quote && quote.availableCents < quote.maximumCents
+  // A rest this person may not see. The figure then only says whether it is enough.
+  const hidden = quote?.limit?.remainingCents === null
   function confirm() {
     if (feed.getSnapshot().generation !== generation || purchase.unavailable) return
     if (!quote || busy || short || quote.pending || documentId || expired || !quote.maximumCents) return
@@ -317,6 +345,7 @@ export function MarketPurchase({
             result.kind !== selection.kind ||
             result.domain !== selection.domain ||
             result.simulated !== purchase.simulated ||
+            (quote.payer !== undefined && result.payer !== quote.payer) ||
             !sameReport(result.report, report) ||
             result.maximumCents !== maximumCents ||
             result.externalUsd !== quote.pricing?.externalUsd
@@ -338,11 +367,28 @@ export function MarketPurchase({
     )
   }
 
-  const reviewButton = (fresh: boolean) => (
-    <Button disabled={busy || invalid} onClick={() => review(fresh)}>
-      {t(fresh ? 'mlRefreshPrice' : 'koReview')}
-    </Button>
-  )
+  // In a window of its own the way on stands at the foot beside the way out.
+  const foot = (button: ReactNode) =>
+    close ? (
+      <div className="actions end">
+        <Button disabled={busy} onClick={close}>
+          {t('cancel')}
+        </Button>
+        {button}
+      </div>
+    ) : (
+      button
+    )
+  const reviewButton = (fresh: boolean) =>
+    foot(
+      <Button
+        variant={close && !documentId ? 'primary' : 'plain'}
+        disabled={busy || invalid}
+        onClick={() => review(fresh)}
+      >
+        {t(fresh ? 'mlRefreshPrice' : 'koReview')}
+      </Button>,
+    )
   const coverage = report ? (
     <p className="sub">
       {t(reportHints[report.type], { rival: report.rival ?? '', domain: selection.domain })}
@@ -409,10 +455,16 @@ export function MarketPurchase({
     )
   const price = euro(quote.maximumCents, locale)
   const { pricing } = quote
+  const payer = quote.payer ?? (pricing ? 'supplier' : undefined)
   function renderConfirmation(quote: MarketQuote) {
     return expired || short ? (
       <>
-        <OwnLimit needed={expired ? undefined : quote.maximumCents} available={quote.availableCents}>
+        <OwnLimit
+          needed={expired ? undefined : quote.maximumCents}
+          available={hidden ? null : quote.availableCents}
+          limit={limitOf([quote])}
+          raised={() => review(refresh)}
+        >
           <Notice
             tone="amber"
             title={t(expired ? 'koExpired' : quote.simulated ? 'koLimit' : 'mlOverBudget')}
@@ -422,18 +474,23 @@ export function MarketPurchase({
       </>
     ) : (
       <>
+        <OwnLimit fits needed={quote.maximumCents} />
         {pricing ? (
-          <p>{t('mlNativeConsent')}</p>
+          <p>{t('mlNativeConsent', undefined, payer)}</p>
         ) : (
-          !quote.simulated && <p>{t('mlConsent', { host: quote.host })}</p>
+          !quote.simulated && <p>{t('mlConsent', { host: quote.host }, payer)}</p>
         )}
-        <Button icon="check" disabled={busy || !quote.maximumCents} onClick={confirm}>
-          {pricing && !linked
-            ? t(retryQuote ? 'mlReplayUsd' : 'mlBuyUsd', {
-                price: usdCeiling(pricing.externalUsd, locale),
-              })
-            : t(retryQuote ? 'mlReplay' : quote.simulated ? 'mlTestBuy' : 'mlBuy', { price })}
-        </Button>
+        {foot(
+          <Button
+            review={price}
+            variant={close ? 'primary' : 'plain'}
+            icon="check"
+            disabled={busy || !quote.maximumCents}
+            onClick={confirm}
+          >
+            {t(retryQuote ? 'mlReplay' : quote.simulated ? 'mlTestBuy' : 'mlBuy', { price })}
+          </Button>,
+        )}
       </>
     )
   }
@@ -453,42 +510,26 @@ export function MarketPurchase({
       {coverage}
       {limit}
       <dl className="confirmation">
-        {pricing && (
-          <>
-            <dt>{t('mlBase')}</dt>
-            <dd>{unitPrice(pricing.baseUsd, locale)}</dd>
-            <dt>{t('mlPerRow')}</dt>
-            <dd>
-              {quote.rows.toLocaleString(locale)} × {unitPrice(pricing.rowUsd, locale)}
-            </dd>
-            <dt>{t('mlEstimatedTotal')}</dt>
-            <dd>
-              <strong>{usdCeiling(pricing.externalUsd, locale)}</strong>
-            </dd>
-            <BudgetAmounts budget={{ maximumCents: quote.maximumCents, eurPerUsd: pricing.eurPerUsd }} />
-          </>
-        )}
-        {!pricing && (
-          <>
-            <dt>{t('koPrice')}</dt>
-            <dd>
-              <strong>{price}</strong>
-            </dd>
-          </>
-        )}
+        <dt>{t('koPrice')}</dt>
+        <dd>
+          <strong>
+            <Price invoice={pricing && invoiceOf(pricing, quote.rows)}>{price}</Price>
+          </strong>
+        </dd>
         <dt>{t('mlBalance')}</dt>
         <dd>
-          <bdi>{site.organization}</bdi> · {euro(quote.availableCents, locale)}
+          <bdi>{site.organization}</bdi> ·{' '}
+          {hidden ? <Hint tip={t('buHidden')}>–</Hint> : euro(quote.availableCents, locale)}
         </dd>
         <dt>{t('koValid')}</dt>
         <dd>{displayDate(quote.expiresAt, locale)}</dd>
       </dl>
       <p className="sub">
         {pricing
-          ? t('mlUsdBilling') + ' ' + t('odRounding')
+          ? t('mlUsdBilling', undefined, payer)
           : quote.simulated
             ? t('mlTestBudget', { host: quote.host })
-            : t('mlDirectBilling')}
+            : t('mlDirectBilling', undefined, payer)}
       </p>
       {renderConfirmation(quote)}
     </div>

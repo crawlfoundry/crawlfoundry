@@ -2,19 +2,20 @@ import type { ReactNode } from 'react'
 import type { KeywordRow } from '@crawlfoundry/contracts/keywords'
 import type { KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
 import { sumUsd } from '@crawlfoundry/contracts/order-money'
+import { payerText } from './balance-wording.ts'
 import { usePage } from './context.ts'
 import { kinds } from './keyword-orders-history.tsx'
 import { quoteCounts, useSearchPlaces } from './keyword-orders-review.tsx'
-import { euro, shortPrice, usdCeiling } from './order-money.tsx'
+import { euro } from './order-money.tsx'
 import { lineLabels, PurchasePreview, type PurchaseLine } from './purchase-preview.tsx'
 import { offerBudget, offerLines, offerPrice, remainingQuotes } from './rankings-price.ts'
 
 // Every item of one quote. A fee per order stands on its own line.
 function useOrderLines(quote: KeywordQuote): PurchaseLine[] {
-  const { t, locale, linked } = usePage()
+  const { t, locale } = usePage()
+  const linked = quote.channel === 'connect'
   const { breakdown, depth, maximumCents } = quote
-  const external = quote.channel === 'selfhost' && !linked
-  const currency = external ? 'USD' : 'EUR'
+  const external = quote.channel === 'selfhost'
   const { units } = quoteCounts(quote)
   // At Crawl Foundry the installation knows the price in USD only.
   const base = !linked && breakdown && breakdown.request !== '0' ? breakdown.request : undefined
@@ -29,17 +30,20 @@ function useOrderLines(quote: KeywordQuote): PurchaseLine[] {
         upTo: line.id === 'recheck',
         quantity: line.quantity,
         unit: linked ? undefined : line.unit,
-        amount:
-          external && line.usd !== null
-            ? usdCeiling(line.usd, locale)
-            : euro(line.cents ?? maximumCents, locale),
+        ...(external && line.usd !== null
+          ? { usd: line.usd }
+          : { amount: euro(line.cents ?? maximumCents, locale) }),
       }))
     : [
         {
           label: t('koNewLookups'),
           quantity: units,
           unit: each,
-          amount: lookups ? shortPrice(lookups, locale, currency) : euro(maximumCents, locale),
+          ...(external && lookups
+            ? { usd: lookups }
+            : lookups
+              ? { eur: lookups }
+              : { amount: euro(maximumCents, locale) }),
         },
       ]
   const notes = [
@@ -51,7 +55,7 @@ function useOrderLines(quote: KeywordQuote): PurchaseLine[] {
       ? [
           {
             label: t(external ? 'koEstimatedBase' : 'koBase'),
-            amount: shortPrice(base, locale, currency),
+            ...(external ? { usd: base } : { eur: base }),
           },
         ]
       : []),
@@ -75,7 +79,8 @@ export function OrderCost({
   // What stands in the way takes the place of the notes.
   children: ReactNode
 }) {
-  const { t, locale, linked, site } = usePage()
+  const { t, locale, site } = usePage()
+  const linked = quote.channel === 'connect'
   const { channel, depth, availability, maximumCents, recheck } = quote
   const places = useSearchPlaces(rows)
   const lines = useOrderLines(quote)
@@ -84,14 +89,10 @@ export function OrderCost({
   const totals = remainingQuotes([quote])
   const own = linked ? undefined : (totals.operatorCost ?? undefined)
   const gift = availability?.giftCents ?? 0
-  function payer() {
-    if (linked) return t('cnBalanceAt')
-    if (own) return t('ppOwnAccess')
-    return channel === 'connect' ? t('koConnectedPayer') : t('ppBalanceOf', { name: site.organization })
-  }
   function funding() {
     if (quote.simulated) return t('koSimulation')
-    if (own || channel === 'connect') return t('koOwnBilling')
+    if (linked) return t('cnPaidBalance')
+    if (channel === 'selfhost') return t('koOwnBilling', undefined, 'supplier')
     if (gift > 0)
       return t('koGiftShare', { gift: euro(gift, locale), paid: euro(maximumCents - gift, locale) })
     return maximumCents > 0 && t('koFunding')
@@ -105,17 +106,23 @@ export function OrderCost({
           .filter(Boolean)
           .join(' · ')}
         detail={[t('koCount', { count: rows.length }), places.all].filter(Boolean).join(' · ')}
-        total={totals.operatorCost ? offerPrice(totals, linked, locale, t) : euro(maximumCents, locale)}
+        total={
+          totals.operatorCost
+            ? offerPrice(totals, linked, locale, t, site.eurPerUsd)
+            : euro(maximumCents, locale)
+        }
         totalLabel={t(own ? 'ppProviderCost' : 'ppAtMost')}
         currency={own ? 'USD' : 'EUR'}
         lines={lines}
+        cents={own ? undefined : maximumCents}
         reused={[
           cached > 0 && { label: t('ppReused', { count: cached }) },
           grouped > 0 && { label: t('koGroupedCount', { count: grouped }) },
           pending > 0 && { label: t('koPendingCount', { count: pending }) },
         ].filter((line) => line !== false)}
-        payer={payer()}
+        payer={payerText(t, channel, site.organization, quote.simulated)}
         available={availability?.availableCents}
+        limit={quote.limit}
         // Purchases of a connected installation count against its own daily budget.
         daily={channel === 'connect'}
         supplier={own && { maximumUsd: own.usd, budget: offerBudget(totals) }}

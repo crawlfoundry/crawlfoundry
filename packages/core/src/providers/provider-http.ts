@@ -1,3 +1,4 @@
+import { apiRoot, organicLiveMs, products } from './dataforseo-products.ts'
 import { lookup } from 'node:dns/promises'
 import type { IncomingMessage } from 'node:http'
 import { networkInterfaces } from 'node:os'
@@ -14,6 +15,8 @@ export type ProviderRequest = {
   signal?: AbortSignal | undefined
   html?: boolean
   onRedirect?: (target: string) => void
+  onSecureConnect?: () => void
+  onChunk?: (bytes: Uint8Array) => boolean
   headers?: Record<string, string>
   body?: string
   method?: 'GET' | 'POST' | 'DELETE' | 'PATCH'
@@ -286,6 +289,50 @@ async function beforeTimeout<T>(pending: Promise<T>, signal: AbortSignal) {
     signal.removeEventListener('abort', cancel)
   }
 }
+function streamResponse(
+  response: IncomingMessage,
+  maximumBytes: number,
+  consume: (bytes: Uint8Array) => boolean,
+  ok: (raw: string) => void,
+  fail: (error: Error) => void,
+) {
+  const type = response.headers['content-type']?.split(';')[0]?.trim().toLowerCase()
+  if (response.statusCode !== 200 || type !== 'text/event-stream') {
+    fail(new ProviderError('invalid'))
+    response.destroy()
+    return
+  }
+  response.on('data', (part: Buffer) => {
+    try {
+      maximumBytes -= part.byteLength
+      if (maximumBytes < 0) throw new ProviderError('invalid')
+      if (!consume(part)) return
+      ok('')
+    } catch {
+      fail(new ProviderError('invalid'))
+    }
+    response.destroy()
+  })
+  response.on('end', () => ok(''))
+}
+
+// Only the operator's chat endpoint may use a literal LAN address. No DNS.
+export function localChatOrigin(host: string, port: number) {
+  const lan = new BlockList()
+  lan.addSubnet('10.0.0.0', 8)
+  lan.addSubnet('172.16.0.0', 12)
+  lan.addSubnet('192.168.0.0', 16)
+  if (
+    isIP(host) !== 4 ||
+    (host !== '127.0.0.1' && !lan.check(host)) ||
+    !Number.isInteger(port) ||
+    port < 1024 ||
+    port > 65535
+  )
+    throw new ProviderError('setup')
+  return `http://${host}:${port}`
+}
+
 export function providerHttp(
   internal?: string,
   timeout = 10000,
@@ -293,9 +340,6 @@ export function providerHttp(
   authorize?: () => Promise<boolean>,
   maximumBytes = 4 * 1024 * 1024,
 ): Transport {
-  const own = new Set(
-    Object.values(networkInterfaces()).flatMap((items) => items?.map((v) => v.address) ?? []),
-  )
   const local = internal ? new URL(internal) : null
   if (
     local &&
@@ -304,6 +348,27 @@ export function providerHttp(
       local.protocol !== 'http:')
   )
     throw new ProviderError('setup')
+  return httpTransport(local, timeout, bounded, authorize, maximumBytes)
+}
+
+export function chatHttp(
+  local: { host: string; port: number } | undefined,
+  authorize: () => Promise<boolean>,
+) {
+  const origin = local ? new URL(localChatOrigin(local.host, local.port)) : null
+  return httpTransport(origin, 60_000, true, authorize, 2 * 1024 * 1024)
+}
+
+function httpTransport(
+  local: URL | null,
+  timeout: number,
+  bounded: boolean,
+  authorize: (() => Promise<boolean>) | undefined,
+  maximumBytes: number,
+): Transport {
+  const own = new Set(
+    Object.values(networkInterfaces()).flatMap((items) => items?.map((v) => v.address) ?? []),
+  )
   const deadline = bounded ? AbortSignal.timeout(60000) : null
   const resolved = new Map<string, Promise<string>>()
   async function resolve(host: string) {
@@ -316,10 +381,22 @@ export function providerHttp(
       throw new ProviderError('setup')
     return rows[0].address
   }
-  return async ({ url, headers, body, method, html, onRedirect, signal: stop }) => {
+  return async ({
+    url,
+    headers,
+    body,
+    method,
+    html,
+    onRedirect,
+    onSecureConnect,
+    onChunk,
+    signal: stop,
+  }) => {
     const address = new URL(url)
     const limits = [AbortSignal.timeout(timeout)]
-    if (deadline) limits.push(deadline)
+    const organic =
+      timeout === organicLiveMs && method === 'POST' && url === apiRoot + products.liveSerp.path
+    if (deadline && !organic) limits.push(deadline)
     if (stop) limits.push(stop)
     const signal = AbortSignal.any(limits)
     signal.throwIfAborted()
@@ -367,6 +444,7 @@ export function providerHttp(
         if (status < 200 || status >= 300 || status === 244) {
           return rejectStatus(response, status, fail)
         }
+        if (onChunk) return streamResponse(response, maximumBytes, onChunk, ok, fail)
         if (
           html &&
           (status !== 200 ||
@@ -380,6 +458,8 @@ export function providerHttp(
           raw === undefined ? fail(new ProviderError('invalid')) : ok(raw),
         )
       })
+      if (!local && onSecureConnect)
+        req.once('socket', (socket) => socket.once('secureConnect', onSecureConnect))
       req.on('error', () => fail(new ProviderError('unavailable')))
       req.end(body)
     })

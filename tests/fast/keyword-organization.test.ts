@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { ConfigureAgent } from '@crawlfoundry/contracts/agents'
+import { FreeTaskInput } from '@crawlfoundry/contracts/task-work'
+import { AddTopic, UpdateRun } from '@crawlfoundry/contracts/keyword-discovery'
+import { PoolChange } from '@crawlfoundry/contracts/competitors'
+import { QuestionBatch } from '@crawlfoundry/contracts/visibility-export'
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   BulkKeywords,
   BulkResult,
   CreateListInput,
+  CreateTagInput,
+  KeywordInput,
   Filter,
   KeywordId,
   KeywordList,
@@ -104,7 +111,7 @@ await test('list, smart rule, bulk, inline planning, matrix, and saved view cont
   assert.equal(
     ModifyKeywords.safeParse({
       targets: [{ id, version: 0 }],
-      change: { type: 'targetPage', targetPage: 'https://alpenrad.de/leasing/' },
+      change: { type: 'targetPage', targetPage: 'https://alpenrad.example/leasing/' },
     }).success,
     true,
   )
@@ -159,9 +166,9 @@ await test('list, smart rule, bulk, inline planning, matrix, and saved view cont
           cells: [
             { column: 'top3', count: 1, volume: 1000 },
             { column: 'pos4_10', count: 2, volume: 1400 },
-            { column: 'pos11_20', count: 0, volume: 0 },
-            { column: 'pos21_plus', count: 0, volume: 0 },
-            { column: 'unranked', count: 0, volume: 0 },
+            { column: 'pos11_20', count: 0, volume: null },
+            { column: 'pos21_plus', count: 0, volume: null },
+            { column: 'unranked', count: 0, volume: null },
           ],
         },
       ],
@@ -186,4 +193,26 @@ await test('list, smart rule, bulk, inline planning, matrix, and saved view cont
     }).success,
     true,
   )
+})
+
+await test('new names and questions need visible text, joined scripts and emoji stay intact', () => {
+  const valid = (name: string) =>
+    [
+      FreeTaskInput.shape.goal.safeParse(name),
+      ConfigureAgent.shape.name.safeParse(name),
+      UpdateRun.shape.name.safeParse(name),
+      AddTopic.shape.name.safeParse(name),
+      KeywordInput.shape.phrase.safeParse(name),
+      CreateTagInput.shape.name.safeParse(name),
+      CreateListInput.safeParse({ mode: 'manual', name }),
+      PoolChange.shape.label.safeParse(name),
+      QuestionBatch.safeParse({
+        action: 'add',
+        questions: [
+          { id: randomUUID(), text: name, brand: 'Rad', market: 'DE', language: 'de', tracked: true },
+        ],
+      }),
+    ].map((result) => result.success)
+  assert.ok(valid('\u200b\u200d\ufe0f\u0301'.repeat(5)).every((ok) => !ok))
+  assert.ok(valid('Ratgeber für Familien 👨‍👩‍👧‍👦').every(Boolean))
 })

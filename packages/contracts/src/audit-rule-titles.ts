@@ -30,7 +30,7 @@ export const ruleTitles = {
     'Entferne doppelte Beschreibungen aus der Vorlage und behalte eine passende Zusammenfassung.',
     'Remove duplicate descriptions from the template and keep one relevant summary.',
   ],
-  language_missing: ['Seitensprache fehlt', 'Missing page language'],
+  language_missing: ['Seitensprache fehlt oder ist ungültig', 'Missing or invalid page language'],
   fix_language_missing: [
     'Gib die Sprache am html-Element an, etwa lang="de". So können Screenreader die richtige Aussprache wählen.',
     'Set the lang attribute on the html element, for example lang="en", so screen readers can choose a pronunciation.',
@@ -47,8 +47,8 @@ export const ruleTitles = {
   ],
   canonical_multiple: ['Mehrere kanonische URLs', 'Multiple canonical URLs'],
   fix_canonical_multiple: [
-    'Bestimme die bevorzugte URL der Seite und behalte im HTML nur den passenden Canonical-Verweis.',
-    'Choose the preferred URL for this page. Keep only the corresponding canonical link in the HTML.',
+    'Wähle eine Hauptadresse. Gib im Seitenkopf und in der Serverantwort dasselbe Ziel an.',
+    'Choose one preferred address. Use the same target in the page head and server response.',
   ],
   jsonld_malformed: ['Fehlerhaftes JSON-LD', 'Malformed JSON-LD'],
   fix_jsonld_malformed: [
@@ -77,8 +77,8 @@ export const ruleTitles = {
   ],
   title_duplicate: ['Doppelter Seitentitel', 'Duplicate page title'],
   fix_title_duplicate: [
-    'Formuliere für jede Seite einen eigenen Titel. Fasse echte Doppelungen zusammen oder verweise per Canonical auf die Hauptseite.',
-    'Write a distinct title for each page. Merge true duplicates or point them to the main page with a canonical link.',
+    'Benenne im Titel, was diese Seite von den anderen unterscheidet.',
+    'Use the title to say what makes this page different.',
   ],
   description_duplicate: ['Doppelte Meta-Beschreibung', 'Duplicate meta description'],
   fix_description_duplicate: [
@@ -90,7 +90,7 @@ export const ruleTitles = {
     'Gib jeder Seite eine eigene H1, die ihr Thema benennt.',
     'Give each page its own H1 that names its topic.',
   ],
-  content_duplicate: ['Identischer Haupttext', 'Identical main text'],
+  content_duplicate: ['Gleicher Seitentext', 'Identical page text'],
   fix_content_duplicate: [
     'Fasse die Seiten zusammen, leite eine Version weiter oder verweise per Canonical auf die Hauptseite. Alternativ ergänzt du eigenen Inhalt.',
     'Merge the pages, redirect one version or point to the main page with a canonical link. Alternatively add distinct content.',
@@ -245,30 +245,30 @@ export const ruleTitles = {
   fix_mixed_content: ['Binde alle Dateien über https:// ein.', 'Load all files over https://.'],
   form_insecure: ['Formular sendet über HTTP', 'Form submits over HTTP'],
   fix_form_insecure: ['Stelle das Formularziel auf https:// um.', 'Change the form target to https://.'],
-  link_script: ['Links mit Skript-Adresse', 'Links with a script address'],
+  link_script: ['Links ohne direkte Zieladresse', 'Links without a direct address'],
   fix_link_script: [
     'Nutze für Navigation echte Adressen und für Aktionen Schaltflächen.',
     'Use real addresses for navigation and buttons for actions.',
   ],
   structured_fields: [
-    'Pflichtfelder strukturierter Daten fehlen',
-    'Required structured data fields missing',
+    'Strukturierte Daten fehlen oder sind ungültig',
+    'Missing or invalid structured data fields',
   ],
   fix_structured_fields: [
-    'Ergänze die fehlenden Pflichtfelder im JSON-LD.',
-    'Add the missing required fields to the JSON-LD.',
+    'Prüfe die markierten Angaben und ergänze fehlende Werte.',
+    'Check the marked fields and supply any missing values.',
   ],
   structured_untyped: ['Strukturierte Daten ohne Typ', 'Structured data without type'],
   fix_structured_untyped: [
-    'Gib jedem JSON-LD-Block einen passenden @type.',
-    'Give each JSON-LD block a suitable @type.',
+    'Gib dem beschriebenen Objekt einen passenden Typ.',
+    'Give the item a suitable type.',
   ],
-  hsts_missing: ['HSTS fehlt', 'HSTS missing'],
+  hsts_missing: ['HSTS fehlt oder ist inaktiv', 'HSTS missing or inactive'],
   fix_hsts_missing: [
     'Sende Strict-Transport-Security mit einem max-age von mindestens sechs Monaten, damit Browser nur noch https:// nutzen.',
     'Send Strict-Transport-Security with a max-age of at least six months, so browsers only use https://.',
   ],
-  security_headers: ['Sicherheits-Header fehlen', 'Security headers missing'],
+  security_headers: ['Schutz der Seite unvollständig', 'Page protection incomplete'],
   fix_security_headers: [
     'Ergänze am Server oder CDN Content-Security-Policy, X-Frame-Options oder frame-ancestors, X-Content-Type-Options: nosniff und Referrer-Policy.',
     'Add Content-Security-Policy, X-Frame-Options or frame-ancestors, X-Content-Type-Options: nosniff and Referrer-Policy at the server or CDN.',
@@ -303,10 +303,10 @@ export const ruleTitles = {
     'Prüfe, ob die Seite ihre Frage beantwortet. Ergänze hilfreichen Text oder fasse sie mit einer passenden Seite zusammen.',
     'Check whether the page answers its question. Add helpful text or merge it with a related page.',
   ],
-  content_script_only: ['Text nur mit JavaScript', 'Text only with JavaScript'],
+  content_script_only: ['Kein Text vor dem Laden der Skripte', 'No text before scripts run'],
   fix_content_script_only: [
-    'Liefere den Haupttext im HTML aus, etwa per serverseitigem Rendern, damit Suchmaschinen ihn ohne Skripte sehen.',
-    'Deliver the main text in the HTML, for example with server-side rendering, so search engines see it without scripts.',
+    'Prüfe, ob nach dem Laden Text erscheint. Liefere den Haupttext möglichst schon mit der Seite.',
+    'Check whether text appears after loading. Include the main text in the initial response where possible.',
   ],
   external_link_broken: ['Defekter externer Link', 'Broken external link'],
   fix_external_link_broken: [
@@ -386,8 +386,8 @@ export const ruleTitles = {
   ],
   hreflang_default: ['Sprachversionen ohne x-default', 'Language versions without x-default'],
   fix_hreflang_default: [
-    'Ergänze eine hreflang-Angabe x-default, etwa für die Sprachauswahl oder die Hauptsprache.',
-    'Add an x-default hreflang annotation, for example for the language picker or the main language.',
+    'Wenn du eine Sprachauswahl anbietest, kannst du sie mit x-default als Standard angeben.',
+    'If you offer a language picker, you can use x-default to name it as the fallback.',
   ],
   hreflang_canonical: [
     'Sprachversion zeigt auf eine kanonisierte Seite',
@@ -403,12 +403,12 @@ export const ruleTitles = {
     'Reduce the number of HTML elements, for example by loading long lists in pages.',
   ],
   rendered_content_delta: [
-    'Hauptinhalt erst nach JavaScript',
-    'Main content appears only after JavaScript',
+    'JavaScript verändert den Hauptinhalt',
+    'JavaScript changes the main content',
   ],
   fix_rendered_content_delta: [
-    'Liefere Haupttext und H1 schon im HTML aus, etwa mit serverseitigem Rendern oder statischer Erzeugung.',
-    'Deliver the main text and the H1 in the HTML response, for example with server-side rendering or static generation.',
+    'Zeige den Haupttext und die Überschrift mit und ohne JavaScript.',
+    'Show the main text and heading with and without JavaScript.',
   ],
   rendered_metadata_delta: [
     'JavaScript ändert Titel, Canonical oder Robots',
@@ -418,18 +418,15 @@ export const ruleTitles = {
     'Liefere Titel, Canonical und Robots-Angabe endgültig im HTML aus und lass Skripte sie nicht ändern.',
     'Send the final title, canonical link and robots directive in the HTML response and keep scripts from changing them.',
   ],
-  rendered_links_delta: [
-    'Interne Links erst nach JavaScript',
-    'Internal links appear only after JavaScript',
-  ],
+  rendered_links_delta: ['JavaScript verändert interne Links', 'JavaScript changes internal links'],
   fix_rendered_links_delta: [
-    "Gib Navigation und Inhaltslinks als '<a href>'-Elemente schon im HTML aus.",
-    "Render navigation and content links as '<a href>' elements in the HTML response.",
+    'Prüfe, welche Links hinzukommen oder verschwinden. Halte wichtige Ziele jederzeit erreichbar.',
+    'Check which links appear or disappear. Keep important destinations available at all times.',
   ],
   render_script_error: ['Skriptfehler beim Rendern', 'Script errors while rendering'],
   fix_render_script_error: [
-    'Behebe die Skriptfehler und Hydrationswarnungen, damit die Seite ohne Interaktion vollständig rendert.',
-    'Fix the uncaught errors and hydration warnings so the page renders completely without user interaction.',
+    'Prüfe zuerst, ob Dateien fehlen. Wiederhole die Prüfung nach der Korrektur.',
+    'First check for missing files. Repeat the check after fixing the issue.',
   ],
   render_resource_blocked: ['robots.txt sperrt nötige Skripte', 'robots.txt blocks required scripts'],
   fix_render_resource_blocked: [
@@ -457,7 +454,7 @@ export const ruleTitles = {
     'Verlinke eigene Seiten mit https:// oder mit relativen Adressen.',
     'Link pages of your own website with https:// or with relative addresses.',
   ],
-  device_content_delta: ['Mobilfassung zeigt weniger Inhalt', 'Mobile version shows less content'],
+  device_content_delta: ['Hauptinhalt weicht mobil ab', 'Main content differs on mobile'],
   fix_device_content_delta: [
     'Zeige auf dem Smartphone denselben Hauptinhalt wie am Desktop. Einklappen ist erlaubt, Weglassen nicht.',
     'Show the same main content on phones as on desktop. Collapsing is fine, leaving it out is not.',
@@ -481,14 +478,49 @@ export const ruleTitles = {
     'Link important pages in the mobile version too, for example in the menu or the content.',
   ],
   mobile_alternate_invalid: [
-    'Mobile Adresse ohne Verweis',
-    'Separate mobile address without annotation',
+    'Mobile Adresse ohne passenden Verweis',
+    'Separate mobile address without a matching annotation',
   ],
   fix_mobile_alternate_invalid: [
     'Ergänze auf der Desktopseite link rel=alternate mit media auf die mobile Adresse und dort ein canonical zurück, oder nutze eine responsive Seite.',
     'Add link rel=alternate with media to the mobile address on the desktop page and a canonical back there, or use one responsive page.',
   ],
-  viewport_fixed: ['Viewport ohne Gerätebreite', 'Viewport without device width'],
+  asset_broken: ['Datei nicht erreichbar', 'File unavailable'],
+  fix_asset_broken: [
+    'Prüfe die Adresse der Datei und stelle sie wieder bereit oder entferne den Verweis.',
+    'Check the file address and restore the file or remove the reference.',
+  ],
+  asset_large: ['Datei größer als 1 MB', 'File larger than 1 MB'],
+  fix_asset_large: [
+    'Verkleinere Bilder und entferne ungenutzte Teile aus Skripten und Stilvorlagen.',
+    'Compress images and remove unused code from scripts and stylesheets.',
+  ],
+  asset_empty: ['Datei ist leer', 'Empty file'],
+  fix_asset_empty: [
+    'Lade die vollständige Datei hoch oder entferne den Verweis.',
+    'Upload the complete file or remove the reference.',
+  ],
+  asset_type: ['Falscher Dateityp', 'Wrong file type'],
+  fix_asset_type: [
+    'Prüfe die Dateiadresse und lass die Website den passenden Dateityp angeben.',
+    'Check the file address and configure the site to send the correct file type.',
+  ],
+  asset_cache: ['Angabe zum Speichern fehlt', 'Missing cache instructions'],
+  fix_asset_cache: [
+    'Lege fest, wie lange der Browser die Datei behalten darf. Verbiete das Speichern bei vertraulichen Inhalten.',
+    'Set how long browsers may keep the file. Disable storage for sensitive content.',
+  ],
+  asset_slow: ['Lange Wartezeit auf Datei', 'Slow file response'],
+  fix_asset_slow: [
+    'Prüfe die Antwortzeit erneut. Bleibt sie hoch, stelle die Datei direkt bereit, ohne sie bei jedem Aufruf neu zu erzeugen.',
+    'Check the response time again. If it stays high, serve a ready-made file instead of generating it on every request.',
+  ],
+  soft_404: ['Fehlerseite mit Status 200', 'Error page with status 200'],
+  fix_soft_404: [
+    'Lass den Server für fehlende Seiten mit 404 oder 410 antworten. Gibt es den Inhalt an anderer Stelle, leite dauerhaft dorthin weiter.',
+    'Let the server answer missing pages with 404 or 410. If the content lives elsewhere, redirect there permanently.',
+  ],
+  viewport_fixed: ['Feste Seitenbreite', 'Fixed page width'],
   fix_viewport_fixed: [
     'Setze im Viewport-Tag content auf width=device-width, initial-scale=1.',
     'Set the content of the viewport tag to width=device-width, initial-scale=1.',

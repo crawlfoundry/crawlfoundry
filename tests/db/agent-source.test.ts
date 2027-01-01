@@ -15,8 +15,106 @@ import { agentReadiness } from '@crawlfoundry/core/agents'
 import { agents, listScopes, openDatabase, organizations } from '@crawlfoundry/database'
 import { pricing } from '../../apps/worker/src/agent/store.ts'
 import { directTaskFixture } from './agent-direct-fixture.ts'
+import { agentLine, profileHash } from '../../packages/core/src/connect-relay/agents.ts'
+import { priceProof } from '../../packages/core/src/agent-model-catalog.ts'
+import { modelTariff, publishCatalog } from '../../packages/core/src/platform-catalog.ts'
+import { playbookVersion } from '@crawlfoundry/core/agent-loop'
+import { setup } from '../setup.ts'
+import { installAgentCatalog } from './action-agent-fixture.ts'
+import { connectCloud } from './connect-link-fixture.ts'
 
-// A database without the test profile. Connect stays closed for agents here.
+await test('the relay owns both playbooks and refuses unknown versions', async () => {
+  await using system = await setup()
+  const eurPerUsd = '0.9'
+  const catalog = publishCatalog(await installAgentCatalog(system.app), eurPerUsd, 'connect')
+  const model = catalog.models.find((m) => m.price.route?.storage === 'none')
+  assert.ok(model)
+  const priceHash = priceProof(model.price).hash
+  const operation = randomUUID()
+  const turn = async (version: string, hash = priceHash, rate = eurPerUsd) => {
+    const profile = {
+      model: model.model,
+      priceHash: hash,
+      tariff: modelTariff('connect', rate, hash),
+      playbookVersion: version,
+      role: 'strategist' as const,
+      type: 'strategist' as const,
+      name: null,
+      instructions: '',
+      workTypes: [],
+      knowledge: false,
+      company: false,
+      evidence: [],
+    }
+    const maximumCents = 378
+    return agentLine(
+      {
+        saleId: randomUUID(),
+        operation,
+        product: 'agent',
+        state: 'sent',
+        maximumCents,
+        chargedCents: null,
+        receipt: null,
+        parts: [],
+        offer: {
+          agentHash: profileHash(profile),
+          externalUsd: '3',
+          eurPerUsd,
+          maximumCents,
+          supplier: 'openrouter',
+        },
+      },
+      {
+        action: 'agent-turn',
+        operation,
+        round: 1,
+        profile,
+        messages: [{ role: 'user', content: 'Plan' }],
+      },
+      catalog,
+      () => Promise.resolve(null),
+    )
+  }
+  const previousVersion = 'pb2+d8df7b0a3d66'
+  const previous = await turn(previousVersion)
+  const current = await turn(playbookVersion)
+  assert.ok(previous && previous !== 'budget' && current && current !== 'budget')
+  const prompt = previous.text.request.messages[0]!
+  assert.equal(prompt.role, 'system')
+  assert.match(prompt.content, /# Role: Strategist/)
+  assert.doesNotMatch(prompt.content, /## Understand the company first/)
+  assert.match(current.text.request.messages[0]!.content, /## Understand the company first/)
+  assert.equal(await turn('pb2+d8df7b0a3d67'), null)
+  const changed = priceProof({ ...model.price, inputUsdPer1M: '500' })
+  for (const version of [previousVersion, playbookVersion]) {
+    assert.equal(await turn(version, changed.hash), null)
+    assert.equal(await turn(version, priceHash, '1.8'), null)
+  }
+})
+
+for (const mode of ['selfhost', 'cloud'] as const) {
+  await test(mode + ' rejects a live 24-hour grant despite the releases', async () => {
+    await using system = await (mode === 'cloud' ? connectCloud() : setup())
+    const { admin, epoch, fixture } = system
+    await admin.query("SELECT set_config('cf.epoch',$1,false)", [epoch])
+    const { rows } = await admin.query(`SELECT app.service_mode() AS mode,
+      billing.connect_agents_released() AS agents,billing.connect_texts_released() AS texts`)
+    assert.deepEqual(rows, [{ mode, agents: true, texts: true }])
+    await assert.rejects(
+      admin.query(
+        `INSERT INTO billing.connect_grant(id,side,organization_id,approver,incarnation,epoch,
+          installation,key_hash,price_version,daily_limit,issued_at,expires_at,redeemed_at,term)
+         SELECT gen_random_uuid(),$1,m.organization_id,m.user_id,m.incarnation,$2,gen_random_uuid(),
+           repeat('a',64),2,500,billing.now_ms(),billing.now_ms()+86400000,billing.now_ms(),1
+         FROM app.membership m WHERE m.organization_id=$3 AND m.user_id=$4`,
+        [mode === 'cloud' ? 'cloud' : 'local', epoch, fixture.org, fixture.owner.subject],
+      ),
+      { code: '42501' },
+    )
+  })
+}
+
 await test('an installation on Connect keeps its own key and its own computers', async (suite) => {
   await using stack = new AsyncDisposableStack()
   const t = await directTaskFixture(stack)
@@ -26,18 +124,47 @@ await test('an installation on Connect keeps its own key and its own computers',
   const choose = (kind: 'connect' | 'own_key', revision: number) =>
     app.write(owner, (tx) => agents.setSource(tx, kind, revision))
 
-  await suite.test('no setting opens agent runs through Connect', async () => {
-    const { rows } = await admin.query('SELECT billing.connect_agents_released() AS open')
-    assert.deepEqual(rows, [{ open: false }])
+  await suite.test('each product needs a current Connect agreement and a link', async () => {
+    await admin.query("SELECT set_config('cf.epoch',epoch::text,false) FROM app.installation")
+    const gate = async () => {
+      const { rows } =
+        await admin.query<object>(`SELECT billing.purchase_block('connect','openrouter','agent',repeat('a',64)) AS agent,
+        billing.purchase_block('connect','openrouter','text',repeat('a',64)) AS text`)
+      return rows[0]
+    }
+    // Agents through Connect stay closed until their release. Texts need the agreement only.
+    const denied = { agent: 'closed', text: 'agreement' }
     await admin.query(
       `INSERT INTO billing.supplier_agreement(epoch,channel,supplier,account_hash,products,uses,reference,evidence_hash,starts_at,created_at)
-       SELECT epoch,'connect','openrouter',repeat('a',64),ARRAY['agent'],ARRAY['wallet','connect','app','export'],
-         'agent-gate',repeat('b',64),1,billing.now_ms() FROM app.installation`,
+       SELECT epoch,'selfhost','openrouter',repeat('a',64),ARRAY['agent','text'],ARRAY['wallet','connect','app','export'],
+         'other-channel',repeat('b',64),1,billing.now_ms() FROM app.installation`,
     )
-    const gate = await admin.query<{ reason: string | null }>(
-      "SELECT billing.purchase_block('connect','openrouter','agent',repeat('a',64)) AS reason",
-    )
-    assert.equal(gate.rows[0]!.reason, 'closed')
+    assert.deepEqual(await gate(), denied)
+    for (const product of ['agent', 'text']) {
+      await admin.query(
+        `INSERT INTO billing.supplier_agreement(epoch,channel,supplier,account_hash,products,uses,reference,evidence_hash,starts_at,created_at,ends_at)
+         SELECT epoch,'connect','openrouter',repeat('a',64),ARRAY[$1::text],ARRAY['wallet','connect','app','export'],
+           'gate-'||$1,repeat('b',64),1,billing.now_ms(),billing.now_ms()+86400000 FROM app.installation`,
+        [product],
+      )
+      const agreed = product === 'text' ? { ...denied, text: null } : denied
+      assert.deepEqual(await gate(), agreed)
+      await admin.query('BEGIN')
+      try {
+        await admin.query(`CREATE OR REPLACE FUNCTION billing.now_ms() RETURNS bigint
+          LANGUAGE sql VOLATILE SET search_path=pg_catalog,pg_temp AS $$
+          SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint+86400000 $$`)
+        assert.deepEqual(await gate(), denied)
+      } finally {
+        await admin.query('ROLLBACK')
+      }
+      assert.deepEqual(await gate(), agreed)
+      await admin.query(
+        'UPDATE billing.supplier_agreement SET revoked_at=billing.now_ms() WHERE reference=$1',
+        ['gate-' + product],
+      )
+      assert.deepEqual(await gate(), denied)
+    }
     const { source } = await facts()
     assert.deepEqual([source.kind, source.recommended], ['own_key', 'connect'])
     assert.deepEqual(source.options, [
@@ -191,6 +318,9 @@ await test('an installation on Connect keeps its own key and its own computers',
     await admin.query("UPDATE app.installation SET service_mode='connect-local'")
     await admin.query('UPDATE app.installation SET paused=false')
     await admin.query('COMMIT')
+    const release = await admin.query(`SELECT billing.connect_agents_released() AS agents,
+      billing.connect_texts_released() AS texts`)
+    assert.deepEqual(release.rows, [{ agents: false, texts: false }])
     // Outside self-hosting the operator works only with the second step.
     await admin.query('UPDATE auth."user" SET "twoFactorEnabled"=true WHERE id=$1', [owner.subject])
     const { rows: bound } = await admin.query<{ epoch: string }>('SELECT epoch FROM app.installation')
@@ -207,6 +337,11 @@ await test('an installation on Connect keeps its own key and its own computers',
     await local.write(owner, (tx) => agents.setEnvironment(tx, org, 'crawlfoundry', 1))
 
     assert.equal((await local.read(owner, (tx) => agents.readiness(tx, org))).source.kind, 'connect')
+    const wallet = { expiresAt: Date.now() + 60_000, proof: 'a'.repeat(64) }
+    await assert.rejects(start({ key: randomUUID(), maximumCents: 50, wallet }), {
+      code: 'conflict',
+      details: { reason: 'preview_outdated', start: { at: wallet.expiresAt } },
+    })
     await assert.rejects(start({ quote: true }), { code: 'conflict' })
     assert.equal(await choose('own_key', 0), 'changed')
     assert.equal(await choose('connect', 0), 'conflict')

@@ -6,6 +6,7 @@ import type { VisibilityFailure } from '@crawlfoundry/contracts/orders'
 import { operatorReasons } from '@crawlfoundry/contracts/reasons'
 import {
   Exploration,
+  SharedExploration,
   type ExplorationProviderResult,
   VisibilityProvider,
   VisibilityState,
@@ -354,6 +355,23 @@ export async function explorerStatus(
   return VisibilityState.omit({ offer: true, offers: true, issue: true })
     .nullable()
     .parse(r.rows[0]?.state ?? null)
+}
+
+export function explorerItem(tx: Tx, s: Scope, id: DocumentId): Promise<Exploration | null>
+export function explorerItem(
+  tx: Tx,
+  s: Scope,
+  id: DocumentId,
+  shared: true,
+): Promise<SharedExploration | null>
+export async function explorerItem(tx: Tx, s: Scope, id: DocumentId, shared = false) {
+  const r = await tx.execute(sql`SELECT data.explorer_item(${s.site},${id}) AS item`)
+  return (shared ? SharedExploration : Exploration).nullable().parse(r.rows[0]?.item ?? null)
+}
+
+export async function explorationState(tx: Tx, s: Scope, id: DocumentId) {
+  const r = await tx.execute(sql`SELECT data.exploration_state(${s.site},${id}) AS state`)
+  return Exploration.shape.state.optional().parse(r.rows[0]?.state ?? undefined)
 }
 
 export async function startExploration(

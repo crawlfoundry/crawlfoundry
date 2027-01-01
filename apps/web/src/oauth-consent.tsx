@@ -16,7 +16,7 @@ import {
 } from '@crawlfoundry/ui'
 import { api, errorLabel, RequestError } from './api.ts'
 import { displayDate, type Shell } from './context.ts'
-import { Appearance } from './appearance.tsx'
+import { EntryLanguage } from './appearance.tsx'
 import type { Feed } from './live.ts'
 import type { Label } from './messages.ts'
 import { readLegacyHash } from './paths.ts'
@@ -177,7 +177,7 @@ export function OAuthConsentPage({
   return (
     <div className="entry">
       <div className="entry-controls">
-        <Appearance {...shell} />
+        <EntryLanguage {...shell} />
       </div>
       <div className="entry-wrap">
         <Brand home={back} />

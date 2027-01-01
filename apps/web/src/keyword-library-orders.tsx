@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button } from '@crawlfoundry/ui'
+import { ToolButton } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { useOrderUpdates, type OrderAccess } from './keyword-orders.tsx'
 import { activeOrder, HistoryDialog, orderStates } from './keyword-orders-history.tsx'
@@ -25,19 +25,17 @@ export function OrderStatus({ status }: { status: OrderAccess }) {
   const label = name ? t('koHistory') + ' · ' + t(name) : t('koHistory')
   return (
     <>
-      <Button
+      <ToolButton
         icon="history"
-        className={'icon-only kl-orders' + (tone ? ' tone-' + tone : '')}
-        title={label}
+        className={'kl-orders' + (tone ? ' tone-' + tone : '')}
+        label={label}
         onClick={() => {
           show(true)
           check()
         }}
       >
-        <span className="sr">{t('koHistory')}</span>
-        {name && <span className="sr"> · {t(name)}</span>}
         {tone && <i className="kl-orders-dot" aria-hidden="true" />}
-      </Button>
+      </ToolButton>
       {open && (
         <HistoryDialog
           orders={data.orders}

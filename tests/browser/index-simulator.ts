@@ -3,6 +3,12 @@ import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { join, normalize } from 'node:path'
+import {
+  AccountChange,
+  AccountResult,
+  AccountState,
+  type StoredAppearance,
+} from '@crawlfoundry/contracts/account'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
 import {
   AutomationSchedule,
@@ -47,6 +53,7 @@ const frame = [
   /^\/access-requests\/notices$/,
   /^\/support$/,
   /^\/capabilities$/,
+  /^\/workspaces\/[0-9a-f-]+\/settings\/chat$/,
 ]
 
 export type Phase = 'offer' | 'first' | 'running' | 'user' | 'access'
@@ -133,6 +140,8 @@ export async function indexSimulator(phase: Phase, options: { dist?: string; can
   // The app only accepts answers of its own release.
   const release = /name="cf-release" content="([^"]+)"/.exec(shell)?.[1] ?? ''
   const pages = build(now)
+  const notificationId = '50000000-0000-4000-8000-000000000005'
+  let readAt: number | null = null
   let state = phase
   let used = 1340
   let schedule: AutomationSchedule | undefined
@@ -201,8 +210,11 @@ export async function indexSimulator(phase: Phase, options: { dist?: string; can
         return (query.descending ? -order : order) || a.id - b.id
       })
   }
+  // The language chosen in the account menu, kept like the account keeps it.
+  let appearance: StoredAppearance | undefined
   const dashboard = () =>
     Dashboard.parse({
+      ...(appearance && { appearance }),
       directory: {
         organizations: [
           {
@@ -430,10 +442,10 @@ export async function indexSimulator(phase: Phase, options: { dist?: string; can
         }
       case '/automation/notifications':
         return NotificationListResponse.parse({
-          unreadCount: 1,
+          unreadCount: readAt === null ? 1 : 0,
           items: [
             {
-              id: '50000000-0000-4000-8000-000000000005',
+              id: notificationId,
               workspaceId,
               organizationId,
               domain,
@@ -447,13 +459,33 @@ export async function indexSimulator(phase: Phase, options: { dist?: string; can
               detail: null,
               deliveredInApp: true,
               deliveredEmail: false,
-              readAt: null,
+              readAt,
               createdAt: now - 3_600_000,
             },
           ],
         })
       case '/automation/notifications/read':
-        return { ok: true, updatedCount: 1 }
+        assert.deepEqual(body, { ids: [notificationId] })
+        if (readAt !== null) return { marked: 0 }
+        readAt = now
+        return { marked: 1 }
+      case '/account': {
+        const change = body === undefined ? undefined : AccountChange.parse(body)
+        if (change) {
+          assert(change.action === 'appearance')
+          appearance = {
+            version: randomUUID(),
+            ...(change.appearance && { choice: change.appearance }),
+          }
+        }
+        const account = AccountState.parse({
+          ...{ name: 'Test', email: 'test@garten.example', createdAt: now, expiresAt: now + day },
+          ...{ otherSessions: 0, passwordEnabled: true, mail: false },
+          ...(appearance && { appearance }),
+          purchases: { quiet: false, limitCents: 10 },
+        })
+        return change ? AccountResult.parse({ ok: true, account }) : account
+      }
       case '/automation/preview': {
         SchedulePreviewInput.parse(body)
         assert(schedule)

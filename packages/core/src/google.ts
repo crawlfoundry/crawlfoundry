@@ -518,7 +518,14 @@ export function googleAccounts(
       }
       if (searchRows?.supported && !query.beside) {
         const stored = await searchRows.list(tx, s, query)
-        if (stored) return stored
+        if (stored)
+          return query.compare === 'year' && !stored.hasComparison
+            ? {
+                ...stored,
+                comparisonReason: 'no_comparison' as const,
+                availableFrom: stored.availableFrom ?? stored.period?.from ?? null,
+              }
+            : stored
       }
       if (query.periodKey && query.span) {
         const saved = await sources.savedPeriod(tx, s, {
@@ -567,7 +574,7 @@ export function googleAccounts(
     }
     const store = searchRows
     const span: SearchRowSpan = input.span ?? 30
-    const windows = searchRowWindows(span, options.now?.() ?? Date.now())
+    const windows = searchRowWindows(span, options.now?.() ?? Date.now(), input.compare)
     const setup = await moduleCommand('googleSearch', db, actor, site, async (tx, s) => {
       await manage(tx, s)
       const status = input.source ? null : await sources.status(tx, s, 'googleSearch')
@@ -627,6 +634,12 @@ export function googleAccounts(
         }),
       )
       if (!committed) throw new Fault('conflict')
+      if (input.compare === 'year' && committed.ok && !committed.previousPeriod)
+        return {
+          ...committed,
+          comparisonReason: 'no_comparison',
+          availableFrom: committed.availableFrom ?? committed.period.from,
+        }
       return SearchRowSyncResult.parse(committed)
     } catch (error) {
       await moduleCommand('googleSearch', db, actor, site, (tx, s) =>

@@ -10,6 +10,7 @@ import { processAudit } from '@crawlfoundry/core/worker'
 import { samples } from '@crawlfoundry/worker/sample'
 import { googleFixture } from '../google.ts'
 import { googled } from './guide.ts'
+import { switchTheme } from './language.ts'
 import { product } from './product.ts'
 
 const tabs = [
@@ -25,18 +26,19 @@ const tabs = [
   ['Crawls', '/history'],
 ] as const
 
-// Left edge and width of the three parts of the head that must never move.
+// Left edge and width of the parts of the head that must never move: the title in the path of
+// the top bar, the tabs and the tools below it.
 const geometry = (page: Page) =>
   page.locator('.page-bar').evaluate((bar) => {
     const box = (part: Element | null) => {
       const rect = part?.getBoundingClientRect()
       return rect ? [Math.round(rect.left), Math.round(rect.width)] : null
     }
-    const title = bar.querySelector(':scope > h1')
+    const title = document.querySelector('.trail h1')
     return {
       fit: bar.getAttribute('data-fit'),
       title: box(title),
-      shown: title ? getComputedStyle(title).position !== 'absolute' : false,
+      whole: !!title && title.scrollWidth <= title.clientWidth,
       tabs: box(bar.querySelector(':scope > .tabs')),
       // The fold button may name the open tab, so only its start counts.
       start: box(bar.querySelector(':scope > .tabs > .btn'))?.[0],
@@ -103,8 +105,8 @@ await test('the Site Audit head stands still on every tab and every tab opens', 
     await page.goto(site.origin + base)
     await sound('start ' + width)
     const first = await geometry(page)
-    assert.equal(first.fit, 'full', String(width))
-    assert.ok(first.shown, 'title ' + width)
+    assert.equal(first.fit, 'row', String(width))
+    assert.ok(first.whole, 'title ' + width)
     for (const [name, path] of tabs) {
       await open(name)
       await page.waitForURL((url) => url.pathname.replace(/\/runs\/\d+/, '') === base + path)
@@ -130,5 +132,21 @@ await test('the Site Audit head stands still on every tab and every tab opens', 
   const period = page.locator('.as-runs').getByRole('group', { name: 'Zeitraum der Verläufe' })
   await period.waitFor()
   assert.equal(await page.getByRole('group', { name: 'Zeitraum der Verläufe' }).count(), 1)
+  await open('Vergleich')
+  for (const theme of ['light', 'dark'] as const) {
+    await switchTheme(page, theme)
+    await page
+      .getByRole('table', { name: 'Kennzahlen beider Läufe' })
+      .getByRole('row', { name: /Gecrawlte Seiten/ })
+      .waitFor()
+    await p.screens('audit-compare-' + theme)
+    await page.getByRole('button', { name: 'Exportieren', exact: true }).first().click()
+    const markdown = p.dialog.getByRole('button', { name: 'Markdown für Agenten' })
+    await markdown.click()
+    assert.equal(await markdown.getAttribute('aria-pressed'), 'true')
+    await p.screens('audit-export-' + theme)
+    await page.keyboard.press('Escape')
+    await p.dialog.waitFor({ state: 'hidden' })
+  }
   p.clean()
 })

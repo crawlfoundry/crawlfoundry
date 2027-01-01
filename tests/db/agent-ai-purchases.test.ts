@@ -3,11 +3,14 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { CheckQuestions, Checks } from '@crawlfoundry/contracts/agent/ai-visibility'
 import type { AgentArea } from '@crawlfoundry/contracts/agent/common'
 import { presetRights } from '@crawlfoundry/contracts/agent/connections'
 import { lineNotes, PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
+import { ResearchSummary } from '@crawlfoundry/contracts/agent/research'
 import { Purchases } from '@crawlfoundry/contracts/agent/sites'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
+import type { CheckRequest } from '@crawlfoundry/contracts/domain-checks'
 import {
   changeQuestions,
   digest,
@@ -17,14 +20,15 @@ import {
 } from '@crawlfoundry/core'
 import { installationMeter } from '@crawlfoundry/core/provider-settings'
 import { processVisibilityApps } from '@crawlfoundry/core/worker'
-import { providerSettings, type Principal } from '@crawlfoundry/database'
-import { origin, type Program, type Reply } from '../agent.ts'
+import { domainCheckService } from '@crawlfoundry/core/domain-checks'
+import { organizations, providerSettings, type Principal } from '@crawlfoundry/database'
+import { origin, without, type Program, type Reply } from '../agent.ts'
 import { checkRunner } from '../../packages/core/src/domain-check-runner.ts'
 import { checkAccount } from '../../packages/core/src/providers/check-account.ts'
 import { simulateChecks } from '../../packages/core/src/providers/check-simulator.ts'
 import { agreedCloud } from '../cloud-purchase.ts'
 import { finished, purchaseCases } from '../purchase-cases.ts'
-import { buying, type Buying } from '../purchases.ts'
+import { buying, type Buying, samePendingOrder } from '../purchases.ts'
 import { setup } from '../setup.ts'
 import { appService } from '../visibility-apps.ts'
 import { simulatedSuppliers } from '../visibility-suppliers.ts'
@@ -116,6 +120,8 @@ await test('a program asks the apps its saved questions', async (suite) => {
   const program = await t.server.connect('mcp')
   await t.agree(program)
   const price = pricing(t)
+  const lab = { action: 'lab', id: randomUUID(), revision: 1, purpose: 'answers', count: 3 }
+  assert.equal((await t.server.call(program, 'ai_preview', lab)).status, 400)
   const ids = [await question(t, 'Beete'), await question(t, 'Beete'), await question(t)]
   let run = ''
 
@@ -167,9 +173,15 @@ await test('a program asks the apps its saved questions', async (suite) => {
     const offer = await price(program, { promptIds: ids.slice(0, 2), providers: apps })
     const bought = await t.confirm(program, offer.previewId)
     assert.deepEqual([bought.state, bought.runs.length], ['accepted', 1])
-    assert.deepEqual(await t.confirm(program, offer.previewId), bought)
+    samePendingOrder(bought, await t.confirm(program, offer.previewId))
     assert.deepEqual(await t.wallet(), { balance: 1000, reserved: offer.maximumCents })
     run = bought.runs[0] ?? ''
+    const reader = await t.server.connect('api', { rights: without('ai_visibility', 'buy') })
+    const path = `/api/v1/sites/${t.fixture.a}/ai/runs`
+    const limited = await t.server.rest(reader, 'GET', path)
+    assert.partialDeepStrictEqual(limited.body.data, {
+      items: [{ id: run, maximumCents: null, chargedCents: null }],
+    })
     // Two of the three are on their way.
     assert.partialDeepStrictEqual(await price(program, { promptIds: ids, providers: apps }), {
       ...{ running: [run], items: [{ quantity: 1 }, { quantity: 1 }] },
@@ -238,7 +250,7 @@ await test('a program buys new questions together with their first answers', asy
     assert.equal(await saved(), 0)
     const bought = await t.confirm(program, offer.previewId)
     assert.deepEqual([bought.state, bought.runs.length, await saved()], ['accepted', 1, 2])
-    assert.deepEqual(await t.confirm(program, offer.previewId), bought)
+    samePendingOrder(bought, await t.confirm(program, offer.previewId))
     assert.equal(await saved(), 2)
     await t.work()
     assert.equal(t.service.sent.flat().length, 4)
@@ -296,19 +308,56 @@ async function checkShop(resources: AsyncDisposableStack) {
   await sells('api', 'mcp')
   await cloud.sell(true)
   const account = checkAccount(cloud.paid(cloud.scope), true) ?? assert.fail()
-  const state = { lost: false, scope: account.scope }
+  const played = simulateChecks()
+  const lookups: string[] = []
+  const dataforseo: typeof played = (request) => {
+    lookups.push(request.method + ' ' + new URL(request.url).pathname)
+    return played(request)
+  }
+  const state = { lost: false, scope: account.scope, removeRun: 0, delivery: 'normal' }
   const t = await buying(resources, {
-    ...{ app, worker, admin, fixture, options: { origin, cloudCard } },
-    desk: { checkAccounts: () => ({ ...account, scope: state.scope }) },
+    ...{
+      app,
+      worker,
+      admin,
+      fixture,
+      options: { origin, cloudCard, discovery: { send: { dataforseo } } },
+    },
+    desk: { checkAccounts: () => ({ ...account, send: played, scope: state.scope }) },
     source: () => assert.fail('No keyword order here'),
   })
-  const played = simulateChecks()
   const sent: string[] = []
   const work = async (passes = 6) => {
     const send: typeof played = async (request) => {
       const paid = request.method === 'POST' && !request.url.endsWith('/id_list')
       if (paid) sent.push(request.url)
       const answer = await played(request)
+      if (paid && state.delivery !== 'normal') {
+        const invoice = JSON.parse(answer) as {
+          cost: number
+          tasks: [{ cost: number; result: [{ items: { answer: string }[]; total_count: number }] }]
+        }
+        const task = invoice.tasks[0]
+        if (state.delivery === 'empty') {
+          task.cost = 0.1
+          invoice.cost = task.cost
+          task.result[0] = { items: [], total_count: 0 }
+        } else {
+          Object.assign(task.result[0].items[0]!, {
+            answer: 'a'.repeat(1501),
+            sources: Array.from({ length: 9 }, (_, i) => ({ domain: 'quelle' + i + '.example' })),
+          })
+          task.result[0].items[1]!.answer = ''
+        }
+        return JSON.stringify(invoice)
+      }
+      if (paid && state.removeRun) {
+        const removed = await admin.query(
+          'UPDATE data.discovery_run SET removed=true WHERE workspace_id=$1 AND number=$2 AND NOT removed',
+          [fixture.a, state.removeRun],
+        )
+        assert.equal(removed.rowCount, 1)
+      }
       if (paid && state.lost) throw new Error('connection lost')
       return answer
     }
@@ -316,7 +365,14 @@ async function checkShop(resources: AsyncDisposableStack) {
     for (let pass = 0; pass < passes; pass++)
       await checkRunner(worker, () => ({ ...account, send }), signal)()
   }
-  return { ...t, sells, sent, state, work }
+  // What a person sees before buying in the app.
+  const offered = async (request: CheckRequest) => {
+    const { owner, org } = fixture
+    const info = await app.read(owner, (tx) => organizations.info(tx, org))
+    const actor = { ...owner, expectedAccess: info?.accessRevision ?? assert.fail() }
+    return domainCheckService(app, () => ({ ...account, send: played })).quote(actor, org, request)
+  }
+  return { ...t, sells, sent, state, work, offered, lookups }
 }
 const checkPath = '/ai/checks/preview'
 
@@ -346,7 +402,7 @@ await test('a program checks one new question for its website', async (suite) =>
     })
     const bought = await t.confirm(program, offer.previewId)
     assert.deepEqual([bought.state, bought.runs.length], ['accepted', 1])
-    assert.deepEqual(await t.confirm(program, offer.previewId), bought)
+    samePendingOrder(bought, await t.confirm(program, offer.previewId))
     await part.test('another preview of the running question reports already bought', async () => {
       const late = await t.send(program, '/purchases', { previewId: second.previewId })
       assert.deepEqual(
@@ -471,6 +527,92 @@ await test('a program checks one new question for its website', async (suite) =>
   })
 })
 
+await test('a brand check uses the website mandate even without a target domain', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await checkShop(resources)
+  const program = await t.server.connect('mcp')
+  await t.agree(program)
+  const reply = await t.server.call(program, 'ai_preview', {
+    action: 'tool',
+    market: 'DE',
+    language: 'de',
+    target: {
+      kind: 'brand',
+      domain: null,
+      brand: 'GartenHaus',
+      questions: { known: 'Wer?', facts: 'Was?', tone: 'Wie?', advice: 'Warum?' },
+      facts: [],
+      engines: ['chatgpt'],
+      mood: true,
+    },
+  })
+  const offer = t.data(PurchasePreview, reply)
+  assert.deepEqual(
+    offer.items.map(({ item, quantity }) => [item, quantity]),
+    [
+      ['answers_openai', 4],
+      ['brand_judgement', 1],
+      ['web_mood', 1],
+    ],
+  )
+  assert.equal(t.sent.length, 0)
+  assert.equal((await t.confirm(program, offer.previewId)).state, 'accepted')
+  assert.equal(t.sent.length, 0)
+})
+
+await test('topic purchases price every answer and page past the first fifteen', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await checkShop(resources)
+  const program = await t.server.connect('mcp')
+  await t.agree(program)
+  const input = { action: 'topic', topic: 'Rosen', rows: 20, market: 'DE', language: 'de' }
+  const offer = t.data(PurchasePreview, await t.server.call(program, 'ai_preview', input))
+  assert.partialDeepStrictEqual(offer.items, [{ item: 'topic_questions', quantity: 20 }])
+  assert.ok(offer.items[0]?.fee)
+  const bought = await t.confirm(program, offer.previewId)
+  assert.equal(bought.state, 'accepted')
+  await t.work()
+  assert.equal(t.sent.length, 1)
+  const list = await t.server.call(program, 'ai_checks_get', {
+    view: 'list',
+    kind: 'mentions',
+    websiteId: t.fixture.a,
+  })
+  const check = t.data(Checks, list).items[0]?.check
+  assert.ok(check)
+  const page = (cursor?: string) =>
+    t.server.call(program, 'ai_checks_get', {
+      view: 'questions',
+      check,
+      limit: 15,
+      ...(cursor && { cursor }),
+    })
+  const first = await page()
+  assert.equal(t.data(CheckQuestions, first).items.length, 15)
+  const { next } = first.body.page as { next: string }
+  assert.ok(next)
+  const last = t.data(CheckQuestions, await page(next)).items
+  assert.equal(last.length, 5)
+  assert.equal(last[0]?.volume, 3800)
+  const reused = t.data(PurchasePreview, await t.server.call(program, 'ai_preview', input))
+  assert.equal(reused.state, 'nothing_to_buy')
+  assert.equal(reused.reused.count, 20)
+  const rest = await t.server.connect('api')
+  const known = t.data(
+    PurchasePreview,
+    await t.send(rest, '/ai/topics/preview', {
+      topic: input.topic,
+      rows: input.rows,
+      market: input.market,
+      language: input.language,
+    }),
+  )
+  assert.equal(known.state, 'nothing_to_buy')
+  const path = `/api/v1/organizations/${t.fixture.org}/ai-checks/${check}/questions?limit=1`
+  const result = t.data(CheckQuestions, await t.server.rest(rest, 'GET', path))
+  assert.equal(result.items[0]?.volume, 4400)
+})
+
 await test('every case of a single check', async (suite) => {
   await using resources = new AsyncDisposableStack()
   const t = await checkShop(resources)
@@ -557,4 +699,318 @@ await test('own keys are billed in US dollars by the provider', async () => {
   const { supplierUsd } = run.body.data as { supplierUsd: { actual: string } | null }
   const actual = Number(supplierUsd?.actual)
   assert.ok(actual > 0 && actual <= Number(offer.supplierUsd), run.text)
+})
+
+await test('empty and partly readable question lists are billed once, including a 250-row order', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await checkShop(resources)
+  const program = await t.server.connect('mcp')
+  const api = await t.server.connect('api')
+  await t.agree(program)
+  for (const delivery of ['empty', 'partial']) {
+    t.state.delivery = delivery
+    const empty = delivery === 'empty'
+    const input = {
+      action: 'topic',
+      market: 'DE',
+      language: 'de',
+      engine: 'google',
+      topic: 'Rosen',
+      rows: empty ? 250 : 2,
+    }
+    const preview = async () =>
+      t.data(PurchasePreview, await t.server.call(program, 'ai_preview', input))
+    const offer = await preview()
+    const before = await t.wallet()
+    assert.equal((await t.confirm(program, offer.previewId)).state, 'accepted')
+    await t.work()
+    const done = await t.confirm(program, offer.previewId)
+    assert.equal(done.chargedCents, empty ? offer.emptyCents : offer.maximumCents)
+    assert.ok(done.chargedCents && before)
+    assert.equal((await preview()).state, 'nothing_to_buy')
+    await t.work()
+    assert.deepEqual(await t.wallet(), { balance: before.balance - done.chargedCents, reserved: 0 })
+    const list = await t.server.call(program, 'ai_checks_get', {
+      view: 'list',
+      kind: 'mentions',
+      websiteId: t.fixture.a,
+    })
+    const check = t.data(Checks, list).items[0]!.check
+    const result = t.data(
+      CheckQuestions,
+      await t.server.call(program, 'ai_checks_get', { view: 'questions', check }),
+    )
+    assert.equal(result.items.length, empty ? 0 : 1)
+    assert.equal(result.skipped, empty ? undefined : 1)
+    if (!empty)
+      assert.partialDeepStrictEqual(result.items[0], { answerTruncated: true, sourcesTruncated: true })
+    const path = `/api/v1/organizations/${t.fixture.org}/ai-checks/${check}/questions`
+    assert.deepEqual(t.data(CheckQuestions, await t.server.rest(api, 'GET', path)), result)
+  }
+  assert.equal(t.sent.length, 2)
+})
+
+await test('a settled delivery can recover demand in another run and count only new questions without room', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await checkShop(resources)
+  const program = await t.server.connect('mcp')
+  const api = await t.server.connect('api')
+  await t.agree(program)
+  const market = { market: 'DE', language: 'de' }
+  const call = (tool: string, input: object) => t.server.call(program, tool, input)
+  const start = async (seed: string) => {
+    const reply = await call('research_start', { action: 'start', seeds: [seed], ...market })
+    assert.equal(reply.status, 200, reply.text)
+    return (reply.body.data as { run: number }).run
+  }
+  const first = await start('Rosen')
+  const second = await start('Garten')
+  const wish = { topic: 'Rosen', rows: 10, ...market }
+  const preview = async (research: number) =>
+    t.data(PurchasePreview, await call('ai_preview', { action: 'topic', research, ...wish }))
+  const waiting = t.data(
+    PurchasePreview,
+    await t.send(api, '/ai/topics/preview', { ...wish, research: second }),
+  )
+  assert.equal((await t.confirm(api, waiting.previewId)).state, 'waiting_approval')
+  const offer = await preview(first)
+  const bought = await t.confirm(program, offer.previewId)
+  assert.equal(bought.state, 'accepted')
+  assert.deepEqual((await preview(first)).running, bought.runs)
+  assert.equal(bought.runs.length, 1)
+  const held = await t.wallet()
+  const duplicate = async () => {
+    const reply = await t.send(api, '/purchases', { previewId: waiting.previewId })
+    assert.deepEqual(
+      [reply.status, reply.body.error, reply.body.reason],
+      [409, 'conflict', 'already_bought'],
+    )
+  }
+  await duplicate()
+  assert.deepEqual(await t.wallet(), held)
+  const active = await preview(second)
+  assert.partialDeepStrictEqual(active, {
+    state: 'check_unavailable',
+    existingCheck: { reason: 'running' },
+    previewId: null,
+    maximumCents: 0,
+  })
+  assert.ok(active.existingCheck?.number)
+  const { domain } = (
+    await t.admin.query<{ domain: string }>('SELECT domain FROM app.workspace WHERE id=$1', [
+      t.fixture.a,
+    ])
+  ).rows[0]!
+  const priced = (research: number) =>
+    t.offered({
+      check: { kind: 'mentions', domain, topic: 'Rosen', rows: 10, research },
+      ...{ place: { market: 'DE', language: 'de' }, site: t.fixture.a },
+    })
+  // The app names the running check instead of failing, and offers no purchase.
+  assert.deepEqual(await priced(second), {
+    ...{ state: 'held', reason: 'running', number: active.existingCheck.number },
+  })
+  assert.equal(
+    (await call('ai_preview', { action: 'topic', research: second, ...wish, site: t.fixture.c })).status,
+    404,
+  )
+  t.state.removeRun = first
+  await t.work()
+  const counts = async () =>
+    (
+      await t.admin.query<{ engine: string; estimate: number }>(
+        'SELECT engine,estimate::int FROM data.question_demand WHERE workspace_id=$1 ORDER BY estimate DESC',
+        [t.fixture.a],
+      )
+    ).rows
+  assert.deepEqual(await counts(), [])
+  const balance = await t.wallet()
+  await t.sells('mcp')
+  await duplicate()
+  assert.deepEqual(await t.wallet(), balance)
+  const withheld = t.data(
+    PurchasePreview,
+    await t.send(api, '/ai/topics/preview', { ...wish, research: second }),
+  )
+  assert.deepEqual(withheld.existingCheck, { reason: 'not_shared', number: active.existingCheck.number })
+  assert.equal(withheld.state, 'check_unavailable')
+  assert.deepEqual(await counts(), [])
+  await t.sells('api', 'mcp')
+  await t.admin.query(
+    `INSERT INTO data.discovery_candidate(run_id,workspace_id,key,phrase,words,sources,provenance,created_at)
+    SELECT r.id,r.workspace_id,'seed '||i,'Seed '||i,2,ARRAY['seed'],'[{"source":"seed"}]',r.created_at
+    FROM data.discovery_run r CROSS JOIN LATERAL generate_series(1,4998-(
+      SELECT count(*) FROM data.discovery_candidate k WHERE k.run_id=r.id)) i
+    WHERE r.workspace_id=$1 AND r.number=$2`,
+    [t.fixture.a, second],
+  )
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await preview(second)).state, 'nothing_to_buy')
+    const summary = i
+      ? await t.server.rest(api, 'GET', `/api/v1/sites/${t.fixture.a}/research-runs/${second}`)
+      : await call('research_get', { view: 'summary', run: second })
+    const data = t.data(ResearchSummary, summary)
+    assert.partialDeepStrictEqual(
+      data.sources.find((s) => s.source === 'ai_answers'),
+      { found: 2, omitted: 8 },
+    )
+    assert.equal(JSON.stringify(data).includes('checkId'), false)
+    const rows = await counts()
+    assert.equal(rows.length, 10)
+    assert.deepEqual(rows.slice(0, 2), [
+      { engine: 'google', estimate: 4400 },
+      { engine: 'chatgpt', estimate: 4360 },
+    ])
+  }
+  await t.work()
+  assert.deepEqual(await t.wallet(), balance)
+  assert.equal(t.sent.length, 1)
+})
+
+await test('a topic check adds both platforms once, keeps Google volume and removes demand with the check', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await checkShop(resources)
+  const program = await t.server.connect('mcp')
+  await t.agree(program)
+  const call = (tool: string, input: object) => t.server.call(program, tool, input)
+  const market = { market: 'DE', language: 'de' }
+  const start = await call('research_start', { action: 'start', seeds: ['Rosen'], ...market })
+  assert.equal(start.status, 200, start.text)
+  const { run: research } = start.body.data as { run: number }
+  const input = { action: 'topic', topic: 'Rosen', rows: 10, research, ...market }
+  const limited = await t.server.connect('mcp', {
+    rights: { ...presetRights('buy'), research: ['read'] },
+  })
+  assert.deepEqual(refused(await t.server.call(limited, 'ai_preview', input)), [403, 'forbidden'])
+  assert.equal((await call('ai_preview', { ...input, site: t.fixture.b })).status, 404)
+  assert.equal((await call('ai_preview', { ...input, site: t.fixture.c })).status, 404)
+  assert.equal((await call('ai_preview', { ...input, rows: 251 })).status, 400)
+  const api = await t.server.connect('api')
+  for (const rows of [101, 250]) {
+    const wish = { topic: input.topic, rows, ...market }
+    for (const reply of [
+      await call('ai_preview', { action: 'topic', ...wish }),
+      await t.send(api, '/ai/topics/preview', wish),
+    ]) {
+      assert.deepEqual(refused(reply), [400, 'invalid_request'])
+      assert.deepEqual(issues(reply), [['rows', 'custom']])
+    }
+  }
+  const sources = await call('research_ideas', { view: 'question_sources', ai: true })
+  assert.partialDeepStrictEqual(sources.body.data, {
+    aiMarkets: [{ ...market, platforms: ['google', 'chat_gpt'] }],
+  })
+  const before = t.lookups.length
+  const large = t.data(PurchasePreview, await call('ai_preview', { ...input, rows: 250 }))
+  assert.deepEqual(t.lookups.slice(before), [
+    'GET /v3/ai_optimization/llm_mentions/locations_and_languages',
+  ])
+  assert.partialDeepStrictEqual(large.items, [{ item: 'topic_questions', quantity: 250 }])
+  assert.equal(large.maximumCents, large.items[0]?.cents)
+  assert.equal(
+    (await t.send(api, '/ai/topics/preview', { topic: input.topic, research, ...market, rows: 251 }))
+      .status,
+    400,
+  )
+  assert.equal((await call('ai_preview', { ...input, research: 2147483647 })).status, 404)
+  const preview = t.data(PurchasePreview, await call('ai_preview', input))
+  assert.ok(preview.emptyCents && preview.emptyCents <= preview.maximumCents)
+  assert.ok(large.maximumCents > preview.maximumCents)
+  const bought = await t.confirm(program, preview.previewId)
+  assert.equal(bought.state, 'accepted')
+  samePendingOrder(bought, await t.confirm(program, preview.previewId))
+  await t.work()
+  assert.equal(t.sent.length, 1)
+  const page = await call('research_get', {
+    view: 'keywords',
+    run: research,
+    filter: { sources: ['ai_answers'] },
+  })
+  assert.equal(page.status, 200, page.text)
+  const items = (
+    page.body.data as {
+      items: { phrase: string; volume: number | null; aiRequests: { estimate: number } | null }[]
+    }
+  ).items
+  assert.ok(items.some((r) => r.volume === 4400 && r.aiRequests === null))
+  const chat = items.find((r) => r.aiRequests?.estimate === 4360)
+  assert.ok(chat)
+  assert.equal(chat.volume, null)
+  assert.equal(JSON.stringify(items).includes('checkId'), false)
+  const reused = t.data(
+    PurchasePreview,
+    await t.send(api, '/ai/topics/preview', { topic: input.topic, rows: 10, research, ...market }),
+  )
+  assert.equal(reused.state, 'nothing_to_buy')
+  const next = await call('research_start', { action: 'start', seeds: ['Gartenrosen'], ...market })
+  assert.equal(next.status, 200, next.text)
+  const destination = (next.body.data as { run: number }).run
+  assert.notEqual(destination, research)
+  const reuse = t.data(PurchasePreview, await call('ai_preview', { ...input, research: destination }))
+  assert.equal(reuse.state, 'nothing_to_buy')
+  const copied = await call('research_get', {
+    view: 'keywords',
+    run: destination,
+    filter: { sources: ['ai_answers'] },
+  })
+  assert.equal(copied.status, 200, copied.text)
+  assert.partialDeepStrictEqual((copied.body.data as { items: unknown[] }).items, [
+    { phrase: chat.phrase, aiRequests: { estimate: 4360 } },
+  ])
+  assert.equal(t.sent.length, 1)
+  const save = await call('research_save', { action: 'save', run: research, phrases: [chat.phrase] })
+  assert.equal(save.status, 200, save.text)
+  const list = async (min: number) => {
+    const answer = await call('keywords_list', { filter: { aiRequestsMin: min, aiRequestsMax: 4360 } })
+    assert.equal(answer.status, 200, answer.text)
+    return (answer.body.data as { items: unknown[] }).items
+  }
+  assert.partialDeepStrictEqual(await list(4360), [
+    { phrase: chat.phrase, aiRequests: { engine: 'chatgpt', estimate: 4360 } },
+  ])
+  for (const path of [`research-runs/${research}/keywords`, 'keywords']) {
+    const reply = await t.server.rest(api, 'GET', `/api/v1/sites/${t.fixture.a}/${path}?limit=50`)
+    assert.equal(reply.status, 200, reply.text)
+    assert.partialDeepStrictEqual(reply.body.data, {
+      items: [{ phrase: chat.phrase, aiRequests: { engine: 'chatgpt', estimate: 4360 } }],
+    })
+  }
+  // How they spread follows the same permission as the list.
+  const spread = async () => {
+    const answer = await call('keywords_list', { view: 'spread', field: 'aiRequests' })
+    assert.equal(answer.status, 200, answer.text)
+    const { steps, unknown } = answer.body.data as { steps: { count: number }[]; unknown: number }
+    return { known: steps.reduce((sum, { count }) => sum + count, 0), unknown }
+  }
+  const { known, unknown } = await spread()
+  assert.equal(known, 1)
+  await t.sells()
+  assert.deepEqual(await spread(), { known: 0, unknown: unknown + 1 })
+  assert.deepEqual(await list(4360), [])
+  const withheld = t.data(PurchasePreview, await call('ai_preview', input))
+  assert.partialDeepStrictEqual(withheld, {
+    state: 'check_unavailable',
+    existingCheck: { reason: 'not_shared' },
+    previewId: null,
+    maximumCents: 0,
+  })
+  assert.ok(withheld.existingCheck?.number)
+  const summary = await call('research_get', { view: 'summary', run: research })
+  assert.equal(
+    t.data(ResearchSummary, summary).sources.some((s) => s.source === 'ai_answers'),
+    false,
+  )
+  await t.sells('api', 'mcp')
+  const removed = await t.admin.query(
+    "DELETE FROM data.domain_check WHERE workspace_id=$1 AND kind='mentions'",
+    [t.fixture.a],
+  )
+  assert.equal(removed.rowCount, 1)
+  assert.equal(
+    (await t.admin.query('SELECT FROM data.question_demand WHERE workspace_id=$1', [t.fixture.a]))
+      .rowCount,
+    0,
+  )
+  assert.deepEqual(await list(4360), [])
+  assert.equal(t.sent.length, 1)
 })

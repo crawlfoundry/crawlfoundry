@@ -34,6 +34,7 @@ import {
   type Requester,
   type StoredBrief,
 } from '@crawlfoundry/contracts/agents'
+import { workListLimit } from '@crawlfoundry/contracts/evidence'
 import { AgentRunQuery, TaskApproved, TaskBoard } from '@crawlfoundry/contracts/task-work'
 import { readerKeyPrefix } from '@crawlfoundry/contracts/settings'
 import {
@@ -48,6 +49,7 @@ import {
 } from '@crawlfoundry/database'
 import { publications } from '@crawlfoundry/database/repository'
 import type { PublicationStage } from '@crawlfoundry/contracts/repository'
+import { contentGate, requireDecision } from './content-gate.ts'
 import { attachChange, TaskChange } from './repository-change.ts'
 import { stageOf } from './repository-stage.ts'
 import { Fault, digest } from './access.ts'
@@ -97,11 +99,12 @@ export function requester(
 // The column of agent work. Evidence-based columns of other tasks stay in the browser.
 export function lane(work: {
   decided: boolean
-  proposal: 'ready' | 'approved' | null
+  proposal: 'ready' | 'approved' | 'returned' | null
   waitingForUser: boolean
   wake: boolean
   running: boolean
   plannedAt: number | null
+  selected?: boolean
   // Progress of a change that goes live through GitHub.
   publication?: PublicationStage | null
 }): Lane {
@@ -115,7 +118,7 @@ export function lane(work: {
   if (work.decided || work.proposal === 'approved') return 'done'
   if (work.proposal === 'ready' || work.waitingForUser) return 'review'
   if (work.wake || work.running) return 'working'
-  return work.plannedAt === null ? 'review' : 'planned'
+  return work.plannedAt === null && !work.selected ? 'review' : 'planned'
 }
 
 function planned(agentId: AgentId | null | undefined, team: agents.SiteAgents, now: number) {
@@ -130,9 +133,11 @@ export async function agentWork(tx: Tx, s: Scope, actor: Principal, now: number)
   const site = await agents.siteAgents(tx, s)
   const changes = new Map((await publications(tx, s)).map((row) => [row.packageId, stageOf(row, now)]))
   const stored = await agents.taskOverlay(tx, s)
+  const selected = new Set(await taskWork.reviewPlanned(tx, s))
   const work = new Map<PackageId, AgentWork>()
   for (const t of stored) {
     if (
+      !selected.has(t.packageId) &&
       !t.startReason &&
       !t.briefed &&
       !t.steps.count &&
@@ -152,11 +157,13 @@ export async function agentWork(tx: Tx, s: Scope, actor: Principal, now: number)
       ...(t.startReason && { startReason: t.startReason }),
       lane: lane({
         decided: false,
+        selected: selected.has(t.packageId),
         ...t,
         plannedAt,
         publication: changes.get(t.packageId) ?? null,
       }),
       ...(t.proposal === 'ready' && { proposed: true as const }),
+      ...(t.proposal === 'returned' && { returned: true as const }),
       ...(t.waitingForUser && t.proposal !== 'ready' && { asks: true as const }),
       ...(t.implemented && { implemented: true as const }),
       ...(plannedAt === null ? {} : { plannedAt }),
@@ -171,11 +178,12 @@ export function taskBoard(db: Database, actor: Principal, site: WorkspaceId, off
   return moduleQuery('agents', db, actor, WorkspaceId.parse(site), TaskBoard, async (tx, s) => {
     const { work } = await agentWork(tx, s, actor, Date.now())
     const free = await taskWork.freePage(tx, s, offset)
+    const end = offset + workListLimit
     return {
       workspaceId: s.site,
-      tasks: [...work].map(([packageId, w]) => ({ packageId, ...w })),
-      free: free.slice(0, 300),
-      more: free.length > 300,
+      tasks: [...work].slice(offset, end).map(([packageId, w]) => ({ packageId, ...w })),
+      free: free.slice(0, workListLimit),
+      more: free.length > workListLimit || work.size > end,
     }
   })
 }
@@ -213,8 +221,14 @@ export async function readDetail(
         : null,
     briefVersion: record.brief?.version ?? 0,
     summary: briefSummary(record.brief),
-    stated: (record.brief?.body.evidence ?? []).flatMap(({ source, label, value, url }) =>
-      source === 'stated' ? { label, value, url } : [],
+    stated: (record.brief?.body.evidence ?? []).flatMap(({ source, ref, label, value, url }) =>
+      source === 'stated' ||
+      (source === 'search_console' && ref.startsWith('search:')) ||
+      (actor.kind === 'session' &&
+        ref.startsWith('support:') &&
+        (source === 'rankings' || source === 'domain_profile'))
+        ? { label, value, url }
+        : [],
     ),
     steps: record.steps.slice(-200),
     handedBack: progress.handbacks,
@@ -225,6 +239,7 @@ export async function readDetail(
     dismissal: record.dismissal,
     lane: lane({
       decided: record.decision !== null,
+      selected: (await taskWork.reviewPlanned(tx, s)).includes(record.packageId),
       proposal:
         record.proposal?.state === 'ready' || record.proposal?.state === 'approved'
           ? record.proposal.state
@@ -239,6 +254,7 @@ export async function readDetail(
     results: record.results,
     links: record.links,
     connections: record.connections,
+    people: record.people,
     order: record.order,
     previous: record.previous,
   }
@@ -399,24 +415,35 @@ export function removeTask(
   })
 }
 
-export function reviewTask(
+async function taskGate(tx: Tx, s: Scope, task: PackageId, proposal: ProposalId) {
+  const result = await agents.taskContent(tx, s, task, proposal)
+  if (!result) throw new Fault('conflict')
+  if ('status' in result) throw new Fault('not_found', { reason: 'task_removed' })
+  const { content, seal } = await contentGate(tx, s, result.pages, result.files ?? [])
+  return { content, proof: { seal, checksum: content.checksum } }
+}
+
+export async function reviewTask(
   db: Database,
   actor: Principal,
   site: WorkspaceId,
   task: PackageId,
   raw: ReviewTask,
 ) {
+  if (actor.kind !== 'session') throw new Fault('forbidden')
+  const id = PackageId.parse(task)
   const input = ReviewTask.parse(raw)
   return moduleCommand('agents', db, actor, WorkspaceId.parse(site), async (tx, s) => {
-    const result = await agents.reviewTask(tx, s, PackageId.parse(task), input)
+    const { content, proof } = await taskGate(tx, s, id, input.proposalId)
+    const result = await agents.reviewTask(tx, s, id, input, proof)
     if (result.status !== 'review') throw new Fault(result.status)
-    return { key: result.key, expiresAt: result.expiresAt }
+    return { key: result.key, expiresAt: result.expiresAt, content }
   })
 }
 
 export { TaskApproved }
 // Approval on the result level. SQL allows it only for a managing session.
-export function approveTask(
+export async function approveTask(
   db: Database,
   actor: Principal,
   site: WorkspaceId,
@@ -424,9 +451,12 @@ export function approveTask(
   raw: ApproveTask,
 ) {
   const id = PackageId.parse(task)
+  if (actor.kind !== 'session') throw new Fault('forbidden')
   const input = ApproveTask.parse(raw)
   return moduleCommand('agents', db, actor, WorkspaceId.parse(site), async (tx, s) => {
-    const result = await agents.approveTask(tx, s, id, input)
+    const gate = input.target === 'result' ? await taskGate(tx, s, id, input.proposalId) : undefined
+    if (gate && input.target === 'result') requireDecision(gate.content, input.override)
+    const result = await agents.approveTask(tx, s, id, input, gate?.proof)
     if (result.status === 'not_found') throw new Fault('not_found', { reason: 'task_removed' })
     if (result.status === 'conflict') throw new Fault('conflict')
     return TaskApproved.parse({

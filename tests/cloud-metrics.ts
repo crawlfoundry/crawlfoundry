@@ -12,7 +12,7 @@ import { metrics, clock, posted } from './keyword-supplier.ts'
 import { priceReply } from './dataforseo-rates.ts'
 export const fingerprint = (value: string) => createHash('sha256').update(value).digest('hex')
 
-export async function cloudFixture(resources: AsyncDisposableStack, password?: string) {
+export async function cloudFixture(resources: AsyncDisposableStack, password?: string, funded = true) {
   const {
     db: app,
     sql: cash,
@@ -52,7 +52,7 @@ export async function cloudFixture(resources: AsyncDisposableStack, password?: s
   })
   await bank.approve()
   const payment = bank.payment()
-  await bank.credit(payment)
+  if (funded) await bank.credit(payment)
   const issue = (channel: 'wallet' | 'app', recipient = channel === 'wallet' ? org : a) =>
     recordSupplierContract(
       cash,

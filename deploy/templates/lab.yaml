@@ -1,10 +1,8 @@
 # Optional isolated lab measurement service (Web Vitals over CDP).
 # Only the worker reaches the lab over lab-control. Never attach state, cache,
 # frontend or the bridge fetch socket to the lab container.
-# Each replica runs one measurement at a time (slots: 1) so pages never contend
-# for CPU. Scale out by raising CF_LAB_REPLICAS and listing every replica by its
-# container name in CF_LAB_URLS. Drop private, link-local, metadata and own ranges on the host
-# firewall for crawl-egress as well (docs/public/renderer.md).
+# The installer sets one replica and supplies CF_LAB_SECRET only to these two services.
+# The firewall owns the network namespace. The browser cannot change its rules.
 services:
   lab:
     image: ${CF_LAB_IMAGE:?}
@@ -21,6 +19,7 @@ services:
     mem_limit: ${CF_LAB_MEMORY:-1536m}
     shm_size: ${CF_LAB_SHM:-256m}
     tmpfs: ['/tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777']
+    env_file: [./secrets/lab.env]
     environment:
       NODE_ENV: production
       HOME: /tmp
@@ -29,19 +28,16 @@ services:
       CF_LAB_ISOLATED: '1'
       CF_LAB_HOST: 0.0.0.0
       CF_LAB_PORT: '8090'
-      CF_LAB_SECRET: ${CF_LAB_SECRET:?}
       CF_LAB_QUEUE: ${CF_LAB_QUEUE:-4}
       CF_LAB_TIMEOUT: ${CF_LAB_TIMEOUT:-30000}
       CF_LAB_RECYCLE_PAGES: ${CF_LAB_RECYCLE_PAGES:-25}
-      CF_LAB_DNS: ${CF_LAB_DNS:-}
+      CF_LAB_FIREWALL: '1'
       CF_LAB_OWN_IPS: ${CF_LAB_OWN_IPS:-}
-    networks: [lab-control, crawl-egress]
+    network_mode: service:lab-firewall
+    depends_on:
+      lab-firewall: { condition: service_healthy }
     deploy:
       replicas: ${CF_LAB_REPLICAS:-0}
-      resources:
-        limits:
-          cpus: '${CF_LAB_CPUS:-1}'
-          memory: ${CF_LAB_MEMORY:-1536m}
     logging: { driver: none }
     healthcheck:
       test:
@@ -53,15 +49,15 @@ services:
       start_interval: 3s
       timeout: 5s
       retries: 3
-    stop_grace_period: 35s
+    stop_grace_period: 6s
   worker:
     networks: [lab-control]
+    env_file: [./secrets/lab.env]
     environment:
       CF_LAB_URLS: ${CF_LAB_URLS:-}
-      CF_LAB_SECRET: ${CF_LAB_SECRET:-}
 networks:
   lab-control:
     internal: true
-  crawl-egress:
+  lab-crawl-egress:
     driver: bridge
     enable_ipv6: false

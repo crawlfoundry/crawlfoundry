@@ -146,10 +146,13 @@ dialog:has(.gl-entries) {
   width: min(980px, calc(100vw - 28px));
 }
 .gl-entries {
-  max-height: min(66dvh, 620px);
-  overflow: auto;
   & th:first-child {
     width: 34%;
+  }
+  @media (max-width: 760px) {
+    & th:first-child {
+      width: 70%;
+    }
   }
   & .mv-bar-track {
     flex: 0 0 56px;
@@ -162,21 +165,20 @@ dialog:has(.gl-entries) {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  height: min(74dvh, 620px);
+  min-height: min(68dvh, 600px);
   & > p {
     margin: 0;
     color: var(--sub);
     line-height: 1.5;
   }
 }
+.gl-choice > .paged {
+  flex: 1;
+}
 .gl-events {
   margin: 0;
   padding: 0;
   list-style: none;
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  scrollbar-width: thin;
   border: 1px solid var(--line);
   border-radius: var(--control);
   font-variant-numeric: tabular-nums;
@@ -247,7 +249,7 @@ dialog:has(.gl-entries) {
   white-space: nowrap;
 }
 
-@media (max-width: 1100px) {
+@container page (max-width: 1085px) {
   .monitor-metrics.measure-grid.gl-tiles {
     &,
     &[data-count='3'] {

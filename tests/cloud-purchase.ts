@@ -8,8 +8,8 @@ import {
 import { cloudFixture, fingerprint } from './cloud-metrics.ts'
 
 // A Cloud that sells under a written agreement instead of single approvals.
-export async function agreedCloud(resources: AsyncDisposableStack) {
-  const cloud = await cloudFixture(resources)
+export async function agreedCloud(resources: AsyncDisposableStack, funded = true) {
+  const cloud = await cloudFixture(resources, undefined, funded)
   const { cash, epoch, profile, rates, secret, org, a, owner } = cloud
   const agree = (override: Partial<SupplierAgreement> = {}) =>
     recordAgreement(
@@ -54,7 +54,7 @@ export async function agreedCloud(resources: AsyncDisposableStack) {
       )
     ).rows[0]
   // A welcome gift with its claim, as the account service books it.
-  const gift = async (cents: number, person: string = owner.subject) => {
+  const gift = async (cents: number, person: string = owner.subject, team: string = org) => {
     const at = Date.now()
     const id = randomUUID()
     await cash.query('BEGIN')
@@ -64,7 +64,7 @@ export async function agreedCloud(resources: AsyncDisposableStack) {
        VALUES(100000,20000,50000,true) ON CONFLICT DO NOTHING`,
     )
     await cash.query('SELECT billing.grant_gift($1,$2,$3,$4,$5,$6,$7)', [
-      org,
+      team,
       id,
       randomUUID(),
       person,
@@ -75,7 +75,7 @@ export async function agreedCloud(resources: AsyncDisposableStack) {
     await cash.query(
       `INSERT INTO billing.welcome_claim(beneficiary,organization_id,at,qualify_until,first_grant)
        VALUES($1,$2,$3,$4,$5)`,
-      [person, org, at, at + 2592000000, id],
+      [person, team, at, at + 2592000000, id],
     )
     await cash.query('COMMIT')
     return id

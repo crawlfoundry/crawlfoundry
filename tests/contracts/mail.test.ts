@@ -152,7 +152,7 @@ await test('local startup runs the mail worker and only the operator can configu
     )
   assert.deepEqual(await request('before'), { step: 'code', known: false })
   assert.equal((await operator.registration({ chosen: 'approval' })).way, 'approval')
-  const confirm = () => db.entry((tx) => signup.confirm(tx, digest('before'), digest('code')))
+  const confirm = () => db.entry((tx) => signup.confirm(tx, db.queue, digest('before'), digest('code')))
   assert.deepEqual(await confirm(), { result: 'gone' })
   assert.deepEqual(await request('waiting'), { step: 'approval', known: false })
   const entry = async () =>

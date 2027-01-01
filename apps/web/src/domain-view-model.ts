@@ -25,6 +25,7 @@ import {
   blockCard,
   blockNames,
   blockOf,
+  regularBlocks,
   emptyDocs,
   kpis,
   lineKey,
@@ -178,7 +179,9 @@ export function useShared(
     staleTime: 3600000,
     queryFn: ({ signal }) => api.prices({ domain, group: groups[0]!, market, rivals: [] }, signal),
   })
-  const eurPerUsd = rate.data?.eurPerUsd ?? null
+  const eurPerUsd = rate.data?.eurPerUsd ?? site.eurPerUsd ?? null
+
+  const fmt = formats(locale, eurPerUsd)
 
   // Courses of the key figures over the period: daily where the profile holds
   // days, otherwise months or single fetches.
@@ -236,7 +239,11 @@ export function useShared(
   // Daily links are fresh only on their day, so they are bought on request.
   const allLines: Line[] = moduleList
     .filter(
-      (m) => blockOf(m.module) !== 'daily' && m.price !== null && m.state !== 'running' && !m.fresh,
+      (m) =>
+        (m.module === 'gap' || regularBlocks.some((block) => block === blockOf(m.module))) &&
+        m.price !== null &&
+        m.state !== 'running' &&
+        !m.fresh,
     )
     .map((m) => ({ module: m.module, ...(m.rival && { rival: m.rival }) }))
   const dueCents = allLines.reduce((sum, line) => sum + (price(line) ?? 0), 0)
@@ -297,8 +304,7 @@ export function useShared(
     priceOf,
     price,
     rowsOf: (line: OrderLine) => byKey.get(lineKey(line))?.price?.rows,
-    isDue: (line: OrderLine) =>
-      allLines.some((l) => lineKey(l) === lineKey(line)) || !byKey.has(lineKey(line)),
+    isDue: (line: OrderLine) => byKey.get(lineKey(line))?.price !== null,
     gapRivals,
     buy: (list: readonly OverviewModule[], rival?: string) =>
       setOrder(list.map((module) => ({ module, ...(rival && { rival }) }))),
@@ -321,17 +327,8 @@ export function useShared(
       await api.opened({ domain, surface: 'domainOverview' })
       refetchStatus()
     },
-    fmt: formats(locale, eurPerUsd),
-    // Small amounts such as the value per visit, with cents.
-    cents: (usd: number | null | undefined) =>
-      usd == null
-        ? '–'
-        : new Intl.NumberFormat(locale, {
-            style: 'currency',
-            currency: eurPerUsd === null ? 'USD' : 'EUR',
-            minimumFractionDigits: 2,
-            maximumFractionDigits: 2,
-          }).format(usd * (eurPerUsd === null ? 1 : Number(eurPerUsd))),
+    fmt,
+    cents: fmt.money,
     field,
     poolOf,
     canManagePool,

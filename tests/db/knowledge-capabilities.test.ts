@@ -199,6 +199,67 @@ await test('a connection keeps the knowledge about a client', async (suite) => {
       const seen = dataOf<Saved>(await call('knowledge_get', { view: 'profile' }))
       assert.equal(seen.proposal, null)
       assert.equal(proposed.proposal, null)
+
+      const words = [{ avoid: 'günstig', use: 'preiswert' }]
+      const tooMany = Array.from({ length: 101 }, (_, i) => ({ avoid: 'word' + i, use: null }))
+      assert.equal((await save('profile', { words: tooMany, sources })).status, 400)
+      assert.equal((await store({ words, sources })).result, 'proposed')
+      const review = (await companyOverview(db, owner, a)).proposal
+      assert.ok(review)
+      assert.deepEqual(review.body.wordList, { words, sources })
+      assert.ok(!('words' in (await store(profile)).profile))
+      const current = (await companyOverview(db, owner, a)).profile
+      assert.ok(current)
+      const oldEditor = {
+        decision: 'accept',
+        proposalId: review.id,
+        documentId: current.id,
+        version: current.version,
+        title: profile.brand,
+        profile: { ...profile, kind: 'profile', tone: null },
+        goal: null,
+      } as const
+      await assert.rejects(decideCompany(db, owner, a, oldEditor), {
+        code: 'invalid_request',
+        details: { fields: [{ path: 'profile.words', issue: 'required' }] },
+      })
+      const unchanged = await companyOverview(db, owner, a)
+      assert.deepEqual(unchanged.profile, current)
+      assert.deepEqual(unchanged.proposal, review)
+      await decideCompany(db, owner, a, {
+        ...oldEditor,
+        profile: { ...oldEditor.profile, words },
+      })
+      assert.equal((await store({ words })).result, 'same')
+      const confirmed = dataOf<Saved>(await call('knowledge_get', { view: 'profile' }))
+      assert.partialDeepStrictEqual(confirmed.profile, { words })
+      const api = await server.connect('api')
+      const root = '/api/v1/sites/' + a
+      const read = dataOf<Saved>(await server.rest(api, 'GET', root + '/company-profile'))
+      assert.deepEqual(read.profile, confirmed.profile)
+      const oversized = Array.from({ length: 100 }, () => ({
+        avoid: '花'.repeat(80),
+        use: '字'.repeat(80),
+      }))
+      assert.equal((await save('profile', { words: oversized, sources })).status, 413)
+      const input = { text: 'Das ist günstig.' }
+      for (const reply of [
+        await server.rest(api, 'POST', root + '/content/checks', input),
+        await call('content_check', input),
+      ]) {
+        assert.partialDeepStrictEqual(dataOf<object>(reply), {
+          conflicts: [
+            {
+              kind: 'word',
+              avoid: 'günstig',
+              use: 'preiswert',
+              paragraph: 1,
+              position: { start: 8, length: 7 },
+              replacement: 'preiswert',
+            },
+          ],
+        })
+      }
     },
   )
 
@@ -219,6 +280,9 @@ await test('a connection keeps the knowledge about a client', async (suite) => {
       ),
     })
     const reply = await call('knowledge_get', { view: 'briefing', ids, includeProfile: true })
+    assert.partialDeepStrictEqual(dataOf<object>(reply), {
+      profile: { words: [{ avoid: 'günstig', use: 'preiswert' }] },
+    })
     const { documents } = dataOf<{ documents: { shortened: boolean }[] }>(reply)
     assert.deepEqual(
       documents.map(({ shortened }) => shortened),

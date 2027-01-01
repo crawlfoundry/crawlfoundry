@@ -11,7 +11,9 @@ import {
   type Column,
 } from '@crawlfoundry/ui'
 import { shiftDay, windowDays, type PeriodSeries } from '@crawlfoundry/contracts/monitoring'
+import { earlierName, overviewAgainst } from './comparison.ts'
 import { usePage } from './context.ts'
+import { googleEvents } from './google-events.ts'
 import {
   change,
   comparison,
@@ -33,13 +35,14 @@ export function Difference({
   now?: number | null | undefined
   previous?: number | null | undefined
 }) {
-  const { t, locale } = usePage()
+  const page = usePage()
+  const { t, locale } = page
   const delta = change(metric, now, previous)
   const before = metricValue(metric, previous, locale, t)
   const description =
     t(metrics[metric]) +
     ' · ' +
-    (previous == null ? t('msNoComparison') : t('msPrevious') + ' ' + before)
+    (previous == null ? t('msNoComparison') : earlierName(t, overviewAgainst(page)) + ' ' + before)
   if (delta == null) {
     return (
       <span className="monitor-missing" title={description}>
@@ -73,7 +76,7 @@ export function Difference({
 
 export function Trends({
   data,
-  events,
+  events: markers,
   tools,
   plain = false,
   engine,
@@ -143,6 +146,14 @@ export function Trends({
   const named = (text: string) => (engine ? engine.name + ' · ' + text : text)
   const chartName = named(t('msTrend', { metric: t(metrics[selected]) }))
   const viz = engine?.id ?? (google ? 'search' : 'visitors')
+  const events =
+    markers ??
+    (viz === 'search'
+      ? googleEvents(
+          t,
+          series.map((p) => p.date),
+        )
+      : undefined)
   function format(metric: Measure, value: number | null | undefined) {
     if (value == null) return '–'
     if (metric === 'duration')

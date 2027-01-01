@@ -1,3 +1,4 @@
+import { priceRefresh } from '@crawlfoundry/core/agent-model-catalog-service'
 import { randomUUID } from 'node:crypto'
 import { AgentRunMessage } from '@crawlfoundry/contracts/agents'
 import {
@@ -15,7 +16,7 @@ import {
 import { catalogClient, type CatalogChannel } from '@crawlfoundry/core/agent-catalog'
 import { agentLink } from '@crawlfoundry/core/connect-installation'
 import { startPass } from '@crawlfoundry/core/agent-starts'
-import { agentQueue, agents, type Database } from '@crawlfoundry/database'
+import { agentQueue, agents, fetchAgentRun, type Database } from '@crawlfoundry/database'
 import { logged, workJobs } from '../job.ts'
 import { computerOptions } from '@crawlfoundry/core/computers'
 import { agentKeyMode, providerHub } from '@crawlfoundry/core/provider-settings'
@@ -31,6 +32,7 @@ import {
   startStore,
   type ChannelOf,
 } from './store.ts'
+import { chatWorker } from './chat.ts'
 import { computerWorker } from './computer.ts'
 import { knowledgePort } from './knowledge.ts'
 import { configuredSandbox } from './sandbox.ts'
@@ -69,8 +71,10 @@ export async function installationAgent(
   await refresh()
   return agentWorker(db, {
     catalog,
+    chatProfile: hub.profile,
+    chatKey: key,
     sandbox: configuredSandbox(db, source),
-    models: platformGateway(hub.profile),
+    models: platformGateway(hub.profile, undefined, priceRefresh(db.process)),
     meter: agentMeter(db),
     knowledge: knowledgePort(),
     subscription: computerOptions(process.env).subscription,
@@ -90,6 +94,8 @@ export async function installationAgent(
 }
 
 export type AgentWorkerDeps = {
+  chatKey?: Buffer
+  chatProfile?: ReturnType<typeof agentProfile>['profile']
   catalog?: CatalogChannel
   sandbox?: AgentSandbox | undefined
   models: ModelGateway
@@ -124,37 +130,73 @@ export async function agentWorker(
   const store = runStore(db, deps.catalog)
   const scheduler = schedulerStore(db, (site) => prices().price(site))
   const maintenance = maintenanceStore(db)
-  const slots = options.slots ?? 2
-  if (!Number.isSafeInteger(slots) || slots < 1 || slots > 32)
+  const slots = options.slots ?? Number(process.env.CF_AGENT_SLOTS ?? 2)
+  if (!Number.isSafeInteger(slots) || slots < 1 || slots > 8)
     throw new Error('Invalid agent concurrency')
-  const running = new Set<Promise<void>>()
+  const running = new Set<Promise<unknown>>()
   const shutdown = new AbortController()
-  await workJobs(
-    db,
-    agentQueue,
-    { localConcurrency: slots, batchSize: 1, pollingIntervalSeconds: 2 },
-    async (entry) => {
-      const message = AgentRunMessage.parse(entry.data)
-      if (entry.id !== message.runId) throw new Error('Unexpected agent delivery identity')
-      const work = runAgent(message.runId, {
-        sandbox: deps.sandbox,
-        shutdown: shutdown.signal,
-        store,
-        models: deps.models,
-        meter: deps.meter,
-        connect: deps.connect,
-        knowledge: deps.knowledge,
-        channel: prices().channel,
-        clock,
-      }).then(() => undefined)
-      running.add(work)
-      try {
-        await work
-      } finally {
-        running.delete(work)
+  const handle = async (entry: { id: string; data: unknown; signal: AbortSignal }) => {
+    const message = AgentRunMessage.parse(entry.data)
+    if (entry.id !== message.runId) throw new Error('Unexpected agent delivery identity')
+    await runAgent(message.runId, {
+      sandbox: deps.sandbox,
+      shutdown: AbortSignal.any([shutdown.signal, entry.signal]),
+      store,
+      models: deps.models,
+      meter: deps.meter,
+      connect: deps.connect,
+      knowledge: deps.knowledge,
+      channel: prices().channel,
+      clock,
+    })
+  }
+  const admit = () =>
+    schedulePass({
+      store: scheduler,
+      models: deps.models,
+      connect: deps.connect,
+      knowledgeVersion: deps.knowledge.version,
+      clock,
+    }).catch(logged('agents.schedule_failed'))
+  // A full worker must check new wakes before refilling from an old backlog.
+  let due = false
+  let polling: Promise<void> | undefined
+  const fill = async () => {
+    while (!shutdown.signal.aborted) {
+      if (due) {
+        due = false
+        await admit()
+        continue
       }
-    },
-  )
+      if (running.size >= slots) return
+      const delivery = await db.process(async (tx) => {
+        const job = await fetchAgentRun(tx, db.queue, slots)
+        // Roll back an in-flight fetch without consuming a retry on shutdown.
+        shutdown.signal.throwIfAborted()
+        return job
+      })
+      if (!delivery) return
+      if (shutdown.signal.aborted) {
+        await db.queue.fail(agentQueue, delivery)
+        return
+      }
+      const work = workJobs(db, agentQueue, { delivery }, handle)
+        .catch(logged('agents.pass_failed'))
+        .finally(() => running.delete(work))
+      running.add(work)
+    }
+  }
+  const poll = () => {
+    polling ??= fill()
+      .catch((error: unknown) => {
+        if (!shutdown.signal.aborted || error !== shutdown.signal.reason)
+          logged('agents.pass_failed')(error)
+      })
+      .finally(() => {
+        polling = undefined
+      })
+  }
+  const stopChat = await chatWorker(db, shutdown.signal, deps.chatProfile, deps.chatKey)
   // Presence only: no host name, no model and no key hint. The database clock
   // decides whether this service still counts as running.
   const instance = randomUUID()
@@ -202,14 +244,9 @@ export async function agentWorker(
         eurPerUsd: () => deps.models.eurPerUsd?.() ?? null,
         clock,
       }).catch(logged('agents.schedule_failed'))
-      if (running.size < slots)
-        await schedulePass({
-          store: scheduler,
-          models: deps.models,
-          connect: deps.connect,
-          knowledgeVersion: deps.knowledge.version,
-          clock,
-        }).catch(logged('agents.schedule_failed'))
+      due = true
+      poll()
+      await polling
       // Maintenance every tenth pass. Retention once an hour.
       if (ticks % 10 === 0)
         await maintenancePass({ store: maintenance, clock, retention: ticks % 120 === 0 })
@@ -231,14 +268,17 @@ export async function agentWorker(
       })
   }, 1000)
   const timer = setInterval(tick, options.every ?? 30_000)
+  const deliveries = setInterval(poll, 2000)
   tick()
   return async () => {
     clearInterval(timer)
+    clearInterval(deliveries)
     clearInterval(pauses)
-    await recovery
     shutdown.abort()
+    await recovery
+    await stopChat()
     await stopComputers()
-    await db.queue.offWork(agentQueue)
+    await polling
     await pass
     await Promise.all(running)
     await beat(true).catch(logged('agents.beat_failed'))

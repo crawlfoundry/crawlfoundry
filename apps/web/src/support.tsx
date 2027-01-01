@@ -42,6 +42,7 @@ export function ReportButton({ open }: { open: () => void }) {
   useSupport()
   return (
     <Button
+      className="desktop"
       data-help="report"
       variant="ghost"
       icon="bug"

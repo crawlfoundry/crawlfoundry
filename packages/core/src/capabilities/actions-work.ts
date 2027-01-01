@@ -58,6 +58,7 @@ import {
   updateTask,
   withdrawResult,
 } from '../task-work.ts'
+import { decide } from './actions-review.ts'
 import { wrong } from './execute.ts'
 import { toTrash } from './items.ts'
 import { capability, tool, type Call } from './registry.ts'
@@ -256,6 +257,7 @@ const submit = capability({
   },
   input: SubmitInput,
   output: Submitted,
+  untrusted: ['content.conflicts', 'content.unproven'],
   rest: { method: 'POST', path: '/tasks/{taskId}/results' },
   additive: true,
   example: {
@@ -273,14 +275,20 @@ const submit = capability({
     if (kind === 'pull_request' && !url) throw wrong('url', 'required')
     if (kind !== 'instruction' && files) throw wrong('files', 'invalid_value')
     const { packageId, number } = await taskOf(call, taskId)
-    const { status, proposalId } = await submitResult(call.db, call.actor, call.site.id, packageId, {
-      ...rest,
-      body: { steps, pages, ...(url && { url }), ...(commit && { commit }) },
-      ...(files && { change: files }),
-      key,
-    })
+    const { status, proposalId, content } = await submitResult(
+      call.db,
+      call.actor,
+      call.site.id,
+      packageId,
+      {
+        ...rest,
+        body: { steps, pages, ...(url && { url }), ...(commit && { commit }) },
+        ...(files && { change: files }),
+        key,
+      },
+    )
     return {
-      data: { task: packageId, number, resultId: proposalId, status },
+      data: { task: packageId, number, resultId: proposalId, status, content },
       link: taskLink(number),
     }
   },
@@ -376,16 +384,32 @@ const update = capability({
   right: 'write',
   title: { de: 'Aufgabe ändern', en: 'Change a task' },
   text: {
-    de: 'Ändert Priorität oder zuständige Person oder blendet die Aufgabe 30 Tage aus.',
-    en: 'Changes priority or responsible person, or hides the task for 30 days.',
+    de: 'Ändert Priorität oder Zuständigkeit, blendet die Aufgabe aus oder meldet einen falschen Befund mit Grund.',
+    en: 'Changes priority or assignment, defers a task or reports an incorrect finding with a reason.',
   },
   input: ChangeInput,
   output: Changed,
   rest: { method: 'PATCH', path: '/tasks/{taskId}' },
   idempotent: true,
   example: { taskId: sample.task, priority: 'high' },
-  async run(call, { taskId, priority, assignee, deferred }) {
+  async run(call, { taskId, priority, assignee, deferred, wrongFinding }) {
     const { db, actor, site } = call
+    if (wrongFinding !== undefined) {
+      if (
+        !wrongFinding.trim() ||
+        priority !== undefined ||
+        assignee !== undefined ||
+        deferred !== undefined
+      )
+        throw wrong('wrongFinding', 'invalid_value')
+      const { packageId } = await taskOf(call, taskId)
+      await removeTask(db, actor, site.id, packageId, {
+        code: 'wrong_finding',
+        note: wrongFinding,
+        key: randomUUID(),
+      })
+      return changed(call, packageId)
+    }
     if (priority === undefined && assignee === undefined && deferred === undefined)
       throw wrong('priority', 'required')
     const { packageId } = await taskOf(call, taskId)
@@ -589,7 +613,7 @@ export const changing = {
           en: 'Creates tasks, changes priority and assignment, adds instructions, restores removed ones, checks against stored data and controls the impact measurement. Free of charge. To remove one use items_delete with kind actions.task.',
         },
       },
-      { action: { create, update, instruct, restore, bulk, check, measure } },
+      { action: { create, update, instruct, restore, bulk, check, measure, decide } },
     ),
   ],
   rest: [remove, removeMany],

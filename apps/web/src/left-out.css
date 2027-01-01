@@ -1,0 +1,14 @@
+/* What stayed out of a change */
+.left-out {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13.5px;
+  & li {
+    display: grid;
+    gap: 1px;
+    overflow-wrap: anywhere;
+  }
+}

@@ -11,6 +11,7 @@ import { pictures } from './browser.ts'
 import { googled } from './guide.ts'
 import { product } from './product.ts'
 import { steady } from './steady.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 const day = 86_400_000
 
@@ -215,8 +216,8 @@ await test('pages are reported and checked at Google from one tab, without anyth
   await page.setViewportSize({ width: 1440, height: 940 })
   await page.getByRole('dialog').getByRole('button', { name: 'Schließen', exact: true }).last().click()
 
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await visible('From the change to the click')
   await sizes('meldungen-en-dunkel')
   p.clean()

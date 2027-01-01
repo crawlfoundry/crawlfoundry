@@ -11,6 +11,7 @@ import { samples } from '@crawlfoundry/worker/sample'
 import { local } from '../../tools/local.ts'
 import { launch } from './browser.ts'
 import { accessibility } from './checks.ts'
+import { switchLanguage } from './language.ts'
 
 // /d/ carries noindex, so it keeps its click depth and sources but has no authority.
 const pages: Record<string, string> = {
@@ -112,33 +113,31 @@ await test('internal authority ranks rated pages and explains unrated and partia
       .filter({ has: page.getByText(label, { exact: true }) })
       .locator('dd')
 
-  await page.goto(
-    t.origin + '/#/audit?site=' + a + '&report=' + auditId + '&ansicht=links&auditMap=depth',
-  )
+  const group = page.getByRole('combobox', { name: 'Seiten finden' })
+  const list = (id: string, filter: string) =>
+    `${t.origin}/#/audit?site=${a}&report=${id}&ansicht=links&auditMap=depth&filter=${filter}`
+  await page.goto(list(auditId, 'all'))
   await button('Demo öffnen').click()
-  await show('Interne Autorität')
-  await show(/^Relative Rangstufe \(Perzentil\) von 0 bis 100/)
-  await show(/^4 indexierbare Seiten von 5 bewertet\./)
-  // The complete crawl is not presented as a sample.
-  assert.equal(await page.getByText(sampleNote).count(), 0)
-  assert.equal(await button('Schwächste zuerst').getAttribute('aria-pressed'), 'false')
-  assert.equal(await button('Stärkste zuerst').getAttribute('aria-pressed'), 'false')
+  await page.getByRole('columnheader', { name: 'Interne Autorität' }).waitFor()
   const all = await settle((rows) => rows.length === 5)
   // Missing data stays a dash and never reads as a real zero.
   assert.equal(all.find((row) => row.path === '/d/')?.authority, '–')
   for (const row of all.filter((row) => row.path !== '/d/'))
     assert.match(row.authority, /^\d{1,3},\d$/, row.path)
 
-  await button('Stärkste zuerst').click()
+  await group.selectOption('authorityHigh')
   await page.waitForURL(/filter=authorityHigh/)
+  await show(/^Relative Rangstufe \(Perzentil\) von 0 bis 100/)
+  await show(/^4 indexierbare Seiten von 5 bewertet\./)
+  // The complete crawl is not presented as a sample.
+  assert.equal(await page.getByText(sampleNote).count(), 0)
   await show(/^Diese Seiten erhalten im geprüften Bestand die meiste interne Linkstärke\./)
   const strong = await settle((rows) => rows.length === 4)
   assert.deepEqual(strong.map((row) => row.path).sort(), ['/', '/a/', '/b/', '/c/'])
   assert.deepEqual(scores(strong), ascending(scores(strong)).reverse())
-  assert.equal(await button('Stärkste zuerst').getAttribute('aria-pressed'), 'true')
   await accessibility(page)
 
-  await button('Schwächste zuerst').click()
+  await group.selectOption('authorityLow')
   await page.waitForURL(/filter=authorityLow/)
   await show(/^Prüfe zuerst, ob schwache Seiten wichtig sind\./)
   // Ties keep the crawl order in both directions, so only the values are compared here.
@@ -157,10 +156,10 @@ await test('internal authority ranks rated pages and explains unrated and partia
   await page.waitForURL(
     (url) => url.searchParams.get('filter') === 'authorityLow' && !url.searchParams.has('url'),
   )
-  assert.equal(await button('Schwächste zuerst').getAttribute('aria-pressed'), 'true')
+  assert.equal(await group.inputValue(), 'authorityLow')
 
-  await button('Schwächste zuerst').click()
-  await page.waitForURL((url) => !url.searchParams.has('filter'))
+  await group.selectOption('all')
+  await page.waitForURL(/filter=all/)
   await settle((rows) => rows.length === 5)
   // A later run exists. Never suggest sources from this historical inventory.
   await button('Beleg ansehen · /b/').click()
@@ -176,23 +175,19 @@ await test('internal authority ranks rated pages and explains unrated and partia
   await page.goBack()
   await page.waitForURL((url) => url.searchParams.get('map') === 'depth' && !url.searchParams.has('url'))
 
-  await page.goto(
-    t.origin + '/#/audit?site=' + a + '&report=' + partialId + '&ansicht=links&auditMap=depth',
-  )
+  await page.goto(list(partialId, 'authorityHigh'))
   await show(/^Für diesen Crawl lässt sich keine relative Einordnung berechnen\./)
   await show(sampleNote)
-  assert.equal(await button('Stärkste zuerst').isDisabled(), true)
-  assert.equal(await button('Schwächste zuerst').isDisabled(), true)
+  await show('Keine Treffer')
   // Click depth and referring pages stay available for every checked page.
+  await group.selectOption('all')
   const unrated = await settle((rows) => rows.length === 2 && rows.every((row) => row.authority === '–'))
   assert.deepEqual(unrated.map((row) => row.path).sort(), ['/', '/fehlt/'])
   await accessibility(page)
-  await button('Sprache wechseln · EN').click()
-  await show('Internal authority')
+  await page.goBack()
+  await switchLanguage(page, 'EN')
   await show(/^No relative ranking can be calculated for this crawl\./)
   await show(/^Partial report: the ranking is based on a sample of the website only\./)
-  assert.equal(await button('Strongest first').isDisabled(), true)
-  assert.equal(await button('Weakest first').isDisabled(), true)
   // The sample flag comes from the report summary, not from a separate run lookup.
   assert.ok(parts.includes('depth'))
   assert.equal(parts.includes('runs'), false)

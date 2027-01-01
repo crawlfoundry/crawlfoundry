@@ -21,7 +21,8 @@ import type {
 } from '@crawlfoundry/contracts/schedules'
 import { VisibilityProvider, isAppProvider } from '@crawlfoundry/contracts/visibility'
 import { visibilityTotal } from '@crawlfoundry/contracts/visibility-schedule'
-import type { Scope, Tx } from '@crawlfoundry/database'
+import { auditPageLimit, unverifiedPageLimit } from '@crawlfoundry/contracts/fetch'
+import { evidence, type Scope, type Tx } from '@crawlfoundry/database'
 import type { z } from 'zod'
 import type { PriceLookups } from './automation.ts'
 import { type EstimateOutcome, estimateScopeCost } from './automation-runs.ts'
@@ -85,7 +86,10 @@ async function usualScope(
   kind: NewScheduleTool,
   { getVisibility }: PriceLookups,
 ): Promise<ScheduleScope> {
-  if (kind === 'audit') return { kind, mode: 'standard', maxPages: 5000 }
+  if (kind === 'audit') {
+    const { offline } = await evidence.origin(tx, scope)
+    return { kind, mode: 'standard', maxPages: offline ? auditPageLimit : unverifiedPageLimit }
+  }
   if (kind === 'tracking') return { kind, depth: 10, filter: 'all', protect: true }
   if (kind === 'metrics') return { kind, olderThanDays: 27 }
   if (kind !== 'visibility') return { kind }
@@ -209,6 +213,15 @@ function problemsOf(cost: EstimateOutcome, enough: boolean): SchedulePreview['pr
   return enough ? [] : ['below_expected']
 }
 
+export function keepFileChoice(scope: ScheduleScope, before?: AutomationSchedule) {
+  return scope.kind === 'audit' &&
+    scope.assets === undefined &&
+    before?.scope.kind === 'audit' &&
+    before.scope.assets === false
+    ? { ...scope, assets: false }
+    : scope
+}
+
 // Fills in what nobody named and prices it. A paid schedule always gets an end and all three limits.
 export async function draftSchedule(
   tx: Tx,
@@ -225,7 +238,9 @@ export async function draftSchedule(
     return value
   }
   const paid = isPaid(kind)
-  const config = input.scope ?? existing?.scope ?? fill('scope', await usualScope(tx, scope, kind, look))
+  const config = input.scope
+    ? keepFileChoice(input.scope, existing)
+    : (existing?.scope ?? fill('scope', await usualScope(tx, scope, kind, look)))
   if (config.kind !== kind)
     throw new Fault('invalid_request', { fields: [{ path: 'scope.kind', issue: 'invalid_value' }] })
   if (!existing && !input.rhythm) chosen.push('rhythm')
@@ -273,7 +288,7 @@ export const asUpdate = (
   { name, scope, rhythm, alerts, limits }: Input,
 ): UpdateScheduleInput => ({
   ...(name && { name }),
-  ...(scope && { scope }),
+  ...(scope && { scope: keepFileChoice(scope, before) }),
   ...(rhythm && { rhythm: mergeRhythm(datesOf(before), rhythm, Date.now()) }),
   ...(alerts && { rules: ruleInputs(alerts) }),
   ...(limits?.perRunCents !== undefined && { capPerRunCents: limits.perRunCents }),
@@ -354,6 +369,12 @@ export async function dearer(
       after.capPerMonthCents ??
       after.capTotalCents
     )
+  if (
+    after.scope?.kind === 'links' &&
+    after.scope.lostLinks &&
+    !(before.scope.kind === 'links' && before.scope.lostLinks)
+  )
+    return true
   // Younger figures are bought again more often, at the same price per run.
   const age = (config: ScheduleScope | undefined) =>
     config?.kind === 'metrics' ? config.olderThanDays : Infinity

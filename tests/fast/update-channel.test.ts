@@ -15,6 +15,14 @@ import { channelRequest, exerciseChannel } from '../release/channel.ts'
 import { interruptAfterMigration } from '../release/interrupt.ts'
 import { recover as recoverInstallation } from '../release/recover.ts'
 
+function assertInstalled(log: string) {
+  assert.match(
+    log,
+    /operator\.drain[\s\S]*dump[\s\S]*restore\noperator\.restore\noperator\.status\noperator\.verified\nschema-lock\nstop\noperator\.migrate\nagent-role\noperator\.restart/,
+  )
+  assert.equal(log.match(/^operator\.migrate$/gm)?.length, 1)
+}
+
 await test('a killed signed upgrade reconciles the exact pre-migration archive with the previous controller', async (t) => {
   const { lab, archive, home, caller, environment, instance, run, recover } = await installation(
     t,
@@ -39,7 +47,7 @@ await test('a killed signed upgrade reconciles the exact pre-migration archive w
   )
   assert.match(
     readFileSync(environment.UPDATE_TRACE, 'utf8'),
-    /operator\.verified\nstop\noperator\.migrate/,
+    /operator\.verified\nschema-lock\nstop\noperator\.migrate/,
   )
   const organization = randomUUID()
   const restored = join(lab.proof, 'restored')
@@ -100,8 +108,7 @@ await test('proxy lab drives the signed CLI with and without automatic admission
         false,
       )
       if (status === 2) assert.doesNotMatch(log, /drain|dump/)
-      if (status === 0 && args[0] === 'apply-channel')
-        assert.match(log, /dump[\s\S]*restore[\s\S]*operator.migrate/)
+      if (status === 0 && args[0] === 'apply-channel') assertInstalled(log)
       commands.push(args.join(' '))
       return out
     })
@@ -170,17 +177,18 @@ await test('manual channel verifies the selected offer and restores the fresh ba
   assert.doesNotMatch((await run(manual, 2, { UPDATE_FAIL: 'busy' })).log, /drain|inspect/)
   assert.doesNotMatch((await run(manual, 1, { UPDATE_FAIL: 'offline' })).log, /drain/)
   const rollback = await run(manual, 1, { UPDATE_FAIL: 'restore' })
-  assert.match(rollback.log, /dump[\s\S]*restore\noperator.status\noperator.restart/)
-  assert.doesNotMatch(rollback.log, /operator.migrate/)
+  // Check the copy before removal and the source before reopening writes.
+  assert.match(
+    rollback.log,
+    /dump[\s\S]*restore\nschema-lock\nschema-lock\noperator\.status\noperator\.restart/,
+  )
+  assert.doesNotMatch(rollback.log, /operator\.(?:verified|migrate)|^stop$/m)
   assert.equal(existsSync(marker), false)
   assert.match(readFileSync(join(home, 'instance.json'), 'utf8'), /1\.0\.9/)
   assert.match((await run(manual, 1)).err, /new archive/)
   const fresh = archive + '-fresh'
   const installed = await run(manual.map((arg) => (arg === archive ? fresh : arg)))
-  assert.match(
-    installed.log,
-    /operator.drain[\s\S]*dump[\s\S]*restore[\s\S]*operator.verified\nstop\noperator.migrate\nagent-role\noperator.restart/,
-  )
+  assertInstalled(installed.log)
   assert.match(installed.out, /installed/)
   assert.match((await run(check)).out, /current/)
   const current = preview((await run([...check, '--notify'])).log)
@@ -226,11 +234,7 @@ await test('one scheduled controller installs consecutive signed patches with in
   const snapshot = ['snapshot', '--directory', dirname(archive), '--key', recover]
   const timed = await run(snapshot, 0, { CF_RELEASE_EVIDENCE: lab.proof }, caller, false)
   assert.match(timed.out, /"sourceVersion":"1\.0\.11"/)
-  for (const result of [first, second])
-    assert.match(
-      result.log,
-      /operator.drain[\s\S]*dump[\s\S]*restore[\s\S]*operator.verified\nstop\noperator.migrate\nagent-role\noperator.restart/,
-    )
+  for (const result of [first, second]) assertInstalled(result.log)
   await using before = await unlock(archive, recover, home)
   await using after = await unlock(secondArchive, recover, home)
   assert.equal(before.info.version, '1.0.9')

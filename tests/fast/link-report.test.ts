@@ -10,6 +10,7 @@ import {
   linkReportParams,
   readLinkReport,
 } from '../../packages/core/src/providers/dataforseo-link-report.ts'
+import { readLinkGap } from '../../packages/core/src/providers/dataforseo-link-gap.ts'
 import { target, day, selection } from './link-report-fixture.ts'
 
 const list = (item: unknown) => ({ target, total_count: 1, items_count: 1, items: [item] })
@@ -72,6 +73,26 @@ await test('summary keeps zeros and distinct nofollow dimensions without retaini
   })
   assert.throws(() => LinkReport.parse({ type: 'linkTotals', rows: [{ links: 1, nofollow: 2 }] }))
   assert.throws(() => LinkReport.parse({ type: 'linkTotals', rows: [{ links: 1, info: {} }] }))
+})
+
+await test('anchors and referring domain gaps keep rows without an index total', () => {
+  const site = { domain_intersection: { '1': { target: 'news.example', backlinks: 3 } } }
+  for (const [entry, read] of [
+    [anchor, (data: unknown) => readLinkReport('anchors', selection, data, day, 1)],
+    [site, (data: unknown) => readLinkGap(selection, data, day, 1, 'other.example')],
+  ] as const) {
+    for (const total_count of [null, undefined]) {
+      const data = { ...list(entry), total_count }
+      const empty = read({ ...data, items_count: 0, items: null })
+      assert.deepEqual(empty.report.rows, [])
+      assert.ok(!('total' in empty))
+      const found = read(data)
+      assert.equal(found.report.rows.length, 1)
+      assert.ok(!('total' in found))
+      assert.throws(() => read({ ...data, items_count: 0 }))
+      assert.throws(() => read({ ...data, total_count: 0 }))
+    }
+  }
 })
 
 await test('lists preserve missing values, page scope and the purchased row limit', () => {
@@ -141,6 +162,12 @@ await test('monthly data covers complete UTC months only, even in a leap year', 
   })
   const data = { ...list(entry('2024-02-29')), ...range }
   const out = readLinkReport('linkHistory', selection, data, day, 3)
+  const unknown = { ...data, total_count: null }
+  const course = readLinkReport('linkHistory', selection, unknown, day, 3)
+  assert.deepEqual(course.report, out.report)
+  assert.ok(!('total' in course))
+  const empty = { ...unknown, items_count: 0, items: null }
+  assert.deepEqual(readLinkReport('linkHistory', selection, empty, day, 3).report.rows, [])
   assert.deepEqual(out.report.rows, [{ date: '2024-02-29', links: 0, nofollow: 0 }])
   assert.ok(out.partial)
   for (const change of [

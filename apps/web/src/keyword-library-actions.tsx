@@ -30,6 +30,7 @@ import { PriorityField, TargetPageField } from './keyword-planning.tsx'
 import { readTargetPage } from './keyword-target-page.ts'
 import { KeywordBar } from './keyword-window-bar.tsx'
 import { useBinned } from './trash-api.ts'
+import { useWatchKeywords } from './keyword-watch.tsx'
 
 type Change = ModifyKeywords['change']
 type Form = 'status' | 'tag' | 'topic' | 'priority' | 'targetPage' | 'delete'
@@ -91,6 +92,7 @@ export function SelectionActions({
     ? (missing.data?.items ?? []).filter((row) => !unticked.has(row.id))
     : lacksNational(rows)
   const several = (all ? (missing.data?.total ?? 0) : toEnrich.length) > 100
+  const watching = useWatchKeywords({ rows, all, except, filter, count, done })
   const listed = list && manualLists.includes(list) ? list : undefined
   function apply(change: Change) {
     command.run(
@@ -158,6 +160,7 @@ export function SelectionActions({
       priority: 3,
       run: () => apply({ type: 'track', enabled: true }),
     },
+    ...watching.action,
     {
       id: 'export',
       label: t('klExportSelected'),
@@ -272,6 +275,7 @@ export function SelectionActions({
         close={clear}
       />
       {!form && command.problem && <div className="kd-toast kw-toast">{command.problem}</div>}
+      {watching.elements}
       {exporting && exportScope && (
         <ExportKeywords
           {...exportScope}
@@ -353,7 +357,7 @@ function SelectionForm({
         if (form === 'delete') apply({ type: 'delete', confirmed: true })
       }}
     >
-      <p className="sub">{t('klAppliesTo', { count: count.toLocaleString(locale) })}</p>
+      <p className="sub">{t('klAppliesTo', { count })}</p>
       {form === 'status' && (
         <Select label={t('klStage')} value={stage} options={stages.options} change={setStage} />
       )}

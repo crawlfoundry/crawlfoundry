@@ -37,6 +37,7 @@ import { usePage, type Search } from './context.ts'
 import { LoadProblem, useCommand } from './evidence.tsx'
 import type { Label } from './messages.ts'
 import { pagerText } from './overview-pager.ts'
+import { versionsFor } from './rankings-price.ts'
 import { Delta } from './rankings-cards.tsx'
 import { Course, shortDay } from './rankings-course.tsx'
 import type { Rankings } from './rankings-data.ts'
@@ -631,7 +632,7 @@ function NextStep({
   const { row, diagnosis } = detail
   const command = useCommand(row.id)
   const task = useLossTask(detail)
-  const versions = new Map([[row.id, row.version]])
+  const versions = versionsFor([row])
   const price = useMeasurePrice(r, { selection: { ids: [row.id] } }, measure.allowed, versions)
   const measuring = row.measurement === 'measuring'
   const step = diagnosis.next && diagnosisTexts[diagnosis.next as DiagnosisCause]?.[locale].step

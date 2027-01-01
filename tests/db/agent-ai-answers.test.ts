@@ -121,4 +121,36 @@ await test('AI answers name origin, competitors and sources', async (suite) => {
     const asIs = await read('ai_answers', { view: 'list', limit: 3 })
     assert.deepEqual([asIs.data.items.length, asIs.page.note], [3, undefined])
   })
+
+  await suite.test('an answered question keeps its wording and versions its topic', async () => {
+    const api = await server.connect('api')
+    const rival = await server.rest(api, 'POST', '/api/v1/sites/' + a + '/ai/competitors', {
+      domains: ['unconfirmed.example'],
+    })
+    assert.partialDeepStrictEqual(rival.body, {
+      error: 'conflict',
+      reason: 'confirm_competitor',
+      retry: 'no',
+    })
+    const change = (body: object) =>
+      server.rest(api, 'PATCH', `/api/v1/sites/${a}/ai/prompts/${asked}`, body)
+    const refused = await change({ version: 0, text: 'Wer verkauft Hochbeete?' })
+    assert.partialDeepStrictEqual(refused.body, {
+      error: 'conflict',
+      reason: 'prompt_answered',
+      retry: 'no',
+    })
+    for (const version of [0, 1]) {
+      const updated = await change({ version, topic: 'Beete' })
+      assert.partialDeepStrictEqual(updated.body.data, { prompt: { version: 1, topic: 'Beete' } })
+    }
+    const stale = await server.call(program, 'ai_visibility_save', {
+      site: a,
+      action: 'prompt_change',
+      promptId: asked,
+      version: 0,
+      topic: 'Garten',
+    })
+    assert.partialDeepStrictEqual(stale.body, { error: 'conflict', reason: 'changed_since' })
+  })
 })

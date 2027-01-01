@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
+import { syncParent } from './files.ts'
 import {
   chmod,
   link,
@@ -104,6 +105,7 @@ export async function seal(
   database: Readable,
   finished: Promise<void>,
   tracking?: { database: Readable; finished: Promise<void> },
+  remember?: (token: string) => void,
 ) {
   if (dirname(resolve(file)) === dirname(resolve(keyfile)))
     throw new Error('Keep the recovery key separate from archives')
@@ -152,15 +154,24 @@ export async function seal(
     yield cipher.getAuthTag()
   }
   await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-  const partial = file + '.' + randomBytes(8).toString('hex') + '.partial'
+  const token = randomBytes(8).toString('hex')
+  const partial = file + '.' + token + '.partial'
+  const writer = createWriteStream(partial, { flags: 'wx', mode: 0o600, flush: true })
+  let owned = false
+  writer.once('open', () => {
+    owned = true
+    try {
+      remember?.(token)
+    } catch {
+      writer.destroy(new Error('Cannot record the pending archive'))
+    }
+  })
   try {
-    await pipeline(
-      Readable.from(encrypted()),
-      createWriteStream(partial, { flags: 'wx', mode: 0o600, flush: true }),
-    )
+    await pipeline(Readable.from(encrypted()), writer)
     await link(partial, file)
+    syncParent(file)
   } finally {
-    await unlink(partial).catch(() => undefined)
+    if (owned) await unlink(partial).catch(() => undefined)
   }
   return info
 }

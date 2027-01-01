@@ -1,3 +1,6 @@
+import { RequestError } from '../../apps/web/src/api-response.ts'
+import { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import { authorizeTexts, textsFor } from '../../apps/web/src/text-drafts.ts'
 // The page behind a long command follows at a calmer pace (live.ts, hold). It keeps what it is
 // still reading: a read stopped seconds before the next refresh would leave a part empty.
 import assert from 'node:assert/strict'
@@ -10,7 +13,8 @@ type Query = { queryKey: unknown[] }
 type Fetch = { queryFn: (context: { signal: AbortSignal }) => Promise<unknown> }
 
 await test('a held page stops an outdated read only when the next one follows', async () => {
-  const session = 'a'.repeat(64)
+  let session = 'a'.repeat(64)
+  const organizationId = randomUUID()
   const version = { workspaceId: randomUUID(), revision: 1, accessRevision: 'b'.repeat(64) }
   let reads = 0
   let stopped = 0
@@ -29,11 +33,16 @@ await test('a held page stops an outdated read only when the next one follows', 
         return undefined
       }
     },
-    fetch: () => {
+    fetch: (input: string | URL | Request) => {
+      // The stream reports the ended session before the answer arrives.
+      if ((input instanceof Request ? input.url : String(input)).endsWith('/logout')) {
+        streams.at(-1)?.onmessage?.({ data: JSON.stringify({ type: 'revoked' }) })
+        return Promise.resolve(Response.json({ authenticated: false }))
+      }
       reads++
       const site = {
         ...version,
-        organizationId: randomUUID(),
+        organizationId,
         organization: 'Studio',
         domain: 'garten.example',
         canStart: true,
@@ -103,10 +112,64 @@ await test('a held page stops an outdated read only when the next one follows', 
     // Without a command the read stops at once.
     changed()
     assert.equal(stopped, 2)
+
+    const instruction = () => {
+      const current = feed.getSnapshot()
+      assert.ok(current.phase === 'ready')
+      return textsFor(current.data.identity.subject, current.data.sites[0]!).field('instruction', 'task')
+    }
+    instruction().write('Bitte die Einleitung kürzen.')
+    const expired = new RequestError('unauthorized')
+    feed.fail(expired, true)
+    const login = feed.getSnapshot()
+    assert.ok(login.phase === 'login')
+    assert.equal(login.error, expired)
+    session = 'c'.repeat(64)
+    feed.restart()
+    await until(() => feed.getSnapshot().phase === 'ready')
+    assert.equal(instruction().read(), 'Bitte die Einleitung kürzen.')
+    const known = reads
+    feed.signOut(session)
+    await until(() => feed.getSnapshot().phase === 'login')
+    assert.equal(reads, known)
+    feed.restart()
+    await until(() => feed.getSnapshot().phase === 'ready')
+    assert.equal(instruction().read(), undefined)
   } finally {
     leave()
     for (const [name, value] of before)
       if (value) Object.defineProperty(globalThis, name, value)
       else Reflect.deleteProperty(globalThis, name)
   }
+})
+
+await test('a fresh login recovers only own authorized prose until save or logout', () => {
+  const site = {
+    workspaceId: WorkspaceId.parse(randomUUID()),
+    organizationId: OrganizationId.parse(randomUUID()),
+    accessRevision: 'b'.repeat(64),
+    canStart: true,
+  }
+  const task = () => textsFor('Ada', site).field('instruction', 'one')
+  authorizeTexts('Ada', [site])
+  task().write('Bitte die Einleitung kürzen.')
+  authorizeTexts('Ada', [site])
+  assert.equal(task().read(), 'Bitte die Einleitung kürzen.')
+  assert.equal(textsFor('Ada', site).field('instruction', 'two').read(), undefined)
+  assert.equal(textsFor('Bob', site).field('instruction', 'one').read(), undefined)
+  task().clear()
+  assert.equal(task().read(), undefined)
+  for (const text of ['Passwort: Beispiel', 'API key: example', 'Code 123456', '654321']) {
+    task().write(text)
+    assert.equal(task().read(), undefined)
+  }
+  task().write('Noch offen')
+  authorizeTexts('Bob', [site])
+  authorizeTexts('Ada', [site])
+  assert.equal(task().read(), undefined)
+  task().write('Noch offen')
+  authorizeTexts('Ada', [{ ...site, canStart: false }])
+  authorizeTexts('Ada', [site])
+  assert.equal(task().read(), undefined)
+  authorizeTexts('', [])
 })

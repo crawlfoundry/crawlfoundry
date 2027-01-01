@@ -130,6 +130,9 @@ await test('the verdict and the next step follow from the points', () => {
     [counts(null, 0), counts(2, 5), counts(2, 9), counts(6, 9), counts(9, 9)].map(verdictOf),
     ['none', 'patchy', 'strong', 'fair', 'weak'],
   )
+  const incomplete = { ...counts(1, 1), measured: 1 }
+  assert.equal(nextStepOf(incomplete, 'organic'), 'repeat')
+  assert.equal(nextStepOf(incomplete, 'maps'), 'repeat')
   assert.equal(nextStepOf(counts(null, 0), 'organic'), 'page')
   assert.equal(nextStepOf(counts(2, 7), 'organic'), 'gaps')
   assert.equal(nextStepOf(counts(2, 9), 'organic'), 'widen')

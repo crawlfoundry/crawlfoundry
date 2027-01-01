@@ -8,6 +8,7 @@ import { errorLabel } from './api.ts'
 import { useSessionPage, useWords, WordsContext } from './context.ts'
 import { GithubSetUp } from './github-guide.tsx'
 import { MailSetUp } from './mail-guide.tsx'
+import { LocalChatSetUp } from './local-chat.tsx'
 import type { Locale, Translate } from './messages.ts'
 import { AiGuide } from './provider-guide-ai.tsx'
 import { CruxGuide, IdeasGuide } from './provider-guide-free.tsx'
@@ -34,6 +35,7 @@ export function AccessSetUp({
   returned?: string | undefined
 }) {
   if (word === 'mail') return <MailSetUp {...way} />
+  if (word === 'local-chat') return <LocalChatSetUp close={way.close} />
   if (word === 'github') return <GithubSetUp returned={returned} {...way} />
   return <ProviderSetUp kind={word} {...way} />
 }

@@ -11,6 +11,8 @@ import {
   MarketExport,
   MarketExportDecision,
   OpenSurface,
+  RecentDomains,
+  RecentQuery,
   StatusQuery,
   SurfaceOpened,
   TargetQuery,
@@ -57,6 +59,21 @@ export function domainProfileRoutes({ actor, db }: Services, supplier?: Supplier
             c,
             MarketExportDecision,
             await service.exportDecision(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/recent',
+        validator('json', (raw) => input(RecentQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            RecentDomains,
+            await service.recent(
               await actor(c.req.raw),
               site(c.req.param('workspaceId')),
               c.req.valid('json'),

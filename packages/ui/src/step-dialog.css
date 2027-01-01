@@ -26,6 +26,14 @@
 dialog:has(> .dialog-content > .step-form[data-wide='true']) {
   width: min(760px, calc(100vw - 28px));
 }
+/* Only a screen lower than the windows are made for scrolls them. The buttons stay in sight. */
+@media (max-height: 719px) {
+  :is(.step-form, .kd-buy) > .actions {
+    position: sticky;
+    bottom: 0;
+    background: var(--surface);
+  }
+}
 /* A long label with its price stays beside the other button. */
 @media (width <= 560px) {
   .step-form > .actions.end:not(:has(.step-other)) {

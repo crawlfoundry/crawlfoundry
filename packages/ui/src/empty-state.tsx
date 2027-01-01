@@ -340,6 +340,22 @@ export function GhostRing({ label }: { label: string }) {
   )
 }
 
+export function GhostKanban({ columns }: { columns: string[] }) {
+  return (
+    <GhostGrid columns={`repeat(${columns.length}, minmax(0, 1fr))`}>
+      {columns.map((column, i) => (
+        <GhostBox key={column} label={column} className="grow">
+          <div className="ghost-cards">
+            {Array.from({ length: i === 2 ? 1 : 2 }, (_, n) => (
+              <i key={n} />
+            ))}
+          </div>
+        </GhostBox>
+      ))}
+    </GhostGrid>
+  )
+}
+
 export function GhostMap({ label }: { label: string }) {
   return (
     <GhostBox label={label} className="grow">

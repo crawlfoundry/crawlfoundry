@@ -10,6 +10,9 @@ import {
   PublicLinks,
   PublicReportResult,
   ReportPreview,
+  ReportAnswers,
+  ReplyState,
+  type ReportReply,
   ReportSchedule,
   ReleaseState,
   SharedReport,
@@ -19,7 +22,7 @@ import {
   type ReleaseCommand,
   type ScheduleCommand,
 } from '@crawlfoundry/contracts/shared-reports'
-import { bare, read, RequestError } from './api-response.ts'
+import { bare, read, write, RequestError } from './api-response.ts'
 
 function client(session: string, accessRevision: string) {
   return hc<SharedReportApi>('/', {
@@ -30,6 +33,11 @@ function client(session: string, accessRevision: string) {
 export function releaseApi(session: string, { workspaceId, accessRevision }: Site) {
   const route = client(session, accessRevision).workspaces[':workspaceId']['report-release']
   return {
+    answers: (ids: DocumentId[], signal: AbortSignal) =>
+      read(
+        route.answers.$post({ param: { workspaceId }, json: { ids } }, { init: { signal } }),
+        ReportAnswers,
+      ),
     preview: (id: DocumentId, signal: AbortSignal) =>
       read(
         route[':id'].preview.$get({ param: { workspaceId, id } }, { init: { signal } }),
@@ -37,7 +45,7 @@ export function releaseApi(session: string, { workspaceId, accessRevision }: Sit
       ),
     state: (id: DocumentId, signal: AbortSignal) =>
       read(route[':id'].$get({ param: { workspaceId, id } }, { init: { signal } }), ReleaseState),
-    change: (json: ReleaseCommand) => read(route.$post({ param: { workspaceId }, json }), ReleaseState),
+    change: (json: ReleaseCommand) => write(route.$post({ param: { workspaceId }, json }), ReleaseState),
   }
 }
 
@@ -51,9 +59,9 @@ export function publicLinkApi(session: string, { workspaceId, accessRevision }: 
     list: (id: DocumentId, signal: AbortSignal) =>
       read(route.$get({ param: { workspaceId, id } }, { init: { signal } }), PublicLinks),
     create: (id: DocumentId, json: CreatePublicLink) =>
-      read(route.$post({ param: { workspaceId, id }, json }), CreatedPublicLink),
+      write(route.$post({ param: { workspaceId, id }, json }), CreatedPublicLink),
     revoke: (id: DocumentId, link: string) =>
-      read(route.revoke[':link'].$post({ param: { workspaceId, id, link } }, bare), PublicLinkInfo),
+      write(route.revoke[':link'].$post({ param: { workspaceId, id, link } }, bare), PublicLinkInfo),
   }
 }
 export function openPublicReport(json: OpenPublicReport) {
@@ -71,8 +79,18 @@ export function scheduleApi(session: string, { workspaceId, accessRevision }: Si
     view: (id: DocumentId, signal: AbortSignal) =>
       read(route[':id'].$get({ param: { workspaceId, id } }, { init: { signal } }), ReportSchedule),
     change: (json: ScheduleCommand) =>
-      read(route.$post({ param: { workspaceId }, json }), ReportSchedule),
+      write(route.$post({ param: { workspaceId }, json }), ReportSchedule),
   }
+}
+
+export function sendReply(
+  session: string,
+  { organizationId, accessRevision }: Organization,
+  key: string,
+  json: ReportReply,
+) {
+  const route = client(session, accessRevision).organizations[':organizationId']['shared-reports']
+  return write(route[':key'].reply.$post({ param: { organizationId, key }, json }), ReplyState)
 }
 
 export async function customerReport(

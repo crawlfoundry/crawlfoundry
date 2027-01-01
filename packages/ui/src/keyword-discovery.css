@@ -95,7 +95,7 @@
 .kd-cards {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 8px;
 }
 .kd-cards > .notice {
@@ -123,6 +123,9 @@
   background: var(--inset);
 }
 .kd-card.off {
+  color: var(--sub);
+}
+.kd-card.off .tile {
   opacity: 0.62;
 }
 .kd-card .sub {
@@ -158,13 +161,9 @@
   .kd-cards > :is(.kd-card, .btn.kd-card) {
     grid-column: span 2;
   }
-  .kd-cards > :is(.kd-card, .btn.kd-card):nth-child(n + 4) {
-    grid-column: span 3;
-  }
 }
 @container (max-width: 34rem) {
-  .kd-cards > :is(.kd-card, .btn.kd-card),
-  .kd-cards > :is(.kd-card, .btn.kd-card):nth-child(n + 4) {
+  .kd-cards > :is(.kd-card, .btn.kd-card) {
     grid-column: 1 / -1;
   }
 }
@@ -534,6 +533,12 @@ dialog:has(.kd-detail) {
   display: grid;
   gap: 2px;
   min-width: 0;
+  /* Every row is as high as the others, so turning a page moves nothing. */
+  & > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 .kd-receipt-items {
   margin: 0;
@@ -775,12 +780,17 @@ dialog:has(.kd-detail) {
   .kd-receipt-facts {
     grid-template-columns: minmax(0, 1fr);
   }
+  .kd-detail,
+  .kd-detail-columns {
+    gap: 10px;
+  }
 }
 
-/* Start page: earlier runs beside the Search Console queries, two cards of one height. */
+/* Start page: earlier runs beside the Search Console queries, two cards of one height.
+   Where a card had no room for its title and filter in one row, they stand below each other. */
 .kd-start {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 376px), 1fr));
   gap: var(--gap);
   align-items: stretch;
 }
@@ -796,14 +806,14 @@ dialog:has(.kd-detail) {
   margin-top: auto;
 }
 /* Both lists show a fixed ten rows, so the pager offers no page size. */
-.kd-start .pager-size {
+:is(.kd-start, .kd-earlier) .pager-size {
   display: none;
 }
 /* The runs read like the table beside them: a head row of 40px, rows of 56px.
    Ten rows on each card end on the same line. */
 .kd-run-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto 4.5rem 5rem;
+  grid-template-columns: minmax(0, 1fr) 4.5rem 5rem;
   align-items: center;
   gap: 4px 14px;
   height: 40px;
@@ -819,9 +829,6 @@ dialog:has(.kd-detail) {
 }
 .kd-run-head .kd-run-count {
   justify-items: end;
-}
-.kd-run-head .kd-run-icons {
-  visibility: hidden;
 }
 .kd-earlier .kd-run-list {
   margin: 0;
@@ -843,7 +850,7 @@ dialog:has(.kd-detail) {
 .kd-run-list .btn.row {
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto 4.5rem 5rem;
+  grid-template-columns: minmax(0, 1fr) 4.5rem 5rem;
   align-items: center;
   gap: 4px 14px;
   min-width: 0;
@@ -861,6 +868,26 @@ dialog:has(.kd-detail) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The name of a research, here and as the title of its page: only the first part shortens. */
+.run-title {
+  display: flex;
+  min-width: 0;
+  & > bdi {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  & > .run-more {
+    flex: none;
+    /* The title sets its letters closer, which would cut the last one. */
+    padding-inline-end: 1px;
+    color: var(--sub);
+    font-weight: 400;
+    letter-spacing: 0;
+    white-space: pre;
+  }
+}
 .kd-run-main .sub > svg {
   width: 12px;
   height: 12px;
@@ -873,43 +900,39 @@ dialog:has(.kd-detail) {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-/* Half a page per card: the measured count joins on wide screens only, icons
-   and the amount leave where a card gets narrow. */
+/* The measured count joins in a wide card only, the amount leaves a narrow one. */
+.kd-earlier {
+  container-type: inline-size;
+}
 .kd-earlier .kd-run-measured {
   display: none;
 }
-@media (min-width: 1700px) {
+@container (min-width: 640px) {
   .kd-run-list .btn.row,
   .kd-run-head {
-    grid-template-columns: minmax(0, 1fr) auto 4.5rem 7rem 5rem;
+    grid-template-columns: minmax(0, 1fr) 4.5rem 7rem 5rem;
   }
   .kd-earlier .kd-run-measured {
     display: grid;
   }
 }
-@media (max-width: 1240px) and (min-width: 981px), (max-width: 560px) {
+@container (max-width: 459px) {
   .kd-run-list .btn.row,
   .kd-run-head {
     grid-template-columns: minmax(0, 1fr) auto;
   }
-  .kd-earlier .kd-run-count + .kd-run-count,
-  .kd-earlier .kd-run-icons {
+  .kd-earlier .kd-run-count + .kd-run-count {
     display: none;
   }
 }
-.kd-run-icons {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--sub);
-}
-.kd-run-icons .kd-run-bought {
-  color: var(--teal);
-}
-.kd-run-divider {
-  width: 1px;
-  height: 14px;
-  background: var(--line);
+/* On a phone the cards stand alone, so a row with a country may take another line. */
+@container (max-width: 375px) {
+  .kd-earlier .kd-run-list {
+    grid-auto-rows: minmax(56px, auto);
+  }
+  .kd-run-main .sub {
+    white-space: normal;
+  }
 }
 .kd-run-busy {
   margin-left: 4px;
@@ -921,9 +944,27 @@ dialog:has(.kd-detail) {
   width: 13px;
   height: 13px;
 }
+/* The filter is taller than the card title. The head keeps the height of the card beside it. */
+.kd-console > .panel-title > .check-control {
+  margin-block: -4px;
+}
 /* Search Console rows are as high as the run rows, so ten of each end level. */
 .kd-console-table thead th {
   position: static;
+  /* The card title above already draws this line. */
+  border-top: 0;
+}
+/* The outer columns keep the edges of the card title. */
+.kd-console-table :is(th, td):first-child {
+  padding-inline-start: var(--pad);
+}
+.kd-console-table :is(th, td):last-child {
+  padding-inline-end: var(--pad);
+}
+@container (max-width: 49.3rem) {
+  .kd-console-table :is(th, td):has(+ .wide-cell:last-child) {
+    padding-inline-end: var(--pad);
+  }
 }
 .kd-console-table tbody td {
   height: 56px;
@@ -931,11 +972,6 @@ dialog:has(.kd-detail) {
 .kd-console-phrase {
   font-weight: 500;
   overflow-wrap: anywhere;
-}
-@media (max-width: 980px) {
-  .kd-start {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 /* Rankings of the competitor another area already saved. */
 .kd-known {

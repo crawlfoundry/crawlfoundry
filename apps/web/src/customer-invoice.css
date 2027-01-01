@@ -17,6 +17,9 @@
 .ci-pair {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+.ci-extra {
+  align-items: end;
+}
 .ci-two {
   display: grid;
   grid-template-columns: minmax(300px, 2fr) minmax(0, 3fr);
@@ -130,6 +133,16 @@ dialog:has(.ci-large) {
   width: min(860px, calc(100vw - 24px));
   max-width: none;
 }
+.ci-reply {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+}
+.ci-reply + .ci-large {
+  max-height: calc(88dvh - 230px);
+}
 .ci-large {
   height: min(1100px, calc(100dvh - 190px));
   border-radius: 8px;
@@ -141,7 +154,7 @@ dialog:has(.ci-large) {
   gap: 12px;
   margin: 0;
 }
-@media (max-width: 1100px) {
+@container page (max-width: 1085px) {
   .ci-two {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -162,5 +175,14 @@ dialog:has(.ci-large) {
   .ci-wide .ci-facts,
   .ci-pair {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* In a window every field stays in view, on a phone as well. */
+dialog .ci-form {
+  gap: 10px;
+}
+@media (max-width: 760px) {
+  dialog .ci-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

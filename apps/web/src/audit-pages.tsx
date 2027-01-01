@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { Badge, Button, DataTable, Panel, Select, type Column } from '@crawlfoundry/ui'
 import { StructureFilter, AuditFolder, type PageInsight } from '@crawlfoundry/contracts/audit-insights'
 import type { AuditId } from '@crawlfoundry/contracts/access'
-import { StructuredType, type StructuredFacts } from '@crawlfoundry/contracts/evidence'
+import { pageAddress, StructuredType, type StructuredFacts } from '@crawlfoundry/contracts/evidence'
 import { useAuditStats } from './audit-statistics-data.tsx'
 import { UrlOrder } from '@crawlfoundry/contracts/reader'
 import { usePage, type Search } from './context.ts'
@@ -150,7 +150,8 @@ function MarkupStatus({ facts }: { facts: StructuredFacts | undefined }) {
       )}
       {facts.skipped > 0 && (
         <Badge tone="amber">
-          {t('auSkipped')} · {facts.skipped}
+          {t('auSkipped')} · {facts.clipped && '≥'}
+          {facts.skipped}
         </Badge>
       )}
       {facts.profiles && facts.profiles.affected > 0 && (
@@ -280,7 +281,7 @@ export function FocusLinks({
       aria-label={
         t(side === 'in' ? 'incoming' : 'outgoing') +
         ' · ' +
-        row.path +
+        pageAddress(row) +
         ' · ' +
         (side === 'in' ? row.incoming : row.outgoing)
       }
@@ -326,12 +327,12 @@ function StructureInventory({ auditId }: { auditId: AuditId }) {
       id: 'path',
       title: 'URL',
       mobile: true,
-      sort: (row) => row.path,
+      sort: (row) => pageAddress(row),
       display: (row) => (
         <Button
           variant="link"
           className="audit-url"
-          aria-label={t('inspectPage') + ' · ' + row.path}
+          aria-label={t('inspectPage') + ' · ' + pageAddress(row)}
           onClick={() =>
             openSite(site, '/audit', {
               ...search,
@@ -341,7 +342,7 @@ function StructureInventory({ auditId }: { auditId: AuditId }) {
             })
           }
         >
-          <bdi>{row.path}</bdi>
+          <bdi>{pageAddress(row)}</bdi>
         </Button>
       ),
     },
@@ -349,7 +350,10 @@ function StructureInventory({ auditId }: { auditId: AuditId }) {
       id: 'blocks',
       title: t('auBlocks'),
       numeric: true,
-      display: (row) => row.facts?.structured?.blocks ?? '–',
+      display: (row) => {
+        const facts = row.facts?.structured
+        return facts?.clipped ? '≥' + facts.blocks : (facts?.blocks ?? '–')
+      },
     },
     {
       id: 'types',
@@ -419,7 +423,7 @@ export function MarkupExplanation({ facts }: { facts: StructuredFacts | undefine
         <>
           <AuditFacts
             items={[
-              [t('auBlocks'), facts.blocks],
+              [t('auBlocks'), facts.clipped ? '≥' + facts.blocks : facts.blocks],
               [t('auEntities'), facts.entities],
               [t('auTypes'), <TypeLabels facts={facts} />],
             ]}

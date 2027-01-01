@@ -106,6 +106,11 @@ export function useGithubSetup() {
   return {
     data: query.data,
     waits: query.isPending,
+    saveHook: (version: number, secret: string | null) =>
+      read(
+        githubSetupApi.$post({ json: { version, secret } }, { headers: { 'X-Crawl-Session': session } }),
+        GithubSetup,
+      ),
     on: !!query.data?.steps.some(({ id, state }) => id === 'app' && state === 'done'),
     load,
     put: (next: GithubSetup) => queries.setQueryData(queryKey, next),
@@ -300,7 +305,15 @@ export function useChange(packageId: PackageId, enabled: boolean) {
   }
   return {
     query,
-    approve: (token: string) => keep(send({ action: 'approve', token, confirmed: true })),
+    approve: (token: string, override = false) =>
+      keep(
+        send({
+          action: 'approve',
+          token,
+          confirmed: true,
+          ...(override && { override: true as const }),
+        }),
+      ),
     again: () =>
       keep(
         send({ action: 'status' }).then((stored) =>

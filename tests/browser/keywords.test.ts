@@ -55,9 +55,8 @@ await test('keywords, search results and tracking use the selected site and revo
         'keyword;volume;date;difficulty;intent;trend\nRosen schneiden;0;2024-02-01;18;informational;2024-01=30 2024-02=0\n',
       ),
     })
-    await dialog.getByLabel('Position beobachten').check()
-    await accept('Vorschau')
-    await accept('Auswahl speichern')
+    await dialog.getByRole('switch', { name: 'Positionen beobachten' }).click()
+    await accept('1 Keyword speichern')
     await dialog.waitFor({ state: 'hidden' })
     await page.getByRole('cell', { name: '0', exact: true }).first().waitFor()
     await screens('kw-database')
@@ -68,6 +67,7 @@ await test('keywords, search results and tracking use the selected site and revo
     await dialog
       .getByRole('textbox', { name: /Eine URL je Zeile/ })
       .fill('https://nachbar.example/rosen\nhttps://garten.example/rosen/')
+    await accept('Weiter')
     await accept('Vorschau')
     await accept('Speichern')
     await dialog.waitFor({ state: 'hidden' })

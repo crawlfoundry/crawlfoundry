@@ -3,146 +3,33 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { agent } from './action-agent-fixture.ts'
 import {
-  agents,
   mail,
   connectLinks,
-  listScopes,
   openDatabase,
-  type Database,
+  organizations,
+  reportDelivery as deliveries,
 } from '@crawlfoundry/database'
-import { automationService, policy } from '@crawlfoundry/core'
-import { noticeOperator, reconcileAutomationCompletions } from '@crawlfoundry/core/worker'
+import { paymentService, polarSimulator } from '@crawlfoundry/core/payments'
+import { checkAgentNotice, checkOperatorMail } from './connect-installation-mail.ts'
+import { checkAutomationNotices, checkLinkMail } from './connect-relay-mail-delivery.ts'
+import { checkCustomerReports } from './connect-relay-mail.ts'
+import { reportDelivery, policy, signupService } from '@crawlfoundry/core'
+import { noticeOperator } from '@crawlfoundry/core/worker'
 import { connectCloudService } from '@crawlfoundry/core/connect-cloud'
-import type { NotificationRuleInput } from '@crawlfoundry/contracts/automation'
 import { MailError, type SmtpMessage } from '@crawlfoundry/core/mail'
 import { connectMailDispatch, connectService, linkUpkeep } from '@crawlfoundry/core/connect-installation'
 import { providerKey } from '@crawlfoundry/core/provider-settings'
 import { relayConfig } from '../../packages/core/src/connect-relay/config.ts'
-import { exportKey, identity } from '../../packages/core/src/connect-relay/signature.ts'
 import { supplierAccount } from '../../packages/core/src/connect-relay/supplier.ts'
 import { createRelay } from '../../apps/server/src/connect-relay.ts'
 import { priceReply } from '../dataforseo-rates.ts'
-import { setup, type TestSystem } from '../setup.ts'
-import { exampleRates } from '../keyword-orders.ts'
+import { setup } from '../setup.ts'
 import { connectCloud, value } from './connect-link-fixture.ts'
+import { relaySettings, secret } from './connect-linked-fixture.ts'
 
-async function checkAgentNotice(own: TestSystem, worker: Database) {
-  const { a, c, owner, other, org, foreignOrg } = own.fixture
-  for (const [site, user, team, prefix] of [
-    [c, other, foreignOrg, '0'],
-    [a, owner, org, 'f'],
-  ] as const) {
-    const lead = agent('strategist', 500, site)
-    assert.equal(
-      (await own.app.write(user, (tx) => agents.configureAgent(tx, team, lead))).status,
-      'created',
-    )
-    await own.admin.query(
-      `INSERT INTO jobs.agent_run(id,organization_id,workspace_id,customer_id,agent_id,environment,
-       runner,provider,model,chosen_by,state,actor,request,generation,playbook_version,knowledge_version,
-       input_digest,maximum_cents,charged_cents,price_version,created_at,finished_at,settled_at,failure)
-     SELECT $1,organization_id,id,customer_id,$2,'crawlfoundry','platform','crawlfoundry','model','user',
-       'failed',$3,gen_random_uuid(),1,'1','1',repeat('a',64),9,0,1,$4,$4,$4,'provider_balance'
-     FROM app.workspace WHERE id=$5 AND organization_id=$6`,
-      [prefix + randomUUID().slice(1), lead.agentId, 'user:' + user.subject, Date.now(), site, team],
-    )
-  }
-  assert.ok(await noticeOperator(worker, 'agents'))
-  const rows = await own.admin.query<{
-    id: string
-    key: string
-    team: string
-  }>(`SELECT id,idempotency AS key,connect_team AS team FROM app.mail_outbox
-   WHERE idempotency LIKE 'operator:agent:provider_balance:%' AND state='pending'`)
-  assert.equal(rows.rowCount, 1)
-  assert.equal(rows.rows[0]!.team, org)
-  assert.equal(await noticeOperator(worker, 'agents'), false)
-  return rows.rows[0]!
-}
-
-async function checkAutomationNotices(own: TestSystem, worker: Database) {
-  const { a, c, owner, other } = own.fixture
-  const svc = automationService(own.app, () => exampleRates({ validUntil: Date.now() + 86400000 }))
-  const now = Date.now()
-  const keys: string[] = []
-  for (const [site, member] of [
-    [a, owner],
-    [c, other],
-  ] as const) {
-    const [scope] = await own.app.read(member, (tx) => listScopes(tx, site))
-    assert.ok(scope)
-    const schedule = await svc.createSchedule({ ...member, expectedAccess: scope.stamp }, site, {
-      toolKind: 'audit',
-      name: 'Mail',
-      scope: { kind: 'audit', mode: 'standard', maxPages: 25 },
-      rhythm: {
-        frequency: 'daily',
-        timeOfDay: '07:00',
-        timezone: 'Europe/Berlin',
-        startDate: '2026-01-01',
-      },
-      rules: (['immediate', 'daily_08'] as const).map<NotificationRuleInput>((bundling) => ({
-        event: 'finished',
-        enabled: true,
-        channels: ['email'],
-        recipients: [member.subject],
-        bundling,
-      })),
-    })
-    for (const slot of [now - 1000, now]) {
-      const run = randomUUID()
-      await own.admin.query(
-        `INSERT INTO jobs.automation_run(id,schedule_id,slot_at,workspace_id,organization_id,status,
-           cost_cents,created_at,finished_at,alert_state)
-         SELECT $1,id,$3,workspace_id,organization_id,'completed',0,$3,$3,'pending'
-         FROM jobs.automation_schedule WHERE id=$2`,
-        [run, schedule.id, slot],
-      )
-      if (site === a) keys.push('auto:' + run + ':2:connect')
-    }
-  }
-  const notices = async () =>
-    (
-      await own.admin.query<{ key: string }>(
-        "SELECT idempotency AS key FROM app.mail_outbox WHERE purpose='automation'",
-      )
-    ).rows
-      .map((r) => r.key)
-      .sort()
-  await reconcileAutomationCompletions(worker, () => now)
-  assert.deepEqual(await notices(), keys.sort())
-  assert.equal(
-    await value<number>(
-      own.admin,
-      "count(*)::int FROM app.automation_notification WHERE email_digest_status='pending'",
-    ),
-    4,
-  )
-  await reconcileAutomationCompletions(worker, () => now + 86400000 * 2)
-  assert.deepEqual(await notices(), keys)
-  assert.equal(
-    await value<number>(
-      own.admin,
-      "count(*)::int FROM app.automation_notification WHERE email_digest_status='pending'",
-    ),
-    0,
-  )
-}
-
-const secret = identity()
-const cloudOrigin = 'https://app.crawlfoundry.com'
-const config = relayConfig({
-  cloud: cloudOrigin,
-  key: exportKey(secret.privateKey),
-  nextPublicKey: null,
-  priceVersion: 2,
-  eurPerUsd: '0.9',
-  rateValidUntil: '2099-01-01',
-  dataforseo: { login: 'test@example.com', password: 'not-real' },
-  openrouter: null,
-})
+const cloudOrigin = relaySettings.cloud
+const config = relayConfig(relaySettings)
 
 await test('Connect: an installation and its payer', async (suite) => {
   await using stack = new AsyncDisposableStack()
@@ -265,16 +152,16 @@ await test('Connect: an installation and its payer', async (suite) => {
           mail: {
             origin: 'https://connect.example',
             sender: 'notices@separate.example',
-            host: 'smtp.separate.example',
-            port: 465,
-            security: 'tls',
-            username: 'test',
-            password: 'test',
+            apiKey: 're_' + randomBytes(24).toString('hex'),
+            addressKey: randomBytes(32).toString('hex'),
+            webhookSecret: 'whsec_' + randomBytes(32).toString('base64'),
           },
         },
         db: cloudDb,
         store: connectLinks.relayStore(cloudDb),
         supplier: supplierAccount(config, () => Promise.resolve(priceReply(1000))),
+        originSend: async ({ headers }) =>
+          JSON.stringify(await service.originProof(headers?.['x-crawl-challenge'])),
         mailSender: (_, message) => {
           submissions++
           if (failure) return Promise.reject(failure)
@@ -406,6 +293,15 @@ await test('Connect: an installation and its payer', async (suite) => {
           [org, editor],
         )
         await cloud.admin.query('UPDATE auth."user" SET "emailVerified"=true WHERE id=$1', [editor])
+        await cloud.admin.query('UPDATE auth."user" SET "emailVerified"=false WHERE id=$1', [
+          owner.subject,
+        ])
+        await refresh()
+        assert.equal(await own.app.entry((tx) => mail.route(tx, 'reset')), 'connect')
+        assert.ok(!(await settings()).connect)
+        await cloud.admin.query('UPDATE auth."user" SET "emailVerified"=true WHERE id=$1', [
+          owner.subject,
+        ])
         await approveAs(editor)
         await refresh()
         assert.equal((await settings()).connect, true)
@@ -496,7 +392,91 @@ await test('Connect: an installation and its payer', async (suite) => {
         assert.equal(await mail.claim(worker, expired), null)
         assert.equal(await mail.noticeResult(worker, expired, 0), 'failed')
 
-        await checkAutomationNotices(own, worker)
+        // Start a new UTC budget after filling the notice quota.
+        await cloud.admin.query(
+          'UPDATE billing.connect_mail SET created_at=created_at-86400000 WHERE grant_id=$1',
+          [link],
+        )
+        const interrupt = async () => {
+          const interrupted = connectService(own.app, connectionKey, origin, changed, {
+            access: {
+              ...testAccess,
+              post: (path, body) => {
+                const { envelope } = body as { envelope?: { call: { action: string } } }
+                return envelope?.call.action === 'mail-kinds'
+                  ? Promise.resolve({ status: 503, body: null })
+                  : post(path, body)
+              },
+            },
+          })
+          await interrupted.act(operator, { action: 'refresh' })
+        }
+        await checkAutomationNotices(
+          own,
+          worker,
+          dispatch,
+          delivered,
+          app,
+          cloud.admin,
+          interrupt,
+          refresh,
+        )
+        await cloud.admin.query(
+          'UPDATE billing.connect_send SET created_at=created_at-86400000,finished_at=finished_at-86400000',
+        )
+        const reportsWay = async () =>
+          (await settings()).kinds.find((item) => item.kind === 'reports')?.way
+        assert.equal(await reportsWay(), 'connect')
+        const pauseReports = async (enabled: boolean) => {
+          await cloud.admin.query("SELECT billing.set_connect_mail($1,NULL,'test',$2)", [enabled, link])
+          await refresh()
+        }
+        await cloud.admin.query(
+          'UPDATE billing.connect_grant SET mail_verified_at=NULL,mail_checked_at=billing.now_ms() WHERE id=$1',
+          [link],
+        )
+        await refresh()
+        assert.equal(await reportsWay(), 'connect')
+        assert.equal(
+          await value(
+            own.admin,
+            "status->>'mailReportsDelayed' FROM billing.connect_local WHERE grant_id=$1",
+            [link],
+          ),
+          'true',
+        )
+        await cloud.admin.query('UPDATE billing.connect_grant SET mail_checked_at=NULL WHERE id=$1', [
+          link,
+        ])
+        await pauseReports(false)
+        assert.equal(await reportsWay(), 'link')
+        assert.equal(await reportDelivery.canMail(own.app, operator, own.fixture.a), false)
+        await pauseReports(true)
+        assert.equal(await reportsWay(), 'connect')
+        await checkCustomerReports(own, worker, dispatch, delivered, origin, app, cloud.admin)
+        const waitingAddress = 'waiting-server@example.org'
+        const questionAt = () =>
+          value(own.admin, 'question_at FROM app.report_delivery_recipient WHERE address=$1', [
+            waitingAddress,
+          ])
+        for (const outcome of ['wait', 'tomorrow', 'rejected', 'stop'] as const) {
+          const job = await deliveries.nextReport(worker)
+          assert.ok(job && job.to === waitingAddress)
+          assert.equal(await deliveries.admitReport(worker, job, null), true)
+          const denied = outcome === 'stop'
+          await deliveries.finishReport(
+            worker,
+            job,
+            denied ? 'blocked' : 'new',
+            outcome,
+            denied ? 'recipients' : null,
+          )
+          assert.equal(await questionAt(), null)
+          await own.admin.query(
+            "UPDATE app.report_delivery_recipient SET report_due=1,consent='new',report_failure=NULL WHERE address=$1",
+            [waitingAddress],
+          )
+        }
         const daily = await checkAgentNotice(own, worker)
         const waiting = await backup()
         await mail.claim(worker, waiting)
@@ -510,6 +490,18 @@ await test('Connect: an installation and its payer', async (suite) => {
           sender: 'own@example.com',
         })
         assert.equal(saved.issue, 'ok')
+        assert.equal(
+          await value(
+            own.admin,
+            'report_failure FROM app.report_delivery_recipient WHERE address=$1 AND report_due IS NULL',
+            [waitingAddress],
+          ),
+          'server_changed',
+        )
+        assert.ok(saved.settings.kinds.every((item) => item.way === 'smtp' && item.limit === null))
+        assert.equal(await own.app.entry((tx) => mail.route(tx, 'code')), 'smtp')
+        assert.equal(await own.app.entry((tx) => mail.route(tx, 'invite')), 'smtp')
+        assert.equal(await own.app.entry((tx) => mail.route(tx, 'handover')), 'smtp')
         assert.equal(await mail.noticeResult(worker, daily.id, 0), 'failed')
         const duplicate = await worker.process((tx) =>
           mail.enqueue(tx, worker.queue, {
@@ -528,6 +520,127 @@ await test('Connect: an installation and its payer', async (suite) => {
         assert.equal(await mail.noticeResult(worker, full, 0), 'failed')
         assert.equal(await mail.nextNotice(worker), null)
         await mail.remove(own.app, operator, saved.settings.version)
+        // A legacy relay accepts only the original boolean probe.
+        const route = () => own.app.entry((tx) => mail.route(tx, 'code'))
+        assert.equal(await route(), 'connect')
+        await own.admin.query('UPDATE app.installation SET operator_id=$1', [own.fixture.other.subject])
+        assert.equal(await route(), 'connect')
+        await own.admin.query('UPDATE app.installation SET operator_id=$1', [operator.subject])
+        await own.admin.query(`UPDATE billing.connect_local SET status=jsonb_set(
+          status,'{mailKinds,templates}','["alert"]'::jsonb)`)
+        assert.equal((await settings()).kinds.find((item) => item.kind === 'alerts')?.way, 'off')
+        const legacy = connectService(own.app, connectionKey, origin, changed, {
+          access: {
+            ...testAccess,
+            post: (path, body) => {
+              const { envelope } = body as {
+                envelope?: { call: { action: string; templates?: boolean } }
+              }
+              const action = envelope?.call.action
+              if (action === 'mail-reports' || (action === 'mail-ready' && envelope?.call.templates))
+                return Promise.resolve({ status: 400, body: null })
+              return post(path, body)
+            },
+          },
+        })
+        await legacy.act(operator, { action: 'refresh' })
+        assert.deepEqual(
+          (await settings()).kinds.find((item) => item.kind === 'alerts'),
+          {
+            kind: 'alerts',
+            way: 'off',
+            reason: 'mail_unavailable',
+            today: 1,
+            limit: null,
+          },
+        )
+        assert.equal(await route(), null)
+        assert.equal((await settings()).kinds.find((item) => item.kind === 'reports')?.way, 'link')
+        assert.equal(await reportDelivery.canMail(own.app, operator, own.fixture.a), false)
+        assert.equal(await own.app.entry((tx) => mail.route(tx, 'invite')), null)
+        await own.admin.query(`UPDATE billing.connect_local SET status=status||
+           '{"state":"active","mailTemplates":["code","known"],"stopped":"balance"}'::jsonb,
+           status_at=billing.now_ms()`)
+        assert.equal(await route(), 'connect')
+        assert.equal(await own.app.entry((tx) => mail.route(tx, 'reset')), null)
+        await own.admin.query('UPDATE app.installation SET allow_organizations=true')
+        const accounts = signupService(own.app, connectionKey, origin)
+        await own.admin.query(
+          'UPDATE app.installation SET allow_registration=true,registration_mode=NULL',
+        )
+        assert.equal(await accounts.registration(), 'approval')
+        await accounts.setRegistration(operator, { chosen: 'code' })
+        assert.equal(await accounts.registration(), 'code')
+        const start = (email: string) =>
+          accounts.start({ email, password: 'x'.repeat(16), proof: 'checked' }, '127.0.0.1', () =>
+            Promise.resolve('z'.repeat(100)),
+          )
+        const job = (address: string) =>
+          value<string>(own.admin, 'id FROM app.mail_outbox WHERE recipient=$1', [address])
+        const sent = await start('code@example.org')
+        const sentId = await job(sent.email)
+        assert.ok(await mail.claim(worker, sentId))
+        const beforeCode = submissions
+        await dispatch()
+        assert.equal(await mail.noticeResult(worker, sentId, 1), 'sent')
+        assert.equal(delivered.at(-1)?.to, sent.email)
+        assert.match(delivered.at(-1)!.text, /\b\d{6}\b/)
+        assert.equal(await mail.claim(worker, sentId), null)
+        await dispatch()
+        assert.equal(submissions, beforeCode + 1)
+        const retry = await start('temporary@example.org')
+        const retryId = await job(retry.email)
+        failure = new MailError('connection')
+        assert.ok(await mail.claim(worker, retryId))
+        await dispatch()
+        assert.equal(await mail.noticeResult(worker, retryId, 1), 'retry')
+        failure = undefined
+        assert.ok(await mail.claim(worker, retryId))
+        await dispatch()
+        assert.equal(await mail.noticeResult(worker, retryId, 2), 'sent')
+        assert.equal(delivered.filter((message) => message.to === retry.email).length, 1)
+        const foreign = await start('foreign@example.org')
+        const foreignId = await job(foreign.email)
+        await own.admin.query('UPDATE app.mail_outbox SET connect_team=$2 WHERE id=$1', [
+          foreignId,
+          own.fixture.foreignOrg,
+        ])
+        assert.equal(await mail.claim(worker, foreignId), null)
+        const waitingCode = await start('offline@example.org')
+        const event = await job(waitingCode.email)
+        assert.ok(await mail.claim(worker, event))
+        const requests: unknown[] = []
+        const offlineDispatch = connectMailDispatch(worker, providerKey(connectionKey), {
+          ...testAccess,
+          post: (_path, body) => {
+            requests.push(body)
+            return Promise.resolve({ status: 502, body: null })
+          },
+        })
+        await offlineDispatch!()
+        assert.equal(requests.length, 1)
+        const { envelope } = requests[0] as {
+          envelope: { call: { action: string; event: string; code: string } }
+        }
+        assert.equal(envelope.call.action, 'mail-send')
+        assert.equal(envelope.call.event, event)
+        assert.match(envelope.call.code, /^\d{6}$/)
+        assert.equal(await mail.noticeResult(worker, event, 1), 'failed')
+        assert.equal(await mail.claim(worker, event), null)
+        assert.equal((await accounts.state(waitingCode.ticket)).reason, undefined)
+        await own.admin.query('UPDATE billing.connect_local SET status_at=billing.now_ms()-901000')
+        assert.equal((await accounts.state(waitingCode.ticket)).reason, 'code_undelivered')
+        await own.admin.query(
+          `UPDATE billing.connect_local SET status=status||'{"state":"copied"}'::jsonb`,
+        )
+        assert.equal(await route(), null)
+        await own.admin.query(
+          `UPDATE billing.connect_local SET status=status||'{"state":"paused"}'::jsonb`,
+        )
+        assert.equal(await route(), null)
+        await refresh()
+        await checkLinkMail(own, worker, connectionKey, origin, dispatch, delivered)
+        await checkOperatorMail(own, accounts, worker, dispatch, delivered, cloud.admin, link)
       } finally {
         await cloud.admin
           .query(`CREATE OR REPLACE FUNCTION billing.connect_mail_released() RETURNS boolean
@@ -741,6 +854,46 @@ await test('Connect: an installation and its payer', async (suite) => {
   })
 
   await suite.test('disconnected during an outage, reported later, then renewed', async () => {
+    await cloud.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+    await cloud.admin.query('UPDATE auth."user" SET "twoFactorEnabled"=true WHERE id=$1', [
+      owner.subject,
+    ])
+    const sim = polarSimulator()
+    const shop = paymentService(cloudDb, {
+      origin: cloudOrigin,
+      key: randomBytes(32),
+      providers: sim.providers(),
+    })
+    const accountId = randomUUID()
+    const saved = await shop.save(owner, {
+      id: accountId,
+      version: 0,
+      mode: 'test',
+      provider: 'polar',
+      product: sim.product,
+      key: sim.key,
+    })
+    const enabled = await shop.command(owner, {
+      action: 'enable',
+      id: accountId,
+      version: saved.board.accounts[0]!.version,
+    })
+    assert.equal(enabled.result, 'ok')
+    const info = await cloudDb.read(owner, (tx) => organizations.info(tx, org))
+    const buyer = { ...owner, expectedAccess: info!.accessRevision }
+    const page = { returnPath: '/o/local/w/site-de/keywords', connectId: link }
+    const checkout = await shop.start(buyer, org, {
+      accountId,
+      requestId: randomUUID(),
+      netCents: 1000,
+      grossCents: null,
+      business: false,
+      locale: 'de',
+      ...page,
+    })
+    assert.ok(checkout.ok)
+    const receipt = () => shop.status(buyer, org, checkout.id, false)
+    assert.partialDeepStrictEqual(await receipt(), page)
     offline = true
     const ended = await service.act(operator, { action: 'end', link })
     assert.equal(ended.view.link?.state, 'ended', 'here it ends at once')
@@ -748,6 +901,7 @@ await test('Connect: an installation and its payer', async (suite) => {
     offline = false
     await upkeep()
     assert.deepEqual((await payer.list(owner, org)).items, [])
+    assert.partialDeepStrictEqual(await receipt(), { returnPath: null, connectId: null })
     const started = await service.act(operator, { action: 'start' })
     const id = asked(started.view.attempt?.url)
     const request = await payer.request(owner, id)
@@ -759,64 +913,4 @@ await test('Connect: an installation and its payer', async (suite) => {
     assert.equal((await service.act(operator, { action: 'end', link })).view.link?.state, 'ended')
     assert.deepEqual((await payer.list(owner, org)).items, [])
   })
-})
-
-await test('Connect: the code of the install command works once', async () => {
-  await using stack = new AsyncDisposableStack()
-  const cloud = stack.use(await connectCloud())
-  const { org, owner, other } = cloud.fixture
-  const cloudDb = await openDatabase({
-    url: cloud.urls.app,
-    role: 'app',
-    epoch: cloud.epoch,
-    policy,
-    serviceMode: 'cloud',
-  })
-  stack.defer(() => cloudDb.close())
-  const relay = createRelay({
-    config,
-    db: cloudDb,
-    store: connectLinks.relayStore(cloudDb),
-    supplier: supplierAccount(config, () => Promise.resolve(priceReply(1000))),
-    patience: 400,
-  })
-  const access = {
-    keys: [secret.publicKey],
-    cloud: cloudOrigin,
-    post: async (path: string, body: unknown) => {
-      const reply = await relay.app.request(path, { method: 'POST', body: JSON.stringify(body) })
-      return { status: reply.status, body: (await reply.json()) as unknown }
-    },
-  }
-  const payer = connectCloudService(cloudDb)
-  await assert.rejects(payer.ticket(other, org, { monthlyLimit: 2500 }))
-  const { code } = await payer.ticket(owner, org, { monthlyLimit: 2500 })
-  assert.match(code, /^[2-9A-HJ-NP-Z]{4}(?:-[2-9A-HJ-NP-Z]{4}){2}$/)
-  assert.equal(
-    await value<number>(cloud.admin, 'count(*)::int FROM billing.connect_ticket WHERE code_hash=$1', [
-      code,
-    ]),
-    0,
-    'only the hash is stored',
-  )
-  const fresh = async () => {
-    const own = stack.use(await setup())
-    const operator = own.fixture.owner
-    await own.admin.query('UPDATE app.installation SET operator_id=$1', [operator.subject])
-    return connectService(
-      own.app,
-      randomBytes(32),
-      'https://' + randomUUID() + '.example',
-      () => Promise.resolve(undefined),
-      {
-        access,
-        ticket: code,
-      },
-    ).view(operator)
-  }
-  const first = await fresh()
-  assert.deepEqual([first.link?.state, first.link?.monthlyLimit], ['active', 2500])
-  const second = await fresh()
-  assert.deepEqual([second.link, second.attempt], [null, null], 'a used code connects nobody')
-  assert.equal((await payer.list(owner, org)).items.length, 1)
 })

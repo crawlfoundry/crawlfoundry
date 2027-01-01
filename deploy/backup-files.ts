@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream } from 'node:fs'
-import { link, lstat, readdir, statfs, unlink } from 'node:fs/promises'
+import { link, lstat, readdir, stat, statfs, unlink } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { createHash, randomUUID } from 'node:crypto'
@@ -59,15 +59,26 @@ export function spaceNeeded(database: number, assets: number, previous?: number,
   return { archive, check: archive + database + reserve }
 }
 
+export function checkFreeSpace(available: number, required: number) {
+  if (Number.isSafeInteger(required) && required > 0 && available >= required) return
+  const need = Math.ceil(required / 1048576)
+  const free = Math.floor(available / 1048576)
+  throw new Error(
+    process.env.CRAWLFOUNDRY_UPDATE_LANG === 'de'
+      ? 'Zu wenig Speicherplatz. Du brauchst ' + need + ' MiB, frei sind ' + free + ' MiB.'
+      : 'Insufficient free space. You need ' + need + ' MiB, with ' + free + ' MiB available.',
+  )
+}
+
 export async function requireSpace(allocations: [string, number][]) {
-  const used = new Map<number, number>()
+  const used = new Map<number, { folder: string; total: number }>()
   for (const [folder, bytes] of allocations) {
-    const { dev } = await lstat(folder)
-    const total = bytes + (used.get(dev) ?? 0)
+    const { dev } = await stat(folder)
+    used.set(dev, { folder, total: bytes + (used.get(dev)?.total ?? 0) })
+  }
+  for (const { folder, total } of used.values()) {
     const { bavail, bsize } = await statfs(folder)
-    if (!Number.isSafeInteger(total) || total <= 0 || bavail * bsize < total + 64 * 1048576)
-      throw new Error('Insufficient free space')
-    used.set(dev, total)
+    checkFreeSpace(bavail * bsize, total + 64 * 1048576)
   }
 }
 

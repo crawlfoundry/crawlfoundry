@@ -33,6 +33,7 @@ export type RemoteTurn =
   | 'stopped'
   | 'budget'
   | 'model_unavailable'
+  | 'model_price'
   | 'connect_unreachable'
 export type RemoteRun = {
   open(): Promise<'ready' | 'connect_denied' | 'connect_refused' | 'connect_unreachable'>
@@ -46,6 +47,7 @@ export type RemoteRun = {
 }
 export type ConnectAgents = {
   grantId: string
+  files?: () => Promise<boolean>
   catalog: ReadPlatformCatalog
   models: ModelGateway
   run(
@@ -175,6 +177,7 @@ export function connectAgents(
             const { state, reply } = seen.turn
             if (state === 'sent') continue
             if (state === 'budget') return 'budget'
+            if (state === 'failed' && seen.turn.reason === 'model_price') return seen.turn.reason
             if (state === 'failed')
               return { outcome: { ok: false, confirmedUnbilled: true }, spentCents }
             if (state === 'lost' || !reply) return 'model_unavailable'
@@ -237,6 +240,8 @@ export function linkedAgents(grantId: string, client: Link): ConnectAgents {
   }
   return {
     grantId,
+    // Probe the strict schema before opening a sale. Older relays reject the extra field.
+    files: async () => !!(await client.agentModels(undefined, true).catch(() => null)),
     catalog: async (id) => {
       if (id !== grantId) throw new Fault('forbidden')
       return client.agentModels()
@@ -296,6 +301,7 @@ export function linkedAgents(grantId: string, client: Link): ConnectAgents {
               .catch(() => null)
           }
           if (part.state === 'refused' && part.reason === 'budget') return 'budget'
+          if (part.state === 'failed' && part.free && part.reason) return part.reason
           if (part.state !== 'answered') return 'model_unavailable'
           const { text, toolCalls, inputTokens, outputTokens, spentCents } = AgentAnswer.parse(
             JSON.parse(part.answer),

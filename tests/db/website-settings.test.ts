@@ -15,12 +15,16 @@ import {
   requireOperator,
   updateSettings,
 } from '@crawlfoundry/core'
+import { answerLab } from '@crawlfoundry/core/answer-lab'
+import { maintainStudies, studyService } from '@crawlfoundry/core/competitor-study'
 import { deliverMail, mailKey } from '@crawlfoundry/core/mail'
-import { mail } from '@crawlfoundry/database'
+import { answerLab as labRecords, mail } from '@crawlfoundry/database'
 import { agentServer } from '../agent.ts'
+import { labId, labRows } from '../capabilities/ai-visibility.ts'
 import { setup, type TestSystem } from '../setup.ts'
 import { selfhost } from './area-run-fixture.ts'
 import { boughtKeyword } from './bought-fixture.ts'
+import { blocks as closureBlocks } from './closure-fixture.ts'
 
 type System = Pick<TestSystem, 'app' | 'admin' | 'fixture'>
 async function session(t: System, person: 'owner' | 'other' | 'editor') {
@@ -164,6 +168,277 @@ await test('connection counts precede paging and respect customers, grants and s
   assert.equal(tool.status, 200)
   assert.deepEqual(tool.body.data, rest.body.data)
   assert.partialDeepStrictEqual(rest.body.data, { total: 1, counts: { programs: 1, indexNow: 0 } })
+})
+
+await test('domain correction accounts for every workspace table', async () => {
+  await using t = await setup()
+  const exempt = new Map([
+    ['app.slug_history', 'Routing history belongs to the workspace itself.'],
+    ['app.access_grant', 'An access permission alone stores no domain data.'],
+    ['app.grant_site', 'Membership of a connection alone stores no domain data.'],
+    ['app.budget_delegate', 'A right to set budgets alone stores no domain data.'],
+    ['data.tracking_settings', 'Reusable defaults are independent of the domain.'],
+    ['app.recent_search', 'Opened results alone hold no data. What they point to blocks by itself.'],
+    ['data.domain_visit', 'Opening a domain alone stores no domain data.'],
+    ['app.report_answer', 'An answer never outlives its report, and the report blocks by itself.'],
+  ])
+  const { rows } = await t.admin.query<{ relation: string; guard: string }>(
+    `WITH RECURSIVE guards(body) AS (
+       SELECT pg_get_functiondef('app.empty_domain(app.workspace)'::regprocedure)
+       UNION
+       SELECT pg_get_functiondef((fn.parts[1]||'(app.workspace)')::regprocedure)
+       FROM guards g CROSS JOIN LATERAL regexp_matches(g.body,
+         '([a-z_][a-z_0-9]*[.][a-z_][a-z_0-9]*)[[:space:]]*[(][[:space:]]*s[[:space:]]*[)]','g') AS fn(parts)
+     )
+     SELECT n.nspname||'.'||c.relname AS relation,
+       (SELECT string_agg(body,chr(10)) FROM guards) AS guard
+     FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+     JOIN pg_attribute a ON a.attrelid=c.oid AND a.attname='workspace_id' AND NOT a.attisdropped
+     WHERE c.relkind IN ('r','p') AND NOT c.relispartition ORDER BY 1`,
+  )
+  assert.ok(rows.length > 100)
+  for (const { relation, guard } of rows)
+    assert.ok(
+      exempt.get(relation) || guard.includes('FROM ' + relation + ' WHERE workspace_id=s.id'),
+      relation,
+    )
+})
+
+await test('only managers correct empty domains and change tracking defaults', async () => {
+  await using t = await setup()
+  const { a, b, owner, reader, other } = t.fixture
+  await t.admin.query('UPDATE app.workspace SET offline=true WHERE id=$1', [a])
+  const initial = await getSettings(t.app, owner, a)
+  assert.equal(initial.canCorrectDomain, true)
+  assert.equal((await getSettings(t.app, reader, a)).canCorrectDomain, false)
+  const { revision } = initial
+  const domain = 'garten-neu.example'
+  const tracking = {
+    ...initial.tracking,
+    device: 'both' as const,
+    place: 'Köln',
+    depth: 30 as const,
+    excludeTerms: Array.from({ length: 100 }, (_, i) => 'wort' + i),
+  }
+  for (const change of [
+    { revision, domain },
+    { revision, tracking },
+  ]) {
+    await assert.rejects(updateSettings(t.app, reader, a, change), { code: 'forbidden' })
+    await assert.rejects(updateSettings(t.app, other, a, change), { code: 'not_found' })
+  }
+  await assert.rejects(getSettings(t.app, other, a), { code: 'not_found' })
+  assert.equal(
+    PreferencePatch.safeParse({
+      revision,
+      tracking: { ...tracking, excludeTerms: [...tracking.excludeTerms, 'mehr'] },
+    }).success,
+    false,
+  )
+  for (const term of ['...', '++', '   '])
+    assert.equal(
+      PreferencePatch.safeParse({
+        revision,
+        tracking: { ...tracking, excludeTerms: [term] },
+      }).success,
+      false,
+    )
+  const saved = await updateSettings(t.app, owner, a, { revision, tracking })
+  assert.deepEqual(saved.tracking, { ...tracking, revision: 1 })
+  assert.equal((await getSettings(t.app, owner, b)).tracking.revision, 0)
+  await assert.rejects(updateSettings(t.app, owner, a, { revision, tracking }), { code: 'conflict' })
+  await assert.rejects(updateSettings(t.app, owner, a, { revision, domain: 'radhaus.example' }), {
+    code: 'conflict',
+  })
+  const corrected = await updateSettings(t.app, owner, a, { revision, domain })
+  assert.equal(corrected.domain, domain)
+  const log = await t.admin.query(
+    "SELECT actor,before,after FROM app.organization_event WHERE organization_id=$1 AND subject=$2 AND action='correctDomain'",
+    [t.fixture.org, a],
+  )
+  assert.deepEqual(log.rows, [{ actor: owner.subject, before: initial.domain, after: domain }])
+  assert.equal(corrected.revision, revision + 1)
+  assert.deepEqual(await getSettings(t.app, owner, a), corrected)
+  await t.admin.query('UPDATE data.tracking_settings SET organization_id=$2 WHERE workspace_id=$1', [
+    a,
+    t.fixture.foreignOrg,
+  ])
+  const moved = await getSettings(t.app, owner, a)
+  assert.equal(moved.tracking.revision, 0)
+  assert.deepEqual(moved.tracking.excludeTerms, [])
+  const reset = await updateSettings(t.app, owner, a, {
+    revision: moved.revision,
+    tracking: { ...moved.tracking, depth: 20 },
+  })
+  assert.deepEqual(reset.tracking, { ...moved.tracking, revision: 1, depth: 20 })
+  await assert.rejects(updateSettings(t.app, owner, a, { revision, domain: initial.domain }), {
+    code: 'conflict',
+  })
+})
+
+await test('a recoverable row prevents a domain change', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  await t.admin.query('UPDATE app.workspace SET offline=true WHERE id=$1', [a])
+  const initial = await getSettings(t.app, owner, a)
+  assert.equal(initial.canCorrectDomain, true)
+  await t.admin.query(
+    "INSERT INTO data.parked_row(workspace_id,id,item,body) VALUES($1,gen_random_uuid(),gen_random_uuid(),'{}')",
+    [a],
+  )
+  assert.equal((await getSettings(t.app, owner, a)).canCorrectDomain, false)
+  await assert.rejects(
+    updateSettings(t.app, owner, a, {
+      revision: initial.revision,
+      domain: 'other.example',
+    }),
+    { code: 'conflict' },
+  )
+})
+
+await test('a removed lab run and an expired study leave, and the domain can be corrected again', async () => {
+  await using t = await setup()
+  await using stack = new AsyncDisposableStack()
+  const worker = stack.adopt(await t.worker(), (db) => db.close())
+  const { app, admin, epoch } = t
+  const { a, org, customerA: customer, owner } = t.fixture
+  await admin.query('UPDATE app.workspace SET offline=true WHERE id=$1', [a])
+  const { revision, canCorrectDomain } = await getSettings(app, owner, a)
+  assert.equal(canCorrectDomain, true)
+  const open = async () => (await getSettings(app, owner, a)).canCorrectDomain
+
+  await labRows({ app, admin, owner, site: a, org, customer })
+  // Checks of stored answers start by themselves. A finished one must not stay either.
+  await admin.query(
+    `INSERT INTO jobs.answer_lab(workspace_id,organization_id,id,purpose,actor,customer_id,buyer_hash,stamp,epoch,
+       delivery,deadline,created_at,state,stop,attempts)
+     VALUES($1,$2,gen_random_uuid(),'calibrate','system',$3,'','',$4,gen_random_uuid(),$5::bigint+900000,$5,'finished',false,1)`,
+    [a, org, customer, epoch, Date.now()],
+  )
+  assert.equal(await open(), false)
+  assert.deepEqual(await answerLab(app)(owner, a, 'remove', { id: labId }), { removed: true })
+  await labRecords.sweep(app)
+  assert.equal(await open(), true)
+
+  const at = Date.now()
+  const host = 'radhaus.example'
+  const market = {
+    market: 'DE',
+    language: 'de',
+    device: 'desktop',
+    location: null,
+    engine: 'google',
+  } as const
+  const scope = { host, market, period: { from: '2026-12-01', to: '2026-12-31' }, filter: {} }
+  await admin.query(
+    `INSERT INTO jobs.competitor_study(workspace_id,organization_id,customer_id,actor,epoch,stamp,generation,request_id,
+       input_hash,host,scope,number,source_refs,state,due_at,deadline,created_at,finished_at,expires_at)
+     VALUES($1,$2,$3,$4,$5,'',gen_random_uuid(),gen_random_uuid(),repeat('a',64),$6,$7,1,'{}','completed',$8,$8,$8,$8,
+       $8::bigint+7776000000)`,
+    [a, org, customer, owner.subject, epoch, host, scope, at],
+  )
+  await maintainStudies(worker)
+  assert.equal(await open(), false)
+  await admin.query('UPDATE jobs.competitor_study SET expires_at=$1', [at])
+  await maintainStudies(worker)
+  assert.equal(await open(), true)
+  // Turned off, the subscription is gone, even when its competitor went first.
+  await admin.query(
+    `INSERT INTO data.competitor_study_watch(workspace_id,actor,scope,selection,enabled,stamp,epoch,seen,due_at)
+     VALUES($1,$2,$3::jsonb,jobs.study_selection($3::jsonb),true,'',$4,0,$5)`,
+    [a, owner.subject, scope, epoch, at + 86400000],
+  )
+  assert.equal(await open(), false)
+  await studyService(app).watch(owner, a, { scope, enabled: false })
+  assert.equal(await open(), true)
+  const domain = 'garten-neu.example'
+  assert.equal((await updateSettings(app, owner, a, { revision, domain })).domain, domain)
+})
+
+for (const [kind, blocks, insert] of [
+  [
+    'chat',
+    true,
+    `INSERT INTO app.chat(workspace_id,organization_id,user_id,customer_id,title,area,tier,last_at,expires_at)
+     SELECT id,organization_id,$2,customer_id,'Private','audit','fast',$3::bigint,$3::bigint+7776000000
+     FROM app.workspace WHERE id=$1`,
+  ],
+  [
+    'recent search',
+    false,
+    `INSERT INTO app.recent_search(workspace_id,organization_id,user_id,kind,target,opened_at)
+     SELECT id,organization_id,$2,'keyword',gen_random_uuid(),$3 FROM app.workspace WHERE id=$1`,
+  ],
+  [
+    'domain visit',
+    false,
+    `INSERT INTO data.domain_visit(workspace_id,organization_id,user_id,domain,last_at)
+     SELECT id,organization_id,$2,domain,$3 FROM app.workspace WHERE id=$1`,
+  ],
+] as const) {
+  await test(`another member's ${kind} ${blocks ? 'prevents' : 'allows'} a domain correction`, async () => {
+    await using t = await setup()
+    const { a, owner, editor } = t.fixture
+    await t.admin.query('UPDATE app.workspace SET offline=true WHERE id=$1', [a])
+    const { revision, canCorrectDomain } = await getSettings(t.app, owner, a)
+    assert.equal(canCorrectDomain, true)
+    await t.admin.query(insert, [a, editor.subject, Date.now()])
+    assert.equal((await getSettings(t.app, owner, a)).canCorrectDomain, !blocks)
+    const correction = updateSettings(t.app, owner, a, { revision, domain: 'other.example' })
+    if (blocks) await assert.rejects(correction, { code: 'conflict' })
+    else await correction
+  })
+}
+
+await test('a settled chat receipt still prevents domain correction after deletion', async () => {
+  await using t = await setup()
+  const { a, owner, editor } = t.fixture
+  const { check } = owners(t)
+  await t.admin.query('UPDATE app.workspace SET offline=true WHERE id=$1', [a])
+  const { revision, canCorrectDomain } = await getSettings(t.app, owner, a)
+  assert.equal(canCorrectDomain, true)
+  const id = randomUUID()
+  await t.admin.query(
+    `WITH conversation AS (
+       INSERT INTO app.chat(id,workspace_id,organization_id,user_id,customer_id,title,area,tier,last_at,expires_at)
+       SELECT $1,id,organization_id,$2,customer_id,'Private','audit','fast',$3::bigint,$3::bigint+7776000000
+       FROM app.workspace WHERE id=$4
+       RETURNING id,organization_id,workspace_id,customer_id,user_id,last_at
+     )
+     INSERT INTO billing.chat_sale(chat_id,organization_id,workspace_id,customer_id,actor,terms,maximum_cents,created_at,holds)
+     SELECT id,organization_id,workspace_id,customer_id,user_id,'{}',100,last_at,'[]' FROM conversation`,
+    [id, editor.subject, Date.now(), a],
+  )
+  assert.deepEqual((await check()).blockers, ['jobs'])
+  assert.deepEqual(await closureBlocks(t, 'site', a), ['purchases'])
+  await t.admin.query('UPDATE billing.chat_sale SET charged_cents=2,settled_at=$2 WHERE chat_id=$1', [
+    id,
+    Date.now(),
+  ])
+  assert.equal((await t.admin.query('DELETE FROM app.chat WHERE id=$1', [id])).rowCount, 1)
+  assert.deepEqual((await check()).blockers, [])
+  assert.deepEqual(await closureBlocks(t, 'site', a), [])
+  assert.equal((await getSettings(t.app, owner, a)).canCorrectDomain, false)
+  await assert.rejects(updateSettings(t.app, owner, a, { revision, domain: 'other.example' }), {
+    code: 'conflict',
+  })
+})
+
+await test('a manager limited to one customer cannot probe other domains', async () => {
+  await using t = await setup()
+  const { a, editor, org } = t.fixture
+  await t.admin.query('UPDATE app.workspace SET offline=true WHERE id=$1', [a])
+  await t.admin.query(
+    "UPDATE app.membership SET level='manage' WHERE organization_id=$1 AND user_id=$2",
+    [org, editor.subject],
+  )
+  const options = await getSettings(t.app, editor, a)
+  assert.equal(options.canManage, true)
+  assert.equal(options.canCorrectDomain, false)
+  for (const domain of ['radhaus.example', 'never-used.example'])
+    await assert.rejects(updateSettings(t.app, editor, a, { domain, revision: options.revision }), {
+      code: 'conflict',
+    })
 })
 
 await test('a single preference needs the current revision and leaves the other fields intact', async () => {
@@ -372,6 +647,15 @@ await test('only what the scope names moves, also after a ranking check in betwe
   )
   assert.ok(budgets.rows.some((row) => row.unit === 'jobs' && row.maximum > 0))
   assert.ok(budgets.rows.every((row) => row.unit === 'jobs' || row.maximum === 0))
+  assert.equal(
+    budgets.rows.some((row) => row.unit === 'cents'),
+    false,
+  )
+  const fresh = await t.admin.query(
+    "SELECT unit,maximum FROM billing.budget WHERE kind='workspace' AND subject=$1",
+    [result.workspaceId],
+  )
+  assert.deepEqual(fresh.rows, [{ unit: 'jobs', maximum: 1 }])
 })
 
 await test('concurrent withdrawal and confirmation have exactly one winner', async () => {

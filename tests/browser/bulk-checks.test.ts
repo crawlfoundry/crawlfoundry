@@ -9,6 +9,7 @@ import { storeCheck, type CheckedRow } from '../check-rows.ts'
 import { pictures } from './browser.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { evaluationOrders, places } from './evaluation-orders.ts'
+import { switchLanguage } from './language.ts'
 import { product } from './product.ts'
 
 const shots = '.agent-work/staging/bulk-checks/'
@@ -183,6 +184,10 @@ await test('bulk checks: table, plot, choosing domains, purchase and layout', as
   const picked = main.getByRole('region', { name: 'Auswahl' })
   await picked.getByRole('button', { name: /erneut prüfen$/i }).click()
   await dialog.getByText('4 Ziele ausgewählt').waitFor()
+  // The list has the first page, the fields and the price share the next one.
+  const next = dialog.getByRole('button', { name: 'Weiter' })
+  const back = dialog.getByRole('button', { name: 'Zurück' })
+  await next.click()
   await dialog.getByLabel('Land').waitFor()
   const size = 'dialog[open], dialog[open] .dc-picker, dialog[open] .actions'
   const waiting = await places(page, size)
@@ -195,6 +200,7 @@ await test('bulk checks: table, plot, choosing domains, purchase and layout', as
   assert.ok(first?.kind === 'domains.check')
   assert.deepEqual([first.targets.length, first.name], [4, 'Erneut geprüft'])
   await looks('erneut')
+  await back.click()
   await dialog.getByRole('button', { name: 'Abbrechen' }).click()
 
   // A new check starts from known domains, every source in the same place.
@@ -203,9 +209,12 @@ await test('bulk checks: table, plot, choosing domains, purchase and layout', as
   const empty = await places(page, size)
   await dialog.getByLabel('Alle auswählen').check()
   await dialog.getByText('5 Ziele ausgewählt').waitFor()
+  await looks('neu')
+  await next.click()
   await buy.waitFor()
   assert.deepEqual(await places(page, size), empty)
-  await looks('neu')
+  await looks('neu-preis')
+  await back.click()
   await dialog.getByRole('searchbox', { name: 'Domains suchen' }).fill('holz')
   await dialog.locator('.dc-known li').nth(1).waitFor({ state: 'detached' })
   await dialog.getByLabel('holzbau-nord.example').uncheck()
@@ -219,7 +228,11 @@ await test('bulk checks: table, plot, choosing domains, purchase and layout', as
     assert.deepEqual(await places(page, size), empty, source)
   }
   await dialog.getByRole('button', { name: 'Frühere Prüfungen' }).click()
-  await dialog.locator('.dc-known li').nth(60).waitFor()
+  await dialog.locator('.dc-known li').nth(5).waitFor()
+  assert.deepEqual(await places(page, size), empty)
+  // The others follow page by page in the same place.
+  await dialog.getByRole('button', { name: 'Nächste Seite' }).click()
+  await dialog.locator('.dc-known li').nth(5).waitFor()
   assert.deepEqual(await places(page, size), empty)
   await shot('neu-frueher-1440-hell')
   // Pasting stays possible and says what it cannot read.
@@ -233,6 +246,7 @@ await test('bulk checks: table, plot, choosing domains, purchase and layout', as
   await looks('einfuegen')
   await dialog.getByRole('button', { name: /^Ausgewählt/ }).click()
   await dialog.locator('.dc-known.chosen li').nth(5).waitFor()
+  await next.click()
   await dialog.getByRole('button', { name: 'Spam-Wert', exact: true }).click()
   await buy.waitFor()
   assert.deepEqual(await places(page, size), empty)
@@ -255,6 +269,7 @@ await test('bulk checks: table, plot, choosing domains, purchase and layout', as
   await rows.nth(rivals.length).waitFor({ state: 'detached' })
   await main.getByRole('button', { name: 'Alle erneut prüfen' }).click()
   await dialog.getByText('5 Ziele ausgewählt').waitFor()
+  await next.click()
   await dialog.getByText('Alles ist aktuell').waitFor()
   await looks('aktuell')
   // The page does not know the new check yet, and the whole list is deleted all the same.
@@ -280,7 +295,7 @@ await test('bulk checks: table, plot, choosing domains, purchase and layout', as
 
   // The same page in English.
   await page.goto(site.origin + '/account')
-  await main.getByRole('button', { name: 'English', exact: true }).click()
+  await switchLanguage(page, 'EN')
   await page.goto(base + '/checks?display=cloud')
   await main.getByText('Strong and well visited').first().waitFor()
   await looks('englisch-wolke')

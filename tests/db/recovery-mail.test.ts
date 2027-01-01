@@ -35,11 +35,17 @@ await test('recovery cannot resend mail delivered after the backup, even after a
       VALUES ($1,$2,'message','team@example.org','Report','Notice','<p>Notice</p>',1)`
   const pending = randomUUID(),
     later = randomUUID(),
+    code = randomUUID(),
     doc = randomUUID()
   await admin(source.urls.migrate, async (c) => {
     await c.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
     await c.query(route)
     await c.query(queue, [pending, 'before'])
+    await c.query(
+      `INSERT INTO app.mail_outbox(id,idempotency,purpose,recipient,subject,text_body,created_at,person_template,code_until)
+       VALUES($1,'password-reset:old','message','team@example.org','Reset','cf-handover-v1:sealed',1,'reset',$2)`,
+      [code, Date.now() + 900000],
+    )
     await c.query(
       `INSERT INTO data.document(workspace_id,id,kind,title,body,created_at,updated_at,fingerprint)
       VALUES ($1,$2,'report','Report','{}',1,1,repeat('a',64))`,
@@ -93,9 +99,15 @@ await test('recovery cannot resend mail delivered after the backup, even after a
       [{ recipients: [] }],
     )
     await c.query(route)
+    assert.deepEqual(
+      (await c.query('SELECT state,text_body,delivery_reason FROM app.mail_outbox WHERE id=$1', [code]))
+        .rows,
+      [{ state: 'failed', text_body: '', delivery_reason: 'code_undelivered' }],
+    )
     await c.query(queue, [later, 'after'])
   })
   assert.equal(await dispatch(copy.urls.worker, epoch, pending), 'same')
+  assert.equal(await dispatch(copy.urls.worker, epoch, code), 'same')
   assert.equal(await dispatch(copy.urls.worker, epoch, later), 'sent')
   assert.deepEqual(delivered, [pending, later])
 })

@@ -25,6 +25,7 @@ import {
   type TargetLinkReport,
   type TargetReport,
 } from '@crawlfoundry/contracts/target-report'
+import { isLinkLogin } from '../connect-relay/account.ts'
 import { digest } from '../digest.ts'
 import { accountScope, directSettings, validNative } from './dataforseo-config.ts'
 import { MarketGateway } from './market-gateway.ts'
@@ -65,7 +66,13 @@ const supplier = z
     domainSnapshot: rate.optional(),
     marketLinks: rate.optional(),
   })
-  .refine((value) => !!value.domainSnapshot || !!value.marketLinks || !!value.dataforseo?.keywords)
+  .refine(
+    (value) =>
+      !!value.domainSnapshot ||
+      !!value.marketLinks ||
+      !!value.dataforseo?.keywords ||
+      (!!value.account && !!value.dataforseo && isLinkLogin(value.dataforseo.login)),
+  )
 export type MarketSupplier = z.infer<typeof supplier>
 export const MarketSupplier = supplier.refine(validNative)
 
@@ -75,6 +82,19 @@ export type SupplierScope = { org: string; site: string; customer: string }
 export type SupplierSource = MarketSupplier | ((s: SupplierScope) => MarketSupplier | undefined)
 export function supplierFor(source: SupplierSource | undefined, s: SupplierScope) {
   return typeof source === 'function' ? source(s) : source
+}
+
+export function displayRate(source: SupplierSource | undefined, s: SupplierScope) {
+  const account = supplierFor(source, s)
+  if (
+    !account ||
+    account.organizationId !== s.org ||
+    account.workspaceId !== s.site ||
+    account.customerId !== s.customer ||
+    account.validUntil <= Date.now()
+  )
+    return undefined
+  return account.dataforseo?.eurPerUsd ?? account.eurPerUsd
 }
 
 export function supplierScope(config: MarketSupplier) {
@@ -286,6 +306,11 @@ function sampleReport(
     (report.target?.path ?? '') +
     (report.target?.scope === 'page' ? '' : '/guide-' + (i + 1))
   switch (report.type) {
+    case 'lostKeywords':
+      return {
+        type: 'lostKeywords',
+        rows: list.map((phrase) => ({ phrase, position: null, url: null })),
+      }
     case 'totals':
       return {
         type: 'totals',
@@ -457,7 +482,7 @@ function sample(request: z.infer<typeof order>): Body {
       date: info.date,
       source: reportSource[report.type],
       partial:
-        ['pages', 'gap', 'anchors', 'referrers', 'linkPages'].includes(report.type) &&
+        ['pages', 'gap', 'lostKeywords', 'anchors', 'referrers', 'linkPages'].includes(report.type) &&
         rows < topics.length,
     }
     if (isTargetLinkReport(report.type))
@@ -503,8 +528,10 @@ function sample(request: z.infer<typeof order>): Body {
         to: url,
         anchor: phrase,
         follow: i !== 1,
-        first: info.date,
-        lost: request.lost ? info.date : null,
+        first: request.lost ? null : info.date,
+        lost: request.lost
+          ? new Date(Date.parse(info.date) - (2 + 13 * i) * 86400000).toISOString().slice(0, 10)
+          : null,
         status: 200,
       })),
     }

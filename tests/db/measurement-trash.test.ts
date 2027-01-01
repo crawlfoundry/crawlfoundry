@@ -48,13 +48,26 @@ await test('questions, answers and competitors leave every list and come back wh
       cells: cells.map(({ id, mentioned }) => [id, mentioned]).sort(),
     }
   }
-  const stored = async () =>
-    (await t.admin.query<object>('SELECT * FROM data.document WHERE workspace_id=$1 ORDER BY id', [a]))
-      .rows
+  // A question and its topic share one version. It may only rise, so an old draft is never saved over it.
+  const stored = async () => {
+    const { rows } = await t.admin.query<{ version: number }>(
+      'SELECT * FROM data.document WHERE workspace_id=$1 ORDER BY id',
+      [a],
+    )
+    return {
+      rows: rows.map((row) => ({ ...row, version: undefined })),
+      versions: rows.map(({ version }) => version),
+    }
+  }
   const before = await read()
   const documents = await stored()
   assert.equal(before.cells.length, 3)
   const kind = 'ai_visibility.question'
+  const unchanged = async () => {
+    const now = await stored()
+    assert.deepEqual(now.rows, documents.rows)
+    assert.ok(now.versions.every((version, i) => version >= documents.versions[i]!))
+  }
 
   await suite.test('a question takes its topic and its answers along', async () => {
     await assert.rejects(bin.put(reader, a, { kind, items: [beds] }), code('forbidden'))
@@ -72,7 +85,7 @@ await test('questions, answers and competitors leave every list and come back wh
     assert.equal((await bin.list(owner, a)).items.length, 1)
     await assert.rejects(bin.restore(owner, b, { ids: [entry.id] }), code('not_found'))
     await bin.restore(owner, a, { ids: [entry.id] })
-    assert.deepEqual(await stored(), documents)
+    await unchanged()
     await rows.count()
     assert.deepEqual(await read(), before)
   })
@@ -85,7 +98,7 @@ await test('questions, answers and competitors leave every list and come back wh
     await assert.rejects(bin.restore(owner, a, { ids: [entry.id] }), code('conflict'))
     await bin.restore(owner, a, { ids: [question!.id] })
     await bin.restore(owner, a, { ids: [entry.id] })
-    assert.deepEqual(await stored(), documents)
+    await unchanged()
   })
 
   await suite.test('a question that is being answered stays', async () => {

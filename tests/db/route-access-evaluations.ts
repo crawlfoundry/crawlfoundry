@@ -74,6 +74,7 @@ export const evaluationRequests = (x: RouteObjects): Record<string, RouteRequest
     body: { businessId: x.businessId, show: 'all', page: 1, pageSize: 50 },
   },
   'GET site/evaluations/reviews/:reviewId/answer': {},
+  'POST site/evaluations/reviews/:reviewId/answer/quote': { body: { payWith: 'wallet' } },
   'POST site/evaluations/reviews/:reviewId/answer': {
     body: { request: randomUUID(), maximumCents: 1 },
   },

@@ -77,7 +77,7 @@ function exchange(
           return failed()
         }
         // JSON escaping may grow the largest page several times over.
-        boundedText(res, status === 202 ? 128 : 6 * pageHtmlBytes)
+        boundedText(res, status === 202 ? 512 : 6 * pageHtmlBytes)
           .then((text) => resolve({ status, data: JSON.parse(text) as unknown }))
           .catch(failed)
       },
@@ -105,9 +105,13 @@ export function localFetch(socket = bridge): FetchPage {
       // Six robots and six document requests. Public DNS and one pre-GET failover need permits too.
       const checks = binding && 'kind' in binding ? 25 : 12
       for (let hop = 0; reply.status === 202 && hop < checks; hop++) {
-        const { ticket } = Challenge.parse(reply.data)
+        const { ticket, request } = Challenge.parse(reply.data)
         deadline.throwIfAborted()
-        const allowed = (await authorize?.().catch(() => false)) ?? false
+        const allowed = input.study
+          ? !!request &&
+            request.host === new URL(input.origin).hostname &&
+            !!(await authorize?.(request).catch(() => false))
+          : !request && !!(await authorize?.().catch(() => false))
         reply = await exchange(socket, '/continue', { ticket, allowed }, deadline, modes)
       }
       return Fetched.parse(reply.data)

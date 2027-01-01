@@ -4,7 +4,9 @@ import { z } from 'zod'
 import { type Database, type Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 import { discoveryQueue } from './queue.ts'
-import { DiscoveryIssue, DiscoveryOrder } from '@crawlfoundry/contracts/keyword-discovery'
+import { Cents } from '@crawlfoundry/contracts/access'
+import { ConnectOrderProduct } from '@crawlfoundry/contracts/connect-installation'
+import { DiscoveryIssue, DiscoveryOrder, fold } from '@crawlfoundry/contracts/keyword-discovery'
 import type { ProviderReceipt } from '@crawlfoundry/contracts/provider-settings'
 
 export const TaskRow = z.object({
@@ -59,11 +61,40 @@ export const TaskRow = z.object({
   can_cancel: z.boolean(),
 })
 export type TaskRow = z.infer<typeof TaskRow>
-export async function discoveryEpoch(tx: Tx, binding: object, domainRows: number) {
+export async function discoveryEpoch(tx: Tx, binding: object, domainRows: number, linked = false) {
   const result = await tx.execute(sql`SELECT app.config('epoch') AS epoch
-    WHERE data.discovery_profile(${JSON.stringify(binding)}::jsonb,${domainRows})`)
+    WHERE data.discovery_profile(${JSON.stringify(binding)}::jsonb,${linked ? -1 : domainRows})`)
   return z.uuid().safeParse(result.rows[0]?.epoch).data
 }
+export const RelayParts = z.array(
+  z.strictObject({
+    product: ConnectOrderProduct,
+    operation: z.uuid(),
+    totalUsd: z.string(),
+  }),
+)
+
+export async function questionSource(tx: Tx, s: Scope, link: string, ai: boolean) {
+  const { rows } = await tx.execute(
+    sql`SELECT data.connect_question_source(${s.site},${link}::uuid,${ai}) AS offered`,
+  )
+  return rows[0]?.offered === true
+}
+
+export async function connectTerms(tx: Tx, s: Scope, id: string, kind: string, plan: object) {
+  const result = await tx.execute(sql`SELECT data.connect_terms(
+    ${s.site},${id},${kind},${JSON.stringify(plan)}::jsonb) AS terms`)
+  return z
+    .strictObject({
+      parts: RelayParts,
+      maximumCents: Cents,
+      availableCents: Cents.nullable(),
+      short: z.boolean(),
+    })
+    .nullable()
+    .parse(result.rows[0]?.terms)
+}
+
 // Whether the balance covers this amount. The amount itself stays with billing.
 export async function affordable(tx: Tx, s: Scope, maximumCents: number) {
   const result = await tx.execute(
@@ -255,6 +286,25 @@ export async function takeSlot(tx: Tx, gap: number, patience: number) {
   return wait < 0 ? null : wait
 }
 
+// Distinct models in observed matrix cells. Repeated prompts and named searches do not count.
+export function sharedSearches(
+  cells: readonly Pick<z.infer<typeof Cell>, 'provider' | 'model' | 'prompt' | 'state' | 'queries'>[],
+) {
+  const rows = new Map<string, { models: Set<string>; prompt: string }>()
+  for (const cell of cells) {
+    if (cell.state !== 'ok') continue
+    for (const phrase of cell.queries) {
+      const key = fold(phrase)
+      const row = rows.get(key) ?? { models: new Set<string>(), prompt: cell.prompt }
+      row.models.add(JSON.stringify([cell.provider, cell.model]))
+      rows.set(key, row)
+    }
+  }
+  return [...rows].flatMap(([key, { models, prompt }]) =>
+    models.size > 1 ? [{ key, models: models.size, prompt }] : [],
+  )
+}
+
 const Cell = z.object({
   order_id: z.uuid(),
   prompt: z.string(),
@@ -288,6 +338,42 @@ export async function pruneCache(tx: Tx, before: number) {
     WHERE fetched_at<${before} ORDER BY fetched_at LIMIT 1000)`)
 }
 
+export async function aiTerms(tx: Tx, site: string) {
+  const { rows } = await tx.execute(sql`SELECT data.discovery_ai_offer(${site}) AS terms`)
+  return z
+    .discriminatedUnion('channel', [
+      z.object({ channel: z.literal('connect') }),
+      z.object({
+        channel: z.enum(['selfhost', 'cloud']),
+        accountHash: z.string(),
+        version: z.int(),
+        priceVersion: z.int(),
+        eurPerUsd: z.string(),
+      }),
+    ])
+    .nullable()
+    .parse(rows[0]?.terms)
+}
+
+export async function currentQuestion(tx: Tx, id: string, lease: string, step: number) {
+  const { rows } = await tx.execute(sql`SELECT data.discovery_ai_current(${id},${lease},${step}) AS ok`)
+  return rows[0]?.ok === true
+}
+
+export async function settleQuestion(
+  tx: Tx,
+  id: string,
+  lease: string,
+  step: number,
+  sale: string | null,
+  cents: number,
+  outcome: string,
+) {
+  const { rows } = await tx.execute(sql`SELECT data.discovery_ai_settle(
+    ${id},${lease},${step},${sale},${cents},${outcome === 'completed' ? 'complete' : outcome}) AS ok`)
+  return rows[0]?.ok === true
+}
+
 // Worker side. A lease binds the transaction to one task and its workspace.
 const Send = z.object({
   step: z.int(),
@@ -310,17 +396,27 @@ export const Claimed = z.object({
   sends: z.array(Send),
 })
 export type Claimed = z.infer<typeof Claimed>
-export async function claim(tx: Tx, lease: string, wanted: string | null, collectOnly = false) {
+export async function claim(
+  tx: Tx,
+  lease: string,
+  wanted: string | null,
+  collectOnly = false,
+  ai = false,
+) {
   const result = await tx.execute(
-    collectOnly
-      ? sql`SELECT data.claim_free_discovery_task(${lease},${wanted}::uuid) AS value`
-      : sql`SELECT data.claim_discovery_task(${lease},${wanted}::uuid) AS value`,
+    ai
+      ? sql`SELECT data.claim_discovery_ai(${lease},${wanted}::uuid) AS value`
+      : collectOnly
+        ? sql`SELECT data.claim_free_discovery_task(${lease},${wanted}::uuid) AS value`
+        : sql`SELECT data.claim_discovery_task(${lease},${wanted}::uuid) AS value`,
   )
   const value = result.rows[0]?.value
   if (value == null) return null
   const skipped = z.object({ skipped: z.uuid() }).safeParse(value)
   if (skipped.success) return 'skipped' as const
   const task = Claimed.parse(value)
+  if (ai !== (task.kind === 'fanout') || (ai && !task.runId))
+    throw new Error('Unexpected discovery lane')
   if (collectOnly && (task.kind !== 'collect' || task.runId === null || task.maximumCents !== 0))
     throw new Error('Unexpected discovery task for suggestions')
   return task
@@ -351,7 +447,7 @@ export async function intent(
   const result = await tx.execute(
     sql`SELECT data.discovery_intent(${id},${lease},${step},${part},${maximumEur}::numeric) AS value`,
   )
-  return z.enum(['ok', 'sent', 'lost', 'revoked']).parse(result.rows[0]?.value)
+  return z.enum(['ok', 'sent', 'lost', 'revoked', 'limit']).parse(result.rows[0]?.value)
 }
 export async function labsPermission(
   tx: Tx,
@@ -425,11 +521,13 @@ export async function insertFanout(
     language: string
   },
   now: number,
+  requireNew = false,
 ) {
   await tx.execute(sql`INSERT INTO data.discovery_fanout
     (order_id,run_id,workspace_id,prompt,seed,provider,model,state,queries,language,created_at)
     VALUES(${order},${run},${site},${cell.prompt},${cell.seed},${cell.provider},${cell.model},${cell.state},
-      ${JSON.stringify(cell.queries)}::jsonb,${cell.language},${now}) ON CONFLICT DO NOTHING`)
+      ${JSON.stringify(cell.queries)}::jsonb,${cell.language},${now})
+    ${requireNew ? sql`` : sql`ON CONFLICT DO NOTHING`}`)
 }
 
 // Wake-up of the worker for one task, recorded in the caller's transaction.

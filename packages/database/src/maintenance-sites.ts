@@ -23,6 +23,13 @@ export async function workspaceOperator(
   mail?: string,
   mode?: 'read-only',
 ) {
+  // Purchases and limits lock the wallet before the membership and the website.
+  if (mode !== 'read-only')
+    await db.query(
+      `SELECT FROM billing.wallet WHERE organization_id=
+       (SELECT organization_id FROM app.workspace WHERE id=$1) FOR UPDATE`,
+      [workspace],
+    )
   const result = await db.query<{ org: string; actor: string }>(
     `SELECT w.organization_id AS org,u.id AS actor FROM app.workspace w
      JOIN app.membership m ON m.organization_id=w.organization_id AND m.role='owner' AND m.active AND m.scope='all'

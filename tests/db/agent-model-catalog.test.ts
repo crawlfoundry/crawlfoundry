@@ -3,12 +3,15 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import type { AgentModelCatalog } from '@crawlfoundry/contracts/agent-model-catalog'
 import { dashboard } from '@crawlfoundry/core'
+import { ProviderResponse } from '@crawlfoundry/core/providers'
+import { openRouterChat } from '../../packages/core/src/providers/agent-models.ts'
 import { catalogAge, orderModel, priceProof } from '@crawlfoundry/core/agent-model-catalog'
 import {
   agentModelsControl,
   agentModelsView,
   catalogStore,
   refreshModels,
+  priceRefresh,
   setAgentModels,
   setModelRules,
 } from '@crawlfoundry/core/agent-model-catalog-service'
@@ -64,6 +67,61 @@ async function stored(worker: Database, now = Date.now()) {
 const free = (list: AgentModelCatalog) => list.models.filter((m) => m.storage.kind === 'none')
 const saveAgain = (worker: Database, catalog: AgentModelCatalog) =>
   worker.process((tx) => agentModels.save(tx, catalog, catalog.fetchedAt))
+
+await test('simultaneous refusals share a check and a failed check also consumes ten minutes', async () => {
+  await using t = await setup()
+  const worker = await t.worker()
+  await using stack = new AsyncDisposableStack()
+  stack.defer(() => worker.close())
+  const first = await stored(worker, Date.now() - 60_000)
+  let lists = 0
+  const send = (request: Parameters<typeof answers>[0]) => {
+    if (request.url === catalogSources.models) lists++
+    return answers(request)
+  }
+  const refresh = priceRefresh(worker.process, send)
+  const other = priceRefresh(t.app.entry, send)
+  const price = first.models[0]!.price
+  let posts = 0
+  const refused = (check: typeof refresh) =>
+    openRouterChat({ price, apiKey: 'fixture', refresh: check }, () => {
+      posts++
+      return Promise.reject(new ProviderResponse(404))
+    }).chat(
+      {
+        model: price.model,
+        messages: [],
+        tools: [{ name: 'read', description: 'Reads.', parameters: {} }],
+        maxOutputTokens: 10,
+      },
+      () => Promise.resolve(true),
+    )
+  const results = await Promise.all([refused(refresh), refused(refresh), refused(other)])
+  for (const result of results) assert.ok(!result.ok && result.reason === 'model_unavailable')
+  assert.equal(posts, 3)
+  assert.equal(lists, 1)
+  const updated = (await catalogStore(worker).state()).catalog!
+  assert.ok(updated.fetchedAt > first.fetchedAt)
+  assert.deepEqual(await other(), updated)
+  assert.equal(lists, 1)
+
+  const expire = () =>
+    t.admin.query('UPDATE app.agent_model_catalog SET price_check_at=billing.now_ms()-600001')
+  await expire()
+  let attempts = 0
+  const offline = priceRefresh(t.app.entry, (request) => {
+    if (request.url === catalogSources.models) attempts++
+    return Promise.reject(new Error('Offline'))
+  })
+  assert.equal(await offline(), null)
+  assert.equal(attempts, 1)
+  assert.equal(await refresh(), null)
+  assert.equal(lists, 1)
+  assert.deepEqual((await catalogStore(worker).state()).catalog, updated)
+  await expire()
+  assert.ok(await refresh())
+  assert.equal(lists, 2)
+})
 
 await test('the public list excludes historical failures without charging the operator', async () => {
   await using t = await setup()

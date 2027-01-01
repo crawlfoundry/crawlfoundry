@@ -1,10 +1,18 @@
 import { z } from 'zod'
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { entitySorts, marketKey } from '@crawlfoundry/contracts/domain-profile'
-import { KeywordId, normalize, type FeatureState, type Keyword } from '@crawlfoundry/contracts/keywords'
+import {
+  KeywordId,
+  keywordIssue,
+  normalize,
+  type FeatureState,
+  type Keyword,
+} from '@crawlfoundry/contracts/keywords'
 import { MarketDomain } from '@crawlfoundry/contracts/market-domain'
 import {
   AddCompetitor,
+  googleUpdateCoverage,
+  updatesIn,
   CompetitorQuery,
   CompetitorTimeline,
   CompetitorTimelineQuery,
@@ -61,8 +69,8 @@ import {
 import { decimal, units } from './amount.ts'
 import { trackingChunks } from './automation.ts'
 import { keywordBatches } from './keyword-order-batch.ts'
-import { blockingOf, budgetOf } from './keyword-discovery-quote.ts'
-import { price, purchaseKey, rateScope, sumLines } from './keyword-quote.ts'
+import { purchaseRoom } from './keyword-discovery-quote.ts'
+import { orderable, price, purchaseKey, rateScope, sumLines } from './keyword-quote.ts'
 import { clickRates, depthQueries, pageTwo, serpTypes, traffic } from './rankings-depth.ts'
 import { diagnosisQuery } from './ranking-diagnosis.ts'
 import { lossQueries } from './ranking-losses.ts'
@@ -87,6 +95,9 @@ const withoutVolume = (raw: rankings.RawState): rankings.RawState => ({
   ...raw,
   ...{ volumeKnown: 0, volumeSum: 0, volumeCtr: 0, demand: undefined },
 })
+export const topTen = (groups: Pick<rankings.RawState, 'pos1' | 'pos2_3' | 'pos4_10'>) =>
+  groups.pos1 + groups.pos2_3 + groups.pos4_10
+
 // weighted: the decision of the request (weightedByVolume), the same for every day.
 export function rankState(raw: rankings.RawState, weighted: boolean): RankState {
   const groups = {
@@ -100,7 +111,7 @@ export function rankState(raw: rankings.RawState, weighted: boolean): RankState 
     pos51_100: raw.pos51_100,
   }
   const top3 = groups.pos1 + groups.pos2_3
-  const top10 = top3 + groups.pos4_10
+  const top10 = topTen(groups)
   const top20 = top10 + groups.pos11_20
   const top50 = top20 + groups.pos21_30 + groups.pos31_40 + groups.pos41_50
   return {
@@ -238,7 +249,7 @@ async function enrich(tx: Tx, s: Scope, period: RankingQuery['period'], raws: ra
 // What a purchase of that many cents would meet now: the money limits of the person and, where
 // the balance pays, the balance. A preview only, the admission checks both again.
 async function coverOf(tx: Tx, s: Scope, card: RateCard, cents: number) {
-  const budget = await budgetOf(tx, s)
+  const { budget, limit: cap, blocked: full } = await purchaseRoom(tx, s, cents)
   const wallet = card.channel !== 'selfhost' && !card.connectTest
   const covered = !wallet || (await purchaseCover(tx, s, cents)).coveredCents >= cents
   // Null for people without billing access.
@@ -246,7 +257,8 @@ async function coverOf(tx: Tx, s: Scope, card: RateCard, cents: number) {
   const rests = [wallet ? balance : null, budget.remainingCents].filter((rest) => rest !== null)
   return {
     availableCents: balance === null || !rests.length ? null : Math.min(...rests),
-    blocked: blockingOf(budget, cents) ? ('limit' as const) : covered ? null : ('balance' as const),
+    limit: cap,
+    blocked: full ? ('limit' as const) : covered ? null : ('balance' as const),
   }
 }
 
@@ -391,6 +403,7 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
           sinceLast: counts(raw.since_last),
           comparedAt: raw.compared_at,
           sinceStart: counts(raw.since_start),
+          ...(inPeriod && { firstRanked: raw.first_ranked }),
           basis: { visibility: 'ctr' as const, clickRates, pageTwo },
           lastMeasuredAt: raw.last_at,
         }
@@ -413,6 +426,7 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
         return {
           workspaceId: s.site,
           period: q.period,
+          ...{ googleUpdates: updatesIn(q.period), googleUpdateCoverage },
           source: result.source,
           points: lastOf(days, q.interval).map(({ day, never, ...raw }) => {
             const value = rankState(held ? withoutVolume(raw) : raw, weighted)
@@ -546,6 +560,7 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
           // Validated against the contract when the query returns.
           keyword: found as z.input<typeof KeywordHistory>['keyword'],
           period: q.period,
+          ...{ googleUpdates: updatesIn(q.period), googleUpdateCoverage },
           points: lastOf(points, q.interval),
           competitors: [...data.fixed, ...data.leaders].map((host) => ({
             host,
@@ -674,6 +689,7 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
         return {
           workspaceId: s.site,
           period: q.period,
+          ...{ googleUpdates: updatesIn(q.period), googleUpdateCoverage },
           source: days.source,
           weighted,
           own: { host: own, points: series(own) },
@@ -751,24 +767,39 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
         const card = orders.current(s)
         if (!card) throw new Fault('not_configured')
         let sizes: { units: number; rechecks: number }[]
+        let unsuited = 0
         if (q.count !== undefined) {
-          sizes = Array.from({ length: Math.ceil(q.count / 100) }, (_, i) => ({
-            units: Math.min(100, q.count! - i * 100),
+          if (q.candidates) {
+            const found = await keywords.bulkSelect(tx, s, q.candidates)
+            if (found.status === 'limit_reached') throw new Fault('limit_reached')
+            const selection = q.candidates
+            if (selection.kind === 'ids' && found.rows.length !== selection.ids.length)
+              throw new Fault('not_found')
+            if (
+              found.rows.length !== q.count ||
+              (selection.kind === 'filter' && (selection.expectedCount ?? q.count) !== q.count)
+            )
+              throw new Fault('conflict')
+            unsuited = found.rows.filter((row) => keywordIssue(row.phrase, 'tracking')).length
+          }
+          const count = q.count - unsuited
+          sizes = Array.from({ length: Math.ceil(count / 100) }, (_, i) => ({
+            units: Math.min(100, count - i * 100),
             rechecks: 0,
           }))
         } else {
           const selection = q.selection!
           const ids =
             'ids' in selection ? selection.ids : await rankings.selection(tx, s, selection.query)
-          const rows = ids.length
-            ? (
-                await keywords.selected(
-                  tx,
-                  s,
-                  ids.map((v) => KeywordId.parse(v)),
-                )
-              ).filter((k) => k.tracked)
+          const saved = ids.length
+            ? await keywords.selected(
+                tx,
+                s,
+                ids.map((v) => KeywordId.parse(v)),
+              )
             : []
+          const rows = saved.filter((k) => orderable('tracking', q.depth, k))
+          unsuited = saved.filter((k) => keywordIssue(k.phrase, 'tracking')).length
           const known = await keywordOrders.vulnerable(
             tx,
             s.site,
@@ -798,6 +829,7 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
           workspaceId: s.site,
           keywords: sizes.reduce((sum, n) => sum + n.units, 0),
           orders: prices.length,
+          ...(unsuited > 0 && { unsuited }),
           depth: q.depth,
           channel: card.channel,
           simulated: card.simulated,
@@ -818,6 +850,7 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
           }),
           // Only a signed-in person reads limits and balance here, programs use rankings.preview.
           ...(q.count !== undefined &&
+            prices.length > 0 &&
             actor.kind === 'session' && {
               offer: {
                 lines: sumLines(prices.map((p) => p.lines ?? [])),
@@ -887,9 +920,11 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
       const change = AddCompetitor.parse(input)
       const host = competitorHost(change.domain)
       await moduleCommand('keywords', db, actor, WorkspaceId.parse(id), async (tx, s) => {
-        if (host === rankings.ownHost(s.domain)) throw new Fault('invalid_request')
-        if ((await rankings.addCompetitor(tx, s, host, change.label, competitorLimit)) === 'limit')
-          throw new Fault('limit_reached')
+        const own = rankings.ownHost(s.domain)
+        if (host === own || host.endsWith('.' + own)) throw new Fault('invalid_request')
+        const done = await rankings.addCompetitor(tx, s, host, change.label, competitorLimit)
+        if (done === 'limit') throw new Fault('limit_reached')
+        if (done === 'conflict') throw new Fault('conflict', { reason: 'changed_since' })
       })
       return fixedCompetitors(actor, id)
     },

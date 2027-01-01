@@ -62,7 +62,10 @@ export function LocalSource({
   const { tip } = useCompared()
   if (typeof value !== 'string') return <>{children}</>
   return (
-    <SourcedValue tip={tip(title, [sourced('dataforseo', 0, value, at ?? Number.NaN)], note)}>
+    <SourcedValue
+      mark={value.endsWith(' USD')}
+      tip={tip(title, [sourced('dataforseo', 0, value, at ?? Number.NaN)], note)}
+    >
       {children}
     </SourcedValue>
   )

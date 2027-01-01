@@ -31,6 +31,7 @@ import { limitWorker } from './limits.ts'
 import { paymentKey } from '@crawlfoundry/core/payments'
 import { paymentWorker } from './payments.ts'
 import { invoiceWorker } from './customer-invoices.ts'
+import { chatRecovery } from './agent/chat.ts'
 import { installationAgent, mountedAgentKey } from './agent/index.ts'
 import { computerSchedule } from './agent/schedule.ts'
 import { logError } from '@crawlfoundry/core/log'
@@ -95,7 +96,7 @@ async function startMarket(db: WorkerDatabase) {
       db,
       hub,
       research,
-      linkUpkeep(db, providerKey),
+      linkUpkeep(db, providerKey, undefined, process.env.CF_ORIGIN),
       connectMailDispatch(db, providerKey),
     )
   }
@@ -110,7 +111,8 @@ async function startAudits(db: WorkerDatabase) {
   const cache = await connectCache()
   const stop = await runWorker(db, samples(cache), logged('worker.check_failed'), checkBrowser)
   const stopSchedule = computerSchedule(db)
-  return () => stopSchedule().then(stop).finally(cache.close)
+  const stopRecovery = chatRecovery(db)
+  return () => stopRecovery().then(stopSchedule).then(stop).finally(cache.close)
 }
 async function startMail(db: WorkerDatabase) {
   const key = await mountedMailKey()

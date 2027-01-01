@@ -11,6 +11,7 @@ import {
   type Library,
   type LibraryColumn,
 } from '@crawlfoundry/contracts/keywords'
+import { AiRequests } from './ai-requests.tsx'
 import { usePage } from './context.ts'
 import {
   currency,
@@ -48,6 +49,7 @@ export const columnTitle: Record<LibraryColumn, Key> = {
   cpc: 'klCpc',
   competition: 'klCompetition',
   potential: 'klPotential',
+  aiRequests: 'kfAiRequests',
   position: 'kwPosition',
   movement: 'klMovement',
   ranks: 'klRanking',
@@ -88,6 +90,7 @@ const numeric = new Set<LibraryColumn>([
   'cpc',
   'competition',
   'potential',
+  'aiRequests',
   'position',
 ])
 // With a town these columns carry its values, the others in national stay as they are.
@@ -174,7 +177,7 @@ export function KeywordTable({
   editable: boolean
   empty: ReactNode
 }) {
-  const { t, locale } = usePage()
+  const { t, locale, site } = usePage()
   const n = (v: number) => v.toLocaleString(locale)
   const color = new Map(tags.map((g) => [g.name, g.color]))
   const stages = useStages()
@@ -263,9 +266,13 @@ export function KeywordTable({
       </SourcedFigure>
     ),
     cpc: (row) => {
-      const price = cpcOf(row) ? currency(cpcOf(row), locale) : dash
+      const price = cpcOf(row) ? currency(cpcOf(row), locale, site.eurPerUsd) : dash
       return town ? (
-        <LocalSource title={t('dvsPrice')} value={cpcOf(row) && price} at={row.local?.observedAt}>
+        <LocalSource
+          title={t('dvsPrice')}
+          value={cpcOf(row) && currency(cpcOf(row), locale)}
+          at={row.local?.observedAt}
+        >
           {price}
         </LocalSource>
       ) : (
@@ -289,6 +296,7 @@ export function KeywordTable({
         </SourcedFigure>
       )
     },
+    aiRequests: (row) => <AiRequests row={row} />,
     position: (row) => {
       const organic = row.position?.organic ?? null
       const change = rankChange(row)
@@ -410,6 +418,12 @@ export function KeywordTable({
     created: (row) => date(row.createdAt),
     updated: (row) => date(row.updatedAt),
   }
+  function averageDifficulty({ summary, suppliers }: Library) {
+    if (summary?.difficulty == null) return dash
+    const average = '⌀ ' + n(Math.round(summary.difficulty))
+    const count = suppliers?.otherScale
+    return count ? <span title={t('dvsScaleSum', { count })}>{average}</span> : average
+  }
   // Sum row: totals of the selection, with the coverage instead of misleading sums.
   function sum(column: Shown): ReactNode {
     const lib = library
@@ -464,15 +478,7 @@ export function KeywordTable({
           />
         )
       case 'difficulty':
-        return s?.difficulty == null ? (
-          dash
-        ) : lib.suppliers?.otherScale ? (
-          <span title={t('dvsScaleSum', { count: lib.suppliers.otherScale })}>
-            {'⌀ ' + n(Math.round(s.difficulty))}
-          </span>
-        ) : (
-          '⌀ ' + n(Math.round(s.difficulty))
-        )
+        return averageDifficulty(lib)
       case 'position':
         return (
           <span title={t('klTopTen')}>
@@ -481,6 +487,7 @@ export function KeywordTable({
         )
       case 'status':
         return <StageBar stages={lib.stages} label={t('klStage')} />
+      case 'aiRequests':
       case 'competition':
       case 'cpc':
       case 'created':

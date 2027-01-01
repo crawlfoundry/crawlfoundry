@@ -33,7 +33,7 @@ const samplePrompt = Prompt.parse({
   text: 'Welche Buchhaltungssoftware eignet sich fuer kleine Unternehmen?',
   market: 'DE',
   language: 'de',
-  brand: 'Lexware',
+  brand: 'Buchstern',
   tracked: true,
 })
 
@@ -102,8 +102,8 @@ await test('OpenAI Responses API adapter enables web_search, parses citations/so
                   type: 'search',
                   queries: ['buchhaltungssoftware kmu deutschland'],
                   sources: [
-                    { url: 'https://lexware.de/funktionen/?utm_source=chatgpt.com' },
-                    { url: 'https://datev.de/unternehmen?gclid=abc' },
+                    { url: 'https://buchstern.example/funktionen/?utm_source=chatgpt.com' },
+                    { url: 'https://zahlhaus.example/unternehmen?gclid=abc' },
                   ],
                 },
               },
@@ -112,11 +112,11 @@ await test('OpenAI Responses API adapter enables web_search, parses citations/so
                 content: [
                   {
                     type: 'output_text',
-                    text: 'Für kleine Unternehmen empfehlen sich **Lexware** und **SevDesk** [1].',
+                    text: 'Für kleine Unternehmen empfehlen sich **Buchstern** und **BuchWiese** [1].',
                     annotations: [
                       {
                         type: 'url_citation',
-                        url_citation: { url: 'https://lexware.de/funktionen/?utm_source=openai' },
+                        url_citation: { url: 'https://buchstern.example/funktionen/?utm_source=openai' },
                       },
                     ],
                   },
@@ -150,11 +150,11 @@ await test('OpenAI Responses API adapter enables web_search, parses citations/so
   assert.equal(sentBody.tools?.[0]?.user_location?.country, 'DE')
 
   assert.equal(outcome.kind, 'completed')
-  assert.deepEqual(outcome.citations, ['https://lexware.de/funktionen/'])
-  assert.deepEqual(outcome.sources, ['https://datev.de/unternehmen'])
+  assert.deepEqual(outcome.citations, ['https://buchstern.example/funktionen/'])
+  assert.deepEqual(outcome.sources, ['https://zahlhaus.example/unternehmen'])
   assert.deepEqual(outcome.followUps, ['buchhaltungssoftware kmu deutschland'])
-  assert.ok(outcome.brands.includes('Lexware'))
-  assert.ok(outcome.brands.includes('SevDesk'))
+  assert.ok(outcome.brands.includes('Buchstern'))
+  assert.ok(outcome.brands.includes('BuchWiese'))
   // 4000 uncached * 0.10/1M (0.0004) + 1000 cached * 0.01/1M (0.00001) + 200 * 0.50/1M (0.0001) + 1 search (0.01) = 0.01051
   assert.equal(outcome.actualUsd, '0.01051')
   assert.equal(JSON.stringify(outcome).includes(secret), false)
@@ -176,13 +176,18 @@ await test('Gemini adapter uses Google Search grounding, separates cited chunks 
               {
                 finishReason: 'STOP',
                 content: {
-                  parts: [{ text: 'Beliebt sind **Lexware** und **FastBill** für den Einstieg.' }],
+                  parts: [{ text: 'Beliebt sind **Buchstern** und **ZahlBlatt** für den Einstieg.' }],
                 },
                 groundingMetadata: {
                   webSearchQueries: ['beste buchhaltungssoftware kmu'],
                   groundingChunks: [
-                    { web: { uri: 'https://lexware.de/preise/?utm_medium=cpc', title: 'Lexware' } },
-                    { web: { uri: 'https://fastbill.com/funktionen', title: 'FastBill' } },
+                    {
+                      web: {
+                        uri: 'https://buchstern.example/preise/?utm_medium=cpc',
+                        title: 'Buchstern',
+                      },
+                    },
+                    { web: { uri: 'https://zahlblatt.example/funktionen', title: 'ZahlBlatt' } },
                   ],
                   groundingSupports: [{ groundingChunkIndices: [0] }],
                 },
@@ -213,11 +218,11 @@ await test('Gemini adapter uses Google Search grounding, separates cited chunks 
   })
 
   assert.equal(outcome.kind, 'completed')
-  assert.deepEqual(outcome.citations, ['https://lexware.de/preise/'])
-  assert.deepEqual(outcome.sources, ['https://fastbill.com/funktionen'])
+  assert.deepEqual(outcome.citations, ['https://buchstern.example/preise/'])
+  assert.deepEqual(outcome.sources, ['https://zahlblatt.example/funktionen'])
   assert.deepEqual(outcome.followUps, ['beste buchhaltungssoftware kmu'])
-  assert.ok(outcome.brands.includes('Lexware'))
-  assert.ok(outcome.brands.includes('FastBill'))
+  assert.ok(outcome.brands.includes('Buchstern'))
+  assert.ok(outcome.brands.includes('ZahlBlatt'))
   assert.equal(outcome.actualUsd, '0.03526')
 })
 
@@ -249,11 +254,11 @@ await test('Perplexity Agent API adapter posts a bounded text request and uses u
             id: 'resp_pplx_1',
             model: 'perplexity/hydra-1-flash',
             status: 'completed',
-            citations: ['https://lexware.de/test/?ref=pplx'],
+            citations: ['https://buchstern.example/test/?ref=pplx'],
             output: [
               {
                 type: 'message',
-                content: [{ type: 'output_text', text: 'Lexware überzeugt im Vergleich [1].' }],
+                content: [{ type: 'output_text', text: 'Buchstern überzeugt im Vergleich [1].' }],
               },
             ],
             usage: {
@@ -283,7 +288,7 @@ await test('Perplexity Agent API adapter posts a bounded text request and uses u
   assert.equal(body.service_tier, 'default')
   assert.deepEqual(body.multi_agent, { enabled: false })
   assert.equal(outcome.kind, 'completed')
-  assert.deepEqual(outcome.citations, ['https://lexware.de/test/'])
+  assert.deepEqual(outcome.citations, ['https://buchstern.example/test/'])
   assert.deepEqual(outcome.sources, [])
   assert.equal(outcome.actualUsd, '0.00285')
 })
@@ -294,17 +299,17 @@ await test('Perplexity historical search_results keep citations separate from ot
       {
         type: 'search_results',
         results: [
-          { id: '1', url: 'https://lexware.de/test/?ref=pplx', title: 'Lexware' },
+          { id: '1', url: 'https://buchstern.example/test/?ref=pplx', title: 'Buchstern' },
           { id: '2', url: 'https://buchhaltung.example/guide', title: 'Guide' },
         ],
       },
       {
         type: 'message',
-        content: [{ type: 'output_text', text: 'Lexware überzeugt im Vergleich [1].' }],
+        content: [{ type: 'output_text', text: 'Buchstern überzeugt im Vergleich [1].' }],
       },
     ],
   })
-  assert.deepEqual(parsed.citations, ['https://lexware.de/test/'])
+  assert.deepEqual(parsed.citations, ['https://buchstern.example/test/'])
   assert.deepEqual(parsed.sources, ['https://buchhaltung.example/guide'])
 })
 
@@ -324,19 +329,24 @@ await test('Anthropic Claude Messages adapter enables web_search tool, extracts 
               {
                 type: 'server_tool_use',
                 name: 'web_search',
-                input: { query: 'lexware buchhaltung kmu' },
+                input: { query: 'buchstern buchhaltung kmu' },
               },
               {
                 type: 'web_search_tool_result',
                 content: [
-                  { type: 'web_search_result', url: 'https://lexware.de/kmu' },
-                  { type: 'web_search_result', url: 'https://haufe.de/buchhaltung?utm_campaign=x' },
+                  { type: 'web_search_result', url: 'https://buchstern.example/kmu' },
+                  {
+                    type: 'web_search_result',
+                    url: 'https://buchpost.example/buchhaltung?utm_campaign=x',
+                  },
                 ],
               },
               {
                 type: 'text',
-                text: 'Lexware bietet passende Pakete.',
-                citations: [{ type: 'web_search_result_location', url: 'https://lexware.de/kmu' }],
+                text: 'Buchstern bietet passende Pakete.',
+                citations: [
+                  { type: 'web_search_result_location', url: 'https://buchstern.example/kmu' },
+                ],
               },
             ],
             usage: {
@@ -366,14 +376,14 @@ await test('Anthropic Claude Messages adapter enables web_search tool, extracts 
   assert.equal(body.service_tier, 'standard_only')
   assert.equal(body.max_tokens, 2048)
   assert.equal(outcome.kind, 'completed')
-  assert.deepEqual(outcome.citations, ['https://lexware.de/kmu'])
-  assert.deepEqual(outcome.sources, ['https://haufe.de/buchhaltung'])
-  assert.deepEqual(outcome.followUps, ['lexware buchhaltung kmu'])
+  assert.deepEqual(outcome.citations, ['https://buchstern.example/kmu'])
+  assert.deepEqual(outcome.sources, ['https://buchpost.example/buchhaltung'])
+  assert.deepEqual(outcome.followUps, ['buchstern buchhaltung kmu'])
   assert.equal(outcome.actualUsd, '0.035')
 })
 
 await test('an organic result cannot supply an AI answer, brand or charge receipt', async () => {
-  const organic = { type: 'organic', title: 'Lexware', url: 'https://lexware.de/' }
+  const organic = { type: 'organic', title: 'Buchstern', url: 'https://buchstern.example/' }
   const ai = {
     type: 'ai_overview',
     references: null,
@@ -480,7 +490,7 @@ await test('an AI Mode answer that returns only our tag is read and billed', asy
                         items: [
                           {
                             type: 'ai_overview',
-                            items: [{ type: 'ai_overview_element', text: 'Lexware hilft.' }],
+                            items: [{ type: 'ai_overview_element', text: 'Buchstern hilft.' }],
                           },
                         ],
                       },
@@ -503,7 +513,7 @@ await test('an AI Mode answer that returns only our tag is read and billed', asy
     scope,
   )
   assert.equal(answer.kind, 'completed')
-  assert.equal(answer.response, 'Lexware hilft.')
+  assert.equal(answer.response, 'Buchstern hilft.')
   assert.equal(answer.actualUsd, '0.004')
 })
 
@@ -550,10 +560,10 @@ await test('DataForSEO AI Overview / AI Mode unwraps redirects, binds workspace 
                       items: [
                         {
                           type: 'ai_overview',
-                          text: 'Lexware ist für KMU geeignet.',
+                          text: 'Buchstern ist für KMU geeignet.',
                           references: [
                             {
-                              url: 'https://lexware.de/goto?url=https%3A%2F%2Flexware.de%2Fkmu%3Futm_source%3Dgoogle',
+                              url: 'https://buchstern.example/goto?url=https%3A%2F%2Fbuchstern.example%2Fkmu%3Futm_source%3Dgoogle',
                             },
                           ],
                         },
@@ -584,15 +594,17 @@ await test('DataForSEO AI Overview / AI Mode unwraps redirects, binds workspace 
                           {
                             components: [
                               {
-                                markdown: 'Für Einsteiger lohnt sich **Lexware**.',
-                                references: [{ url: 'https://lexware.de/features?utm_source=serp' }],
+                                markdown: 'Für Einsteiger lohnt sich **Buchstern**.',
+                                references: [
+                                  { url: 'https://buchstern.example/features?utm_source=serp' },
+                                ],
                               },
                             ],
                           },
                         ],
                       },
                       { type: 'organic', url: 'https://ratgeber.example/accounting' },
-                      { type: 'people_also_ask', items: [{ title: 'Was kostet Lexware monatlich?' }] },
+                      { type: 'people_also_ask', items: [{ title: 'Was kostet Buchstern monatlich?' }] },
                     ],
                   },
                 ],
@@ -612,9 +624,9 @@ await test('DataForSEO AI Overview / AI Mode unwraps redirects, binds workspace 
     scope,
   )
   assert.equal(outcome.kind, 'completed')
-  assert.deepEqual(outcome.citations, ['https://lexware.de/features'])
+  assert.deepEqual(outcome.citations, ['https://buchstern.example/features'])
   assert.deepEqual(outcome.sources, ['https://ratgeber.example/accounting'])
-  assert.deepEqual(outcome.followUps, ['Was kostet Lexware monatlich?'])
+  assert.deepEqual(outcome.followUps, ['Was kostet Buchstern monatlich?'])
   assert.equal(outcome.actualUsd, '0.004')
 
   const recovered = await reconcileDataForSeoVisibility(
@@ -627,7 +639,7 @@ await test('DataForSEO AI Overview / AI Mode unwraps redirects, binds workspace 
     dfsConfig.transports?.google_ai_overview,
   )
   assert.ok(recovered && recovered !== 'pending' && recovered.kind === 'completed')
-  assert.deepEqual(recovered.citations, ['https://lexware.de/kmu'])
+  assert.deepEqual(recovered.citations, ['https://buchstern.example/kmu'])
   assert.deepEqual(recovered.sources, ['https://vergleich.example/tool'])
   listedCost = '0.0039999999999999996'
   const detailed = await reconcileDataForSeoVisibility(
@@ -670,8 +682,8 @@ await test('an AI Overview is asked and accepted only without the paid check of 
         items: [
           {
             type: 'ai_overview',
-            text: 'Lexware ist für KMU geeignet.',
-            references: [{ url: 'https://lexware.de/kmu' }],
+            text: 'Buchstern ist für KMU geeignet.',
+            references: [{ url: 'https://buchstern.example/kmu' }],
           },
         ],
       },
@@ -722,24 +734,25 @@ await test('an AI Overview is asked and accepted only without the paid check of 
 
   // The reply does not name it: accepted, and the gap is noted.
   const silent = await ask()
-  assert.equal(sent?.resolve_poisoned_results, false)
+  const options = { resolve_poisoned_results: false, resolve_goto_urls: true }
+  assert.partialDeepStrictEqual(sent, options)
   assert.equal(silent.kind, 'completed')
-  assert.deepEqual(silent.receipt.sent, { resolve_poisoned_results: false })
-  assert.deepEqual(silent.receipt.unconfirmed, ['resolve_poisoned_results'])
+  assert.deepEqual(silent.receipt.sent, options)
+  assert.deepEqual(silent.receipt.unconfirmed, Object.keys(options))
 
-  echoed = { resolve_poisoned_results: false }
+  echoed = options
   const named = await ask()
   assert.equal(named.kind, 'completed')
   assert.equal('unconfirmed' in named.receipt, false)
 
   // Another value is no proof of this order. The purchase stays open instead of being repeated.
-  echoed = { resolve_poisoned_results: true }
-  const other = await ask()
-  assert.equal(other.kind, 'failed')
-  assert.equal(other.confirmedUnbilled, false)
-  assert.deepEqual(other.receipt?.sent, { resolve_poisoned_results: false })
-  assert.equal(await again(other.receipt), 'pending')
-
+  for (echoed of [{ resolve_poisoned_results: true }, { resolve_goto_urls: false }]) {
+    const other = await ask()
+    assert.equal(other.kind, 'failed')
+    assert.equal(other.confirmedUnbilled, false)
+    assert.deepEqual(other.receipt?.sent, options)
+    assert.equal(await again(other.receipt), 'pending')
+  }
   // Orders from before the change named nothing, so nothing is compared.
   const old = await again({ provider: 'google_ai_overview' })
   assert.ok(old && old !== 'pending' && old.kind === 'completed')

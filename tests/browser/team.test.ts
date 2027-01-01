@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Client as Postgres } from 'pg'
-import type { Page } from 'playwright'
+import type { Locator, Page } from 'playwright'
 import { local } from '../../tools/local.ts'
 import { fakeSmtp } from '../smtp.ts'
 import { launch } from './browser.ts'
 import { accessibility, verifyLayout } from './checks.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 async function copyOnce(page: Page) {
   const dialog = page.getByRole('dialog')
@@ -23,6 +24,12 @@ async function copyOnce(page: Page) {
   )
   assert.ok(!persisted.includes(token))
   return token
+}
+
+// To the last step of the window. How many there are depends on the access that is given.
+async function forward(dialog: Locator) {
+  const next = dialog.getByRole('button', { name: 'Weiter', exact: true })
+  while (await next.isVisible()) await next.click()
 }
 
 await test('team scopes, single-use links, explicit renewal, revocation and ownership work across separate sessions', async () => {
@@ -70,7 +77,10 @@ await test('team scopes, single-use links, explicit renewal, revocation and owne
       await click('Aktionen für ' + name)
       await page.getByRole('menuitem', { name: action, exact: true }).click()
     }
-    const submit = (name: string) => dialog.getByRole('button', { name, exact: true }).click()
+    const submit = async (name: string) => {
+      if (name !== 'Abbrechen') await forward(dialog)
+      await dialog.getByRole('button', { name, exact: true }).click()
+    }
     const receipt = (value: string) => main.getByText(value, { exact: true }).waitFor()
     await receipt('Eli Bach')
     assert.equal(await main.getByText('Alex Jordan', { exact: true }).count(), 0)
@@ -100,13 +110,15 @@ await test('team scopes, single-use links, explicit renewal, revocation and owne
     const mail = 'team@agency.example'
     await click('Person einladen')
     await dialog.getByLabel('E-Mail-Adresse').fill(mail)
+    await dialog.getByText(/öffentlich erreichbare, bestätigte Adresse/).waitFor()
     const create = dialog.getByRole('button', { name: 'Einladungslink erstellen' })
-    assert.ok(await create.isDisabled())
-    await dialog.getByRole('checkbox', { name: 'garten.example' }).check()
     const billing = dialog.getByRole('checkbox', { name: 'Rechnungen und Aufladen' })
     await billing.check()
     await dialog.getByRole('combobox', { name: 'Zugriff' }).selectOption('customer')
     assert.equal(await billing.count(), 0)
+    await forward(dialog)
+    assert.ok(await create.isDisabled())
+    await dialog.getByRole('checkbox', { name: 'garten.example' }).check()
     await verifyLayout(page, 'Client invitation mobile')
     await accessibility(page)
     await create.click()
@@ -139,17 +151,20 @@ await test('team scopes, single-use links, explicit renewal, revocation and owne
         .count(),
       0,
     )
-    assert.equal(await limited.getByRole('checkbox').count(), 1)
-    await limited.getByRole('checkbox', { name: 'garten.example' }).check()
     // A delegate cannot use invitation conflicts to read another issuer's invitation or its rights.
     await limited.getByLabel('E-Mail-Adresse').fill(mail)
+    await forward(limited)
+    assert.equal(await limited.getByRole('checkbox').count(), 1)
+    await limited.getByRole('checkbox', { name: 'garten.example' }).check()
     await limited.getByRole('button', { name: 'Einladungslink erstellen' }).click()
     assert.equal(
       await limited.getByRole('alert').innerText(),
       'Die Einladung konnte nicht erstellt werden. Prüfe die Eingaben und lade die Teamseite neu.',
     )
     assert.equal(await limited.locator('code').count(), 0)
+    await limited.getByRole('button', { name: 'Zurück', exact: true }).click()
     await limited.getByLabel('E-Mail-Adresse').fill('coeditor@agency.example')
+    await forward(limited)
     await limited.getByRole('button', { name: 'Einladungslink erstellen' }).click()
     await copyOnce(manager)
     await mine.getByText('coeditor@agency.example', { exact: true }).waitFor()
@@ -184,8 +199,8 @@ await test('team scopes, single-use links, explicit renewal, revocation and owne
     const successor = await visit('editor')
     await successor.getByRole('row', { name: /Jana Wolf.*Inhaber/ }).waitFor()
     await page.setViewportSize({ width: 1440, height: 900 })
-    await page.getByRole('button', { name: 'Sprache wechseln · EN', exact: true }).first().click()
-    await page.getByRole('button', { name: 'Dark theme', exact: true }).first().click()
+    await switchLanguage(page, 'EN')
+    await switchTheme(page, 'dark')
     await verifyLayout(page, 'Team English dark')
     await accessibility(page)
     await click('Leave organization')
@@ -253,10 +268,11 @@ await test('admins cannot push each other out, and invitations go out by mail', 
     await main.getByRole('button', { name: 'Person einladen' }).click()
     assert.equal(await dialog.locator('option[value="admin"]').count(), 0)
     await dialog.getByLabel('E-Mail-Adresse').fill('noa@agency.example')
+    await forward(dialog)
     await dialog.getByRole('checkbox', { name: 'garten.example' }).check()
     await verifyLayout(page, 'Invitation by mail')
     await dialog.getByRole('button', { name: 'Einladung senden' }).click()
-    await main.getByText('Einladung gesendet.', { exact: true }).waitFor()
+    await main.getByText('Einladung wird verschickt.', { exact: true }).waitFor()
     await main
       .getByRole('table', { name: 'Eingeladen' })
       .getByText('noa@agency.example', { exact: true })

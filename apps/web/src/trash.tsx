@@ -1,5 +1,5 @@
 import './trash.css'
-import { useContext, useRef, useState, type ReactNode } from 'react'
+import { useContext, useState, type ReactNode } from 'react'
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
 import { canInvite, type Organization } from '@crawlfoundry/contracts/organization'
 import {
@@ -29,6 +29,7 @@ import { announce } from './closure-api.ts'
 import { PageContext, usePage, useSessionPage } from './context.ts'
 import { ResultPanel, useCommand } from './feature-state.tsx'
 import type { Label, Locale, Translate } from './messages.ts'
+import { Paged } from './paged.tsx'
 import { trashApi, type BinHome, type Returned } from './trash-api.ts'
 import { binAreas, binKind, binLabel, binPlace, isBinArea, type BinArea } from './trash-kinds.ts'
 import { backText, binPage, whyLabel } from './trash-undo.tsx'
@@ -615,7 +616,7 @@ function Entries({
 }
 
 // What came back and what did not, with the reason and the next step.
-function Result({
+export function Result({
   rows,
   items,
   busy,
@@ -632,7 +633,6 @@ function Result({
 }) {
   const { t, go, href, data } = useSessionPage()
   const website = useContext(PageContext)?.site
-  const list = useRef<HTMLUListElement>(null)
   const answers = new Map(items.map((item) => [item.id, item]))
   const done = rows.filter(({ id }) => answers.get(id)?.error === null).length
   const waiting = items.find(({ needs }) => needs)
@@ -650,48 +650,55 @@ function Result({
     <Dialog title={title} close={close} closeLabel={t('close')}>
       <div className="stack bin-result">
         {problem}
-        <ul ref={list}>
-          {(waiting ? rows : order).map((row) => {
-            const answer = answers.get(row.id)
-            const error = answer?.error
-            const needs = answer?.needs
-            const place = binPlace(row)
-            const there = place && {
-              ...place.search,
-              ...(place.route === '/tools' ? { org } : { site: website?.workspaceId }),
-            }
-            const makesRoom =
-              error === 'duplicate' ||
-              error === 'limit_reached' ||
-              (error === 'conflict' && row.kind === 'automation.schedule')
-            return (
-              <li key={row.id} className={answer && (error ? 'stays' : 'back')}>
-                <Icon name={answer && !error ? 'done' : answer ? 'warning' : binKind(row.kind).icon} />
-                <span className="bin-what">
-                  <b title={binLabel(t, row)}>{binLabel(t, row)}</b>
-                  <small>
-                    {answer && !error
-                      ? t('tbHere') + '. ' + t(binKind(row.kind).back) + '.'
-                      : needs
-                        ? t('tbNeeds', { name: binLabel(t, needs) })
-                        : error
-                          ? t(whyLabel(error, row.kind))
-                          : t('tbWaits')}
-                  </small>
-                </span>
-                {makesRoom && there && (
-                  <Button
-                    variant="link"
-                    href={href(place.route, there)}
-                    onClick={() => go(place.route, there)}
-                  >
-                    {t('tbGoArea', { area: t(place.label) })}
-                  </Button>
-                )}
-              </li>
-            )
-          })}
-        </ul>
+        {/* The window keeps its size when the second try changes the lines. */}
+        <Paged items={waiting ? rows : order} most={7} of={waiting?.id ?? ''}>
+          {(shown) => (
+            <ul>
+              {shown.map((row) => {
+                const answer = answers.get(row.id)
+                const error = answer?.error
+                const needs = answer?.needs
+                const place = binPlace(row)
+                const there = place && {
+                  ...place.search,
+                  ...(place.route === '/tools' ? { org } : { site: website?.workspaceId }),
+                }
+                const makesRoom =
+                  error === 'duplicate' ||
+                  error === 'limit_reached' ||
+                  (error === 'conflict' && row.kind === 'automation.schedule')
+                return (
+                  <li key={row.id} className={answer && (error ? 'stays' : 'back')}>
+                    <Icon
+                      name={answer && !error ? 'done' : answer ? 'warning' : binKind(row.kind).icon}
+                    />
+                    <span className="bin-what">
+                      <b title={binLabel(t, row)}>{binLabel(t, row)}</b>
+                      <small>
+                        {answer && !error
+                          ? t('tbHere') + '. ' + t(binKind(row.kind).back) + '.'
+                          : needs
+                            ? t('tbNeeds', { name: binLabel(t, needs) })
+                            : error
+                              ? t(whyLabel(error, row.kind))
+                              : t('tbWaits')}
+                      </small>
+                    </span>
+                    {makesRoom && there && (
+                      <Button
+                        variant="link"
+                        href={href(place.route, there)}
+                        onClick={() => go(place.route, there)}
+                      >
+                        {t('tbGoArea', { area: t(place.label) })}
+                      </Button>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </Paged>
         <div className="actions end">
           <Button onClick={close}>{t('close')}</Button>
           {waiting?.needs && (
@@ -699,9 +706,6 @@ function Result({
               variant="primary"
               disabled={busy}
               onClick={() => {
-                // The window keeps its size when the second try changes the lines.
-                const node = list.current
-                if (node) node.style.minHeight = node.offsetHeight + 'px'
                 const both = new Set([waiting.id, waiting.needs?.id])
                 back(rows.filter(({ id }) => both.has(id)))
               }}

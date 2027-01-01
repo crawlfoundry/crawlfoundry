@@ -24,6 +24,7 @@ type Found = {
 }
 const usual = 5
 const most = 50
+const priority = { error: 0, warning: 1, info: 2 }
 const round = (value: number | null | undefined) =>
   value === null || value === undefined ? null : Math.round(value * 10) / 10
 
@@ -55,17 +56,21 @@ const read = {
   }),
   findings: (found, rows) => ({
     total: found.length,
-    items: found.slice(0, rows).map((row) => ({
-      ...{ rule: row.rule, title: row.title, severity: row.severity },
-      ...findingCount(row.rule, row.count),
-      ...{ from: row.from, requested: row.requested, excerpt: row.excerpt, fix: row.fix },
-      ...{ since: time(row.since?.checkedAt), excepted: row.excepted },
-    })),
+    items: found
+      .toSorted((a, b) => priority[a.severity] - priority[b.severity])
+      .slice(0, rows)
+      .map((row) => ({
+        ...{ rule: row.rule, title: row.title, severity: row.severity },
+        ...findingCount(row.rule, row.count),
+        ...{ from: row.from, requested: row.requested, excerpt: row.excerpt, fix: row.fix },
+        ...{ since: time(row.since?.checkedAt), excepted: row.excepted },
+      })),
   }),
   links_in: (found, rows) => linksOf(found, 'source', rows),
   links_out: (found, rows) => linksOf(found, 'target', rows),
   search: ({ before, queries, ...found }, rows) => ({
     period: found.period,
+    ...(found.searchAi && { searchAi: found.searchAi }),
     ...{ clicks: found.clicks, clicksBefore: before?.clicks ?? null },
     ...{ impressions: found.impressions, impressionsBefore: before?.impressions ?? null },
     ...{ ctr: round(found.ctr), position: round(found.position), queriesTotal: queries.total },

@@ -78,6 +78,7 @@ export function marketKey(market: Market) {
 export const ProfileModule = z.enum([
   'ranked',
   'paid',
+  'lostKeywords',
   'totals',
   'history',
   'pages',
@@ -370,12 +371,27 @@ export const DomainObservations = z.strictObject({
 })
 export type DomainObservations = z.infer<typeof DomainObservations>
 
-// The newest saved document per module of each domain, from every website of
-// the customer. Bodies are parsed by the reader with the document contracts.
+export const domainLimit = 20
+export const RecentQuery = z.strictObject({ market: Market })
+export type RecentQuery = z.infer<typeof RecentQuery>
+export const DomainSuggestion = z.strictObject({
+  domain: MarketDomain,
+  day: Day.nullable(),
+  parts: z.array(z.strictObject({ module: ProfileModule, day: Day, fresh: z.boolean() })),
+  visits: z.number().nonnegative().nullable(),
+  trend: z.array(z.number().nonnegative()).max(12),
+})
+export const RecentDomains = z.strictObject({
+  workspaceId: WorkspaceId,
+  items: z.array(DomainSuggestion.extend({ opened: z.int().positive() })).max(domainLimit),
+})
+export type RecentDomains = z.infer<typeof RecentDomains>
+// The newest saved documents per module, or just a summary for each suggestion.
 export const ModulesQuery = z.strictObject({
+  summaryOnly: z.boolean().optional(),
   competitionGaps: z.boolean().optional(),
   watch: z.array(z.uuid()).max(100).optional(),
-  domains: z.array(MarketDomain).min(1).max(20),
+  domains: z.array(MarketDomain).min(1).max(domainLimit),
   group: ProfileGroup,
   market: Market,
 })
@@ -393,6 +409,7 @@ export const ProfileDocument = z.strictObject({
   body: z.record(z.string(), z.unknown()),
 })
 export const DomainModules = z.strictObject({
+  items: z.array(DomainSuggestion).max(domainLimit).optional(),
   workspaceId: WorkspaceId,
   documents: z.array(ProfileDocument).max(400),
   failures: z
@@ -405,6 +422,8 @@ export type DomainModules = z.infer<typeof DomainModules>
 // gap compares the domain with one rival. Prices are previews without an offer.
 export const OverviewModule = z.enum([
   'ranked',
+  'paid',
+  'lostKeywords',
   'totals',
   'history',
   'pages',
@@ -469,6 +488,7 @@ export const moduleReasonFamily = {
   unconfirmed: 'transient',
   unknown: 'internal',
   no_competitors: 'user',
+  not_configured: 'user',
 } as const
 export const ModuleReason = reasonEnum(moduleReasonFamily)
 export type ModuleReason = z.infer<typeof ModuleReason>
@@ -603,7 +623,7 @@ export const DomainStatus = z.strictObject({
     modules: z.int().nonnegative(),
     savedCents: z.int().nonnegative().nullable(),
   }),
-  // Sum of the binding maxima of every due module, null without the right to buy.
+  // Excludes optional keyword reports. Null without the right to buy.
   dueCents: z.int().nonnegative().nullable(),
   // True while any module runs. Poll again only then.
   running: z.boolean(),

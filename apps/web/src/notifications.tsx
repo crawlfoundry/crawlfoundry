@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { NotificationItem } from '@crawlfoundry/contracts/automation'
-import type { AccessNotice, SpendingNotice } from '@crawlfoundry/contracts/access-requests'
+import type { AccessNotice, ReportNotice, SpendingNotice } from '@crawlfoundry/contracts/access-requests'
 import { Button, Icon } from '@crawlfoundry/ui'
 import { errorLabel } from './api.ts'
 import { accessNoticeApi } from './access-request-api.ts'
@@ -10,6 +10,7 @@ import { notificationText } from './automation-alert-text.ts'
 import { automationApi, siteAccess, useOrganizationNotifications } from './automation-api.ts'
 import { toolRoute, toolView, watchTarget } from './automation-job-backref.tsx'
 import { displayDate, useSessionPage } from './context.ts'
+import { useStudyNotices } from './competitor-study-notices.ts'
 import type { Label } from './messages.ts'
 import { euro } from './order-money.tsx'
 
@@ -53,10 +54,18 @@ export function NotificationBell() {
   const query = useOrganizationNotifications()
   const items = query.data?.items ?? []
   const access = useAccessNotices()
+  const winners = useStudyNotices()
+  const failure = query.error ?? access.error
+  const loading = query.isPending || access.isPending
   const asks = access.data?.items ?? []
   const spending = access.data?.spending ?? []
+  const reports = access.data?.reports ?? []
   const unread =
-    (query.data?.unreadCount ?? 0) + (access.data?.unread ?? 0) + (access.data?.spendingUnread ?? 0)
+    (query.data?.unreadCount ?? 0) +
+    (access.data?.unread ?? 0) +
+    (access.data?.spendingUnread ?? 0) +
+    (access.data?.reportsUnread ?? 0) +
+    winners.length
 
   useEffect(() => {
     if (!open) return
@@ -92,7 +101,7 @@ export function NotificationBell() {
     await queries.invalidateQueries({ queryKey: ['automation-org-notifications'] })
     await queries.invalidateQueries({ queryKey: ['automation-notifications'] })
   }
-  async function readAccess(list: (AccessNotice | SpendingNotice)[]) {
+  async function readAccess(list: (AccessNotice | SpendingNotice | ReportNotice)[]) {
     const ids = list.filter((item) => !item.read).map((item) => item.id)
     if (!ids.length) return
     setProblem(undefined)
@@ -139,6 +148,25 @@ export function NotificationBell() {
         }
   }
   const entries: Entry[] = [
+    ...winners,
+    ...reports.flatMap((item) => {
+      const site = data.sites.find((s) => s.workspaceId === item.workspaceId)
+      if (!site) return []
+      const view = { entry: item.reportId }
+      return [
+        {
+          id: item.id,
+          at: item.at,
+          unread: !item.read,
+          title: t(item.kind === 'approve' ? 'rpClientApproved' : 'rpClientAsked'),
+          hint: item.title,
+          detail: site.domain + ' · ' + item.title,
+          href: href('/berichte', { site: site.workspaceId, ...view }),
+          open: () => openSite(site, '/berichte', view),
+          mark: () => readAccess([item]),
+        },
+      ]
+    }),
     ...asks.map((item) => ({
       id: item.id,
       at: item.at,
@@ -222,7 +250,11 @@ export function NotificationBell() {
               variant="link"
               disabled={!unread}
               onClick={() => {
-                Promise.all([read(items), readAccess([...asks, ...spending])]).catch(() => undefined)
+                Promise.all([
+                  read(items),
+                  readAccess([...asks, ...spending, ...reports]),
+                  ...winners.map(({ mark }) => mark()),
+                ]).catch(() => undefined)
               }}
             >
               {t('autoMarkAllRead')}
@@ -234,14 +266,16 @@ export function NotificationBell() {
               {t(problem)}
             </p>
           )}
-          {query.isError && entries.length === 0 ? (
+          {failure && (
             <p className="nt-note" role="alert">
               <Icon name="error" />
-              {t(errorLabel(query.error))}
+              {t(errorLabel(failure))}
             </p>
-          ) : entries.length === 0 ? (
-            <p className="nt-note">{t(query.isPending ? 'loading' : 'ntEmpty')}</p>
-          ) : (
+          )}
+          {!entries.length && !failure && (
+            <p className="nt-note">{t(loading ? 'loading' : 'ntEmpty')}</p>
+          )}
+          {entries.length > 0 && (
             <ul className="nt-list">
               {entries.slice(0, shown).map((item) => (
                 <li key={item.id}>

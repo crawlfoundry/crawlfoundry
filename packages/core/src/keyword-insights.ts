@@ -206,12 +206,12 @@ export function storedPage(
     })
     const page = reading && Results.parse(reading.value)
     const own = page && bestOrganic(s.domain, { kind: 'serp', value: page })
-    const position = own?.organic ?? point?.position ?? null
+    const position = page ? (own?.organic ?? null) : (point?.position ?? null)
     const at = reading?.at ?? point?.at ?? null
     const results = page?.results ?? []
     return {
       ...answered(s, at),
-      coverage: { known: results.length ? 1 : 0, total: 1 },
+      coverage: { known: page ? 1 : 0, total: 1 },
       missing: page
         ? []
         : [{ fields: ['results'], reason: point ? ('expired' as const) : ('not_measured' as const) }],
@@ -222,6 +222,7 @@ export function storedPage(
       position,
       url: own && !own.cut ? own.url : page ? null : (point?.url ?? null),
       depth: page?.depth ?? point?.depth ?? null,
+      ...(page?.unknown && { unknown: page.unknown }),
       results: results.map(({ absolute, organic, url, title, cut }) => ({
         absolute,
         position: organic,

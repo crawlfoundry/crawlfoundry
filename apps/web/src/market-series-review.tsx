@@ -1,8 +1,9 @@
 import type { MarketSeries } from '@crawlfoundry/contracts/market-series'
-import { Badge, Button, Notice } from '@crawlfoundry/ui'
+import { Badge, Notice, StepForm } from '@crawlfoundry/ui'
+import { Hint, seesRest } from './budget-parts.tsx'
 import { usePage } from './context.ts'
 import { useDeadlines } from './evidence.tsx'
-import { BudgetAmounts, euro, unitPrice, usdCeiling } from './order-money.tsx'
+import { euro, invoiceOf, Price } from './order-money.tsx'
 import { OwnLimit } from './team-spending-request.tsx'
 import { CampaignMarket, intervals, utc } from './series-cadence.tsx'
 import type { Target } from './market-series-data.ts'
@@ -21,8 +22,9 @@ export function SeriesTarget({ domain, market }: Target) {
 }
 
 export function SeriesTerms({ plan, review = false }: { plan: MarketSeries; review?: boolean }) {
-  const { t, site, locale } = usePage()
-  const { maximumRuns, pricing, maximumCents, totalCents, totalExternalUsd, slots } = plan
+  const { t, site, data, locale } = usePage()
+  const payer = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
+  const { maximumRuns, pricing, maximumCents, totalCents, totalExternalUsd } = plan
   return (
     <>
       <div className="feature-row split">
@@ -35,37 +37,30 @@ export function SeriesTerms({ plan, review = false }: { plan: MarketSeries; revi
         {t('dsRowLimit', { rows: plan.rows })} {pricing && t('mlCountryRanks')}
       </p>
       <dl className="confirmation">
-        {pricing && totalExternalUsd !== null ? (
-          <>
-            <dt>{t('mlBase')}</dt>
-            <dd>{unitPrice(pricing.baseUsd, locale)}</dd>
-            <dt>{t('mlPerRow')}</dt>
-            <dd>
-              {plan.rows.toLocaleString(locale)} × {unitPrice(pricing.rowUsd, locale)}
-            </dd>
-            <dt>{t('rcEstimate')}</dt>
-            <dd>{usdCeiling(pricing.externalUsd, locale)}</dd>
-            <dt>{t('rcEstimateTotal')}</dt>
-            <dd>
-              <strong>{usdCeiling(totalExternalUsd, locale)}</strong>
-            </dd>
-            <BudgetAmounts budget={{ maximumCents, eurPerUsd: pricing.eurPerUsd }} />
-          </>
-        ) : (
-          <>
-            <dt>{t('rcPerRun')}</dt>
-            <dd>{euro(maximumCents, locale)}</dd>
-          </>
-        )}
+        <dt>{t('rcPerRun')}</dt>
+        <dd>
+          <Price invoice={pricing && invoiceOf(pricing, plan.rows)}>{euro(maximumCents, locale)}</Price>
+        </dd>
         <dt>{t('dsBudget')}</dt>
         <dd>
-          <strong>{euro(totalCents, locale)}</strong>
+          <strong>
+            <Price
+              invoice={
+                pricing && totalExternalUsd !== null
+                  ? { usd: totalExternalUsd, rate: pricing.eurPerUsd }
+                  : undefined
+              }
+            >
+              {euro(totalCents, locale)}
+            </Price>
+          </strong>
         </dd>
         {review && (
           <>
             <dt>{t('mlBalance')}</dt>
             <dd>
-              <bdi>{site.organization}</bdi> · {euro(plan.availableCents, locale)}
+              <bdi>{site.organization}</bdi> ·{' '}
+              {seesRest(payer) ? euro(plan.availableCents, locale) : <Hint tip={t('buHidden')}>–</Hint>}
             </dd>
           </>
         )}
@@ -76,18 +71,22 @@ export function SeriesTerms({ plan, review = false }: { plan: MarketSeries; revi
           </>
         )}
       </dl>
-      <p className="sub">
-        {t('rcRate', { date: utc(plan.validUntil, locale) })} {pricing && t('odRounding')}
-      </p>
-      <details>
-        <summary>{t('dsDates')}</summary>
-        <ol>
-          {slots.map((at) => (
-            <li key={at}>{utc(at, locale)}</li>
-          ))}
-        </ol>
-      </details>
+      <p className="sub">{t('rcRate', { date: utc(plan.validUntil, locale) })}</p>
     </>
+  )
+}
+
+export function SeriesDates({ slots }: Pick<MarketSeries, 'slots'>) {
+  const { t, locale } = usePage()
+  return (
+    <section>
+      <strong>{t('dsDates')}</strong>
+      <ol className="rc-dates">
+        {slots.map((at) => (
+          <li key={at}>{utc(at, locale)}</li>
+        ))}
+      </ol>
+    </section>
   )
 }
 
@@ -95,13 +94,16 @@ export function SeriesReview({
   plan,
   busy,
   confirm,
+  back,
 }: {
   plan: MarketSeries
   busy: boolean
   confirm: () => void
+  back: () => void
 }) {
   const { t, locale } = usePage()
   const preview = plan.state === 'quoted'
+  const payer = plan.payer ?? (plan.pricing ? 'supplier' : undefined)
   const { expiresAt, maximumCents, availableCents, simulated } = plan
   useDeadlines(preview ? [expiresAt] : plan.slots)
   const next = preview ? plan.firstAt : plan.slots.find((at) => at > Date.now())
@@ -116,56 +118,85 @@ export function SeriesReview({
       : plan.replace
         ? 'dsReplaceConfirm'
         : 'rcActivate'
+  // Why it cannot start stands beside the price.
+  const obstacle = blocked && (
+    <OwnLimit
+      needed={expired || !next || (!preview && !plan.canResume) ? undefined : maximumCents}
+      available={availableCents}
+    >
+      <Notice
+        tone="amber"
+        title={t(
+          expired
+            ? 'koExpired'
+            : !next
+              ? 'dsComplete'
+              : !preview && !plan.canResume
+                ? 'rcResumeUnavailable'
+                : 'mlOverBudget',
+        )}
+      />
+    </OwnLimit>
+  )
   return (
-    <>
-      <SeriesTarget {...plan.selection} />
-      {next && (
-        <strong>
-          {t(preview ? 'rcFirst' : 'rcNext')} · {utc(next, locale)}
-        </strong>
-      )}
-      {!preview && <p>{t('rcProgress', { sent: plan.admitted, total: plan.maximumRuns })}</p>}
-      <SeriesTerms plan={plan} review />
-      {preview && plan.replace && <Notice tone="amber" title={t('dsReplace')} />}
-      <p>{t('dsTerms')}</p>
-      <p className="sub">
-        {simulated
-          ? t('mlTestBudget', { host: plan.host })
-          : t(plan.pricing ? 'mlUsdBilling' : 'mlDirectBilling')}
-      </p>
-      {!simulated && <p>{plan.pricing ? t('mlNativeConsent') : t('mlConsent', { host: plan.host })}</p>}
-      {blocked ? (
-        <OwnLimit
-          needed={expired || !next || (!preview && !plan.canResume) ? undefined : maximumCents}
-          available={availableCents}
-        >
-          <Notice
-            tone="amber"
-            title={t(
-              expired
-                ? 'koExpired'
-                : !next
-                  ? 'dsComplete'
-                  : !preview && !plan.canResume
-                    ? 'rcResumeUnavailable'
-                    : 'mlOverBudget',
-            )}
-          />
-        </OwnLimit>
-      ) : (
-        <div className="actions end">
-          {/* The page keeps its single primary action. Consent stays an explicit second step. */}
-          <Button
-            icon="check"
-            disabled={busy}
-            onClick={() => {
-              if (preview ? Date.now() < expiresAt : next && next > Date.now()) confirm()
-            }}
-          >
-            {t(accept)}
-          </Button>
-        </div>
-      )}
-    </>
+    <StepForm
+      close={back}
+      leave={t('back')}
+      busy={busy}
+      steps={[
+        {
+          id: 'price',
+          label: t('evStepPrice'),
+          ready: !blocked,
+          content: (
+            <>
+              <SeriesTarget {...plan.selection} />
+              {next && (
+                <strong>
+                  {t(preview ? 'rcFirst' : 'rcNext')} · {utc(next, locale)}
+                </strong>
+              )}
+              {!preview && <p>{t('rcProgress', { sent: plan.admitted, total: plan.maximumRuns })}</p>}
+              <SeriesTerms plan={plan} review />
+              {obstacle}
+            </>
+          ),
+        },
+        {
+          id: 'consent',
+          label: t('dsStepConsent'),
+          content: (
+            <>
+              {preview && plan.replace && <Notice tone="amber" title={t('dsReplace')} />}
+              <strong>
+                {t('rcPerRun')} {euro(maximumCents, locale)} · {t('dsBudget')}{' '}
+                {euro(plan.totalCents, locale)}
+              </strong>
+              <SeriesDates slots={plan.slots} />
+              <p>{t('dsTerms')}</p>
+              <p className="sub">
+                {simulated
+                  ? t('mlTestBudget', { host: plan.host })
+                  : t(plan.pricing ? 'mlUsdBilling' : 'mlDirectBilling', undefined, payer)}
+              </p>
+              {!simulated && (
+                <p>{t(plan.pricing ? 'mlNativeConsent' : 'mlConsent', { host: plan.host }, payer)}</p>
+              )}
+              {expired && obstacle}
+            </>
+          ),
+        },
+      ]}
+      finish={{
+        label: t(accept),
+        price: plan.totalCents,
+        icon: 'check',
+        ready: !blocked,
+        quiet: true,
+        run: () => {
+          if (preview ? Date.now() < expiresAt : next && next > Date.now()) confirm()
+        },
+      }}
+    />
   )
 }

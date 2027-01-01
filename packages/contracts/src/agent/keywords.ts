@@ -1,3 +1,4 @@
+import { questionMeasures } from '../keywords.ts'
 import { z } from 'zod'
 import {
   Criterion,
@@ -41,6 +42,7 @@ import {
   rivalLimit,
   SaveStagesInput,
   MetricDetails,
+  QuestionLink,
   Statistics,
 } from '../keywords.ts'
 import { WebsiteDomain } from '../settings.ts'
@@ -59,6 +61,7 @@ import {
 // Rows the examples below name. tests/capabilities/keywords.ts creates them.
 export const sample = {
   keyword: 'a0000000-0000-4000-8000-000000000001',
+  question: 'a0000000-0000-4000-8000-000000000008',
   planned: 'a0000000-0000-4000-8000-000000000002',
   measured: 'a0000000-0000-4000-8000-000000000003',
   deleted: 'a0000000-0000-4000-8000-000000000004',
@@ -100,6 +103,7 @@ export const KeywordFilter = describedBy(
       priority: true,
       positionBand: true,
     }).shape,
+    question: FilterFields.shape.question.describe('true for questions, false for other keywords.'),
     listId: FilterFields.shape.listId.describe(
       'List ID from keyword_groups_list, view lists, or list.id from keyword_groups_save. Use list for a name.',
     ),
@@ -126,6 +130,7 @@ const measuredBy = {
   scale: DataSupplier.optional(),
 }
 export const KeywordItem = z.strictObject({
+  ...questionMeasures,
   id: Id,
   phrase: text,
   market: text,
@@ -252,7 +257,12 @@ export const CompareInput = Market.pick({ market: true, language: true }).extend
   location: Description.optional(),
   domains: z.array(WebsiteDomain).min(1).max(rivalLimit),
 })
-const Rank = z.strictObject({ domain: text, position: number, url: text.nullable() })
+const Rank = z.strictObject({
+  domain: text,
+  position: number,
+  url: text.nullable(),
+  observed: z.boolean().optional(),
+})
 export const Compared = z.strictObject({
   items: z.array(
     z.strictObject({
@@ -366,6 +376,7 @@ export const KeywordRef = Phrase.describe(
 const keywordId = KeywordId
 export const KeywordDetailsInput = z.strictObject({ keywordId: KeywordRef, ...periodInput })
 export const KeywordDetails = z.strictObject({
+  question: QuestionLink.optional(),
   keyword: KeywordItem,
   // What a person or an agent noted about it.
   note: text.nullable(),
@@ -481,6 +492,8 @@ export const OwnMetrics = OwnFigures.extend({ measuredAt: MeasuredInstant }).ref
 export type OwnMetrics = z.infer<typeof OwnMetrics>
 export const AddKeywords = z.strictObject({
   ...market,
+  device: Device.or(z.literal('both')).optional().describe('Website default if omitted.'),
+  location: Description.nullable().optional().describe('Website default if omitted, null for national.'),
   keywords: z
     .array(
       z.strictObject({
@@ -543,7 +556,9 @@ export const AddMeasurement = z.strictObject({
         .min(1)
         .max(100),
     })
-    .refine(({ depth, entries }) => Results.safeParse({ depth, results: entries }).success)
+    .refine(({ depth, entries }) => Results.safeParse({ depth, results: entries }).success, {
+      params: { issue: 'incomplete_positions' },
+    })
     .optional()
     .describe('An own search result, every organic place up to depth.'),
 })

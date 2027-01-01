@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Dialog, Notice } from '@crawlfoundry/ui'
+import { Button, Dialog, Notice, ToolButton } from '@crawlfoundry/ui'
 import type {
   ConfirmKeywordData,
   KeywordDataOrders,
@@ -10,8 +10,11 @@ import type { BatchQuote } from '@crawlfoundry/contracts/keyword-orders'
 import { Cents } from '@crawlfoundry/contracts/access'
 import type { KeywordRow } from '@crawlfoundry/contracts/keywords'
 import { errorLabel, RequestError } from './api.ts'
+import { fewerOf, fitting, limitOf } from './budget-data.ts'
+import { LessButton, LessNote } from './budget-raise.tsx'
+import { payerText } from './balance-wording.ts'
 import { usePage } from './context.ts'
-import { useExpired } from './evidence.tsx'
+import { LoadProblem, useExpired } from './evidence.tsx'
 import { useCommand } from './feature-state.tsx'
 import { checkedBatch, confirmedBatch, refusals, useBatch } from './keyword-orders-batch.tsx'
 import type { OrderAccess } from './keyword-orders.tsx'
@@ -22,7 +25,8 @@ import { OwnLimit } from './team-spending-request.tsx'
 
 // Figures of keywords while two suppliers are connected: one price and one confirmation for both.
 // With one supplier the purchase of keyword-library-price.tsx stays as it is.
-type Offer = { quote: KeywordDataQuote; key: string }
+// less: only the first ones of the selection, by an express choice.
+type Offer = { quote: KeywordDataQuote; key: string; less?: number | undefined }
 
 // A price stays valid for ten minutes and every price is stored by the server, so the same
 // question is asked once. At most ten new ones in five minutes leave room for a real purchase.
@@ -41,17 +45,21 @@ const fresh = (quote: KeywordDataQuote | undefined) =>
 function useQuote(status: OrderAccess, request: KeywordDataQuoteRequest, stamp: string, early: boolean) {
   const { client, site } = usePage()
   const name = [site.workspaceId, site.revision, status.supplied.length, stamp].join('|')
-  const key = name + JSON.stringify(request)
+  const keyOf = (wish: KeywordDataQuoteRequest) => name + JSON.stringify(wish)
+  const key = keyOf(request)
   // By request: a late answer about other keywords never replaces the price of these.
   const [found, setFound] = useState<Record<string, KeywordDataQuote | null>>({})
-  const keep = (quote: KeywordDataQuote | null) => setFound((all) => ({ ...all, [key]: quote }))
+  const [failure, fail] = useState<{ key: string; error: unknown }>()
+  const [attempt, repeat] = useState(0)
+  const keep = (quote: KeywordDataQuote | null, name = key) =>
+    setFound((all) => ({ ...all, [name]: quote }))
   const simulated = status.data?.simulated === true
-  async function load() {
-    const quote = await client.keywordDataQuote(request)
+  async function load(wish = request) {
+    const quote = await client.keywordDataQuote(wish)
     if (quote.workspaceId !== site.workspaceId) throw new RequestError('forbidden')
     if (quote.first) checkedBatch(quote.first, site, simulated)
-    kept.set(key, quote)
-    keep(quote)
+    kept.set(keyOf(wish), quote)
+    keep(quote, keyOf(wish))
     return quote
   }
   useEffect(() => {
@@ -59,17 +67,41 @@ function useQuote(status: OrderAccess, request: KeywordDataQuoteRequest, stamp: 
     const cached = fresh(kept.get(key))
     if (cached) return keep(cached)
     const timer = window.setTimeout(() => {
-      if (mayAsk()) load().catch(() => keep(null))
+      if (mayAsk()) load().catch((error: unknown) => fail({ key, error }))
     }, 700)
     return () => window.clearTimeout(timer)
     // The key holds the whole request.
-  }, [key, early])
+  }, [key, early, attempt])
   const quote = found[key] ?? undefined
-  return { quote, load, current: () => fresh(kept.get(key)), forget: () => kept.delete(key) }
+  return {
+    quote,
+    load,
+    current: () => fresh(kept.get(key)),
+    forget: () => kept.delete(key),
+    error: !quote && failure?.key === key ? failure.error : undefined,
+    retry: () => repeat((n) => n + 1),
+  }
 }
 
 const nothing = (quote: KeywordDataQuote) => !quote.first?.quotes.length && !quote.second
 const waiting = (quote: KeywordDataQuote) => (quote.first?.pending ?? 0) + quote.counts.pending
+
+// The price of a known order. Its place stays free until it arrives, so that nothing moves.
+function Cost({ quote }: { quote: KeywordDataQuote | undefined }) {
+  const { t, locale } = usePage()
+  const most = (cents: number) => t('ppAtMostPrice', { price: euro(cents, locale) })
+  if (!quote)
+    return (
+      <span className="kl-price pending" aria-hidden="true">
+        {most(0)}
+      </span>
+    )
+  return (
+    <span className="kl-price" title={t('klPriceHint')}>
+      {quote.maximumCents ? most(quote.maximumCents) : t('klPriceNone')}
+    </span>
+  )
+}
 
 export function DataOrder({
   status,
@@ -84,6 +116,7 @@ export function DataOrder({
   replaces,
   stays,
   done,
+  head,
 }: {
   status: OrderAccess
   request: KeywordDataQuoteRequest
@@ -100,31 +133,54 @@ export function DataOrder({
   replaces?: number | undefined
   stays?: number | undefined
   done?: ((message: string) => void) | undefined
+  // In a page head: one icon among others, or its one button with words. The price stands inside.
+  head?: 'icon' | 'main' | undefined
 }) {
-  const { t, locale, client } = usePage()
+  const { t, client } = usePage()
   const command = useCommand('kw-data')
   const [offer, prepare] = useState<Offer>()
+  const [buying, setBuying] = useState(false)
+  const priceFailed = !buying && command.error !== undefined
   const [result, record] = useState<KeywordDataOrders>()
   const stamp = rows?.map((row) => row.id + ':' + row.version).join(',') ?? ''
   const price = useQuote(status, request, stamp, !!rows?.length)
   const { quote } = price
   // The order of the second supplier may still run while its keywords have no value yet.
   const running = !!quote && nothing(quote) && waiting(quote) > 0
-  const open = (next: KeywordDataQuote) => prepare({ quote: next, key: crypto.randomUUID() })
+  const ids = request.selection.kind === 'ids' ? request.selection.ids : undefined
+  const open = (next: KeywordDataQuote, less?: number) =>
+    prepare({ quote: next, key: crypto.randomUUID(), less })
+  // A new price in the open window, for all of them or for the first ones only.
+  function reprice(less?: number) {
+    setBuying(false)
+    price.forget()
+    const wish: KeywordDataQuoteRequest =
+      ids && less ? { ...request, selection: { kind: 'ids', ids: ids.slice(0, less) } } : request
+    command.run(
+      () => price.load(wish),
+      (next) => open(next, less),
+    )
+  }
   function close() {
     prepare(undefined)
     record(undefined)
     command.clear()
   }
   function review() {
+    setBuying(false)
     record(undefined)
     const ready = price.current()
     if (ready) return open(ready)
     prepare(undefined)
-    command.run(price.load, open)
+    command.run(
+      () => price.load(),
+      (next) => open(next),
+    )
   }
   // Repeating the confirmation keeps the key, so nothing is ever bought twice.
   function buy({ quote, key }: Offer) {
+    if (priceFailed) return
+    setBuying(true)
     const { first, second, maximumCents } = payable(quote)
     const consent: ConfirmKeywordData = {
       first: first && confirmedBatch(first),
@@ -147,32 +203,39 @@ export function DataOrder({
       },
     )
   }
+  const locked = disabled || running || command.pending || price.error !== undefined
   const shown = running ? t('kdoRunning') : label
+  const cost = !running && !!rows?.length && <Cost quote={quote} />
+  function problem() {
+    if (command.error === undefined) return null
+    return (
+      <div className="kd-buy-body">{priceFailed ? command.priceProblem : command.problemIn(close)}</div>
+    )
+  }
   return (
     <span className="kl-priced">
-      <Button
-        icon={command.pending || running ? 'loading' : icon}
-        variant={offer || disabled || running ? 'plain' : variant}
-        disabled={disabled || running || command.pending}
-        onClick={review}
-      >
-        {shown}
-      </Button>
-      {quote && !running ? (
-        <span className="kl-price" title={t('klPriceHint')}>
-          {quote.maximumCents
-            ? t('ppAtMostPrice', { price: euro(quote.maximumCents, locale) })
-            : t('klPriceNone')}
-        </span>
+      {head === 'icon' ? (
+        <ToolButton
+          icon={icon}
+          label={shown}
+          note={cost || undefined}
+          busy={command.pending || running}
+          disabled={locked}
+          onClick={review}
+        />
       ) : (
-        // The place of the price, so that nothing moves when it arrives.
-        !!rows?.length &&
-        !running && (
-          <span className="kl-price pending" aria-hidden="true">
-            {t('ppAtMostPrice', { price: euro(0, locale) })}
-          </span>
-        )
+        <Button
+          icon={command.pending || running ? 'loading' : icon}
+          variant={offer || disabled || running ? 'plain' : variant}
+          disabled={locked}
+          onClick={review}
+        >
+          {shown}
+          {head && cost && <span className="tool-note">{cost}</span>}
+        </Button>
       )}
+      {!head && cost}
+      {price.error !== undefined && <LoadProblem priceCheck error={price.error} retry={price.retry} />}
       {(offer || command.error !== undefined) && (
         <Dialog title={title ?? t('koRequest')} closeLabel={t('close')} close={close}>
           <div className="stack kd-buy">
@@ -184,7 +247,8 @@ export function DataOrder({
                 gaps={request.source === 'leading'}
                 simulated={status.data?.simulated === true}
                 pending={command.pending}
-                uncertain={command.retryable}
+                priceFailed={priceFailed}
+                uncertain={buying && command.retryable}
                 other={
                   other &&
                   (() => {
@@ -193,10 +257,10 @@ export function DataOrder({
                   })
                 }
                 buy={() => buy(offer)}
-                renew={() => {
-                  price.forget()
-                  review()
-                }}
+                renew={() => reprice(offer.less)}
+                all={ids?.length}
+                less={offer.less}
+                choose={reprice}
                 close={close}
               />
             )}
@@ -213,9 +277,7 @@ export function DataOrder({
                 </div>
               </>
             )}
-            {command.error !== undefined && (
-              <div className="kd-buy-body">{command.problemIn(close)}</div>
-            )}
+            {problem()}
           </div>
         </Dialog>
       )}
@@ -301,8 +363,8 @@ function purchaseLines(
   {
     quote,
     gaps,
-    fees,
-  }: { quote: KeywordDataQuote; gaps: boolean; fees: string | undefined | null | false },
+    batch: { own, rates, fees },
+  }: { quote: KeywordDataQuote; gaps: boolean; batch: ReturnType<typeof useBatch> },
 ) {
   const { first, second, maximumCents } = payable(quote)
   const lines: PurchaseLine[] = []
@@ -312,12 +374,13 @@ function purchaseLines(
       quantity: first.quotes.reduce((sum, item) => sum + quoteCounts(item).units, 0),
       amount: euro(maximumCents - (second?.maximumCents ?? 0), locale),
       note: fees || undefined,
+      ...(own && { usd: own.usd, ...rates }),
     })
   if (second) {
     const filling = !!first && gaps
     const units = t('kdoUnits', {
       units: second.units,
-      price: shortPrice(second.eurPer1000Units, locale, 'EUR'),
+      price: shortPrice(second.eurPer1000Units, locale),
     })
     const price = second.markupPercent
       ? units + ' ' + t('kdoMarkup', { percent: second.markupPercent })
@@ -374,28 +437,98 @@ function Obstacles({
   quote,
   batch,
   reason,
+  renew,
 }: {
   quote: KeywordDataQuote
   batch: ReturnType<typeof useBatch>
   reason: ReturnType<typeof useBatch>['reason'] | undefined
+  renew: () => void
 }) {
   const { t } = usePage()
   const { first } = payable(quote)
+  const other = reason === 'limit' ? undefined : reason
   return (
     <>
       {batch.unpriced && !reason && <Notice tone="amber" title={t('ppUnpriced')} />}
-      {reason && (
+      {other ? (
         <OwnLimit
-          needed={reason === 'balance' || reason === 'limit' ? (batch.needed ?? undefined) : undefined}
+          needed={other === 'balance' ? (batch.needed ?? undefined) : undefined}
           available={batch.available}
         >
-          <Notice tone="amber" title={t(refusals[reason])} />
+          <Notice tone="amber" title={t(refusals[other])} />
+        </OwnLimit>
+      ) : (
+        // One limit for the parts of both suppliers.
+        <OwnLimit
+          needed={quote.maximumCents}
+          available={quote.second ? quote.remainingCents : batch.available}
+          fits={!reason && !quote.blocked}
+          limit={limitOf([{ ...quote, blocked: reason ?? quote.blocked }])}
+          raised={renew}
+        >
+          <Notice tone="amber" title={t('koNoBudget')} />
         </OwnLimit>
       )}
-      {quote.blocked && (
-        <Notice tone="amber" title={t('koNoBudget')} description={first && t('kdoGapsLimit')} />
-      )}
+      {quote.blocked && !reason && first && <p className="sub">{t('kdoGapsLimit')}</p>}
     </>
+  )
+}
+// How many keywords the rest of the limit covers, over the parts of both suppliers.
+function fewerIn({ limit, first, second, maximumCents }: KeywordDataQuote) {
+  if (first?.quotes.length) return fewerOf(limit, first.quotes, maximumCents)
+  return second ? fitting(limit, second.keywords, maximumCents) : 0
+}
+
+function Price({
+  quote,
+  batch,
+  replaces,
+  stays,
+  gaps,
+  price,
+  simulated,
+  note,
+}: {
+  quote: KeywordDataQuote
+  batch: ReturnType<typeof useBatch>
+  replaces: number | undefined
+  stays: number | undefined
+  gaps: boolean
+  price: string
+  simulated: boolean
+  note: string
+}) {
+  const { t, locale, site } = usePage()
+  const { first, second } = payable(quote)
+  const channel = quote.second?.channel
+  const linked = (channel ?? quote.first?.channel) === 'connect'
+  const day = (at: number) => new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(at)
+  function available() {
+    if (!first || channel) return quote.remainingCents
+    return linked ? undefined : batch.available
+  }
+  return (
+    <PurchasePreview
+      icon="refresh"
+      title={t('kbLine', { count: first?.keywords ?? second?.keywords ?? 0 })}
+      detail={replaces ? t('kdoReplaces', { date: day(replaces) }) : t('koMetricsHint')}
+      total={price}
+      totalLabel={t('ppAtMost')}
+      currency="EUR"
+      lines={purchaseLines(t, locale, { quote, gaps, batch })}
+      reused={freeOf(t, day, quote, stays)}
+      payer={first ? batch.payer : payerText(t, channel ?? 'selfhost', site.organization, simulated)}
+      available={available()}
+      limit={linked ? undefined : quote.limit}
+      daily={(!first && !channel) || (!!first && !!batch.own)}
+      // The total is an invoice in dollars only while the second supplier has no part in it.
+      supplier={
+        first && batch.own && !second ? { maximumUsd: batch.own.usd, budget: batch.budget } : undefined
+      }
+      expiresAt={quote.expiresAt}
+      note={note}
+      blocked={(!!first && !!batch.reason) || batch.unpriced || !!quote.blocked}
+    />
   )
 }
 
@@ -406,10 +539,14 @@ function Review({
   gaps,
   simulated,
   pending,
+  priceFailed,
   uncertain,
   other,
   buy,
   renew,
+  all,
+  less,
+  choose,
   close,
 }: {
   quote: KeywordDataQuote
@@ -418,59 +555,39 @@ function Review({
   gaps: boolean
   simulated: boolean
   pending: boolean
+  priceFailed: boolean
   uncertain: boolean
   other: (() => void) | undefined
   buy: () => void
   renew: () => void
+  // The size of a selection made by hand, and how many of it this price is for.
+  all: number | undefined
+  less: number | undefined
+  choose: (count?: number) => void
   close: () => void
 }) {
-  const { t, locale, linked } = usePage()
+  const { t, locale } = usePage()
   const { expiresAt } = quote
   const { first, second, maximumCents } = payable(quote)
   const batch = useBatch(batchOf(quote))
   const expired = useExpired(expiresAt ?? 0) && !uncertain
   const after = remarks(t, quote, batch.notes)
   if (nothing(quote)) return <Nothing quote={quote} after={after} other={other} close={close} />
-  const total = euro(maximumCents, locale)
-  const day = (at: number) => new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(at)
-  const lines = purchaseLines(t, locale, { quote, gaps, fees: batch.fees })
-  const keywords = first?.keywords ?? second?.keywords ?? 0
-  const payer =
-    quote.second?.channel === 'connect'
-      ? t('cnBalanceAt')
-      : first || quote.second?.channel === 'cloud'
-        ? batch.payer
-        : t('ppOwnAccess')
   const reason = first ? batch.reason : undefined
   const blocked = !first && !second
+  const price = euro(blocked ? quote.maximumCents : maximumCents, locale)
+  const limited = reason === 'limit' || (!reason && !!quote.blocked)
+  const fewer = all && limited ? fewerIn(quote) : 0
   return (
     <>
       <div className="kd-buy-body">
         {simulated && <p className="sub">{t('koSimulation')}</p>}
-        <PurchasePreview
-          icon="refresh"
-          title={t('kbLine', { count: keywords })}
-          detail={replaces ? t('kdoReplaces', { date: day(replaces) }) : t('koMetricsHint')}
-          total={blocked ? euro(quote.maximumCents, locale) : total}
-          totalLabel={t('ppAtMost')}
-          currency="EUR"
-          lines={lines}
-          reused={freeOf(t, day, quote, stays)}
-          payer={payer}
-          available={
-            first && !quote.second?.channel
-              ? linked
-                ? undefined
-                : batch.available
-              : quote.remainingCents
-          }
-          daily={!first && !quote.second?.channel}
-          supplier={first && batch.own ? { maximumUsd: batch.own.usd, budget: batch.budget } : undefined}
-          expiresAt={expiresAt}
-          blocked={!!reason || batch.unpriced || !!quote.blocked}
-        />
-        {after && <p className="sub">{after}</p>}
-        <Obstacles quote={quote} batch={batch} reason={reason} />
+        <Price {...{ quote, batch, replaces, stays, gaps, price, simulated }} note={after} />
+        {less && all && !limited && !reason ? (
+          <LessNote count={less} all={all} back={() => choose()} />
+        ) : (
+          <Obstacles quote={quote} batch={batch} reason={reason} renew={renew} />
+        )}
         {uncertain && <Notice tone="amber" title={t('koUncertain')} />}
       </div>
       <div className="actions end">
@@ -480,11 +597,13 @@ function Review({
           </Button>
         )}
         <Button onClick={close}>{t('cancel')}</Button>
-        {!reason && !blocked && (
+        <LessButton count={fewer} choose={() => choose(fewer)} disabled={pending} />
+        {(!reason || limited) && (
           <Button
-            variant="primary"
+            review={confirmLabel() + ':' + price}
+            variant={limited ? 'plain' : 'primary'}
             icon={pending ? 'loading' : 'refresh'}
-            disabled={pending}
+            disabled={pending || priceFailed || !!reason || blocked}
             onClick={expired || batch.unpriced ? renew : buy}
           >
             {confirmLabel()}
@@ -497,6 +616,6 @@ function Review({
     if (expired || batch.unpriced) return t('ppRenew')
     if (uncertain) return t('koRetry')
     if (simulated) return t('koConfirmTest')
-    return t('kdoFetchFor', { price: total })
+    return t('kdoFetchFor', { price })
   }
 }

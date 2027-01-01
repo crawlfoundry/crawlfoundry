@@ -366,6 +366,11 @@ export const connectGrants = billing
     'connect_grant',
     {
       id: uuid().primaryKey(),
+      mailOrigin: text('mail_origin'),
+      mailCheckedAt: millis('mail_checked_at'),
+      mailVerifiedAt: millis('mail_verified_at'),
+      mailProof: text('mail_proof'),
+      mailProbe: text('mail_probe'),
       agreementId: uuid('agreement_id'),
       accountHash: text('account_hash'),
       agreementUntil: millis('agreement_until'),
@@ -527,7 +532,7 @@ export const connectOrders = billing
       index('connect_order_month').on(t.organizationId, t.acceptedAt),
       check(
         'connect_order_source_check',
-        sql`${t.source} in ('keyword','market','discovery','visibility','area','agent','text')`,
+        sql`${t.source} in ('keyword','market','discovery','visibility','area','agent','text','check','local_volume','visibility_app')`,
       ),
       check(
         'connect_order_tariff',

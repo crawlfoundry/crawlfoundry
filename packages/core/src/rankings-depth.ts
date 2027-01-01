@@ -3,6 +3,7 @@ import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { KeywordId, SerpType } from '@crawlfoundry/contracts/keywords'
 import {
   CannibalQuery,
+  exportLimit,
   CompetitorHeatmap,
   CompetitorHeatmapQuery,
   CompetitorOverlap,
@@ -24,7 +25,16 @@ import {
   type Owner,
 } from '@crawlfoundry/contracts/rankings'
 import { RankDepth } from '@crawlfoundry/contracts/keyword-orders'
-import { rankingDepth, rankings, type Principal, type Scope, type Tx } from '@crawlfoundry/database'
+import {
+  agentContext,
+  keywords,
+  rankingDepth,
+  rankings,
+  type Principal,
+  type Scope,
+  type Tx,
+} from '@crawlfoundry/database'
+import { Fault } from './fault.ts'
 
 async function depths(tx: Tx, s: Scope, q: rankings.RowsInput, rows: { id: string }[]) {
   const ids = rows.map((row) => KeywordId.parse(row.id))
@@ -190,7 +200,71 @@ export type Query = <S extends z.ZodType>(
   load: (tx: Tx, s: Scope) => Promise<z.input<S> | undefined>,
 ) => Promise<z.output<S>>
 
+export async function requireIntent(
+  tx: Tx,
+  s: Scope,
+  actor: Principal,
+  q: rankings.RowsInput['filter'],
+) {
+  if (
+    q.intent &&
+    actor.kind !== 'session' &&
+    (await agentContext.withheldKeywordData(tx, s)).includes('metrics')
+  )
+    throw new Fault('not_shared')
+}
+
+const GridFile = CompetitorHeatmap.extend({
+  pageSize: z.int().max(exportLimit),
+  rows: z.array(CompetitorHeatmap.shape.rows.element).max(exportLimit),
+})
+
 export function depthQueries(query: Query) {
+  async function grid(tx: Tx, s: Scope, actor: Principal, q: CompetitorHeatmapQuery, file = false) {
+    await requireIntent(tx, s, actor, q.filter)
+    const data = await rankingDepth.competitorGrid(tx, s, file ? { ...q, pageSize: exportLimit } : q)
+    if (file && data.total > exportLimit) throw new Fault('limit_reached')
+    if (
+      file &&
+      data.rows.length &&
+      !(await keywords.rankingExportAllowed(
+        tx,
+        s,
+        data.rows.map((r) => r.id),
+      ))
+    )
+      throw new Fault('forbidden')
+    const from = await volumesFrom(tx, s, data.rows)
+    return {
+      workspaceId: s.site,
+      period: q.period,
+      hosts: data.hosts,
+      relations: {
+        ahead: data.relations.ahead ?? 0,
+        behind: data.relations.behind ?? 0,
+        onlyThem: data.relations.onlyThem ?? 0,
+        onlyUs: data.relations.onlyUs ?? 0,
+      },
+      page: q.page,
+      pageSize: file ? exportLimit : q.pageSize,
+      total: data.total,
+      rows: data.rows.map((r) => ({
+        id: KeywordId.parse(r.id),
+        phrase: r.phrase,
+        volume: r.volume,
+        ...from({ id: r.id, volume: r.volume }),
+        relation: r.relation,
+        gap: r.gap,
+        own: r.measured && (!r.unclear || r.pos !== null) ? heatCell(r.pos, r.depth) : null,
+        // Without a stored result list nothing is known about the competitors.
+        cells: data.hosts.map((host) =>
+          r.measured && r.results && (!r.unclear || r.hosts[host] !== undefined)
+            ? heatCell(r.hosts[host] ?? null, r.depth)
+            : null,
+        ),
+      })),
+    }
+  }
   return {
     heatmap(actor: Principal, id: WorkspaceId, input: z.input<typeof HeatmapQuery>) {
       const q = HeatmapQuery.parse(input)
@@ -436,37 +510,11 @@ export function depthQueries(query: Query) {
 
     competitorHeatmap(actor: Principal, id: WorkspaceId, input: z.input<typeof CompetitorHeatmapQuery>) {
       const q = CompetitorHeatmapQuery.parse(input)
-      return query(actor, id, CompetitorHeatmap, async (tx, s) => {
-        const data = await rankingDepth.competitorGrid(tx, s, q)
-        const from = await volumesFrom(tx, s, data.rows)
-        return {
-          workspaceId: s.site,
-          period: q.period,
-          hosts: data.hosts,
-          relations: {
-            ahead: data.relations.ahead ?? 0,
-            behind: data.relations.behind ?? 0,
-            onlyThem: data.relations.onlyThem ?? 0,
-            onlyUs: data.relations.onlyUs ?? 0,
-          },
-          page: q.page,
-          pageSize: q.pageSize,
-          total: data.total,
-          rows: data.rows.map((r) => ({
-            id: KeywordId.parse(r.id),
-            phrase: r.phrase,
-            volume: r.volume,
-            ...from(r),
-            relation: r.relation,
-            gap: r.gap,
-            own: r.measured ? heatCell(r.pos, r.depth) : null,
-            // Without a stored result list nothing is known about the competitors.
-            cells: data.hosts.map((host) =>
-              r.measured && r.results ? heatCell(r.hosts[host] ?? null, r.depth) : null,
-            ),
-          })),
-        }
-      })
+      return query(actor, id, CompetitorHeatmap, (tx, s) => grid(tx, s, actor, q))
+    },
+    competitorFile(actor: Principal, id: WorkspaceId, input: z.input<typeof CompetitorHeatmapQuery>) {
+      const q = CompetitorHeatmapQuery.parse({ ...input, page: 1 })
+      return query(actor, id, GridFile, (tx, s) => grid(tx, s, actor, q, true))
     },
 
     serp(actor: Principal, id: WorkspaceId, input: z.input<typeof SerpQuery>) {
@@ -555,12 +603,13 @@ export function depthQueries(query: Query) {
         const data = await rankingDepth.serpPage(tx, s, keyword, until)
         if (!data) return undefined
         const own = rankings.ownHost(s.domain)
-        const fixed = new Set(data.fixed)
         const owner = (host: string | null): Owner => {
           if (!host) return 'unknown'
           const name = host.replace(/^www\./, '')
           if (name === own || name.endsWith('.' + own)) return 'own'
-          return fixed.has(name) ? 'competitor' : 'other'
+          return data.fixed.some((root) => name === root || name.endsWith('.' + root))
+            ? 'competitor'
+            : 'other'
         }
         const items = z
           .array(SerpPage.shape.items.element.omit({ owner: true }))

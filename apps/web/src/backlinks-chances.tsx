@@ -18,7 +18,7 @@ import {
 } from '@crawlfoundry/ui'
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
-import { taskLimit, type LinkActions, type PageTask } from './backlinks-actions.tsx'
+import { canRedirect, taskLimit, type LinkActions, type PageTask } from './backlinks-actions.tsx'
 import { ExportChances, gapChecks, listChecks, useChanceCopy } from './backlinks-chance-export.tsx'
 import { List, NoHit, pageOf, useChange } from './backlinks-chance-list.tsx'
 import { Delta, scaleFloor } from './backlinks-charts.tsx'
@@ -37,6 +37,7 @@ import {
   number,
   pageKey,
   useBacklinks,
+  useLinkSearch,
   type BacklinkTarget,
   type SearchPage,
 } from './backlinks-state.ts'
@@ -48,12 +49,7 @@ import { useSiteQuery } from './feature-state.tsx'
 
 type GapAnswer = Awaited<ReturnType<ReturnType<typeof useBacklinks>['gaps']>>
 type GapRow = GapAnswer['rows'][number]
-type Shared = {
-  target: BacklinkTarget
-  view: BacklinkView
-  packs: Packs
-  actions: LinkActions
-}
+type Shared = { target: BacklinkTarget; view: BacklinkView; packs: Packs; actions: LinkActions }
 const colors = ['d2', 'd5', 'd3', 'd4']
 const paint = (i: number) => 'ln-t-' + (colors[i % colors.length] ?? 'none')
 // The competitors in one order, so each keeps its colour in the chart, the table and the lists.
@@ -340,7 +336,7 @@ export function useGaps({ target, packs }: Pick<Shared, 'target' | 'packs'>) {
   const there = packState(packOf(packs, 'competition')) !== 'withheld' && target.own && !target.at
   // How many domains each filter leaves and how many each competitor has alone.
   const sums = useSiteQuery(
-    ['backlinks-gap-sums', target.domain],
+    ['backlinks-gap-sums', target.domain, there],
     async (signal) => {
       const all = await api.gaps({ limit: 1 }, signal)
       const names = all.compared.map(({ domain }) => domain)
@@ -371,7 +367,7 @@ export function useGaps({ target, packs }: Pick<Shared, 'target' | 'packs'>) {
   }
   const query = { ...shown, limit: size, ...(page > 1 && { cursor: String((page - 1) * size) }) }
   const list = useSiteQuery(
-    ['backlinks-gaps', target.domain, shown, { part: 'gaps', page, size }],
+    ['backlinks-gaps', target.domain, there, shown, { part: 'gaps', page, size }],
     (signal) => api.gaps(query, signal),
     there && names.length > 0 && search.blWin === undefined,
   )
@@ -396,6 +392,7 @@ function GapList({
   const { sums, names, list, filter, sort } = gaps
   const state = packState(packOf(packs, 'competition'))
   const rivals = namedRivals(view, names).filter(({ name }) => names.includes(name))
+  if (search.blAt) return <Quiet title={t('lnGapDomains')} text={t('lnGapsLatest')} />
   if (sums.isError) return <LoadProblem query={sums} />
   if (list.isError) return <LoadProblem query={list} />
   const titles = [t('b2Domain'), t('b2Authority'), t('lnLinked'), t('b2Links'), t('lnSpam')]
@@ -514,8 +511,8 @@ function useLost({ target, view }: Pick<Shared, 'target' | 'view'>) {
   const { page, size } = pageOf(search)
   const sort = lostSorts.find((id) => id === search.blSort) ?? 'authority'
   const request = {
-    domain: target.domain,
-    span: target.span,
+    ...{ domain: target.domain, span: target.span },
+    ...(target.at && { at: target.at }),
     table: 'domains',
     filter: 'lost',
     sort,
@@ -530,7 +527,7 @@ function useLost({ target, view }: Pick<Shared, 'target' | 'view'>) {
         { ...request, page: active ? page : 1, size: (active ? size : 10) as 10 | 25 | 50 },
         signal,
       ),
-    !!view.modules.referrers && !target.at,
+    !!view.modules.referrers,
   )
   return { query, sort, request }
 }
@@ -608,11 +605,8 @@ function LostList({
       chosen={chosen}
       choose={choose}
       empty={
-        data && !data.counts.lost ? (
-          <Quiet
-            title={t('lnNoneLost')}
-            text={t('lnNoneLostText', { date: longDay(view.period.from, locale) })}
-          />
+        data && !data.counts.lost && !search.blText ? (
+          <Quiet title={t('lnNoListedLoss')} />
         ) : (
           <NoHit clear={() => change({ blText: undefined })} />
         )
@@ -641,8 +635,7 @@ function useSitePages(
   const api = useBacklinks()
   const listed = !!(view.modules.linkPages || view.modules.links)
   const request = {
-    domain: target.domain,
-    span: target.span,
+    ...{ domain: target.domain, span: target.span },
     ...(target.at && { at: target.at }),
     table: 'pages',
     filter: 'broken',
@@ -693,17 +686,37 @@ function useSitePages(
   }, [broken.data, pages, view.partialTargets, unlinked])
   const loading = pages === 'loading' || (listed && broken.isPending)
   const total = loading || broken.isError ? undefined : (broken.data?.total ?? 0) + unlinked.length
-  return { rows, total, loading, listed, searched: pages instanceof Map, query: broken }
+  const { search, locale } = usePage()
+  const column =
+    search.blSort && Object.hasOwn(siteSorts, search.blSort)
+      ? (search.blSort as keyof typeof siteSorts)
+      : 'links'
+  const descending = search.direction !== 'asc'
+  const needle = (search.blText ?? '').trim().toLowerCase()
+  const shown = useMemo(() => {
+    if (search.blWin !== 'pages') return rows
+    const value = siteSorts[column]
+    return rows
+      .filter(({ url }) => url.toLowerCase().includes(needle))
+      .toSorted((a, b) => {
+        const [x, y] = [value(a), value(b)]
+        if (x === null || y === null) return Number(x === null) - Number(y === null)
+        const order = typeof x === 'string' ? x.localeCompare(String(y), locale) : x - Number(y)
+        return (descending ? -order : order) || (b.clicks ?? 0) - (a.clicks ?? 0)
+      })
+  }, [rows, needle, column, descending, locale, search.blWin])
+  const searched = pages instanceof Map
+  return { shown, column, descending, total, loading, listed, searched, query: broken }
 }
 type SitePages = ReturnType<typeof useSitePages>
 
 const taskOf = (row: SitePage): PageTask => ({
-  ...{ url: row.url, kind: row.broken ? 'redirect' : 'links', links: row.links },
+  ...{ url: row.url, broken: row.broken, links: row.links },
   ...{ status: row.status, clicks: row.clicks, position: row.position },
 })
 
 function SiteList({
-  site: { rows, loading, listed, searched, query },
+  site: { shown, column, descending, total, loading, listed, searched, query },
   packs,
   actions,
   chosen,
@@ -718,25 +731,10 @@ function SiteList({
   const { t, locale, search } = usePage()
   const change = useChange()
   const { page, size } = pageOf(search)
-  const column =
-    search.blSort && search.blSort in siteSorts ? (search.blSort as keyof typeof siteSorts) : 'links'
-  const descending = search.direction !== 'asc'
-  const needle = (search.blText ?? '').trim().toLowerCase()
-  const shown = useMemo(() => {
-    const value = siteSorts[column]
-    return rows
-      .filter(({ url }) => url.toLowerCase().includes(needle))
-      .toSorted((a, b) => {
-        const [x, y] = [value(a), value(b)]
-        if (x === null || y === null) return Number(x === null) - Number(y === null)
-        const order = typeof x === 'string' ? x.localeCompare(String(y), locale) : x - Number(y)
-        return (descending ? -order : order) || (b.clicks ?? 0) - (a.clicks ?? 0)
-      })
-  }, [rows, needle, column, descending, locale])
   const titles = [t('lnPage'), t('lnReason'), t('b2Links'), t('lnClicks'), t('lnPosition')]
   if (query.isError) return <LoadProblem query={query} />
   if (loading) return <Loading label={t('loading')} />
-  if (!listed && !rows.length)
+  if (!listed && !total)
     return <PackEmpty packs={packs} id="links" label={t('lnOwnPages')} columns={titles} />
   const figure = (value: number | null, digits = 0) =>
     value === null ? '–' : value.toLocaleString(locale, { maximumFractionDigits: digits })
@@ -778,7 +776,7 @@ function SiteList({
                 disabled={actions.tasking}
                 onClick={() => actions.pageTasks([taskOf(row)])}
               >
-                {t(row.broken ? 'lnTaskRedirect' : 'lnTask')}
+                {t(canRedirect(row.status) ? 'lnTaskRedirect' : row.broken ? 'lnCheckPage' : 'lnTask')}
               </Button>
             ),
           },
@@ -797,7 +795,7 @@ function SiteList({
       chosen={chosen}
       choose={choose}
       empty={
-        needle ? (
+        search.blText?.trim() ? (
           <NoHit clear={() => change({ blText: undefined })} />
         ) : (
           <Quiet title={t('lnPagesFine')} text={t(searched ? 'lnPagesFineText' : 'lnPagesNoSearch')} />
@@ -838,17 +836,11 @@ export function ChancesTab({
   const gaps = useGaps(shared)
   const lost = useLost(shared)
   const site = useSitePages(shared, pages)
-  const [text, setText] = useState(search.blText ?? '')
+  const { text, setText, invalid } = useLinkSearch(search.blText ?? '', change)
   const [chosen, choose] = useState<string[]>([])
   const { blOpen, ...listed } = search
   const scope = JSON.stringify(listed)
-  useEffect(() => setText(search.blText ?? ''), [search.blText])
   useEffect(() => choose([]), [scope])
-  useEffect(() => {
-    if (text === (search.blText ?? '')) return
-    const timer = window.setTimeout(() => change({ blText: text || undefined }), 300)
-    return () => window.clearTimeout(timer)
-  })
   const refresh = () => {
     for (const query of [gaps.list, gaps.sums, lost.query, site.query])
       query.refetch().catch(() => undefined)
@@ -880,7 +872,7 @@ export function ChancesTab({
   const tasks = () => {
     const done = (keys: string[]) => choose((current) => current.filter((key) => !keys.includes(key)))
     if (kind === 'pages')
-      return actions.pageTasks(site.rows.filter(({ url }) => chosen.includes(url)).map(taskOf), done)
+      return actions.pageTasks(site.shown.filter(({ url }) => chosen.includes(url)).map(taskOf), done)
     actions.task(chosen, kind === 'lost' ? 'lost' : 'gaps', done)
   }
   return (
@@ -922,7 +914,9 @@ export function ChancesTab({
               placeholder={t('lnSearch')}
               value={text}
               change={setText}
+              invalid={invalid}
             />
+            {invalid && <span role="alert">{t('lnSearchLimit')}</span>}
           </span>
         </div>
         {actions.problem}
@@ -937,7 +931,7 @@ export function ChancesTab({
           lost={kind === 'lost' ? { query: lost.request, data: lost.query.data } : undefined}
           pages={
             kind === 'pages' && site.total !== undefined
-              ? { rows: site.rows, data: site.query.data }
+              ? { rows: site.shown, data: site.query.data }
               : undefined
           }
           asked={exporting}

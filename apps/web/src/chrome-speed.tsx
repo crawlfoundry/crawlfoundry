@@ -2,7 +2,6 @@ import { useMemo, useState, type ReactNode } from 'react'
 import {
   Button,
   DataTable,
-  Dialog,
   EmptyState,
   GhostChart,
   GhostGrid,
@@ -33,7 +32,7 @@ import { speedAxis } from './chrome-speed-axis.ts'
 import { useSpeedFetch } from './chrome-speed-fetch.tsx'
 import { SpeedPagesPanel } from './chrome-speed-pages.tsx'
 import { SpeedCards, SpeedDelta, SpeedScale, SpeedState, type SpeedCard } from './chrome-speed-parts.tsx'
-import { CompetitorPool } from './competitor-pool.tsx'
+import { CompetitorWindow } from './competitor-pool.tsx'
 import { LineChart } from './competitors-chart.tsx'
 import { DomainName } from './competitors-parts.tsx'
 import { displayDate, usePage, type Search } from './context.ts'
@@ -311,17 +310,14 @@ function Rivals({ changed }: { changed: () => void }) {
         {t('csRivals')}
       </Button>
       {state && (
-        <Dialog
-          title={t('csRivals')}
-          closeLabel={t('close')}
-          settled
+        <CompetitorWindow
+          source="analysis"
+          changed={() => setState('changed')}
           close={() => {
             setState(undefined)
             if (state === 'changed') changed()
           }}
-        >
-          <CompetitorPool source="analysis" window changed={() => setState('changed')} />
-        </Dialog>
+        />
       )}
     </>
   )

@@ -144,7 +144,7 @@ const change = z.object({
 })
 const list = z.object({
   items_count: count,
-  total_count: count.optional(),
+  total_count: count.nullish(),
   offset: count.optional(),
   items: z.array(z.unknown()).max(1000).nullable(),
 })
@@ -191,10 +191,11 @@ export function readLinkReport(
     throw new Error('Invalid report scope')
   z.object({ target: z.literal(domain) }).parse(value)
   let partial = false
-  function result(rows: unknown[], total: number) {
+  function result(rows: unknown[], total: number | null | undefined, expected = total) {
     const report = LinkReport.parse({ type, rows })
     if (!linkReportScope(report, domain, day)) throw new Error('Invalid link report data')
-    return { report, total, partial: partial || rows.length < total }
+    partial ||= expected == null ? rows.length > 0 : rows.length < expected
+    return { report, ...(total != null && { total }), partial }
   }
   // The ten largest named groups. Unnamed or cut groups mark the report partial.
   function distribution(raw: Record<string, number | null | undefined>) {
@@ -239,7 +240,7 @@ export function readLinkReport(
     items.length !== data.items_count ||
     items.length > limit ||
     (data.offset ?? offset) !== offset ||
-    (data.total_count !== undefined && items.length > 0 && data.total_count < offset + items.length)
+    (data.total_count != null && items.length > 0 && data.total_count < offset + items.length)
   )
     throw new Error('Invalid row count')
   if (type === 'linkHistory') {
@@ -249,7 +250,7 @@ export function readLinkReport(
     if (
       range.date_from !== body.date_from ||
       range.date_to !== body.date_to ||
-      (data.total_count !== undefined && data.total_count > limit)
+      (data.total_count != null && data.total_count > limit)
     )
       throw new Error('Invalid history range')
     const rows = items.map((item) => {
@@ -257,14 +258,14 @@ export function readLinkReport(
       if (row.date < range.date_from || row.date > range.date_to) throw new Error('Invalid month')
       return { ...values(row, row.backlinks_nofollow), date: row.date }
     })
-    return result(rows, limit)
+    return result(rows, data.total_count, limit)
   }
   if (type === 'linkDays' || type === 'linkChanges') {
     const range = z.object({ date_from: Day, date_to: Day, group_range: z.literal('day') }).parse(value)
     if (
       range.date_from !== body.date_from ||
       range.date_to !== body.date_to ||
-      (data.total_count !== undefined && data.total_count > limit)
+      (data.total_count != null && data.total_count > limit)
     )
       throw new Error('Invalid history range')
     const inside = (date: string) => {
@@ -285,9 +286,8 @@ export function readLinkReport(
         ...(row.lost_referring_domains != null && { lostDomains: row.lost_referring_domains }),
       }
     })
-    return result(rows, limit)
+    return result(rows, data.total_count, limit)
   }
-  if (data.total_count === undefined) throw new Error('Missing report total')
   const rows = items.flatMap((item): unknown[] => {
     if (type === 'referrers') {
       const row = referrer.parse(item)

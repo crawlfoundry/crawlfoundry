@@ -65,10 +65,10 @@ await test('a weakly linked page suggests matching source pages from the same au
   }
 
   await page.goto(
-    t.origin + '/#/audit?site=' + a + '&report=' + auditId + '&ansicht=links&auditMap=depth',
+    t.origin + '/#/audit?site=' + a + '&report=' + auditId + '&ansicht=links&auditMap=depth&filter=all',
   )
   await button('Demo öffnen').click()
-  await show('Interne Autorität')
+  await page.getByRole('columnheader', { name: 'Interne Autorität' }).waitFor()
   // The crawl is complete: every path is listed with a measured click depth and no sample note.
   const depth = page.locator('.audit-depth-panel tbody tr')
   assert.deepEqual((await settle(depth, 5)).sort(), Object.keys(pages).sort())

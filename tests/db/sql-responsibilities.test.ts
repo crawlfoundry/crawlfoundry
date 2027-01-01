@@ -28,6 +28,7 @@ await test('automation admissions and inventory expose only their original entry
       'admit_automation_tracking',
       'admit_automation_report',
       'inventory_facts',
+      'inventory_page_rows',
       'audit_link_depths',
       'spending_visibility',
     ]

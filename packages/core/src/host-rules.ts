@@ -32,25 +32,26 @@ export function httpStep(
   url: string,
   hops: readonly HttpHop[],
   site: (host: string) => boolean,
+  confirmed?: (target: URL) => boolean | undefined,
 ): { state: HttpFacts; next?: never } | { next: string; state?: never } {
   const last = hops.at(-1)
   if (!last) return { state: { state: 'unverified' } }
   const first = hops[0]?.status ?? last.status
-  if (!redirect.has(last.status)) {
-    // 401, 403, 429 and 5xx say nothing about the redirect. 404 or 410 on http means
-    // http does not serve the page, which is the wanted outcome without a redirect.
-    if (last.status === 200) return { state: { state: 'served', status: first } }
-    if (last.status === 404 || last.status === 410)
-      return { state: { state: 'redirect', status: first } }
-    return { state: { state: 'unverified', status: first } }
-  }
+  const open = { state: { state: 'unverified', status: first } } as const
+  if (!redirect.has(last.status))
+    return last.status === 200 ? { state: { state: 'served', status: first } } : open
   const target = last.location ? URL.parse(last.location, url) : null
-  if (!target || target.username || target.password || target.port)
-    return { state: { state: 'elsewhere', status: first } }
-  const stable = hops.every((hop) => !redirect.has(hop.status) || permanent.has(hop.status))
-  if (target.protocol === 'https:' && site(target.hostname))
-    return { state: { state: stable ? 'redirect' : 'temporary', status: first } }
-  if (target.protocol === 'http:' && site(target.hostname) && hops.length < httpHopLimit)
-    return { next: target.href }
-  return { state: { state: 'elsewhere', status: first } }
+  if (!target || target.username || target.password || target.port) return open
+  if (!['https:', 'http:'].includes(target.protocol)) return open
+  const elsewhere = { state: { state: 'elsewhere', status: first } } as const
+  if (!site(target.hostname)) return elsewhere
+  if (target.protocol === 'http:') return hops.length < httpHopLimit ? { next: target.href } : open
+  const initial = new URL(url)
+  const match = confirmed
+    ? confirmed(target)
+    : target.pathname === initial.pathname && target.search === initial.search
+  if (match === undefined) return open
+  if (!match) return elsewhere
+  const temporary = hops.find((hop) => !permanent.has(hop.status))
+  return { state: { state: temporary ? 'temporary' : 'redirect', status: temporary?.status ?? first } }
 }

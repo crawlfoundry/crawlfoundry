@@ -1,6 +1,14 @@
 # Anzeigen und Anleitungen im Chat
 
-Ein verbundenes Programm antwortet mit Text. Manche Programme können die Antwort auch als Anzeige zeigen: eine kleine Seite im Chat mit Diagrammen, Tabellen und Knöpfen. Dieselbe Verbindung bringt Anleitungen mit, damit ein Agent den Weg durch einen ganzen Auftrag kennt. Einrichten musst du beides nicht.
+Manche verbundenen Programme zeigen neben der Textantwort Diagramme, Tabellen und Knöpfe. Über dieselbe Verbindung erhält dein Agent Anleitungen. Du musst dafür nichts zusätzlich einrichten.
+
+## Kurze Anzeigen in der App
+
+Der [Website-Chat](chat.md#eine-zahl-prüfen) nutzt kompakte Fassungen der zwölf Anzeigen mit Diagramm und bis zu fünf Zeilen. Der kostenpflichtige Zeitplan gehört nur zu den Anzeigen verbundener Programme. Prüfe unten Datum und Quelle. Bleibt die Anzeige leer, prüfe Zeitraum, Filter und Zugriff.
+
+Auf den Karten für Keywords und Suchergebnisse steht ein Strich für einen fehlenden Wert. Wenn du dir die Karte vorlesen lässt, hörst du „unbekannt“.
+
+Mit **In der Tabelle zeigen** übernimmst du den vorgeschlagenen Filter für die offenen Rankings derselben Website. Die übrigen Filter bleiben erhalten. Die Karte kann keine Links öffnen, Daten ändern oder etwas kaufen. Die folgenden Aktionen gelten für verbundene Programme.
 
 ## Anzeigen
 
@@ -22,7 +30,7 @@ Ein verbundenes Programm antwortet mit Text. Manche Programme können die Antwor
 
 ### Wo sie funktionieren
 
-Anzeigen folgen dem offenen Standard MCP Apps. Nach Angaben der Hersteller unterstützen ihn Claude im Web und am Desktop, ChatGPT, VS Code mit GitHub Copilot, Microsoft 365 Copilot, Goose und Cursor. Claude Code im Terminal zeigt keine Anzeigen. Ein Programm ohne Anzeigen bekommt dieselbe Antwort als Text, es fehlt nichts.
+Du kannst die Anzeigen bedienen, wenn dein Programm MCP Apps unterstützt. Andernfalls erhältst du dieselben Angaben als Text.
 
 ### Was eine Anzeige darf
 
@@ -54,7 +62,7 @@ Sag den Auftrag in deinen Worten, etwa „Bereite den Monatsbericht für Novembe
 
 ### Drei Wege zu einer Anleitung
 
-1. **Mit der Verbindung.** Programme, die Skills aus einer Verbindung lesen, haben die Anleitungen sofort, zum Beispiel Claude Code ab Version 2.1.331. Es sind immer die deiner Installation.
+1. **Mit der Verbindung.** Programme, die Skills über eine Verbindung lesen können, erhalten die Anleitungen deiner Installation automatisch.
 2. **Aus dem Wissen.** Jedes Programm kann sie mit dem Werkzeug `seo_knowledge` lesen, Ansicht `skill`. Bitte den Agenten um die Anleitung mit ihrem Namen.
 3. **Als Plugin**, für Programme, die nur installierte Skills kennen. Es enthält die Anleitungen, die Verbindung bleibt ein eigener Schritt.
 

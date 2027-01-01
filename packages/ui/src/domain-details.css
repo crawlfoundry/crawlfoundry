@@ -34,7 +34,7 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px 24px;
 }
-@media (max-width: 1100px) {
+@container page (max-width: 1085px) {
   .dv-board {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -60,7 +60,8 @@
    in an ellipsis and show in full in their tooltip. */
 .dv-table {
   margin: 0 calc(-1 * var(--pad));
-  overflow: hidden;
+  /* More columns than room scroll inside the card. */
+  overflow: auto hidden;
 }
 .dv-table td:has(> .dv-kw),
 .dv-table td:has(> .dv-url) {
@@ -186,9 +187,13 @@ a.dv-url:hover {
 }
 .dv-missing-foot {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  & > .btn {
+    flex: none;
+  }
 }
 .dv-empty {
   display: grid;
@@ -212,22 +217,12 @@ a.dv-url:hover {
 }
 
 /* Dialogs. */
-.dv-buy,
-.dv-domain-form {
+.dv-buy {
   display: grid;
   gap: 14px;
 }
 .dv-buy table {
   width: 100%;
-}
-.dv-buy-have {
-  color: var(--sub);
-}
-.dv-buy-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
 }
 .dv-switch {
   display: flex;
@@ -263,19 +258,6 @@ a.dv-url:hover {
 .dv-switch .segment button {
   white-space: nowrap;
 }
-@media (max-width: 560px) {
-  .dv-domain-form .dv-buy-actions .btn {
-    flex-basis: 100%;
-  }
-}
-.dv-domain bdi {
-  display: inline-block;
-  max-width: 7rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: bottom;
-}
 .dv-card-foot {
   display: flex;
   justify-content: flex-end;
@@ -298,7 +280,7 @@ a.dv-url:hover {
   overflow: hidden;
   contain: size;
 }
-@media (max-width: 1100px) {
+@container page (max-width: 1085px) {
   .dv-fit {
     contain: none;
     min-height: 0;
@@ -336,16 +318,6 @@ a.dv-url:hover {
 .dv-state-text.bad,
 .dv-renew.bad {
   color: var(--viz-bad-text);
-}
-.dv-stand {
-  align-self: center;
-  color: var(--sub);
-  font-size: 0.84rem;
-  /* Another day or month never moves the head. */
-  font-variant-numeric: tabular-nums;
-  min-width: 6.4em;
-  text-align: end;
-  white-space: nowrap;
 }
 
 /* "All 120 ›" below a card and the full lists. */
@@ -482,12 +454,6 @@ dialog:has(.dv-list-dialog) {
 .dv-fit .dv-table tbody tr {
   height: var(--dv-fit-row, auto);
 }
-/* The head carries six tabs, period, domain, schedules and the refresh price in one
-   row: the period buttons keep little more than their text width. */
-.dv .page-head .period-picker .segment .btn {
-  min-width: 0;
-  padding-inline: 0.35rem;
-}
 /* Purchase dialog: only buyable sections are rows, nothing scrolls sideways. */
 .dv-buy table {
   table-layout: fixed;
@@ -500,10 +466,6 @@ dialog:has(.dv-list-dialog) {
 .dv-buy td {
   width: 6.5rem;
 }
-.dv-buy .check-control {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
 /* Name, rows and price share the first line. The formula below them may reach
    under the numbers, so that a phone does not break it. */
 .dv-buy tbody :is(th, td) {
@@ -515,51 +477,9 @@ dialog:has(.dv-list-dialog) {
   line-height: 1.4;
   white-space: nowrap;
 }
-.dv-buy-reused {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  cursor: help;
-}
-.dv-buy-reused svg,
-.dv-buy-sum svg {
-  flex: none;
-  width: 15px;
-  height: 15px;
-}
-.dv-buy-reused svg {
-  color: var(--viz-good-text);
-}
-.dv-buy-sum {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-  cursor: help;
-}
-.dv-buy-sum svg {
-  color: var(--sub);
-}
-.dv-buy-actions {
-  display: inline-flex;
-  gap: 10px;
-  flex-wrap: wrap;
-}
 @media (max-width: 560px) {
   .dv-buy th:not(:first-child),
   .dv-buy td {
     width: 4.5rem;
   }
-  .dv-buy-actions {
-    width: 100%;
-  }
-  .dv-buy-actions .btn {
-    flex: 1 1 auto;
-  }
-}
-/* Wide enough for market, sum and both buttons in one row. */
-dialog:has(.dv-buy) {
-  width: min(52rem, calc(100vw - 2 * var(--gap)));
-  max-width: none;
 }

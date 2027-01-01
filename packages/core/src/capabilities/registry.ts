@@ -26,7 +26,12 @@ import type { Database, Principal } from '@crawlfoundry/database'
 export type Channel = keyof typeof pageSizes
 export type ConnectionActor = Extract<Principal, { kind: 'api' | 'mcp' }>
 export type RunActor = Extract<Principal, { kind: 'own_agent' }>
-export type Actor = ConnectionActor | RunActor
+export type ChatActor = Extract<Principal, { kind: 'chat' }>
+// The person who reads the answer to an own question again.
+export type PersonActor = Extract<Principal, { kind: 'session' }>
+export type Actor = ConnectionActor | RunActor | ChatActor | PersonActor
+export const isConnection = (actor: Actor): actor is ConnectionActor =>
+  actor.kind === 'api' || actor.kind === 'mcp'
 export type RunAccess = Pick<Connection, 'organizationId' | 'rights'> & {
   id?: never
   sites: [Connection['sites'][number]]
@@ -43,6 +48,8 @@ export type Call<R extends Reach = 'site'> = {
   readonly actor: Actor
   readonly channel: Channel
   readonly connection: Connection | RunAccess
+  // The ID visible through /me when the call uses a customer grant.
+  readonly parentConnectionId?: string
   readonly site: R extends 'site' ? CallSite : undefined
   readonly origin: string
   // Only with paged. after is what the capability answered as next. fields are the values of a
@@ -67,9 +74,10 @@ export function purchaseService(service: PurchaseService | undefined) {
   if (!service) throw new Fault('forbidden')
   return service
 }
-// Everything beside data is optional and ends up in the frame of the answer.
 export type Answer<T> = {
   data: T
+  // Only the final page may mark the notifications it contains.
+  markRead?: () => Promise<unknown>
   period?: { period: Period; compare?: Period | null; interval?: Interval } | undefined
   asOf?: number | null | undefined
   source?: DataSource | undefined
@@ -162,6 +170,23 @@ export type Capability = {
   run: (call: Call<Reach>, input: Record<string, unknown>) => Promise<Answer<Record<string, unknown>>>
 }
 
+// Only directory reads may span the customers of a grouped connection.
+export const wholeTeam = (id: string) =>
+  [
+    'team.invoices',
+    'team.billing_report',
+    'team.invoice_file',
+    'team.member_spending',
+    'team.modules',
+    'team.installations',
+    'team.closures',
+    'actions.schedule_save',
+  ].includes(id)
+export const readsDirectory = (id: string) =>
+  wholeTeam(id) ||
+  ['sites.list', 'sites.figures', 'sites.my_activity', 'sites.my_budget', 'sites.disconnect'].includes(
+    id,
+  )
 // Where the paths of a capability begin.
 export const bases: Record<Reach, string> = {
   site: '/api/v1/sites/{siteId}',
@@ -293,7 +318,21 @@ export function capability<I extends z.ZodObject, O extends z.ZodObject, R exten
     usual,
     columns,
     rest: { method: rest.method, path: rest.path, params, status: rest.status ?? 200 },
-    untrusted: spec.untrusted ?? [],
+    untrusted: [
+      ...(spec.untrusted ?? []),
+      // Text from suppliers and saved places in a price, alone or inside another answer.
+      ...(Object.is(spec.output, PurchasePreview)
+        ? ['omitted.phrases', 'schedule.grid.location', 'exploration', 'comparison.charges.invoice']
+        : []),
+      ...(spec.output.shape.purchase instanceof z.ZodNullable &&
+      Object.is(spec.output.shape.purchase.unwrap(), PurchasePreview)
+        ? [
+            'purchase.schedule.grid.location',
+            'purchase.exploration',
+            'purchase.comparison.charges.invoice',
+          ]
+        : []),
+    ],
     home,
     idempotent: spec.idempotent ?? (spec.right === 'read' || ['PUT', 'DELETE'].includes(rest.method)),
     additive: spec.right === 'read' || (spec.additive ?? false),
@@ -314,6 +353,7 @@ export type Tool = {
   title: Texts
   text: Texts
   core: boolean
+  additional?: true
   area: Place
   right: AgentRight
   reach: Reach
@@ -349,8 +389,29 @@ export function tool(info: ToolInfo, use: Capability | Choices): Tool {
   }
 }
 
+// Keep the same scope and permission for every choice in a tool.
+function additionalTools(area: Place, title: Texts, entries: Capability[]) {
+  const groups = Map.groupBy(entries, (entry) => entry.reach + '_' + entry.right)
+  return Array.from(groups, ([group, uses]) => {
+    const first = uses[0]!
+    const name = area + '_' + group
+    if (uses.length === 1) return tool({ name, title: first.title, text: first.text }, first)
+    const choices = Object.fromEntries(
+      uses.map((use) => [use.id.slice(area.length + 1).replaceAll('.', '_'), use]),
+    )
+    invariant(Object.keys(choices).length === uses.length, name, 'duplicate choice')
+    const describe = (language: keyof Texts) => uses.map((use) => use.title[language]).join(' · ')
+    const text = { de: describe('de'), en: describe('en') }
+    const bundle = tool(
+      { name, title, text },
+      first.right === 'read' ? { view: choices } : { action: choices },
+    )
+    return { ...bundle, additional: true as const }
+  })
+}
+
 export type Area = { area: Place; title: Texts; tools: Tool[]; capabilities: Capability[] }
-// rest: capabilities without a tool of their own. through: the last day with data of all that
+// rest: capabilities grouped by scope and right. through: the last day with data of all that
 // take a period and name none themselves.
 export function area(
   name: Place,
@@ -368,7 +429,12 @@ export function area(
     if (through && entry.reach === 'site') entry.through ??= through
     if (today && entry.reach === 'site') entry.today = today
   }
-  return { area: name, title, tools, capabilities }
+  return {
+    area: name,
+    title,
+    tools: [...tools, ...additionalTools(name, title, rest)],
+    capabilities,
+  }
 }
 
 export type Registry = { areas: Area[]; tools: Tool[]; capabilities: Capability[] }
@@ -396,7 +462,7 @@ const ownReads: Partial<Record<Place, string[]>> = {
     ...['actions.change', 'actions.changes', 'actions.repository', 'actions.runs', 'actions.run'],
     ...['actions.files', 'actions.contents'],
   ],
-  audit: ['audit.preview', 'audit.recheck_preview', 'audit.index_now'],
+  audit: ['audit.public_status', 'audit.preview', 'audit.recheck_preview', 'audit.index_now'],
   search_console: ['search_console.connection', 'search_console.properties', 'search_console.bing'],
   visitors: ['visitors.sources', 'visitors.properties', 'visitors.live'],
   knowledge: [],
@@ -417,10 +483,67 @@ export function allowedFor(role: OwnRole, capability: Capability): boolean {
   if (right !== 'read') return false
   return ownReads[area]?.includes(id) === false
 }
+// Site reads for chat only. Keep in sync with app.chat_reader.
+const chatReads: Partial<Record<Place, string[]>> = {
+  backlinks: [
+    'backlinks.overview',
+    'backlinks.history',
+    'backlinks.composition',
+    'backlinks.domains',
+    'backlinks.links',
+    'backlinks.anchors',
+    'backlinks.pages',
+    'backlinks.changes',
+    'backlinks.sources',
+    'backlinks.imports',
+    'backlinks.second_source',
+  ],
+  ai_visibility: [
+    'ai_visibility.summary',
+    'ai_visibility.share_of_voice',
+    'ai_visibility.prompts',
+    'ai_visibility.prompt',
+    'ai_visibility.answers',
+    'ai_visibility.answer',
+    'ai_visibility.results',
+    'ai_visibility.changes',
+    'ai_visibility.measurements',
+    'ai_visibility.citations',
+    'ai_visibility.cited_domains',
+  ],
+  local: [
+    'local.summary',
+    'local.days',
+    'local.timeline',
+    'local.measurements',
+    'local.measurement',
+    'local.points',
+    'local.competitors',
+    'local.businesses',
+    'local.profiles',
+    'local.profile',
+    'local.reviews',
+  ],
+  reports: ['reports.list', 'reports.content'],
+}
+
+// Saved studies, beside what the chat shares with autonomous agents in this area.
+const chatStudies = ['study_list', 'study_detail', 'study_pages'].map((name) => 'competitors.' + name)
+
+function chatRead(entry: Capability) {
+  if (entry.reach !== 'site') return false
+  const reads = chatReads[entry.area]
+  if (!reads)
+    return chatStudies.includes(entry.id) || !!entry.own?.some((name) => allowedFor(name, entry))
+  return !entry.prices && !entry.outward && entry.rest.method === 'GET' && reads.includes(entry.id)
+}
+
 // What a run may read now. areas are those of its agent whose module is on.
 export const readable = (
-  role: OwnRole,
+  role: OwnRole | 'chat',
   areas: readonly AgentArea[],
   entry: Capability,
 ): entry is Capability & { area: AgentArea } =>
-  entry.right === 'read' && allowedFor(role, entry) && areas.some((area) => area === entry.area)
+  entry.right === 'read' &&
+  areas.some((area) => area === entry.area) &&
+  (role === 'chat' ? chatRead(entry) : allowedFor(role, entry))

@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { readiness } from './agent-readiness.ts'
 import type { Page } from 'playwright'
 import { SetModelSelection } from '@crawlfoundry/contracts/agent-model-catalog'
 import { AgentsView, RunsView } from '@crawlfoundry/contracts/agents'
 import { Accepted } from '@crawlfoundry/contracts/audit'
+import { CompanyOverview } from '@crawlfoundry/contracts/company'
 import { policy } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { openDatabase } from '@crawlfoundry/database'
 import { sampleSource } from '@crawlfoundry/worker/sample'
 import { product } from './product.ts'
+import { back } from './shell.ts'
 
 const modelsLoading = 'Die Liste der KI-Modelle wird noch geladen'
 const option = (model: string, name: string, tier: string, cost: number) => ({
@@ -89,6 +92,7 @@ await test('a team is set up in three steps, survives a failure and starts withi
   await click('Agent hinzufügen')
   assert.equal(await dialog.getByText('Beobachter', { exact: true }).count(), 0)
   await dialog.getByText('Linkaufbau', { exact: true }).click()
+  await dialog.getByRole('button', { name: 'Weiter' }).click()
   await dialog.getByRole('button', { name: 'Agent hinzufügen', exact: true }).click()
   await main.getByRole('checkbox', { name: 'Linkaufbau' }).waitFor()
   await screens('agents-setup-team')
@@ -101,7 +105,7 @@ await test('a team is set up in three steps, survives a failure and starts withi
   assert.equal(await main.getByText('bis 6,00 €', { exact: true }).count(), 5)
 
   // Another page and a reload keep the setup.
-  await page.getByRole('main').getByRole('button', { name: 'Zurück zum Action Center' }).click()
+  await back(page, 'Action Center')
   await visible('Deine Einrichtung wartet auf dich')
   await page.reload()
   await visible('Deine Einrichtung wartet auf dich')
@@ -113,12 +117,7 @@ await test('a team is set up in three steps, survives a failure and starts withi
       response: await route.fetch(),
       status: 200,
       contentType: 'application/json',
-      json: {
-        organizationId: org,
-        reason,
-        source: { kind: 'own_key', options: [{ kind: 'own_key', ready: true, blockedBy: [] }] },
-        place: { kind: 'crawlfoundry', blockedBy: [] },
-      },
+      json: readiness(org, { reason }),
     }),
   )
   await page.reload()
@@ -276,12 +275,17 @@ async function answer(page: Page, path: string, reply: (method: string, body: un
   await page.route('**' + path, async (route) => {
     const request = route.request()
     const body: unknown = request.postData() ? request.postDataJSON() : undefined
-    await route.fulfill({
-      response: await route.fetch({ method: 'GET', postData: '' }),
-      status: 200,
-      contentType: 'application/json',
-      json: reply(request.method(), body),
-    })
+    const response = await route.fetch({ method: 'GET', postData: '' })
+    try {
+      await route.fulfill({
+        response,
+        status: 200,
+        contentType: 'application/json',
+        json: reply(request.method(), body),
+      })
+    } finally {
+      await response.dispose()
+    }
   })
 }
 
@@ -293,11 +297,10 @@ await test('one readiness notice explains the limit, service outage and missing 
   const confirm = main.locator('.ac-steps-bar').getByRole('button', { name: 'Bestätigen' })
   let key = ['key_missing']
   let service = ['service_silent']
-  await answer(page, '/agents/readiness', () => ({
-    organizationId: org,
-    source: { kind: 'own_key', options: [{ kind: 'own_key', blockedBy: key }] },
-    place: { kind: 'crawlfoundry', blockedBy: service },
-  }))
+  // As the server answers: the first thing in the way is also the reason of the whole team.
+  await answer(page, '/agents/readiness', () =>
+    readiness(org, { key, service, reason: key[0] ?? service[0] ?? null }),
+  )
   await page.goto(site.origin + '/#/action?site=' + a + '&action=einrichtung')
   await visible('Es ist noch kein KI-Zugang hinterlegt')
   key = ['key_limit']
@@ -329,7 +332,7 @@ await test('one readiness notice explains the limit, service outage and missing 
 })
 
 await test('models per agent and the own computer fit into the same three steps', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, click, visible, dialog, screens } = p
   const { a, org } = site.fixture
   const main = page.getByRole('main')
@@ -350,7 +353,7 @@ await test('models per agent and the own computer fit into the same three steps'
   await answer(page, '/organizations/' + org + '/computer', () => ({
     organizationId: org,
     canManage: true,
-    subscription: false,
+    subscription: true,
     commands: { start: 'probe start', login: 'probe login', remove: 'probe remove' },
     computer,
   }))
@@ -412,8 +415,19 @@ await test('models per agent and the own computer fit into the same three steps'
   await visible('Welches KI-Programm nutzt du?')
   assert.equal(await main.getByText('Modelle selbst wählen').count(), 0)
   await screens('agents-setup-connect')
+  await visible('Von Anthropic. Mit deinem Abo oder einem API-Schlüssel.')
   await click('Computer verbinden')
+  const consent = dialog.getByRole('checkbox', { name: /Darf nach Zeitplan laufen/ })
+  assert.equal(await consent.isChecked(), false)
+  await consent.check()
+  const pairing = page.waitForRequest((r) => r.url().endsWith('/computer/code') && r.method() === 'POST')
+  await dialog.getByRole('button', { name: 'Befehl anzeigen' }).click()
+  const request = (await pairing).postDataJSON() as { allowScheduled?: boolean }
+  assert.equal(request.allowScheduled, true)
   await dialog.getByText('probe connect ABCD').waitFor()
+  const poll = page.waitForResponse(
+    (r) => r.request().method() === 'GET' && r.url().endsWith('/organizations/' + org + '/computer'),
+  )
   computer = {
     computerId: '0b0e7a53-3f0e-4c52-9f0e-111111111111',
     platform: 'windows',
@@ -423,9 +437,11 @@ await test('models per agent and the own computer fit into the same three steps'
     signIn: { state: 'in', method: 'key' },
     models: [],
     until: null,
+    unsuited: 0,
     lastSeenAt: Date.now(),
     state: 'ready',
   }
+  assert.equal((await poll).status(), 200)
   await dialog.getByText('Dein Computer ist verbunden').waitFor()
   await dialog.getByRole('button', { name: 'Fertig' }).click()
   await next.click()
@@ -503,21 +519,20 @@ await test('a new team reads the website first and plans after the company profi
     if (method === 'PUT') models.selection = SetModelSelection.parse(body).selection
     return models
   })
-  await answer(page, '/agents/readiness', () => ({
-    organizationId: org,
-    source: { kind: 'own_key', options: [{ kind: 'own_key', ready: true, blockedBy: [] }] },
-    place: { kind: 'crawlfoundry', blockedBy: [] },
-  }))
+  await answer(page, '/agents/readiness', () => readiness(org))
   const company = {
     workspaceId: a,
     canManage: true,
+    stamp: null,
+    accepted: null,
+    outdated: [],
     profile: null as unknown,
     goal: null,
     proposal: null as unknown,
     rejectedAt: null,
     analysis: null as string | null,
   }
-  await answer(page, '/workspaces/' + a + '/company', () => company)
+  await answer(page, '/workspaces/' + a + '/company', () => CompanyOverview.parse(company))
   await answer(page, '/workspaces/' + a + '/company/analysis', () => {
     company.analysis = task
     return { status: 'created', packageId: task }
@@ -585,10 +600,22 @@ await test('a new team reads the website first and plans after the company profi
   await screens('agents-plan-reading')
 
   // The waiting proposal is the one main action of the plan.
+  company.analysis = null
   company.proposal = {
     id: task,
+    packageId: task,
+    createdAt: Date.now(),
     changedSince: false,
-    body: { statements: [{ field: 'offer', text: 'Pflegt Gärten', sources: [] }], questions: [] },
+    body: {
+      statements: [
+        {
+          field: 'offer',
+          text: 'Pflegt Gärten',
+          sources: [{ source: 'site_pages', ref: 'https://garten.example/', quote: 'Pflegt Gärten' }],
+        },
+      ],
+      questions: [],
+    },
   }
   await page.reload()
   await main.getByRole('button', { name: 'Firmenprofil prüfen' }).waitFor()
@@ -599,8 +626,8 @@ await test('a new team reads the website first and plans after the company profi
   const pane = main.getByRole('region', { name: 'Vorschlag der Agenten' })
   await answer(page, '/workspaces/' + a + '/company/decision', () => {
     company.proposal = null
-    company.profile = { id: task, version: 0 }
-    return { status: 'accepted' }
+    company.profile = { id: task, version: 0, updatedAt: Date.now() }
+    return { status: 'accepted', profileVersion: 0 }
   })
   await pane.getByLabel('Marke').fill('Garten')
   await pane.getByLabel('Zielgruppe').fill('Menschen mit Garten')

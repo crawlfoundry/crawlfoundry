@@ -1,5 +1,12 @@
-import { importLimit, normalize, type KeywordId, type Market } from '@crawlfoundry/contracts/keywords'
-import { RequestError, type workspaceApi } from './api.ts'
+import {
+  importLimit,
+  importRows,
+  normalize,
+  type KeywordId,
+  type Market,
+} from '@crawlfoundry/contracts/keywords'
+import type { workspaceApi } from './api.ts'
+import { RequestError } from './api-response.ts'
 
 // Adopts keywords that have no ID yet, such as rows of the domain profile, and
 // takes exactly that change back. Nothing here buys data.
@@ -40,11 +47,14 @@ export async function lookup(
   phrases: readonly string[],
   signal: AbortSignal,
 ) {
+  if (phrases.length > importRows) throw new RequestError('invalid_request')
   const found = new Map<string, KeywordId | null>()
   const queue = chunks(phrases, importLimit)
   const work = async () => {
     for (let part = queue.shift(); part; part = queue.shift()) {
+      signal.throwIfAborted()
       const { ids } = await api.lookupKeywords({ ...market, phrases: part }, signal)
+      if (ids.length !== part.length) throw new RequestError('proxy')
       part.forEach((phrase, i) => found.set(phrase, ids[i] ?? null))
     }
   }

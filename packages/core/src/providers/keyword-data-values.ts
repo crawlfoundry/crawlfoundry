@@ -11,7 +11,9 @@ import {
 } from '@crawlfoundry/contracts/keywords'
 import { outboundPolicy } from '@crawlfoundry/contracts/network'
 import { PagePath } from '@crawlfoundry/contracts/fetch'
+import { googleRedirect } from './dataforseo-products.ts'
 import { hundredths, type Target } from './keyword-data-protocol.ts'
+import { storedOverview } from './visibility-dataforseo.ts'
 import { readFeatures, readHosts, readTypes } from './rank-features-parser.ts'
 
 export type Observation = {
@@ -22,13 +24,17 @@ export type Observation = {
   urlsReduced?: true
 }
 
+// The supplier's clock can run ahead of ours, and a fast answer then seems to come from the future.
+// Up to five minutes count as now. The answer is paid and must not be lost for that.
+const clockDrift = 5 * 60_000
 export const utc = z
   .string()
   .regex(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \+00:00$/)
   .transform((s) => s.slice(0, 19).replace(' ', 'T') + '.000Z')
   .pipe(z.iso.datetime())
   .transform(Date.parse)
-  .refine((n) => n >= 946684800000 && n <= Date.now())
+  .refine((n) => n >= 946684800000 && n <= Date.now() + clockDrift)
+  .transform((n) => Math.min(n, Date.now()))
 
 const google = z.literal('google')
 const count = Statistics.shape.volume.unwrap()
@@ -103,7 +109,7 @@ const items = z.object({
   items_count: z.int().nonnegative(),
   items: z.array(z.unknown()).max(250).nullable(),
 })
-const overview = items.extend({ se_type: google })
+const overview = items.extend({ se_type: google, total_count: z.int().nonnegative().nullish() })
 const identity = z.object({
   se_type: google,
   keyword: z.string().max(512),
@@ -125,7 +131,13 @@ export function readOverview(result: unknown, targets: readonly Target[]): Obser
   )
     return failed()
   const rows = group.data.items ?? []
-  if (rows.length !== group.data.items_count || rows.length > targets.length) return failed()
+  const total = group.data.total_count
+  if (
+    rows.length !== group.data.items_count ||
+    rows.length > targets.length ||
+    (total != null && (rows.length > total || (!rows.length && total > 0)))
+  )
+    return failed()
   const requested = new Set(targets.map((t) => normalize(t.phrase)))
   const found = new Map<string, Observation>()
   for (const row of rows) {
@@ -177,7 +189,12 @@ function line(value: unknown, max: number) {
     .replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, ' ')
     .replace(/\s+/gu, ' ')
     .trim()
-  return text ? text.slice(0, max) : null
+  return (
+    text
+      .slice(0, max)
+      .replace(/\p{Cs}/gu, '')
+      .trimEnd() || null
+  )
 }
 // Titles of the first organic results (provider data).
 const titled = 20
@@ -249,13 +266,11 @@ export function publicUrl(raw: unknown, indexedDomain?: unknown) {
 // published. A cut address is never the start page and never becomes a link.
 export type ResultPage = { url: string; reduced: boolean; cut: boolean }
 const authority = /^https?:\/\/([^/?#]+)/i
-// Redirects of the search engine itself hide the owner of the result.
-const redirect = /^https?:\/\/(?:www\.)?google\.[a-z.]{2,6}\/(?:goto|url|aclk)(?:[/?#]|$)/i
 const bareHost = (host: string) => host.replace(/^www\./, '')
 
 // The page of a search result. null: the owner of the place is unknown.
 export function resultPage(raw: unknown, indexedDomain?: unknown): ResultPage | null {
-  if (typeof raw !== 'string' || redirect.test(raw)) return null
+  if (typeof raw !== 'string' || googleRedirect(raw)) return null
   const clean = publicUrl(raw, indexedDomain)
   if (clean && PublicPage.safeParse(clean.url).success) return { ...clean, cut: false }
   const host = authority.exec(raw)?.[1]
@@ -394,7 +409,6 @@ function readOrganic(data: z.infer<typeof search>) {
       ...(page.cut && { cut: true as const }),
     })
   }
-  if (!results.length && unknown.length) return reject('result_url')
   return { results, unknown, verified, reduced, lastPage, pages }
 }
 
@@ -436,6 +450,10 @@ export function readResults(result: unknown, target: Asked, depth: number, domai
     return reject('page_coverage', results.length)
   const whole = short && data.pages_count === depth / 10
   const features = readFeatures(verified, data.item_types, domain)
+  const overview =
+    features.ai && features.ai !== 'absent'
+      ? Results.shape.overview.safeParse(storedOverview(result)).data
+      : undefined
   const questions = serpPhrases(verified, 'people_also_ask')
   const related = serpPhrases(verified, 'related_searches')
   const types = readTypes(verified, data.item_types)
@@ -450,6 +468,7 @@ export function readResults(result: unknown, target: Asked, depth: number, domai
     ...(unknown.length && { unknown }),
     ...(searched && { searched }),
     ...(Object.keys(features).length && { features }),
+    ...(overview && { overview }),
     ...(questions.length && { questions }),
     ...(related.length && { related }),
     ...(types && { types }),

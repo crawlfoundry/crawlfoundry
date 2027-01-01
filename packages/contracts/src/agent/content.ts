@@ -1,11 +1,13 @@
 import { z } from 'zod'
-import { searchTerm } from './common.ts'
 import { AuditId, UrlId, WorkspaceId } from '../access.ts'
 import { Day, Window } from '../analytics.ts'
-import { DocumentId, plainText, shortText } from '../documents.ts'
+import { CheckPlace, FactConflict, place } from '../content-gate.ts'
+import { DocumentId, plainText, Profile, shortText } from '../documents.ts'
 import { Rule } from '../evidence.ts'
 import { Intent, Market, Phrase } from '../keyword-filters.ts'
 import { SerpType } from '../rank-features-schema.ts'
+import { searchTerm } from './common.ts'
+export { CheckPlace, ContentGate, FactConflict } from '../content-gate.ts'
 export * from './content-score.ts'
 
 // Content of the own website for people and their agents: inventory, care list,
@@ -64,6 +66,7 @@ export const CareReason = Rule.or(
     'shared_queries',
     'fewer_clicks',
     'lower_position',
+    'seasonal',
     'long_sentences',
     'long_paragraphs',
     'no_subheadings',
@@ -245,19 +248,6 @@ export const CheckAddress = z.strictObject({
   purpose: shortText(1000).optional(),
 })
 export type CheckAddress = z.infer<typeof CheckAddress>
-// Paragraph from 1 and the words themselves, so the place can be found again.
-const place = z.strictObject({ paragraph: z.int().positive(), quote: text(300) })
-export const FactConflict = place.extend({
-  // A hint to look at, never a verdict.
-  kind: z.enum(['number', 'brand']),
-  fact: z.strictObject({
-    documentId: DocumentId,
-    title: text(200),
-    quote: text(300),
-    updatedAt: time,
-  }),
-})
-export type FactConflict = z.infer<typeof FactConflict>
 export const RuleHint = z.strictObject({
   id: text(40),
   topic: text(100),
@@ -280,13 +270,19 @@ export const ContentCheck = z.strictObject({
   // Findings of the site audit rules, only for an address.
   findings: z.array(Rule),
   // Paragraphs with a number and no link next to it.
-  unproven: z.array(place).max(50),
-  conflicts: z.array(FactConflict).max(50),
+  unproven: z.array(CheckPlace).max(50),
+  conflicts: z.array(FactConflict).max(100),
   // Confirmed facts the text was compared with. Null without access to the knowledge.
   facts: count.nullable(),
   rules: z.array(RuleHint).max(12),
 })
 export type ContentCheck = z.infer<typeof ContentCheck>
+const paragraphs = z.array(text(contentTextLimit)).max(contentTextLimit)
+export const ContentComparison = ContentCheck.extend({ paragraphs })
+export const PageComparison = z.strictObject({
+  check: ContentCheck,
+  page: ContentCheck.shape.address.unwrap().extend({ paragraphs }),
+})
 
 // Internal links. The ID names source and target, so a decision survives the next audit.
 export const LinkSuggestionId = z
@@ -435,6 +431,7 @@ export const ContentBriefBody = z.strictObject({
       ...measured,
     })
     .nullable(),
+  words: Profile.shape.words,
   // Confirmed company facts and rules, word for word.
   facts: z
     .array(

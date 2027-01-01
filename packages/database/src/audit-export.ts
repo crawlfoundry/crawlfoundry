@@ -28,7 +28,15 @@ export async function findingPages(
   rule?: Rule,
 ) {
   return tx
-    .select({ ordinal: pages.ordinal, path: urls.path, status: pages.status, issues: pages.issues })
+    .select({
+      ordinal: pages.ordinal,
+      urlId: pages.urlId,
+      path: urls.path,
+      host: sql<string | null>`(SELECT h.name FROM data.site_host h
+        WHERE h.workspace_id=${urls.workspaceId} AND h.id=${urls.host})`,
+      status: pages.status,
+      issues: pages.issues,
+    })
     .from(pages)
     .innerJoin(urls, and(eq(urls.workspaceId, pages.workspaceId), eq(urls.id, pages.urlId)))
     .where(

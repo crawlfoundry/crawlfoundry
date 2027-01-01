@@ -18,8 +18,7 @@ import {
 import { operatorUsers as records, type Database, type Principal } from '@crawlfoundry/database'
 import { digest } from './access.ts'
 import { Fault } from './fault.ts'
-import { enqueueMail } from './mail.ts'
-import { link, personMail } from './person-mail.ts'
+import { linkRoute, queueInvitation, queuePerson } from './person-mail.ts'
 
 function session(actor: Principal) {
   if (actor.kind !== 'session') throw new Fault('forbidden')
@@ -36,12 +35,16 @@ function permitted<T>(value: T | null): T {
 }
 // The database checks the operator, the live session and every rule again and
 // records who did what. This layer creates links and hands them to the mail
-// queue in the same transaction. No answer ever contains one.
-export function operatorUserService(db: Database, origin: string) {
+// queue in the same transaction. Manual delivery requires a separate code.
+export function operatorUserService(db: Database, origin: string, key?: Buffer) {
   return {
     async users(actor: Principal, search: OperatorUserSearch): Promise<OperatorUsers> {
       const input = OperatorUserSearch.parse(search)
-      return permitted(await db.read(session(actor), (tx) => records.users(tx, input)))
+      return db.read(session(actor), async (tx) => {
+        const users = permitted(await records.users(tx, input))
+        const via = await linkRoute(tx, 'invite', origin)
+        return { ...users, ...(via === 'connect' || via === 'copy' ? { invitation: via } : {}) }
+      })
     },
     async user(actor: Principal, id: string): Promise<OperatorUser> {
       return db.read(session(actor), async (tx) => {
@@ -68,16 +71,17 @@ export function operatorUserService(db: Database, origin: string) {
           settle(await records.clearFactor(tx, id, revision, change.reason))
           return { user: permitted(await records.user(tx, id)) }
         }
-        const token = change.action === 'resetPassword' ? randomBytes(32).toString('base64url') : null
-        const ticket = token && digest(token)
+        const ticket = change.action === 'resetPassword' ? digest(randomBytes(32).toString('hex')) : null
         const contact = settle(await records.change(tx, id, revision, change, ticket))
-        if (token) {
-          const queued = await enqueueMail(tx, queue, {
-            key: 'password-reset:' + ticket,
+        if (ticket) {
+          const queued = await queuePerson(tx, queue, key, {
+            key: 'reset-asked:' + ticket,
             to: contact.email,
-            ...(await personMail(tx, contact.email, 'reset', link(origin, '/reset', token), language)),
+            template: 'resetAsked',
+            language,
           })
           if (!queued) throw new Fault('mail_unavailable')
+          if ('issue' in queued) throw new Fault('limit_reached')
         }
         return { user: permitted(await records.user(tx, id)) }
       })
@@ -92,17 +96,18 @@ export function operatorUserService(db: Database, origin: string) {
       const ticket = digest(token)
       return db.write(session(actor), async (tx, queue) => {
         const { expiresAt, organization } = settle(await records.invite(tx, input, ticket))
-        const queued = await enqueueMail(tx, queue, {
+        if (!key) throw new Fault('mail_unavailable')
+        if (input.copy) {
+          if ((await linkRoute(tx, 'invite', origin)) !== 'copy') throw new Fault('mail_unavailable')
+          return { expiresAt, token }
+        }
+        const queued = await queueInvitation(tx, queue, key, {
           key: 'invitation:' + ticket,
           to: input.email,
-          ...(await personMail(
-            tx,
-            input.email,
-            'invite',
-            link(origin, '/invite', token),
-            language,
-            organization,
-          )),
+          origin,
+          token,
+          language,
+          name: organization,
         })
         if (!queued) throw new Fault('mail_unavailable')
         return { expiresAt }

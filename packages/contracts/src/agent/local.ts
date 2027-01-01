@@ -39,7 +39,16 @@ import { PlaceBlock, PlaceCode, PlaceList, PlaceQuery } from '../market-places.t
 import { DecimalAmount } from '../order-money.ts'
 import { Cadence } from '../rank-campaigns.ts'
 import { WebsiteDomain } from '../settings.ts'
-import { Day, Id, Instant, Interval, intervalInput, periodInput, searchTerm } from './common.ts'
+import {
+  Day,
+  GivenInstant,
+  Id,
+  Instant,
+  Interval,
+  intervalInput,
+  periodInput,
+  searchTerm,
+} from './common.ts'
 import { maxCents } from './purchases.ts'
 import { Place } from './rankings.ts'
 
@@ -358,6 +367,9 @@ const planned = {
     .describe('Distance from the centre to the farthest point in metres, 5000 if left out.'),
   depth: AreaDepth.optional().describe('Results per point for web results, 20 if left out.'),
   cadence: Cadence.optional().describe('How often a confirmed schedule measures, monthly if left out.'),
+  firstAt: GivenInstant.nullable()
+    .optional()
+    .describe('First date in UTC, up to 90 days ahead. Null starts on confirmation.'),
   maximumRuns: z
     .int()
     .min(1)
@@ -545,7 +557,7 @@ export const GridPreview = z.strictObject({
   gridId: AreaScheduleId.optional().describe(
     'A saved grid from local_get (view grids). Leave out to name a place with the other fields.',
   ),
-  ...AddGrid.omit({ cadence: true, maximumRuns: true }).partial().shape,
+  ...AddGrid.omit({ cadence: true, maximumRuns: true, firstAt: true }).partial().shape,
   keywords: AreaKeywordList.optional().describe(
     'Needed without gridId. With gridId some of its keywords, all if left out.',
   ),
@@ -555,6 +567,13 @@ export const GridPreview = z.strictObject({
   ),
 })
 export type GridPreview = z.infer<typeof GridPreview>
+export const GridSchedulePreview = GridOnly.extend({
+  version: ChangeGrid.shape.version,
+  resume: z
+    .boolean()
+    .optional()
+    .describe('Required to continue a paused or blocked grid at its next date.'),
+})
 export const SearchPreview = z.strictObject({
   phrase: Phrase.describe('Name of the business, or what it offers.'),
   place: PlaceCode.describe('Code of the town from local_businesses (view places).'),

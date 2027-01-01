@@ -9,6 +9,7 @@ import {
   ActionMenu,
   Button,
   DataTable,
+  Dialog,
   EmptyState,
   Field,
   GhostTable,
@@ -16,12 +17,15 @@ import {
   Notice,
   PageHeader,
   Panel,
+  Select,
+  ToolButton,
   type Column,
   type MenuAction,
 } from '@crawlfoundry/ui'
 import { initials } from './agents-labels.ts'
+import { useBudgets } from './budget-parts.tsx'
 import { displayDate } from './context.ts'
-import { useDeadlines } from './evidence.tsx'
+import { LoadProblem, useCommand, useDeadlines } from './evidence.tsx'
 import type { Label } from './messages.ts'
 import type { OrganizationPage } from './organization-context.ts'
 import { assignable, editable, scopes, transferable, type Access } from './team-access.ts'
@@ -32,7 +36,8 @@ import { MoreSpending } from './team-spending-request.tsx'
 import { invitedSpending, memberSpending, spends } from './team-spending.tsx'
 
 type Props = OrganizationPage<TeamView>
-type ListProps = { page: Props; open: (intent: Intent) => void }
+type TeamAction = Intent | { action: 'budget'; userId: string }
+type ListProps = { page: Props; open: (intent: TeamAction) => void; delegated?: Set<string> }
 type Invitation = TeamView['invitations'][number]
 // Members and invitations share one table, so every group has the same columns.
 type Row = {
@@ -128,7 +133,7 @@ function Group({
   )
 }
 
-function useRows({ page, open }: ListProps) {
+function useRows({ page, open, delegated }: ListProps) {
   const { t, view, data, locale } = page
   const { organization, invitations } = view
   const self = data.identity.subject
@@ -168,6 +173,14 @@ function useRows({ page, open }: ListProps) {
         icon: 'edit',
         act: () => open({ action: 'permissions', member: entry }),
       })
+      const manages = entry.role === 'member' && entry.level === 'manage' && view.sites.length > 0
+      if (delegated?.has(id) || manages)
+        actions.push({
+          id: 'budget',
+          label: t('tmBudgets'),
+          icon: 'edit',
+          act: () => open({ action: 'budget', userId: id }),
+        })
       if (transferable(view, self, entry))
         actions.push({
           id: 'transferOwner',
@@ -214,7 +227,7 @@ function useRows({ page, open }: ListProps) {
     if (assignable(view, permission))
       actions.push({
         id: 'renew',
-        label: t(view.mail ? 'tmResend' : 'tmRenew'),
+        label: t(entry.delivery === 'failed' ? 'tmCopy' : view.mail ? 'tmResend' : 'tmRenew'),
         icon: 'refresh',
         act: () => open({ action: 'renew', invitation: entry }),
       })
@@ -237,7 +250,15 @@ function useRows({ page, open }: ListProps) {
         </strong>
       ),
       note:
-        expiresAt <= deadline ? t('tmExpired') : t('tmValidUntil', { date: short.format(expiresAt) }),
+        expiresAt <= deadline
+          ? t('tmExpired')
+          : entry.delivery
+            ? t(
+                ({ pending: 'tmMailed', sent: 'tmDelivered', failed: 'tmDeliveryFailed' } as const)[
+                  entry.delivery
+                ],
+              )
+            : t('tmValidUntil', { date: short.format(expiresAt) }),
       access: permission,
       spending: spends(permission) ? invitedSpending(entry.spending, t, locale) : '–',
       last:
@@ -254,10 +275,11 @@ function useRows({ page, open }: ListProps) {
   return { member, invitation, self }
 }
 
-function Lists({ page, open }: ListProps) {
+function Lists(props: ListProps) {
+  const { page } = props
   const { t, view, locale } = page
   const { organization, members, invitations } = view
-  const { member, invitation } = useRows({ page, open })
+  const { member, invitation } = useRows(props)
   const [query, setQuery] = useState('')
   const people = members.filter((entry) => entry.role === 'member')
   const search = query.trim().toLocaleLowerCase(locale)
@@ -384,15 +406,102 @@ function Alone({ page, open }: ListProps) {
   )
 }
 
+function BudgetAccess({
+  page,
+  query,
+  userId,
+  close,
+}: {
+  page: Props
+  query: ReturnType<typeof useBudgets>
+  userId: string
+  close: (result?: Label) => void
+}) {
+  const { t, view } = page
+  const { organization } = view
+  const member = view.members.find((entry) => entry.id === userId)
+  const command = useCommand(userId)
+  const [chosen, choose] = useState('')
+  const [revision] = useState(organization.revision)
+  const budgets = query.data
+  const assigned = new Set(
+    budgets?.delegates.filter((item) => item.userId === userId).map((item) => item.workspaceId),
+  )
+  const active = new Set(
+    budgets?.items.filter((item) => item.kind === 'workspace').map((item) => item.target),
+  )
+  // An old permission can still be withdrawn after the person's scope changes.
+  const sites = view.sites.filter(({ workspaceId, customerId }) => {
+    if (assigned.has(workspaceId)) return true
+    if (!active.has(workspaceId) || member?.role !== 'member' || member.level !== 'manage') return false
+    return (
+      member.scope === 'all' ||
+      (member.scope === 'site' && member.targets.includes(workspaceId)) ||
+      (member.scope === 'customer' && customerId !== null && member.targets.includes(customerId))
+    )
+  })
+  const site = sites.find((item) => item.workspaceId === chosen) ?? sites[0]
+  const stale = revision !== organization.revision || revision !== budgets?.revision || !member
+  const dismiss = () => {
+    if (!command.busy) close()
+  }
+  function save() {
+    if (!site || stale) return
+    const workspaceId = site.workspaceId
+    const enabled = !assigned.has(workspaceId)
+    command.run(
+      () => page.change({ action: 'budgetDelegate', workspaceId, userId, enabled }),
+      () => close(enabled ? 'tmBudgetGranted' : 'tmBudgetRevoked'),
+    )
+  }
+  return (
+    <Dialog title={t('tmBudgets')} close={dismiss} closeLabel={t('close')}>
+      <div className="stack">
+        {query.isError ? (
+          <LoadProblem query={query} />
+        ) : !budgets || query.isPlaceholderData ? (
+          <p>{t('loading')}</p>
+        ) : stale ? (
+          <Notice alert title={t('tmStale')} />
+        ) : !site ? (
+          <p>{t('tmNoBudgetSite')}</p>
+        ) : (
+          <>
+            <p>{t('tmBudgetHelp', { email: member.email })}</p>
+            <Select
+              label={t('sites')}
+              value={site.workspaceId}
+              disabled={command.busy}
+              options={sites.map((s) => ({ value: s.workspaceId, label: s.domain }))}
+              change={(id) => choose(id)}
+            />
+            {command.error !== undefined && <LoadProblem error={command.error} />}
+            <div className="actions end">
+              <Button disabled={command.busy} onClick={dismiss}>
+                {t('cancel')}
+              </Button>
+              <Button variant="primary" disabled={command.busy} onClick={save}>
+                {t(assigned.has(site.workspaceId) ? 'tmBudgetRevoke' : 'tmBudgetGrant')}
+              </Button>
+            </div>
+          </>
+        )}
+      </div>
+    </Dialog>
+  )
+}
+
 function TeamPage(page: Props) {
   const { t, view, data } = page
   const { organization } = view
   const admin = canAdminister(organization)
   const alone = admin && organization.solo && !view.invitations.length
+  const budgets = useBudgets(organization, admin && !alone && view.sites.length > 0)
+  const delegated = new Set(budgets.data?.delegates.map((item) => item.userId))
   const own = view.members.find((entry) => entry.id === data.identity.subject)
-  const [dialog, setDialog] = useState<Intent>()
+  const [dialog, setDialog] = useState<TeamAction>()
   const [message, setMessage] = useState<Label>()
-  function open(intent: Intent) {
+  function open(intent: TeamAction) {
     setMessage(undefined)
     setDialog(intent)
   }
@@ -407,23 +516,24 @@ function TeamPage(page: Props) {
         actions={
           <>
             {admin && own && organization.role !== 'owner' && own.spending.mode !== 'unlimited' && (
-              <MoreSpending organization={organization} />
+              <MoreSpending head organization={organization} />
             )}
             {organization.role !== 'owner' && (
-              <Button icon="logout" onClick={() => open({ action: 'leave' })}>
-                {t('tmLeave')}
-              </Button>
-            )}
-            {!alone && scopes(view).length > 0 && (
-              <Button
-                icon="plus"
-                variant={dialog ? 'plain' : 'primary'}
-                onClick={() => open({ action: 'invite' })}
-              >
-                {t('tmInvite')}
-              </Button>
+              <ToolButton icon="logout" label={t('tmLeave')} onClick={() => open({ action: 'leave' })} />
             )}
           </>
+        }
+        main={
+          !alone &&
+          scopes(view).length > 0 && (
+            <Button
+              icon="plus"
+              variant={dialog ? 'plain' : 'primary'}
+              onClick={() => open({ action: 'invite' })}
+            >
+              {t('tmInvite')}
+            </Button>
+          )
         }
       />
       {message && <Notice title={t(message)} icon="done" tone="teal" />}
@@ -431,11 +541,15 @@ function TeamPage(page: Props) {
       {alone ? (
         <Alone page={page} open={open} />
       ) : admin ? (
-        <Lists page={page} open={open} />
+        <Lists page={page} open={open} delegated={delegated} />
       ) : (
         <OwnAccess page={page} open={open} />
       )}
-      {dialog && <TeamDialog key={dialog.action} page={page} intent={dialog} close={close} />}
+      {dialog?.action === 'budget' ? (
+        <BudgetAccess page={page} query={budgets} userId={dialog.userId} close={close} />
+      ) : (
+        dialog && <TeamDialog key={dialog.action} page={page} intent={dialog} close={close} />
+      )}
     </div>
   )
 }

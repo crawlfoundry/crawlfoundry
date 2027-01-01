@@ -1,15 +1,110 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import type { z } from 'zod'
 import { Client } from 'pg'
 import { BacklinkConsent, BacklinkPackageQuery } from '@crawlfoundry/contracts/agent/market-data'
+import { CheckAdopted, CheckOffer, CheckRequest } from '@crawlfoundry/contracts/domain-checks'
 import { BacklinkView } from '@crawlfoundry/contracts/backlinks'
 import { connectSearch } from '../db/index-fixture.ts'
 import { result, searchOn, storeReport } from '../db/measured-fixture.ts'
 import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 import { backlinkWorkspace, seedBacklinks } from './backlinks-seed.ts'
+
+await test('a longer list uses the site budget, can be dismissed and is adopted only on request', async () => {
+  await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
+  const { site, page, dialog } = p
+  const { ws, own } = await backlinkWorkspace(p)
+  await seedBacklinks(site.urls.migrate, ws, own.domain, [], {
+    long: true,
+    only: (name) => name.startsWith('Lange Liste'),
+  })
+  let buys = 0
+  let copies = 0
+  page.on('request', (request) => {
+    if (request.url().endsWith('/checks/buy')) buys++
+    if (request.url().endsWith('/adopt-check')) copies++
+  })
+  await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blTable=links')
+  const ask = page.getByRole('button', { name: 'Ganze Liste holen' })
+  const confirm = dialog.getByRole('button', { name: /^Für höchstens .+ prüfen$/u })
+  await ask.click()
+  await confirm.waitFor()
+  await dialog.getByRole('button', { name: 'Abbrechen' }).click()
+  assert.equal(buys, 0)
+  const price = page.waitForResponse((response) => response.url().endsWith('/checks/quote'))
+  await ask.click()
+  const response = await price
+  assert.deepEqual(CheckRequest.parse(response.request().postDataJSON()), {
+    site: ws,
+    check: { kind: 'links', domain: own.domain, modules: [{ module: 'links', rows: 3000 }] },
+  })
+  const offer = CheckOffer.parse(await response.json())
+  assert.equal(offer.state, 'offer')
+  assert.ok(offer.cents > 0)
+  const buy = page.waitForRequest((request) => request.url().endsWith('/checks/buy'))
+  await confirm.click()
+  const { id, priceVersion, maximumCents } = offer.quote
+  assert.deepEqual((await buy).postDataJSON(), { id, priceVersion, maximumCents })
+  const take = dialog.getByRole('button', { name: 'Daten übernehmen' })
+  await take.waitFor({ timeout: 90_000 })
+  assert.equal(copies, 0)
+  const adoption = page.waitForResponse((r) => r.url().endsWith('/' + ws + '/adopt-check'))
+  await take.click()
+  const saved = CheckAdopted.parse(await (await adoption).json())
+  assert.ok(saved.copied > 0)
+  assert.equal(saved.workspaceId, ws)
+  assert.deepEqual([buys, copies], [1, 1])
+  p.clean()
+})
+
+await test('the disavow download needs a fresh export decision after the warning', async () => {
+  await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
+  const { site, page, dialog } = p
+  const { ws, own } = await backlinkWorkspace(p)
+  await seedBacklinks(site.urls.migrate, ws, own.domain, [])
+  await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blTable=domains')
+  const row = page.locator('.ln-panel .ln-table tbody tr').first()
+  await row.getByRole('checkbox').check()
+  const domain = await row.locator('[data-row]').first().getAttribute('data-row')
+  assert.ok(domain)
+  const picked = page.getByRole('region', { name: 'Auswahl' })
+  let checks = 0
+  let downloads = 0
+  page.on('download', () => downloads++)
+  await page.route('**/domain-profile/export', async (route) => {
+    checks++
+    assert.partialDeepStrictEqual(route.request().postDataJSON(), {
+      kind: 'backlinks',
+      table: 'domains',
+      domain: own.domain,
+    })
+    await route.fulfill({ response: await route.fetch(), json: { allowed: checks === 2 } })
+  })
+  const save = async () => {
+    const name = 'Disavow-Datei'
+    const action = picked.getByRole('button', { name })
+    if (await action.isVisible()) await action.click()
+    else {
+      await picked.getByRole('button', { name: 'Mehr' }).click()
+      await picked.getByRole('menuitem', { name }).click()
+    }
+    await dialog.getByText(/manuellen Maßnahme.*ersetzt/).waitFor()
+    await dialog.getByRole('button', { name }).click()
+  }
+  await save()
+  await page.getByRole('alert').first().waitFor()
+  assert.equal(downloads, 0)
+  const file = page.waitForEvent('download')
+  await save()
+  const download = await file
+  assert.equal(download.suggestedFilename(), 'disavow.txt')
+  assert.equal(await readFile(await download.path(), 'utf8'), 'domain:' + domain + '\n')
+  assert.deepEqual([checks, downloads], [2, 1])
+  p.clean()
+})
 
 await test('5,000 long search addresses stay out of the backlink request', async () => {
   await using p = await product(undefined, undefined, undefined, { marketPurchases: true, open: false })

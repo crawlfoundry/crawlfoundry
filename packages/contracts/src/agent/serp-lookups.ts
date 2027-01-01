@@ -60,6 +60,9 @@ export type ResultPagesOrder = z.infer<typeof ResultPagesOrder>
 export const ResultHistoryOrder = z.strictObject(wanted)
 export type ResultHistoryOrder = z.infer<typeof ResultHistoryOrder>
 
+// A missing position is inconclusive when one of the first ten owners is unknown.
+export const CourseUnknown = z.array(z.int().min(1).max(10)).min(1).max(10).optional()
+
 // The first ten results of one month. depth: organic results of that page.
 export const PastPage = z.strictObject({
   at: z.int().positive(),
@@ -112,7 +115,8 @@ const lookup = z.strictObject({
   device: Device,
   location: text.nullable(),
   measuredAt: Instant,
-  // Own organic place. Null: not among the first depth results.
+  // A missing position is inconclusive while a place has no known owner. Null: all are known.
+  unknown: z.array(z.int().min(1).max(100)).min(1).max(100).nullable(),
   position: number,
   url: text.nullable(),
   // Results that were checked. 0: the search engine showed none.

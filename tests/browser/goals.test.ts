@@ -8,6 +8,7 @@ import { googleVisits, type VisitsOptions } from '../google-visits.ts'
 import { pictures } from './browser.ts'
 import { overviewFixture } from './overview-fixture.ts'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 const last = '2026-11-17'
 
@@ -168,10 +169,10 @@ await test('channel, part, steps and figure choose together, and nothing moves',
   })
 
   await suite.test('dark, in English and on a phone', async () => {
-    await p.click('Dunkle Darstellung')
+    await switchTheme(p.page, 'dark')
     await shot('goals-dark')
     await shot('goals-dark', 390)
-    await page.getByRole('button', { name: /EN$/ }).click()
+    await switchLanguage(p.page, 'EN')
     await main.getByRole('heading', { name: 'From channel to goal' }).waitFor()
     await screens('goals-en')
     await page.goto(site.origin + '/#/uebersicht?tab=ziele&zeit=365&site=' + site.fixture.a)

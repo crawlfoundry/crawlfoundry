@@ -62,7 +62,7 @@ await test('Public JavaScript rendering requires fresh consent and only limits t
   assert.ok(!(await sitemap.isChecked()))
   await consent.check()
   await sitemap.check()
-  await dialog.getByText(/Wenn die Startseite.*Das Seitenlimit bleibt gleich/).waitFor()
+  await dialog.getByText(/interne Links Vorrang.*bis zu 500 untergeordnete Sitemaps/).waitFor()
   const rendered = await attempt()
   const request = PublicAudit.parse(rendered.postDataJSON())
   assert.equal(request.approvalId, grant.profile.approvalId)
@@ -170,7 +170,9 @@ await test('authorized interactive rendering reaches the stored audit and report
             ? '<html lang="de">' +
               (pair
                 ? ''
-                : '<link rel="canonical" href="/garten/"><link rel="alternate" hreflang="en" href="/garten/">') +
+                : '<link rel="canonical" href="/garten/"><link rel="alternate" hreflang="en" href="' +
+                  fixture.origin +
+                  '/garten/">') +
               '<title>Statischer Garten</title><body><script>document.title="Garten im Browser";document.body.insertAdjacentHTML("beforeend",\'<a href="/garten/">Garten</a>\')</script>'
             : '<html lang="' + (pair ? 'de' : 'en') + '"><title>Garten im Browser</title>'
         return Promise.resolve({

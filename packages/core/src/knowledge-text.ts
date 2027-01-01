@@ -1,4 +1,5 @@
-import { parse, type DefaultTreeAdapterTypes as Tree } from 'parse5'
+import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { parse, children } from './page-parser.ts'
 import { z } from 'zod'
 import { Proposal, StatementArea } from '@crawlfoundry/contracts/website-knowledge'
 import { plain } from './text-request.ts'
@@ -42,7 +43,10 @@ function lines(text: string) {
     const kept = ['']
     for (const sentence of plain(line).split(/(?<=[.!?])\s+|(?<=[。！？])/u))
       if (instruction(sentence)) kept.push('')
-      else kept.push([kept.pop(), sentence].filter(Boolean).join(' '))
+      else {
+        const last = kept.at(-1)!
+        kept[kept.length - 1] = last ? last + ' ' + sentence : sentence
+      }
     return kept.filter(Boolean)
   })
 }
@@ -64,7 +68,7 @@ export function visibleText(html: string) {
     found.push(text)
     size += text.length + 1
   }
-  // An explicit stack, because a hostile page can be nested deeper than the call stack.
+  // Visit nested blocks in document order.
   const stack: (Tree.Node | (() => void))[] = [parse(html)]
   while (stack.length && size + line.length < readChars) {
     const node = stack.pop()!
@@ -84,7 +88,7 @@ export function visibleText(html: string) {
         end()
         stack.push(end)
       }
-      stack.push(...node.childNodes.toReversed())
+      children(node, stack)
     }
   }
   end()
@@ -100,7 +104,10 @@ const Item = z.strictObject({
 const Reply = z.strictObject({ items: z.array(z.unknown()) })
 // A reply that reached its limit ends in the middle of a statement. The complete ones count.
 function replied(answer: string) {
-  const text = answer.trim().replace(/^```\w*\s*|\s*```$/gu, '')
+  const text = answer
+    .trim()
+    .replace(/^```\w*|```$/gu, '')
+    .trim()
   const whole = z.string().transform((value, context) => {
     try {
       return JSON.parse(value) as unknown

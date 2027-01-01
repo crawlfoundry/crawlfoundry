@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { PaymentStatus, PaymentView } from '@crawlfoundry/contracts/payments'
 import { sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { Client } from 'pg'
@@ -60,7 +61,7 @@ await test('starting credit in a paused cloud', async (s) => {
   const pause = (on: boolean) => t.admin.query('UPDATE app.installation SET paused=$1', [on])
   const buy = async (net: number, who: typeof x.owner, team: typeof x.org) => {
     const id = await x.order(polar.id, net, false, who, team)
-    return x.purchase(polar, id, { net, tax: Math.round(net * 0.19) })
+    return { id, ...x.purchase(polar, id, { net, tax: Math.round(net * 0.19) }) }
   }
   const bonus = async (team: string) => {
     const { rows } = await t.admin.query<{ available: number; blocked: number; reversed: number }>(
@@ -79,6 +80,25 @@ await test('starting credit in a paused cloud', async (s) => {
 
   assert.equal(await campaign(true), 'done')
   assert.equal(await claim(x.owner, x.org), 'claimed')
+  const owner = await x.signed(x.owner)
+  const balance = async () => PaymentView.parse(await x.run(app, owner, 'payment_view', x.org, 1))
+  await s.test(
+    'each small top-up is paid credit, not progress towards a single qualifying payment',
+    async () => {
+      for (const paid of [500, 1000]) {
+        assert.equal(await (await buy(500, x.owner, x.org)).pay(), 'applied')
+        const view = await balance()
+        assert.equal(view.availableCents, paid + 200)
+        assert.deepEqual(view.credit?.sources, {
+          paid: { balanceCents: paid, availableCents: paid },
+          start: { balanceCents: 500, availableCents: 200 },
+        })
+        assert.ok(view.credit?.qualifyUntil)
+        assert.equal(await bonus(x.org), undefined)
+      }
+      await assert.rejects(x.run(app, owner, 'payment_view', x.foreignOrg, 1))
+    },
+  )
   const before = Number(await gifts(x.org))
   const first = await buy(2000, x.owner, x.org)
   await pause(true)
@@ -100,6 +120,15 @@ await test('starting credit in a paused cloud', async (s) => {
     assert.equal(await first.pay(), 'applied')
     assert.deepEqual(await bonus(x.org), { available: 500, blocked: 0, reversed: 0 })
     assert.equal(await gifts(x.org), before + 1)
+    await pause(false)
+    const view = await balance()
+    assert.equal(view.credit?.qualifyUntil, null)
+    assert.deepEqual(view.credit?.sources, {
+      paid: { balanceCents: 3000, availableCents: 3000 },
+      start: { balanceCents: 500, availableCents: 500 },
+      bonus: { balanceCents: 500, availableCents: 500 },
+    })
+    await pause(true)
   })
   await s.test('a dispute holds the second gift until it is won', async () => {
     assert.equal(await first.dispute('dispute', 'dp_pause'), 'applied')
@@ -110,6 +139,12 @@ await test('starting credit in a paused cloud', async (s) => {
   await s.test('a refund that leaves less than 10 euros takes the second gift back', async () => {
     assert.equal(await first.refund(1191, 1001), 'applied')
     assert.deepEqual(await bonus(x.org), { available: 0, blocked: 0, reversed: 500 })
+    await pause(false)
+    const view = await balance()
+    assert.equal(view.credit?.sources.paid?.balanceCents, 1999)
+    assert.equal(view.credit?.sources.start?.availableCents, 200)
+    assert.equal(view.credit?.sources.bonus?.balanceCents, 0)
+    assert.equal(view.credit?.qualifyUntil, null)
   })
 
   await s.test('the daily check grants a missed second gift exactly once', async () => {
@@ -144,6 +179,11 @@ await test('starting credit in a paused cloud', async (s) => {
       await t.admin.query(rows[0]!.def)
     }
     assert.equal(await gifts(team), start)
+    const buyer = await x.signed(x.other, team)
+    const receipt = async (id: string) =>
+      PaymentStatus.parse(await x.run(app, buyer, 'payment_status', team, id))
+    const original = await receipt(kept.id)
+    assert.equal(original.bonusCents, 0)
     assert.equal(await campaign(false), 'done')
     assert.equal(await welcome.catchUp(worker), 0)
     assert.equal(await campaign(true), 'done')
@@ -161,6 +201,11 @@ await test('starting credit in a paused cloud', async (s) => {
     ])
     assert.equal(paid, 'applied')
     assert.ok(one + two <= 1)
+    const current = await receipt(kept.id)
+    assert.deepEqual(current.after, original.after)
+    assert.equal(current.bonusIncluded, false)
+    assert.equal(current.bonusCents + (await receipt(later.id)).bonusCents, 500)
+    assert.equal((await receipt(lost.id)).bonusCents, 0)
     assert.equal(await gifts(team), start + 1)
     assert.deepEqual(await bonus(team), { available: 500, blocked: 0, reversed: 0 })
     assert.equal(await welcome.catchUp(worker), 0)

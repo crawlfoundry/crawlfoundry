@@ -1,5 +1,5 @@
 import './goals.css'
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import {
   Button,
   EmptyState,
@@ -14,6 +14,8 @@ import type { SourceState } from '@crawlfoundry/contracts/sources'
 import type { GoalAnswer, GoalReport } from '@crawlfoundry/contracts/visitor-goals'
 import { formatDay } from './analytics-labels.ts'
 import { RequestError } from './api.ts'
+import { withoutEarlier } from './compared-report.ts'
+import { overviewAgainst } from './comparison.ts'
 import { displayDate, usePage, type Search } from './context.ts'
 import { useLocked } from './empty-state-owner.tsx'
 import { LoadProblem } from './evidence.tsx'
@@ -131,14 +133,19 @@ function Stand({ report, readAt }: { report: GoalReport; readAt: number | null }
 }
 
 function View({ state, head }: { state: SourceState; head: Head }) {
-  const { t, search, path, go } = usePage()
+  const page = usePage()
+  const { t, search, path, go } = page
   const connect = useConnect()
   const { source, canManage } = state
   const fix = source && canManage ? () => connect(...windowOf(source.provider)) : undefined
   const { goals, stored, span, reads } = useGoals(state)
   const [choosing, choose] = useState(false)
   const show = (next: Partial<Search>) => go(path, { ...search, ...next }, true)
-  const answer = goals.data
+  const plain = overviewAgainst(page) === 'none'
+  const answer = useMemo(
+    () => (plain && goals.data ? withoutEarlier(goals.data) : goals.data),
+    [goals.data, plain],
+  )
   if (goals.isError)
     return (
       <>

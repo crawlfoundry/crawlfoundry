@@ -1,12 +1,14 @@
 import { Progress, useStartState } from './start.tsx'
 import { AuditEmpty } from './audit-empty.tsx'
-import { AuditActions, AuditStart } from './first-audit-crawl.tsx'
+import { AuditMain, AuditStart, RunPicker } from './first-audit-crawl.tsx'
+import { AuditExport } from './audit-export.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { AuditExplorer } from './urls.tsx'
 import { Findings } from './findings.tsx'
 import { useQuery } from '@tanstack/react-query'
 import type { AuditSummary, Operation } from '@crawlfoundry/contracts/audit'
 import { Rule } from '@crawlfoundry/contracts/evidence'
+import { PriorityKind } from '@crawlfoundry/contracts/audit-insights'
 import { AuditId, OperationId, UrlId } from '@crawlfoundry/contracts/access'
 import { Badge, Button, HeadRoom, Loading, Metric, Notice, PageHeader, Panel } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
@@ -171,8 +173,10 @@ function AuditSummaryView({ result }: { result: AuditSummary }) {
     <div className="stack" aria-live="polite">
       {coverageLabel(result) === 'auInterrupted' && <InterruptedNotice result={result} />}
       <AuditOverview result={result} />
-      {result.render && <RenderRun summary={result.render} />}
-      {result.device && <DeviceRun auditId={result.auditId} summary={result.device} />}
+      <div className="ax-frames">
+        {result.render && <RenderRun summary={result.render} />}
+        {result.device && <DeviceRun auditId={result.auditId} summary={result.device} />}
+      </div>
     </div>
   )
 }
@@ -185,11 +189,11 @@ function Report({ selected, result }: { selected: AuditSection; result: AuditSum
       return (
         <>
           {result.device && <DeviceRun auditId={result.auditId} summary={result.device} />}
-          <AuditExplorer large={result.pagesChecked > 100} />
+          <AuditExplorer result={result} large={result.pagesChecked > 100} />
         </>
       )
     case 'daten':
-      return <AuditExplorer large={result.pagesChecked > 100} />
+      return <AuditExplorer result={result} large={result.pagesChecked > 100} />
     case 'links':
       return (
         <AuditLinks
@@ -302,24 +306,34 @@ export function AuditPage() {
     !(pinned && stored.isError) &&
     result &&
     (selected === 'findings'
-      ? Rule.safeParse(search.rule).success
-      : (selected === 'urls' || selected === 'daten') && UrlId.safeParse(search.url).success)
+      ? Rule.or(PriorityKind).safeParse(search.rule).success
+      : selected === 'vergleich'
+        ? Rule.safeParse(search.rule).success && !!search.entry && !!search.report
+        : selected === 'links'
+          ? search.auditMap === 'depth' && !!(search.filter || search.auditFolder)
+          : (selected === 'urls' || selected === 'daten') && UrlId.safeParse(search.url).success)
   return (
     <div className="stack audit-screen">
       {!detail && (
         <PageHeader
           title={t('audit')}
           tabs={tabs}
-          actions={
+          context={
             <>
               {/* Loading times have it in their own tool row, also for all devices together. */}
               <HeadRoom on={selected !== 'leistung'}>
                 <DeviceToggle />
               </HeadRoom>
-              <AutomationHeadControl tool="audit" compactOnly />
-              <AuditActions state={start} result={result} start={!never} />
+              <RunPicker shown={result?.auditId} />
             </>
           }
+          actions={
+            <>
+              <AutomationHeadControl tool="audit" />
+              {result && <AuditExport key={result.auditId} result={result} />}
+            </>
+          }
+          main={<AuditMain state={start} start={!never} />}
           status={current?.status === 'running' && <LiveLine job={current} />}
         />
       )}
@@ -430,19 +444,20 @@ export function RunPage() {
   return (
     <div className="stack audit-screen">
       <PageHeader
-        lead={
-          <Button icon="left" variant="link" onClick={back}>
-            {t(
+        trail={[
+          {
+            label: t(
               search.from === 'activity'
                 ? 'orgActivity'
                 : search.from === 'action'
                   ? 'acTitle'
                   : fromHistory
-                    ? 'backHistory'
-                    : 'backJobs',
-            )}
-          </Button>
-        }
+                    ? 'audit'
+                    : 'allJobs',
+            ),
+            open: back,
+          },
+        ]}
         title={
           operation.data ? t('run') + ' · ' + displayDate(operation.data.createdAt, locale) : t('run')
         }

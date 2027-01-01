@@ -4,10 +4,14 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { sql } from 'drizzle-orm'
+import type { AgentArea, AgentRight } from '@crawlfoundry/contracts/agent/common'
 import { digest } from '@crawlfoundry/core'
-import { bind, listScopes, sqlState, type Principal } from '@crawlfoundry/database'
+import { agentTeam, bind, company, listScopes, sqlState, type Principal } from '@crawlfoundry/database'
+import { purchaseCommand } from '../../packages/core/src/modules.ts'
 import { origin } from '../agent.ts'
 import { buying, selfHosted } from '../purchases.ts'
+import { setup } from '../setup.ts'
+import { key, role } from './connect-link-fixture.ts'
 
 type Routine = { name: string; args: string[]; types: string[]; program: boolean }
 // Every function that the server may call and that decides about programs and their budgets
@@ -42,7 +46,9 @@ const quiet = [
   ...['data.read_chrome_speed', 'data.read_chrome_pages', 'data.reported_pages'],
   'data.read_site_comparison',
   ...['data.received_audits', 'data.continue_visibility', 'jobs.agent_offer_place', 'jobs.crawl_live'],
+  'data.continue_exploration',
   ...['app.own_budget', 'data.ai_check_shared', 'data.document_shared', 'data.lends'],
+  ...['data.question_open', 'data.tracking_defaults'],
   ...['data.measure_manager', 'data.visibility_open', 'jobs.area_schedule_row'],
   ...['jobs.area_schedules', 'jobs.run_entries'],
   ...['app.granted_areas', 'jobs.manages_schedules', 'jobs.market_series_page'],
@@ -69,17 +75,25 @@ await test('purchases, budgets and schedules answer nobody without a real sign-i
   const paid = await t.buy(program, ['blumen'])
   const offered = await t.preview(program, { keywordIds: await t.add(['rosen']) })
   const asking = await t.buy(await t.server.connect('mcp'), ['tulpen'])
-  const signed = (area: string): Principal =>
-    ({
-      ...{ kind: 'mcp', digest: digest(program.token), client: '', area, right: 'buy' },
-      resource: new URL(program.address, origin).href,
-    }) as Principal
+  const signed = (area: AgentArea, by = program, right: AgentRight = 'buy'): Principal => ({
+    kind: 'mcp',
+    digest: digest(by.token),
+    client: '',
+    area,
+    right,
+    resource: new URL(by.address, origin).href,
+  })
   const plan = await t.people.preview({ actor: signed('automation'), site: a }, 'automation.schedule', {
     ...{ tool: 'tracking', rhythm: { frequency: 'daily', timeOfDay: '06:00', timezone: 'UTC' } },
   })
   const { scheduleId } = await t.confirm(program, plan.previewId)
   const [scope] = await t.app.read(owner, (tx) => listScopes(tx, a))
   assert.ok(scope && scheduleId && paid.state === 'accepted' && asking.approval)
+  const whole = await t.server.connect('mcp', { whole: true })
+  const team = (by: typeof program) =>
+    t.app.read(signed('team', by, 'read'), (tx) => agentTeam.whole(tx, org, 'team', 'read'))
+  assert.equal(await team(whole), true)
+  assert.equal(await team(program), false)
 
   const known: Record<string, unknown> = {
     ...{ w: a, site: a, target: a, team: org, org, client: customerA, customer: customerA },
@@ -101,6 +115,11 @@ await test('purchases, budgets and schedules answer nobody without a real sign-i
               : type === 'bigint'
                 ? Date.now()
                 : 1
+  const probes = new Map<string, { values: string[]; denial: string | null }>([
+    ['app.whole_connection', { values: [org, 'team', 'read'], denial: 'false' }],
+    ['jobs.connect_text_offer', { values: [a, 'document'], denial: null }],
+    ['jobs.connect_text_current', { values: [paid.previewId], denial: 'false' }],
+  ])
   // bound: the caller sets everything the server would set, also a purchase it claims to make.
   const call = (credential: object | null, bound: boolean, { name, args, types }: Routine) =>
     t.app.entry(async (tx) => {
@@ -111,9 +130,10 @@ await test('purchases, budgets and schedules answer nobody without a real sign-i
       }
       if (credential)
         await tx.execute(sql`SELECT set_config('cf.credential',${JSON.stringify(credential)},true)`)
-      const values = types.map(
-        (type, i) => sql`${known[args[i] ?? ''] ?? usual(type)}::${sql.raw(type)}`,
-      )
+      const values = types.map((type, i) => {
+        const value = probes.get(name)?.values[i] ?? known[args[i] ?? ''] ?? usual(type)
+        return sql`${value}::${sql.raw(type)}`
+      })
       const { rows } = await tx.execute(
         sql`SELECT x::text AS answer FROM ${sql.raw(name)}(${sql.join(values, sql`,`)}) x`,
       )
@@ -134,6 +154,11 @@ await test('purchases, budgets and schedules answer nobody without a real sign-i
     return rows[0]?.state
   }
   const { rows: all } = await t.admin.query<Routine>(routines)
+  for (const name of probes.keys())
+    assert.ok(
+      all.some((routine) => routine.name === name),
+      name,
+    )
   // An empty list names the website the caller asked for, nothing else.
   const nothing = [null, 'false', '{}', '[]', `{"items": [], "total": 0, "workspaceId": "${a}"}`]
   const answers = async (credential: object | null, bound = true) => {
@@ -141,9 +166,15 @@ await test('purchases, budgets and schedules answer nobody without a real sign-i
     for (const routine of all) {
       const { name, program: strict } = routine
       const result = await call(credential, bound, routine).catch((error: unknown) => sqlState(error))
-      const empty = Array.isArray(result) && result.every((value) => nothing.includes(value as string))
+      const probe = probes.get(name)
+      const denied =
+        Array.isArray(result) &&
+        (probe
+          ? result.length === 1 && result[0] === probe.denial
+          : (!strict || quiet.includes(name)) &&
+            result.every((value) => nothing.includes(value as string)))
       // Any other error means that it got past the check.
-      if (result !== '42501' && !(empty && (!strict || quiet.includes(name)))) found.push(name)
+      if (result !== '42501' && !denied) found.push(name)
     }
     return found
   }
@@ -159,6 +190,7 @@ await test('purchases, budgets and schedules answer nobody without a real sign-i
     'no kind of sign-in': { subject: owner.subject },
     'a session that does not exist': { ...owner, sessionId: randomUUID() },
     'a token that does not exist': { ...signed('automation'), digest: digest('test') },
+    'a forged team reader': { ...signed('team', whole, 'read'), digest: digest('test') },
     'no token': { kind: 'api', area: 'keywords', right: 'buy' },
   }
   // With everything set that the server would set, and with nothing at all.
@@ -186,4 +218,80 @@ await test('purchases, budgets and schedules answer nobody without a real sign-i
     entries.filter((name) => !real.has(name)),
     [],
   )
+})
+
+await test('only the original buyer can check a pending Connect text before dispatch', async () => {
+  await using stack = new AsyncDisposableStack()
+  const t = stack.use(await setup())
+  const { owner, other, a, org } = t.fixture
+  assert.ok(owner.kind === 'session')
+  const call = await role(stack, t.urls.app, t.epoch)
+  const id = randomUUID()
+  await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+  await call(owner, 'billing.connect_local_store($1,$2)', [
+    {
+      id,
+      installation: randomUUID(),
+      ...key('texts'),
+      monthlyLimit: 5000,
+      payer: 'Studio Nord',
+      origin: 'https://relay.example',
+    },
+    's'.repeat(80),
+  ])
+  const validUntil = Date.now() + 600_000
+  await t.admin.query(
+    'UPDATE billing.connect_local SET status=$2,status_at=billing.now_ms() WHERE grant_id=$1',
+    [
+      id,
+      {
+        state: 'active',
+        availableCents: 5000,
+        sellableCents: 5000,
+        tariff: { priceVersion: 2, validUntil, eurPerUsd: '1' },
+        products: [{ product: 'text', supplier: 'openrouter', blocked: false }],
+        rights: [{ right: { product: 'text', version: 1, keep: true, export: true } }],
+      },
+    ],
+  )
+  assert.equal(await call(owner, "app.set_supply_source('answers','connect',0)"), 'changed')
+  const ref = randomUUID()
+  const site = await purchaseCommand('knowledge', t.app, owner, a, async (tx, scope) => {
+    const offer = await company.textLink(tx, scope, 'document')
+    assert.ok(offer)
+    const { grantId, priceVersion, revision, rules } = offer
+    const status = await company.orderBrief(tx, scope, {
+      ref,
+      automatic: false,
+      source: 'document',
+      maximumCents: 1,
+      supplierCents: 1,
+      binding: {
+        ...{ channel: 'connect', grantId, priceVersion, revision, rules, expiresAt: validUntil },
+        ...{ model: 'test', priceHash: 'a'.repeat(64), usd: '0.01', language: 'de', note: randomUUID() },
+      },
+    })
+    assert.equal(status, 'ok')
+    return scope
+  })
+  await t.app.entry(async (tx) => {
+    await bind(tx, site, 'read')
+    assert.equal(await company.textLink(tx, site, 'document'), null)
+  })
+  assert.equal(await company.textCurrent(t.app, owner, ref), true)
+  assert.equal(await call(null, 'jobs.connect_text_current($1)', [ref]), false)
+  const missing = { ...owner, sessionId: randomUUID() }
+  await assert.rejects(company.textCurrent(t.app, missing, ref), { code: 'unauthorized' })
+  assert.equal(await call(missing, 'jobs.connect_text_current($1)', [ref]), false)
+  const anotherSession = { ...owner, sessionId: randomUUID() }
+  await t.admin.query(
+    `INSERT INTO auth.session(id,token,"userId","expiresAt","createdAt","updatedAt")
+     VALUES($1,$2,$3,now()+interval '1 hour',now(),now())`,
+    [anotherSession.sessionId, randomUUID(), owner.subject],
+  )
+  assert.equal(await company.textCurrent(t.app, anotherSession, ref), false)
+  assert.equal(await company.textCurrent(t.app, other, ref), false)
+  assert.equal(await company.textCurrent(t.app, owner, ref), true)
+  assert.equal(await call(owner, 'billing.connect_share_set($1,$2,0,1)', [id, org]), 'changed')
+  assert.equal(await company.textCurrent(t.app, owner, ref), false)
 })

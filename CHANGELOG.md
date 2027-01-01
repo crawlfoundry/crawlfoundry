@@ -4,516 +4,696 @@ Crawl Foundry has a [Docker preview](README.md) and no stable release yet. The n
 
 ## Unreleased
 
-- The balance page shows available funds even at zero and the total when it differs. Connect owners can request an eligible welcome gift there. Operators can set an overall campaign limit.
-- Connect keeps the top-up link and the way back to your installation when you switch Cloud accounts.
+- In [AI visibility](docs/public/visibility.md#measure-a-question), **Measure now** opens one window where you choose which AI answers: a single one, several or all, each with its usual price. The button that buys names the maximum. If one AI can cost far more than the others, you see the maximum without it.
+- In Cloud, you can start tasks on your own computer without reserving or spending Crawl Foundry credit.
+- A maker running on your computer can read files from the website’s connected repository and propose a change for your approval.
 
-- Operators can go straight to missing SEO provider settings and prepare encrypted credential changes. Cloud and Connect can use one DataForSEO login with separate limits and permissions. The provider list shows successful Google and Bing sign-in checks.
+- Earlier research is easier to read. Each run shows its first keyword, how many more it has and when it started. Country and language show when they differ from your website. The **Not tracked yet** filter moved to the top of the Search Console card.
+- Google searches now request the destination of redirects at no extra cost. A search can take up to 260 seconds. You keep the questions, related searches and AI overview even when every website is unknown. An unreadable position does not prove a ranking loss. A paid answer is no longer lost when the clock of your server runs slightly behind the provider.
+- When an AI model rejects the agreed maximum at no charge, Crawl Foundry checks its price. If the price went up, you can review it before ordering again. The rejected request is never resent automatically.
+- [Content comparisons](docs/public/content.md#compare-a-question) say what is missing and why, such as an empty account at the provider. You can fetch the Google results, one answer or the AI text again on its own. Unknown places stay unknown, questions have to fit your search, and your own page is only chosen when it clearly matches. Stored comparisons follow the same rules. An AI answer that breaks off keeps its usable rows. A question about prices also looks at your price page.
 
-- If the first audit price fails to load, retry or add the website without starting an audit.
+- When the connection drops while you buy answers, a content comparison or a new local location, the price and the order stay until the result is known. A second click no longer starts a second order. Removed files stay removed, and what you type while a file is being read is kept. Schedules refuse dates that do not exist.
 
-- Cloud operators can connect [Google Search Console](docs/public/installation.md#google-search-console-and-google-analytics) independently of the market data service. Choose the matching property for each website.
-- Free [keyword research](docs/public/providers.md#keyword-suggestions) now saves direct Google Web suggestions even when no market service is installed. Start a new search to collect suggestions that were previously unavailable.
+- The Action Center now applies “Not true” to all spellings on a suggestion. It uses page impressions to break ties and includes all pages with redirected internal links or broken external links. Pages with the same link targets share one suggestion. The tab opens faster when nothing has changed. Older response times and external link failures need a fresh audit.
 
-- After restoring a backup, confirm the original [built-in counter](docs/public/recovery.md) in the visitor view. You keep the website ID and saved reports. Replace the old script and check a new visit after consent. In Docker preview 0.0.2, leave the source paused to keep its history.
+- You can plan or decline suggestions based on your own pages again. The Action Center picks the closest matching page to improve, groups duplicate titles and descriptions by text, combines broken links with their destination and lists oversized pages together, largest first. Unchanged checks from the previous rule set remain available. The Suggestions tab links to Site Audit when a new crawl is needed.
 
-- The source installer checks the local Docker context and Compose before downloading images. New installations reuse a package only if it and the working tree match the same unmodified commit. The `--build` command works without Docker and reports an error if it cannot replace the package in `dist`.
+- Supplier costs and estimates use euros when a rate is available. Focus a price to check the original dollars. Spending and local click price exports keep both currencies side by side.
 
-- When Docker stops the backup service for a configuration change, an active backup gets up to four minutes to finish. A missed deadline still counts as a failure. Docker preview 0.0.2 can interrupt a running backup. See [Back up and update](docs/public/installation.md#back-up-and-update).
+- The Action Center groups keyword variants, points to an existing page when one fits and can show second-page opportunities without clicks. It rechecks untouched tasks after the update. Audits recognize accessible heading names before and after scripts run.
+- Repeated audit findings now take one task per group, even for more than 200 pages. The task and agent brief show five examples and point to the full finding. Rechecks count the pages still affected and require every page to pass before marking the fix complete. Decline or undo the whole group at once. Click losses show both periods. Filed suggestions show the saved page and search term or audit rule when available.
+- Review Action Center suggestions with evidence, plan them together or decline them with a reason. You can undo a decision until work starts. Connected programs need read access to each source to see its suggestions and archive entries.
+- Keyword research skips unusable saved terms and explains rejected entries. Lists can be saved in large libraries. Keyword and ranking previews show which terms are left out and price the remaining ones.
+- Search and name fields flag unreadable input. The audit searches URLs and accepts emoji. Long backlink searches stay editable. Task history explains older dismissal notes and completed work.
+- A double click or repeated Enter no longer confirms a purchase or pauses a keyword import. Budget fields reject ambiguous amounts. Schedules flag end dates before the start, and backlink imports explain the 5,000-row limit.
+- Domain opportunities show an empty state without search volume. Page errors keep navigation available. After a session expires, sign in again in the same tab to resume longer texts. Task and question fields explain invalid entries. Save errors and singular counts are clearer.
+- The Action Center has a new **Suggestions** tab. It shows one suggestion after the other with its measurement, the steps and the sources. Add it to your plan or decline it with a reason, and undo that until work starts. The tab replaces the **Plan from data** button. Programs can use the same review and archive.
+- Tasks you write yourself now show **Open** and no longer count as waiting for approval. If the reason for a task is gone while somebody works on it, its card only asks whether you still need it.
 
-- Measure the combined impact of a change you made on up to 50 pages in one [Action Center task](docs/public/getting-started.md).
+- The Action Center keeps distinct pages and search terms separate, finds older tasks and checks outstanding fixes on the next crawl. Redirect tasks are offered only for missing pages (404 or 410).
+- Keyword imports keep measurement dates and skip faulty rows. Large monthly totals load correctly. The topic matrix shows your statuses, distinguishes zero from missing volume and opens the exact topic.
 
-- Team members can work with a shared Google account while a scheduled check starts. New Cloud tracking snippets use a separate script address so existing Umami installations can keep theirs.
+- Domain history respects your dates. Bulk checks keep list names separate from check numbers and recommend only domains with a measured spam score.
+- Competitor comparisons distinguish missing figures from zero. Adding a competitor and undoing the change preserves its name.
+- Keyword and question searches keep your full input so you can correct it when you enter more than 20 terms. Trends leave out conflicting months. Ranking summaries exclude unconfirmed changes, and result histories flag unreadable positions.
+- Overlapping backlink lists no longer suggest false losses. Link strength uses measured values only. Local rankings keep grids separate and flag missing results before suggesting a wider area.
 
-- [Measure visits over Connect](docs/public/connect.md#measure-visitors-with-connect) while your own installation stays private. Review the domain and data location before confirming. Existing sources and their history stay in place.
+- AI visibility highlights the names it counts, respects overlapping exclusions and skips empty answers. Questions and sources also open with more than 100 imported models.
+- REST and MCP can name an unnamed client. Run exports include authorized agent runs. Link checks show settled costs for past and new orders. Preview lines add up to the total.
+- Programs get clearer errors for missing requirements, unknown IDs and invalid alerts. Changing an AI question’s topic updates its version. The German API reference translates common parameters and both versions give REST paths.
+- Keyword schedules guard against duplicate purchases. [Connected programs](docs/public/mcp.md) find AI checks across authorized websites, use the agreed payer for example checks and see the most severe page findings first.
+- [Top-up confirmations](docs/public/payments.md) now distinguish the amount paid, the credit and any bonus. New bookings keep the total and available balance before and after the top-up. The window leads back to the page you came from, and the balance in the header counts up after you close it. While you choose an amount, a bar shows your balance before and after it. A supplier balance in the header is now shown in euros. Failed, cancelled and expired payments each name the next step.
+- [Content comparisons](docs/public/content.md) show one preview with separate maximum prices for data and text. Text analysis shares space across long pages and charges your balance only for valid replies. Matching measurements can be reused for 24 hours. Tasks show the question and the target page when available.
+- [Compare a question](docs/public/content.md#compare-a-question) in four steps: what people want to know, who answers it, what is missing on your page and what to write. Every quote opens its source. At the end you have a draft or a task.
+- [Content comparisons](docs/public/content.md#what-a-content-comparison-costs) show one preview with separate maximum prices for data and text. Matching measurements can be reused for 24 hours. Tasks show the question and the target page when available.
+- Connect Claude, ChatGPT or Gemini right where you ask, beside a text or under [My account](docs/public/chat.md#who-pays-for-chat-and-writing). You always see who answers, why something does not work and what helps. Your balance only pays after a click of its own and its price.
 
-- Polar payment confirmations work with both signing formats. Returning from checkout removes the customer portal token before the app loads. A refund arriving before the payment notification is counted once.
+- The Claude starter shows your account name and app address after pairing. A password change, reset or account block disconnects computers you paired. Only installation operators can manage ChatGPT, even without organization membership.
 
-- **Source 0.0.3** checks for a refund at Polar after a lost response. **Docker preview 0.0.2** can send a partial refund twice without further approval. Keep real payments off in the preview and [check pending refunds](docs/public/payments.md).
+- [Your computer](docs/public/external-agent.md) accepts your Claude or ChatGPT subscription by default. Scheduled use needs your permission when connecting. API keys still work as before. Operators can disable subscriptions with `CF_COMPUTER_SUBSCRIPTION=0`.
+- [Chat and writing](docs/public/chat.md) use your chosen connection or the most recent one. Google bills you directly for Gemini with your personal key. Interrupted Claude requests record a reason and never restart automatically.
+- Self-hosted operators on a private computer can use their [ChatGPT plan](docs/public/chat.md) for chat, company descriptions and review drafts. A paused plan stops the request. Texts prefer an existing provider key over Connect.
+- The [Claude starter](docs/public/claude-starter.md) uses your own subscription for chat and writing. If your computer is off, questions stay unsent and text requests can wait up to 24 hours. You can cancel them.
 
-- When Polar sells the balance, [top up](docs/public/payments.md) as an individual or a business with any whole euro amount from €5 to €200. The tracker resumes clicks and scrolling after renewed consent without counting another page view.
+- Long names and words wrap or shorten instead of pushing pages and windows apart. Close and Next stay in reach on every screen.
 
-- Keep an [existing Umami history](docs/public/providers.md#keep-an-existing-umami-history) for a specific website without opening other external connections.
+- [Analyze one competitor](docs/public/competitor-study.md) for free. Compare strong and weak articles, inspect evidence and turn an idea into an Action Center task. Optional AI wording requires your own account.
 
-- **Action Center → Impact** shows Google Search totals for the days Google has delivered and names both periods when they cover the same number of days.
-- Settings hold everything in one place, with the pages of the operator at the top. Change the details of a website in their own line. Modules are sorted by task and say what rests while they are off. **Connections** shows every service and every website at a glance, with search, filters and all connections of a website beside the list. **Access** of a website names every program and key that works with it, with its rights, its last use and a switch.
-- Filters, sorting and page numbers leave a page where it is, and so does switching a module or changing clients and websites. Going back shows every page where you left it. The dark theme stands from the first moment, also after a reload and on the sign-in page.
-- [Transfer a website](docs/public/site-transfer.md) with a readable single-use code or link. The current owner confirms who receives it, and the new owner gets an email. Audits of uploaded pages move along.
-- On phones and tablets title and tabs keep their place in every area. Buttons stand beside the title or, if they do not fit there, below the tabs.
+### Dashboard and jobs
 
-### AI visibility
+- Open the jobs behind each website’s figures. Filter by agent or start time and stop several eligible jobs at once.
 
-- See on one page how often AI assistants name you, over all assistants together or for one of them: share, best rank, trend against your competitors, wins, losses, topics and sources. Type your first questions right into the empty page and measure them with one click. The maximum price is on the button, and the answers appear as they arrive. Details of a question or a source open beside the list. [AI visibility](docs/public/visibility.md).
-- Save default assistants per website and measure new questions right away at the confirmed maximum. Compare mentions, links, ranks, wins, losses and sources across all assistants. Gaps and changed questions are named, and changes always refer to one comparable measurement.
-- See questions, topics, pages and websites over all assistants together, with the answers behind each source. Answers of a measurement appear one by one with their rank, and a missing one says whether credit at the provider is used up. The same figures are available over REST and MCP.
-- The lists of models for AI visibility are updated every week for free. Search them by model or maker, sort by price and see a warning if a single answer could exceed your monthly limit. A higher maximum or a change of model or data retention pauses a schedule until you confirm the new maximum. [Models for AI visibility](docs/public/providers.md#models-for-ai-visibility).
-- A citation by Google also counts when Google names only the website and hides the page. Older measurements can therefore be lower, and comparisons across this change leave out the affected results. The timeline marks changes to questions, assistants and models.
-- A valid answer without text and a valid search in the AI checker without matches are each charged once, and you can reopen that search for free for 30 days. Unreadable or contradictory results cost no balance. The brand check shows **No wallet charge** only after the settlement from your balance is confirmed.
-- The AI checker lists citations by Google and ChatGPT separately, shows answers without sources and counts the search volume of a question only once. If the reach is unknown, websites with the same number of mentions share a rank. The brand check says that a system mentions your brand and no longer calls that a recommendation.
+- Compare Google and Bing and export visitor data. When comparing with last year, the limit of 90 days applies only to individual Google Search rows. Saved totals can cover longer periods.
 
-### Website knowledge
+- Purchases through your own provider account are now priced in euros everywhere. Hover over or tap a price to see the exact dollar invoice, the unit price and the exchange rate. The items always add up to the total. See [prices in euros](docs/public/spending.md#prices-in-euros).
 
-- See your company on one page: ten areas from brand to taboos, each statement with its quote and page. Confirm, change or reject suggestions one by one or all at once, and enter what only you know in place. Notes and files stay in their own tab.
-- [Website analysis](docs/public/mcp-knowledge.md) proposes statements with page quotes after price confirmation. Pick the page groups to read, each with its pages and price. Unchanged pages cost nothing. Programs and briefings read only confirmed knowledge. A person reviews even the first profile proposed by a program.
-- A new analysis keeps suggestions you edited and marks them without naming other people. It writes in the language of the website and lists up to 20 pages per run that it could not read, with the reason. The results of a cancelled analysis stay.
-- If somebody else changes an entry while you edit it, your draft stays. Expired entries and sources that are missing or redirect are marked. Briefs put the profile first and share the space between rules and relevant facts, and agents can search confirmed notes.
+- If part of an order is missing, the window shows what has arrived, what is missing and why, what was charged and what another attempt costs.
 
-### Site audit
+### Research
 
-- Crawl up to 5,000 pages of a website, or up to 10,000 with the operator's approval. Start from the homepage, the sitemap, a list of URLs or exported HTML files. [Audit a website](docs/public/site-audit.md).
-- The crawler identifies itself as Crawl Foundry with or without a contact address. It follows robots.txt, slows down on request and can include subdomains.
-- The crawler checks mobile pages first and samples the desktop version with a separate browser identity. The report shows the differences, and its desktop view uses the errors and metadata of the desktop pages.
-- An optional service renders pages with JavaScript and compares them with the original HTML. The published installer switches it on where a Linux x64 host has enough free processor cores, memory and disk space. Another service measures Core Web Vitals. [JavaScript rendering](docs/public/renderer.md).
-- Beside titles, status codes and canonicals, an audit checks structured data, language versions, security headers, redirects and links to other websites. It lists weakly linked pages and suggests where a link could come from.
-- Two crawls compare only what both measured under the same conditions. A check that is new is marked separately and never shows up as a new problem. A saved comparison always opens the runs you selected.
-- Turn a finding into a work package with a title anybody understands. A recheck shows whether the correction worked.
-- See how long real visitors with Chrome wait, beside your competitors and beside the lab. Every value shows whether it is good, medium or poor. Search, filter and sort all pages, and turn slow ones into tasks. Lab measurements refresh while the page is open. [Audit a website](docs/public/site-audit.md).
-- Compare up to ten pages of your website with as many of each competitor, free and at the press of a button: response time, title, description, headings, structured data and findings side by side. [Audit a website](docs/public/site-audit.md).
-- Follow every change from going live to the click in **Action Center → Reports**. Report pages to search engines and check at Google whether they are in the index. [Report pages](docs/public/index-now.md).
+- Start [keyword research](docs/public/keyword-discovery.md) with free suggestions and searches from saved AI answers. Without a selection, you buy metrics only for visible keywords.
 
-### Content
+- Request up to 250 AI questions at a time. At 5,000 suggestions per search, REST and MCP report how many new questions did not fit.
 
-- See which pages are worth work, as a list or a map. Every page has a score from 0 to 100, the reason it stands there and the clicks it could win. [Content](docs/public/content.md).
-- Open a page to see its seven parts, what each step wins and which topics the first ten results cover. Hand the steps to an agent with one confirmation, or copy the order for free.
-- Follow the clicks of a page per week and what changed on it between two audits.
-- Plan pages that are missing. The brief suggests a structure and names the facts you still have to add, right where you read it. A deleted brief comes back within 30 days.
-- Briefs use the search results you bought and keep your notes and headings. Planning sorts all missing keywords before it shows the first 500, and deleting a topic moves all its briefs to the trash together. Query coverage, clicks and positions follow the page and period shown.
-- API and MCP offer the same: opportunities, scores, clicks per week, briefs and tasks from the next steps. [Content through MCP and API](docs/public/mcp-content.md).
+- You need purchase permission to see research costs in the app’s job list.
 
-### Keywords and rankings
+- Research exports now respect the permissions for purchased link metrics independently of imported search volume.
 
-- Research keywords from Google suggestions, Search Console, saved keywords and the audit for free. Metrics, related terms and competitor keywords are bought one by one. A purchase of related terms covers up to 100 keywords and names those it leaves out. You see its progress, its result and what was charged. Select all matches of a filter at once and take out single ones before you save or export. AI questions are currently not available in a Docker installation. [Keyword research](docs/public/keyword-discovery.md).
-- With Search Console connected, keyword research shows your own clicks and [quick wins](docs/public/keyword-discovery.md#quick-wins-from-your-own-clicks) on positions 4 to 20. The trend compares the latest month with the same month last year, and its filter and sorting use the same percentages. If an order returns several spellings of a term, you see the one with the highest search volume and its figures.
-- Organize saved keywords with lists, smart lists, tags and statuses, as a table, matrix or board. One import takes up to 10,000 keywords.
-- Request search volume and other metrics for up to 1,000 saved keywords at once. You see one price with its maximum and confirm once. Stored values are free, and keywords that do not fit are named for the next request.
-- The 30 days in which metrics are free to reuse count from the day you fetched them, so an older measurement date no longer triggers another purchase. The price leaves out metrics that are already loading. If an answer is lost, you can get a new quote for just the missing results, and if two people confirm the same related or competitor keywords, only one order goes through.
-- Connect SE Ranking beside DataForSEO in your own installation and choose who delivers keyword metrics, keyword ideas, domain data and backlinks first. For keyword metrics the other one fills gaps, at one price with one maximum. Hover over a value to see its supplier and date, filter keywords by supplier and compare both on the page of a keyword, in the domain overview and in the backlinks. With one supplier the hint of a value names it as well. [Two suppliers](docs/public/providers.md#two-suppliers-of-seo-data).
-- Pay for keyword metrics from SE Ranking from your balance in the Cloud or through Connect, as soon as the operator offers them. You see the maximum price before you buy and pay only for answers that arrived.
-- Set priority and target page for one keyword or a whole selection, and delete saved views you no longer need.
-- Import keywords directly from an Excel file. The first visible sheet is read.
-- Filter saved keywords by position, volume, potential, difficulty, CPC, competition, change to the previous month, intent, priority and topic. You see how your keywords spread over each figure and how many match before you apply the filter, and saved views keep it.
-- Imported keywords keep their currency. Price limits apply across currencies until you select one, also in existing rules and saved views. National and local trends show how many keywords they compare and leave out outdated series.
-- Measure rankings once or on a schedule, for a country or a single place. See positions, visibility, pages, competitors and special search results. Changes of visibility and average position compare the same watched keywords, so a new keyword never looks like a gain. A running measurement counts the checked keywords, and one late result no longer holds back the others. [Measure rankings](docs/public/rankings.md).
-- **Rankings** shows the visible place on the result page, which counts everything Google lists above your result. Price and measurement cover exactly the keywords you filtered. If you track only one device, the page opens with it.
-- Measure how a website ranks across a city and look at the result on a map. [Local rankings](docs/public/area-tracking.md).
-- Find a map center for free by town worldwide or postal code in Germany, Austria and Switzerland. The app, REST and MCP flag spelling suggestions and never select a substitute town.
-- A ranking that suddenly disappears is measured a second time before it counts as lost. Until then you keep seeing the last position with a note. The possible second measurement is part of the price you confirm and is only charged when it happens. If the money covers only the first one, a schedule runs without the second instead of stopping.
-- Google sometimes delivers shortened result lists. Every ranking measurement is ordered with protection against them, which costs one more result page. Measurements that this saves are charged at the normal price.
-- Choose the depth of a measurement in steps of ten, from the top 10 to the top 100. The price preview lists measurement, protection and possible second measurement.
-- Add keywords and measure them in one window: first the keywords, then the items of the price. One click on the button with the maximum saves and measures. **Save only** stays free, and if the price rose in the meantime, you are asked again.
-- Hover over a search volume or click price in **Rankings** and **Competitors** to see who measured it and when. A figure without a known source names none.
-- Add keywords your website already ranks for from the **Suggestions** in the rankings. Reading them is free.
-- If Google searched for something else than your keyword, the keyword shows it. A result whose address cannot be published keeps its place and shows only the website.
-- Large local measurements finish much faster because several lookups run at once. If a receipt is missing, the measurement still delivers all other points, and the costs page shows the open part separately.
-- Choose a town or region in the keyword database and in keyword research to see its search volume and cost per click next to the national figures. One request covers up to 1,000 keywords at one price, stored values are free for 30 days, and a missing local figure is never replaced by the national one. CSV exports carry the figures of the chosen place.
-- Bought figures of keywords with a place are marked as national, and exports name what the figures cover. Sums of saved keywords can drop because keywords with a place no longer add a national figure.
-- Local rankings also shows where around your business it appears in Google Maps, with its history and a comparison with other businesses. Before you buy, you see the items, who pays and the maximum. With your own provider account, the exact cost in USD is shown per check, in total and on the button.
-- [Local rankings](docs/public/mcp-local.md) show live point states, daily figures and the clicks of the whole website from Search Console, suggest saved keywords and flag portals. Check selected keywords once or open a task for missing points.
-- Local rankings are rebuilt around your places. Every keyword shows its grid as dots, with position, course and who leads. Select one to see the map, the results at every point, competitors and the next step beside the list. While a check runs, each point appears as soon as it arrives. [Guide](docs/public/area-tracking.md).
-- Add a place in three steps: find the town even with a typo, add keywords from rankings, lists or the domain overview, and start once, weekly or monthly. The maximum price stands on the button, and one click starts the check.
-- In the Cloud you pay only for delivered points of a local check. Connect charges for every request the data supplier answered, even if the answer holds no readable result. With your own account, your provider may charge every request it accepted. [Local rankings](docs/public/area-tracking.md).
-- Filters and sorting in local rankings cover the whole place. Monthly checks return to their original day after a short month, and editing a schedule shows the price of the remaining checks.
-- A chart shows the average position of all keywords, separately for web search and Google Maps, next to the clicks of the whole website from Search Console.
-- The **Losses** tab shows which keywords lost ground and what may be behind it. Position, other websites, page title, amount of text, result page and clicks share one timeline. You see what supports an explanation, what speaks against it, what is unknown and what helps next. Domains that stopped linking to the page are named too. If clicks are missing, it says whether Search Console is not connected, holds nothing for these days or names no row for the query.
-- The **Search trends** tab shows when people search for a phrase and when to start preparing, as a table or a schedule. One click leads to the details of the keyword.
-- Put your Google Maps profile beside up to four other businesses. You see what is missing, how opening hours and details for customers compare, what to do next and what customers write about. You write answers to reviews here and paste them on Google. AI can draft an answer from your confirmed knowledge. The maximum price is shown before you click, and nothing is published.
-- Look up the result page of any phrase and read results, questions, related searches and your position over the year side by side. You see the maximum price before you buy.
-- Follow the place of every website over the last twelve months. The **History** button stands beside every phrase and in the rankings.
-- Compare your page with the first ten results for free: words, headings, links, authority, outline and missing words. Guides are compared with guides and product pages with product pages. What is missing becomes a task with one click.
+- Prompt Explorer and the AI checker show for each question whether an answer names or links to your brand and which watched competitors appear. You can filter and export stored answers for free.
 
-### Domains, backlinks and AI visibility
+### Keyword research
 
-- [Backlinks](docs/public/mcp-backlinks.md) has three parts: an overview with next steps, all links and chances. Click a domain, link text or target page and its links open beside the list. Filter by kind, place, authority and source, and fetch the links of a single domain at its own price.
-- **Backlinks** names links to pages of your website that no longer exist and suggests a page on the same host for the redirect. Importing another kind of Search Console file for the same day keeps the earlier ones, and the import shows the rows it skipped. You can also check the links of saved folders and pages.
-- Fetch backlinks in three packages under one price ceiling. Current lists are reused for free. Filter missing domains by competitor count and authority, copy them or save them as a file.
-- Look up any domain with estimated traffic, keywords, competitors, keyword gap and history. A figure that counts keywords opens the list behind it. [Domain overview](docs/public/domain-overview.md).
-- The domain overview marks missing ranking changes as unknown, in the app and for programs, and keeps gaps in the monthly history. The history separates gains from losses and requests 18 months of rankings, so that you can compare with the year before. Saved ranking keywords can be exported from either supplier.
-- **Competition** compares the selected market across all measured keywords and says when a keyword gap is only partial. A keyword of the gap opens its details beside the list. Renewing outdated reports has its own price preview, and a failed purchase shows its reason.
-- Compare up to 1,000 domains at once in the bulk check, as a table or a scatter plot. Pick competitors, link partners, backlinks and more instead of typing them. One click repeats a check, and figures that are still up to date are free.
-- Check any domain, brand or question under **Tools** without adding a website: backlinks, AI answers, brand and single prompts. You see the maximum price first and pay only for what arrives. Take over a domain into a website later: its link lists come along for free and stay readable, even without the check. Lists of any length can be exported completely. [Check any domain](docs/public/tools.md).
-- If the same check under **Tools** is already running or has just finished, it opens without a second charge. You can extend a smaller check once it finishes, and the prompt explorer asks only the missing systems again. Programs get `already_bought` when the same AI question is already running. [Check any domain](docs/public/tools.md).
-- Lists you paid for in a backlink check stay visible if the summary is missing, and every rating shows the sample behind it. Single links open their details beside the list. You can extend a check for seven days, and an export waits until every page is loaded.
-- Check backlinks weekly or monthly and get alerted when important domains no longer link to you.
-- Websites of the same client share bought market data. A section that is still up to date is not bought again. A website with and without www. counts as the same domain, also for regular backlink checks, agents and the Action Center.
-- Ask several AI systems the same question in the prompt explorer and see who is named and which websites the answers rely on. The same question opens for free for 7 days, and questions from the previous explorer stay readable. One schedule per website measures all tracked questions with all chosen providers, with one approval, a maximum per run, per month and in total until its end date and one entry in the job list. If answers from a provider are not on sale, a schedule measures the others and reserves money only for them. As soon as they are back on sale, it measures everything without a new approval. [AI visibility](docs/public/visibility.md).
-- If a due schedule for a single AI question cannot start, it keeps its remaining runs and tries again on its next regular date without holding up the schedules of other customers.
-- See in the website overview whether AI assistants mention you and how many visitors come from ChatGPT, Perplexity, Claude and others. [AI visibility](docs/public/visibility.md#in-the-overview).
-- AI schedules can also ask the ChatGPT and Gemini apps and show what people read there. You choose them yourself, they are never selected in advance. A run shows which answers are ordered and which still wait. The Gemini app is not available for German questions yet.
-- **Sources** in AI visibility shows which pages and websites AI answers name, how often, and for which questions. Take over a frequently named website as a competitor right there, and export answers and sources as a file. [AI visibility](docs/public/visibility.md).
-- Share of voice compares how often answers name you and your competitors. Answers from apps, from Google Search and from AI models are counted separately and never added up, in the app and in shared reports.
-- Compare topics in AI visibility: how often answers name you and your competitors, over time and now. Every topic shows who is in the lead, how often people search for it and where work pays off. Rename topics, merge them and take the change back.
-- If an AI provider refuses a question, you see why: credit used up, cost limit reached, access refused or overload. Nothing is charged for it, and the operator gets an email when only they can fix it. [AI visibility](docs/public/visibility.md#if-an-answer-is-missing).
-- Mark topics as important with a star to sort and filter them. The figures stay the same.
-- Look at one folder, page or host name of a domain in the domain overview and in backlinks. The saved lists are filtered for free, the page says how much of them it covers, and exports hold the same part. [Domain overview](docs/public/domain-overview.md).
-- Keyword lists no longer fail when a single result points to a page that is not stored, such as a login page. The keyword keeps its position and values, its address is shown as shortened. Such lists are now delivered and charged as usual, never more than the amount you confirmed.
-- A backlink that is only missing from the latest list no longer counts as lost, and keywords are compared only between lists chosen the same way.
+- Choose either connected account or both for related keywords and Google questions. Check both prices together and follow each order separately. Find untracked Search Console queries and searches shared by several AI models for free.
 
-### Visitors, Google Search and reports
+### Keyword database
 
-- Use the built-in visitor tracking or connect Umami, Google Analytics, Matomo, Plausible or Cloudflare Web Analytics. The same guided window opens from every page, also for Search Console and Bing, with a picture of the place at the provider and three instructions at most per page. A service counts as connected only once the figures of your website arrive.
-- **Connect with Google** sets up Search Console and Analytics with one sign-in and shows the matching property of both. If you grant only one service, connect it first and catch up on the other later. Renewing with a Google account that does not see the connected property leaves the existing access in place.
-- **Connect** and **Fix** in the connections of an organization open the window of the service in place. It names a problem in one sentence and offers **Check again** or a new access. Visitor data stays when you connect Umami, Plausible, Matomo or Cloudflare again.
-- Saved visitor counts show when they were recorded, and device and country shares include unassigned traffic. A missing live reading leaves the report available. Missing comparison counts stay blank.
-- The **Goals** tab shows which channels and pages lead to sign-ups, purchases and revenue from Google Analytics. Pick a part of the timeline or a channel, and figures, flow and lists follow. You choose which events count and what they are called.
-- Monitor up to 50,000 pages of a website in the Google index, free through your Search Console. You see which pages are indexed, why others are not, and which dropped out or were added. Google allows 2,000 checks per property and day, so a full round over 50,000 pages takes about a month. An alert tells you when pages drop out of the index.
-- Compare periods from 7 days to 16 months. Every page uses the same steps. [Periods](docs/public/periods.md).
-- Create client reports with your own branding, send them by email once or regularly, or share a link that can expire and carry a password. The automatic texts speak to your client and fit a formal and an informal tone. Every report compares with the period before, shows the same figures as the pages of the app, and the short form contains only what changed. Purchased backlinks enter a report only once the operator has cleared them for client reports.
-- You can share purchased rankings in a client report by link or email if the agreement with the data supplier covers it, and only with the client of that website. If the period includes purchased data, the same applies to your own texts, custom titles, email notes and older text that cannot be verified from the saved report. Anonymous links and emails to other recipients are then blocked.
-- Reports show why an edition or an immediate delivery was not sent and which recipients are still waiting. Scheduled emails are tried again if the outbox is full, and repeating a delivery after a lost answer avoids duplicate emails. People who may edit can set the schedule, for recipients chosen by somebody who may manage.
-- **Completed work** in a report compares the Google clicks 28 days before and after each task. Local measurements count across the whole period, and longer charts compare daily averages. Shortened tables show how many rows there are in total.
-- One stored measurement is enough for a report, such as a site audit from today. The window names the chapters that still lack data.
-- Create a report in three short steps: the content beside a preview you can turn page by page, the sections and the delivery. Everything is filled in already. The windows for branding, sending and links fit on a phone without scrolling.
-- Export keywords, rankings and backlinks as PDF, Excel or CSV. A keyword report shows search volume, difficulty, the change to the previous month and the course of twelve months, and leaves out columns without values. Imported search volume no longer allows purchased link figures to leave in a research export. [Export data](docs/public/market-export.md).
-- Google and Bing stand side by side in **Overview → Search**, with figures, charts and one table. You see where you rank further ahead and which queries only Bing names. [Connect Bing Webmaster Tools](docs/public/bing.md).
-- Fetch more Google Search rows for the selected report. Details and exports show the dates Google has delivered, and Bing tables name the last day of the reported weeks. The table also lists what is gone and how many of your clicks it explains.
+- Import up to 10,000 keywords at once, including from Excel. Filter saved views by question, intent or measured search features.
 
-### Agents
+- Request metrics for up to 1,000 saved keywords at once. The same limit applies to local search volume. Missing local figures stay blank.
 
-- Start an agent right from a card or from the agent list. You see the model and the maximum price first, and the card tells you when a result waits for you. A price change of another model leaves your preview and running orders intact.
-- Agents use the free public model list of OpenRouter, updated daily. **Automatic** chooses familiar makers without storage, and you can choose other models and consent to storage in the same window. The list of your agents shows when a model has a successor, and a click there changes the model of one agent. [Models of the agents](docs/public/agent-key.md).
-- If an agent cannot work, every place gives the same reason, names who can fix it and leads there with one button. Only the operator sees details of the provider account.
-- An agent that has used up its monthly budget starts again on its own at the beginning of the next month (UTC). The Action Center names the day, and with the right to manage you can change the budget there. Your own pauses and pauses by archiving stay in place.
-- Manual starts have the same maximum per run as scheduled ones, and the costs of a week separate charges from reservations. If the provider is busy and charges nothing, the agent tries once more within the same run. Confirming the same start again returns the first one, and the operator gets an email about refusals and unresolved charges.
-- Agents running in Crawl Foundry can look up more saved data of the website in their assignment, depending on their role and the features you enabled. They only read it. Purchased figures need the same permission as for connected programs. [What your agents can read](docs/public/agent-key.md#what-your-agents-can-read).
-- Pause an agent while it works: it finishes its current step, reports what it did and starts nothing new. After 30 seconds at the latest it stops.
-- Set up a team of agents with a monthly cost limit. The text about your company fills itself from your last site audit, for at most 2 cents. In the Cloud you start it with a click, and your balance pays only for a usable text. The cost counts toward your spending and is part of the spending report. You can change it or add another page, a document or your own words. It counts as confirmed when you start the team.
-- The Action Center shows every task from the finding to the live change, as one list by stage. A task opens beside it under an address you can bookmark. You can write a task yourself with three fields and get up to three matching pages from the latest audit. You approve results before anything is published.
-- Connect GitHub to see changes before and after. One approval opens a pull request for you to merge or, if you allow it, also merges the change. Agents can also change JSON files below `content`. A task is completed only when the change was found on the website. If Vercel protects your previews, enter its key in the settings under GitHub, so changes can still go live. You can grant access to all projects on GitHub and choose one per website, including through a customer link. An organization can work with several GitHub accounts. A customer shares a project through a link and needs no account here. The operator turns this on with one command. [Changes through GitHub](docs/public/repository-read.md).
-- Impact compares the clicks on changed pages 28 days before and 28 days after each change.
-- Let agents work on your own computer with your own AI account, or use a model on your own hardware. A strategist set to **Auto** can pick up tasks there too. [Your computer or server](docs/public/external-agent.md).
+- You can reuse keyword metrics for free for 30 days from the day you fetched them.
 
-### Purchases and schedules
+- Price filters apply across currencies until you choose one. This includes existing rules and saved views.
 
-- Every purchase shows its maximum price first, rounded up to the cent. A unit price below one cent reads per 1,000. An order names what was delivered and what is missing, and fetches only the missing part.
-- In the Cloud, pay for keyword figures, search results, rankings, keyword research, domain data, backlinks and local checks from your balance. You see the maximum price before every purchase and pay only for what was delivered. [Spending](docs/public/spending.md).
-- Top up the balance yourself through Polar or Stripe once the operator has set up a provider. See whether the money has arrived and request a refund of what you have not used. [Top up the balance](docs/public/payments.md).
-- Enter your invoice details in the purchase window and find all invoices for your balance in their own tab, with a preview and a PDF that accounting software can read. Each invoice also arrives by email. Operators enter who sells before Stripe or bank transfers can be used. [Invoices](docs/public/payments.md#invoice-details-and-invoices).
-- If an answer to a purchase is lost, the same data can be bought again after 24 hours at the latest, with a new quote. Nothing is charged to the balance for answers that never arrived or could not be read.
-- A schedule that skips a date says whether the balance or the budget of the connection was too low. Before you confirm a new schedule, its preview counts what the other schedules of the connection need.
-- Set up a schedule in short steps: the dates, the alerts and, if it costs something, the price with its maximum per run and in total. Keyword data and result pages come the same way, first the choice, then the items of the price. The windows fit on a phone without scrolling.
-- Schedules have a maximum per run and per month and can end on a date. Editing one keeps all selected weekdays and days of the month up to the 31st. They report lost positions, lost visibility, a lower score and new errors.
-- Pausing a schedule holds back its coming dates. A run that already started ends as usual, for local rankings with the requests already sent. Deleting the schedule stops what was not sent yet.
-- Newly added balance counts in the price preview of AI visibility at once.
-- In the Cloud, keyword research and local rankings appear in the spending report under their website as soon as their price is reserved, and as running until they are charged. The activity lists them too. Sums stay the same. The course of the month beside the monthly limit no longer disappears after such a purchase, also on your own server. The limit always counted them. [Spending](docs/public/spending.md).
-- The first daily limit counts everything the organization already bought that day. Keyword research, local rankings, AI visibility, agents, domain checks and texts about the company were missing, so on that first day more could be bought than the limit allowed. Limits you have already set stay as they are. [Limits and client billing](docs/public/billing-report.md).
-- Orders wait during an outage or a restart and then continue.
-- When the server restarts, it first waits for keyword, domain and backlink data it has already ordered from the supplier and stores it. Connect also saves the answers to purchases already sent and finishes payments in progress.
+### Competitors and backlinks
 
-### Organizations and accounts
+- Crawl Foundry now saves empty reports for reuse and keeps the rows you receive even when the supplier gives no total.
 
-- Create an account with an email address, a password and a code from an email. Enter your first website and its audit starts on the same page. Reset a forgotten password yourself.
-- Protect your account with a code from an authenticator app and eight spare codes. [Second step](docs/public/account.md#second-step).
-- Operators decide whether everybody may sign up, with a code by email or by approving each request themselves. Without a mail server they approve every account. Links to terms, privacy policy and a legal notice are optional. [Let people sign up](docs/public/installation.md#let-people-sign-up).
-- Manage several clients and their websites in one organization. Give people access to single websites and [transfer a website](docs/public/site-transfer.md) to another organization.
-- Hiding a module pauses its schedules, purchases and agent starts on the affected websites. Public links no longer open hidden reports. The data stays.
-- Archive a website, a client or a whole organization and everything stays readable without new costs. Deleted items go to the trash and can be restored. Nothing is deleted for good for now. Delete your own account in your profile. [Archive and delete](docs/public/closing.md).
-- See everything that was deleted on a website in one trash: who deleted it, when and how many days are left. What somebody deleted at a stretch comes back with one click. A trash icon at the top of every area opens it, and right after deleting you can undo. Schedules come back paused. [Trash of a website](docs/public/closing.md#single-things-of-a-website).
-- Set how much each member may spend per month, and limits per client and website. [Spending per member](docs/public/spending.md).
-- See your sessions one by one, end them and change your email address yourself. [Your account](docs/public/account.md).
-- Invite people with or without an account and choose what they may do on which websites. Only the owner decides about admins, so admins cannot remove each other. Admins do everything else, including adding websites and switching modules. People who may edit buy data within their own allowance. Sending single reports, choosing recipients and deleting for good need the right to manage. [Invite people](docs/public/account.md#invite-people).
-- Operators see all accounts of the installation, invite and block people and send password links. [Managing people](docs/public/users.md).
-- Without a saved choice, pages follow the language of your browser and otherwise use English. After signing in, the language of your account applies. Invitations and password links use the language of the recipient, and notices to the operator come in both languages if none is saved.
-- What you entered in a window stays. A click beside it closes nothing, and Escape asks first.
+- The heatmap counts competitor subdomains. Your results count only for you. “Only you” may show fewer keywords. Best positions and gaps can change. Past daily totals stay the same.
 
-### API and MCP
+- “Only you” requires complete lists for every selected competitor. REST and MCP flag missing lists. An incomplete list cannot prove a loss.
 
-- Owners can switch websites and entire clients on or off without replacing a key or signing in again. The [access list](docs/public/mcp-sites.md) shows why a website is included. Adding websites keeps the confirmed budget limited to its original websites.
-- Connect Claude, ChatGPT, Codex and other programs in the settings under **Agents and API**. One command adds and signs in. The window notices by itself when it worked. [Connect programs](docs/public/mcp.md).
-- Decide per organization, client or website where each program and each key works. A tree with one switch per place shows at a glance what has access everywhere. Budget, spending and rights stand beside it, and the page that confirms a new program offers the same choice. [Choose the reach](docs/public/mcp.md#choose-the-reach).
-- Programs work in every area through MCP and the REST API: they read data, edit lists, tasks and reports, start checks and move entries to the trash. Both follow the same rights, limits and answers. [REST API](docs/public/rest-api.md).
-- API and MCP return more stored data when it is available: positions and pages of competitors, link strength, further search intents, months of AI search volumes, the actual result position, broken links with possible redirects, opening hours and profile features. Visitor reports can flag privacy thresholds. If the right to read audits is missing, the answer says why page or redirect suggestions are absent.
-- When you confirm, one sentence says what a program may do for which website and how much it may spend at most. You can change every part of it right there.
-- Programs buy market data within the budget you set and see items and maximum before every purchase. Outside the budget they ask you. Data that is still up to date is not bought again, whichever program asks. [Budget and purchases](docs/public/mcp.md#budget-and-purchases).
-- Programs measure rankings, lay a grid over a town and ask AI assistants your questions. Data bought through Connect works the same way.
-- Programs name an amount and see the largest measurement it pays for. They price search volume for any phrases in one step, and new phrases become keywords only with the purchase.
-- Knowledge keeps brand, goals, rules and decisions of a client. Every connected program reads it before it works and adds what it learns, and you confirm new entries. [Knowledge](docs/public/mcp-knowledge.md).
-- Programs with displays, such as Claude and ChatGPT, show answers as a small page in the chat. Sort, filter, create tasks and measure again after seeing the price, without leaving the conversation. Other programs get the same answer as text. [Displays and guides](docs/public/mcp-displays.md).
-- Every connection brings nine guides, from keyword research to the monthly report. The agent knows tools, order and costs and when to ask you. They are also available as a plugin for Claude Code, Codex and others.
-- Answers say more precisely what is missing and what helps, from an empty chapter of a report to a source that is not connected. Without a market and language a request uses those of the website.
-- A briefing reuses every stored search volume, names your own pages on the topic and takes notes and an outline. Words from other websites are marked as such there too. [Content](docs/public/mcp-content.md).
-- The activity names the program and the person it works for on every change, from schedules and keywords to briefings and reports. A person never appears alone for what a program did.
-- A schedule of a program says before you agree that every run counts as one purchase, how many runs the monthly limit pays for and how much balance is missing for all of them. A deleted schedule that a program brings back stays paused until its price is confirmed again. [Schedules](docs/public/mcp-automation.md).
-- A confirmed local check is visible at once and can be cancelled while it waits to start. Its amount is then free again.
-- When a purchase or a schedule does not start, programs learn the exact reason, the next step and that nothing was charged.
-- On your own installation the administrator allows connected programs to read and buy data of the own DataForSEO account with one box, and withdraws it at any time. Whoever connects a program sees at once whether it is still missing. [Connected programs](docs/public/providers.md#connected-programs).
-- With SE Ranking as a second data provider, programs see who measured an answer and which scale a difficulty uses. They read and buy its figures only after the administrator allowed it for this account as well. One preview and one budget cover both providers. [Keywords through MCP and API](docs/public/mcp-keywords.md).
-- Existing read keys for one website keep working. [Older read keys](docs/public/mcp.md#older-read-keys).
-- Refused requests answer with problem details according to RFC 9457, a stable code and a reference. [Errors](docs/public/errors.md).
-- Programs learn which value is wrong and what its bound is, such as the most days of a period. An ID that does not exist on the website is an error and no longer an empty list, and a list that changes while a program reads it says so.
+- Compare up to 1,000 domains at once. Each website shows your last 20 domains. You can preview saved data for up to 20 suggestions for free.
 
-### Self-hosting
+- Backlink alerts count each referring domain once. You can add a separately priced list to catch late losses. A missing entry alone no longer counts as a loss.
 
-- Install with one Docker command. You can repeat it if the first installation was interrupted. PostgreSQL is the only database. [Install and operate](docs/public/installation.md).
-- A new installation sets itself up page by page in German or English and shows what each answer changes, from modules and sign-up to data sources, email, payments and the first website. Only the operator account is required. You can pause at any page and later change each topic under **Settings → Operator → Overview**. [Set up your installation](docs/public/installation.md#set-up-your-installation).
-- Connect your own accounts for SEO data and AI models under Settings → Operator, with daily and monthly limits. Every provider, email delivery and GitHub open in a window with a picture of the place at the provider and three instructions at most per page. You can stop at any step and go on later. [Data providers](docs/public/providers.md).
-- Keys and mail settings are checked for free and apply only if the check succeeds, otherwise the previous ones stay in place. A key without credit is kept, with a note on where to top it up. If a provider refuses access or runs out of credit, the message leads the operator to the account that was used.
-- Save the Google sign-in for Search Console and Analytics in the app, without editing a file or restarting. Before you change it, you see how many accounts and website connections need a new sign-in. A trial sign-in proves the access to Google or Bing before a website uses it.
-- Set up Polar or Stripe by pasting the key. Crawl Foundry checks it for free and creates the Polar product and, with a public HTTPS address, the payment messages in your account. You switch the account on yourself, and a failed key change leaves the working one untouched. [Payments for operators](docs/public/payments.md#for-operators).
-- Reconnecting the same payment account keeps open purchases. Setup replaces an archived or deleted Polar product and sells credit in euros even if your organization there uses another default currency. A refused refund shows which access to fix before you approve it again.
-- Keyword research runs in the market service, and bought data follows once your account is saved. New standard online installations turn on free Google suggestions and send the phrase, country and language to Google as you type or start a run. Updates do not turn them on, you can pause them without restarting, and if Google blocks requests, no paid source takes over. [Keyword suggestions](docs/public/providers.md#keyword-suggestions).
-- New online self-hosted installations enable [website crawls](docs/public/installation.md#crawl-public-websites) without a contact address. If isolation is unavailable, setup finishes with crawls off, and updates preserve your choice. Use `site --disable` to remove a preview before you enable crawls again.
-- Connect a self-hosted installation once and buy SEO data and AI answers from your balance at Crawl Foundry, without an account at a data provider. Set limits per installation and organization, see every purchase and switch back to your own key at any time. A purchase Crawl Foundry cannot accept ends without charge and names the reason. Prices, orders and receipts are in euros throughout. [Connect](docs/public/connect.md).
-- Where Connect is available, the setup of a new installation preselects it for the parts it delivers. Connecting alone agrees to no purchase. Better usage rights also cover earlier purchases, even while new sales are paused.
-- Connect is prepared for agents, company descriptions, review replies, website analysis and email notices, but none of these is available yet. Until then you need your own model account and your own mail server. Codes, invitations and password links will still need your own mail server afterwards.
-- Docker creates an encrypted backup every day, from installation or the next update on, and restores it for verification. Losing the computer also loses its local backups, so keep the recovery key separate and [add a second location](docs/public/installation.md#back-up-and-update) on another device or copy the archives there. If the second location fails, local backups continue.
-- As the operator you see the last backup and its check, the next one and the state of the services under **Settings → Operator → System**, and **Back up now** starts one. Every failure names its cause and the next step. You get a notice if open orders block the backup for six hours or if there is no verified backup for 36 hours.
-- An installation from source moves to newer commits with `git pull` and `node deploy/start.mjs --update`. A backup is written and tested first, data and keys stay, and if anything fails before the database changes, the installed version keeps running. Several installations can share one checkout, and each starts only with its own package. [Update from source](docs/public/installation.md#update-from-source).
-- Released versions are signed. An update creates and tests a backup first. It also renews the service files, including the one for isolated agents, and stops if you edited one of them. After restoring a backup, a stopped agent run without a receipt keeps its amount reserved in the budget. [Signed updates](docs/public/update-policy.md) and [restoring a backup](docs/public/recovery.md).
-- The interface and the guides are available in English and German.
+- Backlink schedules pause if the remaining total cannot cover the next order. Pending orders count too.
 
-## Unveröffentlicht
+- Choose an earlier day for backlink lists and exports. Losses then match that day.
 
-- Beim Aufladen siehst du auch 0 € und bei abweichenden Beträgen zusätzlich das gesamte Guthaben. Wer über Connect einsteigt, kann dort verfügbares Startguthaben anfordern. Betreiber können eine Gesamtgrenze für die Aktion festlegen.
-- Wenn du das Cloud-Konto wechselst, bleiben der Aufladelink von Connect und der Rückweg zu deiner Installation erhalten.
+- Export saved links, referring domains and anchor texts from the second source.
 
-- Betreiber können fehlende SEO-Zugänge direkt öffnen und Änderungen verschlüsselt vorbereiten. Cloud und Connect können einen DataForSEO-Zugang mit getrennten Limits und Freigaben verwenden. Die Anbieterliste zeigt erfolgreiche Anmeldungen bei Google und Bing.
-
-- Wenn der Preis der ersten Prüfung nicht lädt, kannst du es erneut versuchen oder die Website ohne Prüfung hinzufügen.
-
-- Cloud-Betreiber können die [Google Search Console](docs/public/de/installation.md#google-search-console-und-google-analytics) unabhängig vom Marktdienst verbinden. Wähle für jede Website die passende Property.
-- Die kostenlose [Keyword-Recherche](docs/public/de/providers.md#keyword-vorschläge) speichert direkte Google-Web-Vorschläge auch ohne installierten Marktdienst. Starte eine neue Recherche, um bisher fehlende Vorschläge abzurufen.
-
-- Nach einer Wiederherstellung kannst du in der Besucheransicht den bisherigen [integrierten Zähler](docs/public/de/recovery.md) übernehmen. Website-ID und Berichte bleiben erhalten. Ersetze das alte Skript und prüfe einen neuen Besuch nach Einwilligung. Lass die Quelle in der Docker-Vorabversion 0.0.2 pausiert, wenn du den Verlauf behalten möchtest.
-
-- Vor dem ersten Image-Download prüft die Installation aus dem Quellcode den lokalen Docker-Kontext und Compose. Die Erstinstallation verwendet ein vorhandenes Paket nur dann erneut, wenn das Paket und der Arbeitsordner demselben unveränderten Commit entsprechen. Der Befehl `--build` funktioniert ohne Docker und meldet einen Fehler, wenn er das Paket in `dist` nicht ersetzen kann.
-
-- Bei einem geplanten Stopp des Docker-Sicherungsdienstes hat eine laufende Sicherung bis zu vier Minuten Zeit zum Abschluss. Ein überschrittenes Zeitlimit bleibt als Fehler sichtbar. Die Docker-Vorabversion 0.0.2 kann einen laufenden Versuch abbrechen. Siehe [Sichern und aktualisieren](docs/public/de/installation.md#sichern-und-aktualisieren).
-
-- Die Wirkung einer eigenen Änderung lässt sich für bis zu 50 Seiten zusammen in [einer Aufgabe](docs/public/de/getting-started.md) messen.
-
-- Im Team lässt sich ein gemeinsames Google-Konto auch dann nutzen, wenn gleichzeitig eine geplante Prüfung startet. Neue Cloud-Zähler erhalten eine eigene Skriptadresse. Bestehende Umami-Installationen können ihre Adresse behalten.
-
-- [Besucher mit Connect messen](docs/public/de/connect.md#besucher-mit-connect-messen), auch wenn die eigene Installation nur lokal erreichbar ist. Prüfe Domain und Speicherort vor dem Bestätigen. Bestehende Quellen und ihre Verläufe bleiben erhalten.
-
-- Zahlungsbestätigungen von Polar funktionieren mit beiden Signaturformaten. Nach dem Bezahlen verschwindet der Zugang zum Kundenportal aus der Adresse, bevor die App lädt. Eine vor der Zahlungsbestätigung gemeldete Erstattung zählt nur einmal.
-
-- **Quellstand 0.0.3** prüft bei fehlender Antwort die Erstattung bei Polar. Die **Docker-Vorabversion 0.0.2** kann eine Teilerstattung ohne weitere Freigabe doppelt auslösen. Lass echte Zahlungen in der Vorabversion ausgeschaltet und [prüfe offene Erstattungen](docs/public/de/payments.md).
-
-- Wenn Polar das Guthaben verkauft, kannst du privat oder geschäftlich jeden ganzen Eurobetrag von 5 bis 200 € [aufladen](docs/public/de/payments.md). Nach erneuter Einwilligung zählt der Tracker Klicks und Scrolltiefe wieder, ohne die Seite doppelt zu zählen.
-
-- Du kannst den [bisherigen Umami-Verlauf](docs/public/de/providers.md#bisherigen-umami-verlauf-behalten) einer Website behalten, während andere externe Verbindungen gesperrt bleiben.
-
-- Unter **Action Center → Wirkung** siehst du die Gesamtwerte der Google-Suche für die bereits gelieferten Tage. Sind beide Zeiträume gleich lang, siehst du auch die Vergleichswerte und das Datum beider Zeiträume.
-- Die Einstellungen sammeln alles an einem Ort, mit den Seiten des Betreibers ganz oben. Angaben einer Website änderst du direkt in ihrer Zeile. Module sind nach Aufgabe sortiert und sagen, was ruht, solange sie aus sind. **Verbindungen** zeigt alle Dienste und alle Websites auf einen Blick, mit Suche, Filtern und allen Verbindungen einer Website neben der Liste. **Zugriff** einer Website nennt jedes Programm und jeden Schlüssel, der mit ihr arbeitet, mit Rechten, letzter Nutzung und Schalter.
-- Filtern, Sortieren und Blättern lassen die Seite stehen, wo sie steht, ebenso das Umschalten eines Moduls und Änderungen an Kunden und Websites. Zurück zeigt jede Seite dort, wo du sie verlassen hast. Die dunkle Darstellung gilt vom ersten Moment an, auch nach dem Neuladen und auf der Anmeldeseite.
-- [Übergib eine Website](docs/public/de/site-transfer.md) mit einem lesbaren, einmaligen Code oder Link. Du bestätigst zum Schluss, wer sie bekommt, und der neue Inhaber erhält eine E-Mail. Prüfungen hochgeladener Seiten gehen mit.
-- Auf Handy und Tablet bleiben Titel und Reiter in jedem Bereich an ihrem Platz. Knöpfe stehen neben dem Titel oder, wenn sie dort nicht passen, unter den Reitern.
-
-### KI-Sichtbarkeit
-
-- Sieh auf einer Seite, wie oft KI-Assistenten dich nennen, über alle zusammen oder für einen davon: Anteil, bester Platz, Verlauf gegenüber deinen Wettbewerbern, Gewinne, Verluste, Themen und Quellen. Die ersten Fragen tippst du direkt in die leere Seite und misst sie mit einem Klick. Der Höchstpreis steht auf dem Knopf, und die Antworten erscheinen, sobald sie da sind. Einzelheiten einer Frage oder Quelle öffnen sich neben der Liste. [KI-Sichtbarkeit](docs/public/de/visibility.md).
-- Speichere Assistenten je Website und miss neue Fragen sofort zum bestätigten Höchstpreis. Vergleiche Nennungen, Links, Plätze, Gewinne, Verluste und Quellen über alle Assistenten. Lücken und geänderte Fragen werden genannt, und Veränderungen beziehen sich immer auf eine vergleichbare Messung.
-- Sieh Fragen, Themen, Seiten und Websites über alle Assistenten zusammen, mit den Antworten hinter jeder Quelle. Die Antworten einer Messung erscheinen einzeln mit ihrem Platz, und bei einer fehlenden steht, ob beim Anbieter das Guthaben aufgebraucht ist. Dieselben Zahlen gibt es über REST und MCP.
-- Die Modelllisten für die KI-Sichtbarkeit werden jede Woche kostenlos aktualisiert. Du durchsuchst sie nach Modell oder Hersteller, sortierst nach Preis und wirst gewarnt, wenn schon eine Antwort dein Monatslimit überschreiten könnte. Bei einem höheren Höchstpreis oder einem Wechsel von Modell oder Datenspeicherung pausiert ein Zeitplan, bis du den neuen Höchstbetrag bestätigst. [Modelle für die KI-Sichtbarkeit](docs/public/de/providers.md#modelle-für-die-ki-sichtbarkeit).
-- Eine Quelle bei Google zählt auch dann, wenn Google nur die Website nennt und die Seite verbirgt. Ältere Messungen können deshalb niedriger ausfallen, und Vergleiche über diese Umstellung hinweg lassen betroffene Ergebnisse aus. Die Zeitleiste markiert Änderungen an Fragen, Assistenten und Modellen.
-- Eine gültige Antwort ohne Text und eine gültige Suche im KI-Checker ohne Treffer werden je einmal berechnet, und diese Suche öffnest du 30 Tage lang kostenlos wieder. Unlesbare oder widersprüchliche Ergebnisse kosten kein Guthaben. Der Markencheck zeigt **Nicht vom Guthaben abgebucht** nur nach bestätigter Abrechnung über dein Guthaben.
-- Der KI-Checker trennt Quellen bei Google und ChatGPT, zeigt Antworten ohne Quellen und zählt das Suchvolumen einer Frage nur einmal. Ist die Reichweite unbekannt, teilen sich Websites mit gleich vielen Nennungen einen Platz. Der Markencheck sagt, dass ein System deine Marke nennt, und bezeichnet das nicht mehr als Empfehlung.
-
-### Wissen aus der Website
-
-- Du siehst dein Unternehmen auf einer Seite: zehn Bereiche von Marke bis Tabus, jede Aussage mit Zitat und Seite. Vorschläge bestätigst, änderst oder lehnst du einzeln ab oder bestätigst sie alle auf einmal. Was nur du weißt, trägst du direkt dort ein. Notizen und Dateien haben ihren eigenen Reiter.
-- Die [Website-Auswertung](docs/public/de/mcp-knowledge.md) schlägt nach Preisbestätigung Aussagen mit Zitaten vor. Du wählst die Seitengruppen, jede mit Seitenzahl und Preis. Unveränderte Seiten kosten nichts. Programme und Briefings lesen nur bestätigtes Wissen. Auch das erste Firmenprofil eines Programms prüft eine Person.
-- Eine neue Auswertung behält Vorschläge, die du bearbeitet hast, und kennzeichnet sie, ohne andere Personen zu nennen. Sie schreibt in der Sprache der Website und nennt bis zu 20 Seiten je Lauf, die sie nicht lesen konnte, mit Grund. Ergebnisse einer abgebrochenen Auswertung bleiben erhalten.
-- Ändert jemand einen Eintrag, während du ihn bearbeitest, bleibt dein Entwurf erhalten. Abgelaufene Einträge und Quellen, die fehlen oder weiterleiten, sind gekennzeichnet. Briefings beginnen mit dem Profil und teilen den Platz zwischen Regeln und passenden Fakten auf, und Agenten können bestätigte Notizen durchsuchen.
+- **Fetch data** now groups its reports into keywords, backlinks and competitors, with one price per line and the total next to the button.
+- Opening Backlinks never looks like a fetch any more. The button shows the date of the data in its tooltip and marks parts that did not arrive. Only an order under way shows that links are being fetched.
 
 ### Site Audit
 
-- Prüfe bis zu 5.000 Seiten einer Website, mit Freigabe des Betreibers bis zu 10.000. Starte bei der Startseite, der Sitemap, einer URL-Liste oder exportierten HTML-Dateien. [Eine Website prüfen](docs/public/de/site-audit.md).
-- Der Crawler gibt sich mit und ohne Kontaktadresse als Crawl Foundry zu erkennen. Er beachtet die robots.txt, wird auf Wunsch der Website langsamer und kann Subdomains einbeziehen.
-- Der Crawler prüft zuerst die mobile Seite und nutzt für Desktop-Stichproben eine eigene Browserkennung. Der Bericht zeigt die Unterschiede, und seine Desktop-Ansicht nutzt die Fehler und Metadaten der Desktop-Seiten.
-- Ein optionaler Dienst rendert Seiten mit JavaScript und vergleicht sie mit dem ursprünglichen HTML. Das veröffentlichte Paket schaltet ihn ein, wenn ein Linux-Rechner mit x64 genug freie Prozessorkerne, Arbeitsspeicher und Speicherplatz hat. Ein weiterer Dienst misst Core Web Vitals. [JavaScript-Rendering](docs/public/de/renderer.md).
-- Neben Titeln, Statuscodes und Canonicals prüft ein Audit strukturierte Daten, Sprachversionen, Sicherheits-Header, Weiterleitungen und Links zu anderen Websites. Es listet schwach verlinkte Seiten und schlägt vor, woher ein Link kommen könnte.
-- Zwei Crawls vergleichen nur, was beide unter gleichen Bedingungen gemessen haben. Eine neue Prüfung ist getrennt gekennzeichnet und erscheint nie als neues Problem. Ein gespeicherter Vergleich öffnet immer die Läufe, die du gewählt hast.
-- Mach aus einem Befund ein Arbeitspaket mit einem Titel, den jeder versteht. Eine Nachprüfung zeigt, ob die Korrektur gewirkt hat.
-- Sieh, wie lange echte Besucher mit Chrome warten, neben deinen Wettbewerbern und neben dem Labor. Jeder Wert zeigt, ob er gut, mittel oder schlecht ist. Durchsuche, filtere und sortiere alle Seiten und mach aus langsamen eine Aufgabe. Labormessungen aktualisieren sich, während die Seite offen ist. [Website prüfen](docs/public/de/site-audit.md).
-- Vergleiche bis zu zehn Seiten deiner Website mit ebenso vielen jedes Wettbewerbers, kostenlos und auf Knopfdruck: Antwortzeit, Titel, Beschreibung, Überschriften, strukturierte Daten und Befunde nebeneinander. [Website prüfen](docs/public/de/site-audit.md).
-- Verfolge jede Änderung vom Livegang bis zum Klick unter **Action Center → Meldungen**. Melde Seiten an Suchmaschinen und prüfe bei Google, ob sie im Index sind. [Seiten melden](docs/public/de/index-now.md).
+- Site Audit keeps completed requests and waiting times after a restart. Missing comparison pages and unchecked sitemap entries no longer count as fixes. JavaScript audits can save all pages within the selected limit.
+- Site Audit now distinguishes hidden headings, article headers and image variants. It keeps measured link errors in partial runs and counts clicks from the homepage.
+- Site Audit now flags lost content and links after JavaScript, compares desktop and mobile content by words and structured data by type, and checks independent items even when another block is unreadable.
+- **What matters first** ranks all findings: errors before warnings, then by Google clicks to the affected pages. Each finding leads in one click to its pages, the fix and an Action Center task.
+- Site Audit shows the [structure of your website](docs/public/site-audit.md#find-weakly-linked-pages) by folder and clicks from the homepage, and a comparison of two crawls with new, fixed and unchanged findings.
+- Site Audit compares preferred addresses and language links across page headers, HTML and sitemaps. Incomplete sitemaps and unanswered requests no longer count as evidence that a page is missing or broken.
+- Site Audit respects robots.txt on external links, leaves uncertain results open and checks redirects against the destination. Page details show search engine restrictions and the time of external checks. Response times now use the first byte.
+- Site Audit reports error pages that answer with status 200 and lists empty answers (204) as pages.
+- Site Audit separates unchecked items from passed checks. Rule set 15 starts a new comparison series. Skipped pages and failed checks no longer look like fixes. Large image counts are shown as lower bounds.
+
+- Check up to 5,000 pages per crawl. On your own installation the operator can approve up to 10,000 for your website.
+
+- New runs and schedules for up to 5,000 pages check up to 500 files by default. Existing schedules keep their scope until edited. Skipped checks leave file issues open.
+
+- Track up to 50,000 pages in the Google index through Search Console. Google allows 2,000 checks per property per day.
+
+- Checking subdomains shows the domain in findings, page details and link exports.
+
+- Schedules keep the selected folders, sitemap or exact list of pages. If the selection cannot run, the crawl does not start.
+
+- The file check also flags empty files, wrong file types, missing cache instructions and slow responses without extra requests.
+
+### Rankings and Local
+
+- Choose 24 months in Rankings and compare periods of equal length. REST and MCP accept up to 732 days. Charts mark Google updates.
+
+- Set the device, location and search depth per website for new keywords. Choose between 10 and 100 results in steps of ten.
+
+- Take over the keywords of one device on the other: all of them, a list, a tag or single ones. You see the price of the first measurement before you confirm.
+
+- The buttons at the top of Rankings and the other areas stay in place while prices load and measurements run.
+
+- Protection against shortened results costs one extra results page. The maximum includes a possible second check if a ranking disappears. You pay for it only if it runs.
+
+- Compare local web and Google Maps rankings on a grid. Cloud charges for delivered points. Connect charges for each request the supplier answers, even if the result is unreadable.
 
 ### Content
 
-- Sieh als Liste oder Karte, welche Seiten sich lohnen. Jede Seite hat eine Bewertung von 0 bis 100, den Grund und die Klicks, die sie gewinnen kann. [Content](docs/public/de/content.md).
-- Öffne eine Seite und du siehst ihre sieben Teile, was jeder Schritt bringt und welche Themen die ersten zehn Treffer abdecken. Übergib die Schritte mit einer Bestätigung an einen Agenten oder kopiere den Auftrag kostenlos.
-- Verfolge die Klicks einer Seite je Woche und was sich zwischen zwei Prüfungen geändert hat.
-- Plane Seiten, die fehlen. Das Briefing schlägt einen Aufbau vor und nennt die Fakten, die du noch ergänzt, direkt an Ort und Stelle. Ein gelöschtes Briefing holst du 30 Tage lang zurück.
-- Briefings nutzen die gekauften Suchergebnisse und behalten deine Notizen und Überschriften. Die Planung sortiert alle fehlenden Keywords, bevor sie die ersten 500 zeigt, und ein gelöschtes Thema nimmt alle seine Briefings gemeinsam mit in den Papierkorb. Abdeckung, Klicks und Positionen richten sich nach der gezeigten Seite und dem Zeitraum.
-- API und MCP bieten dasselbe: Chancen, Bewertungen, Klicks je Woche, Briefings und Aufgaben aus den nächsten Schritten. [Content über MCP und API](docs/public/de/mcp-content.md).
+- Use page scores and saved search results to plan briefs. Check drafts against confirmed facts for free. For missing pages you can plan redirects or link removal even without a score.
 
-### Keywords und Rankings
+### AI visibility
 
-- Finde Keywords kostenlos aus Google-Vorschlägen, Search Console, gespeicherten Keywords und dem Audit. Kennzahlen, verwandte Begriffe und Keywords von Wettbewerbern kaufst du einzeln dazu. Ein Kauf verwandter Begriffe nimmt bis zu 100 Keywords und nennt die, die außen vor bleiben. Du siehst Fortschritt, Ergebnis und was berechnet wurde. Wähle alle Treffer eines Filters auf einmal und nimm einzelne wieder heraus, bevor du speicherst oder exportierst. KI-Fragen gibt es in der Docker-Installation derzeit nicht. [Keyword-Recherche](docs/public/de/keyword-discovery.md).
-- Mit verbundener Search Console zeigt die Keyword-Recherche deine eigenen Klicks und [schnelle Chancen](docs/public/de/keyword-discovery.md#schnelle-chancen-aus-deinen-klicks) auf den Positionen 4 bis 20. Der Trend vergleicht den letzten Monat mit dem Vorjahresmonat, und Filter und Sortierung nutzen dieselben Prozentwerte. Liefert eine Bestellung mehrere Schreibweisen eines Begriffs, siehst du die mit dem höchsten Suchvolumen und ihre Werte.
-- Ordne gespeicherte Keywords mit Listen, smarten Listen, Tags und Status, als Tabelle, Matrix oder Board. Ein Import fasst bis zu 10.000 Keywords.
-- Rufe Suchvolumen und weitere Kennzahlen für bis zu 1.000 gespeicherte Keywords auf einmal ab. Du siehst einen Preis mit Höchstbetrag und bestätigst einmal. Vorhandene Werte sind kostenlos, und was nicht mehr hineinpasst, wird für den nächsten Abruf genannt.
-- Die 30 Tage, in denen du Kennzahlen kostenlos weiternutzt, zählen ab dem Abruf, ein älteres Messdatum löst also keinen erneuten Kauf mehr aus. Der Preis lässt Kennzahlen weg, die schon geladen werden. Geht eine Antwort verloren, bekommst du ein neues Angebot nur für die fehlenden Ergebnisse, und bestätigen zwei Personen dieselben verwandten Begriffe oder Keywords von Wettbewerbern, startet nur ein Auftrag.
-- Verbinde in deiner eigenen Installation SE Ranking neben DataForSEO und wähle, wer Keyword-Kennzahlen, Keyword-Ideen, Domaindaten und Backlinks zuerst liefert. Bei Keyword-Kennzahlen füllt der andere Lücken, zu einem Preis mit einem Höchstbetrag. Zeige auf einen Wert, um Anbieter und Datum zu sehen, filtere Keywords nach Anbieter und vergleiche beide auf der Seite eines Keywords, in der Domain-Übersicht und bei den Backlinks. Auch mit nur einem Anbieter nennt ihn der Hinweis am Wert. [Zwei Anbieter](docs/public/de/providers.md#zwei-anbieter-für-seo-daten).
-- Bezahle Keyword-Kennzahlen von SE Ranking in der Cloud oder über Connect aus deinem Guthaben, sobald der Betreiber sie anbietet. Du siehst vor dem Kauf den Höchstpreis und zahlst nur für Antworten, die ankamen.
-- Lege Priorität und Zielseite für ein Keyword oder eine ganze Auswahl fest und lösche gespeicherte Ansichten, die du nicht mehr brauchst.
-- Importiere Keywords direkt aus einer Excel-Datei. Gelesen wird das erste sichtbare Blatt.
-- Filtere gespeicherte Keywords nach Position, Volumen, Potenzial, Schwierigkeit, CPC, Wettbewerb, Veränderung zum Vormonat, Intention, Priorität und Thema. Du siehst, wie sich deine Keywords auf jeden Wert verteilen und wie viele passen, schon vor dem Anwenden. Gespeicherte Ansichten behalten den Filter.
-- Importierte Keywords behalten ihre Währung. Preisgrenzen gelten für alle Währungen, bis du eine auswählst, auch in bestehenden Regeln und gespeicherten Ansichten. Der Verlauf für Land und Ort zeigt, wie viele Keywords er vergleicht, und lässt veraltete Reihen weg.
-- Miss Rankings einmalig oder nach Zeitplan, für ein Land oder einen einzelnen Ort. Du siehst Positionen, Sichtbarkeit, Seiten, Wettbewerber und besondere Suchergebnisse. Veränderungen von Sichtbarkeit und Durchschnittsposition vergleichen dieselben beobachteten Keywords, ein neues Keyword sieht also nie wie ein Gewinn aus. Eine laufende Messung zählt die geprüften Keywords, und ein verspätetes Ergebnis hält die anderen nicht mehr auf. [Rankings messen](docs/public/de/rankings.md).
-- **Rankings** zeigt den sichtbaren Platz auf der Ergebnisseite, der alles mitzählt, was Google über deinem Treffer zeigt. Preis und Messung umfassen genau die Keywords, die du gefiltert hast. Beobachtest du nur ein Gerät, öffnet sich die Seite damit.
-- Miss, wie eine Website in einer ganzen Stadt rankt, und sieh dir das Ergebnis auf einer Karte an. [Lokale Rankings](docs/public/de/area-tracking.md).
-- Suche kostenlos nach Orten weltweit oder Postleitzahlen in Deutschland, Österreich und der Schweiz. App, REST und MCP kennzeichnen Vorschläge bei Tippfehlern und wählen nie einen Ersatzort.
-- Verschwindet ein Ranking plötzlich, wird es ein zweites Mal gemessen, bevor es als verloren gilt. Bis dahin siehst du die letzte Position mit einem Hinweis. Die mögliche zweite Messung steckt im bestätigten Preis und wird nur berechnet, wenn sie stattfindet. Reicht das Geld nur für die erste, läuft ein Zeitplan ohne die zweite, statt auszufallen.
-- Google liefert manchmal gekürzte Ergebnislisten. Jede Ranking-Messung wird mit einem Schutz davor bestellt, der eine Ergebnisseite mehr kostet. Dadurch gerettete Messungen werden normal berechnet.
-- Wähle die Tiefe einer Messung in Zehnerschritten, von den Top 10 bis zu den Top 100. Die Kaufvorschau nennt Messung, Schutz und mögliche zweite Messung.
-- Füge Keywords in einem Fenster hinzu und miss sie gleich: erst die Keywords, dann die Posten des Preises. Ein Klick auf den Knopf mit dem Höchstpreis speichert und misst. **Nur speichern** bleibt kostenlos, und ist der Preis inzwischen gestiegen, wirst du neu gefragt.
-- Zeige in **Rankings** und **Wettbewerb** auf ein Suchvolumen oder einen Klickpreis, um zu sehen, wer den Wert wann gemessen hat. Ist die Herkunft nicht bekannt, steht dort keine.
-- Nimm Keywords, für die deine Website schon rankt, über die **Vorschläge** in die Rankings auf. Das Ansehen ist kostenlos.
-- Hat Google nach etwas anderem als deinem Keyword gesucht, steht das beim Keyword. Ein Treffer, dessen Adresse nicht veröffentlicht werden darf, behält seinen Platz und zeigt nur die Website.
-- Große lokale Messungen werden deutlich schneller fertig, weil mehrere Abfragen gleichzeitig laufen. Fehlt ein Beleg, liefert die Messung alle übrigen Punkte, und unter „Kosten“ steht der offene Teil getrennt.
-- Wähle in der Keyword-Datenbank und der Keyword-Recherche eine Stadt oder Region und sieh Suchvolumen und Klickpreis neben den nationalen Werten. Ein Abruf umfasst bis zu 1.000 Keywords zu einem Preis, vorhandene Werte sind 30 Tage kostenlos, und ein fehlender lokaler Wert wird nie durch den nationalen ersetzt. CSV-Exporte enthalten die Werte des gewählten Orts.
-- Gekaufte Kennzahlen von Keywords mit Ort sind als national gekennzeichnet, und Exporte nennen, wofür die Werte gelten. Summen gespeicherter Keywords können sinken, weil Keywords mit Ort keinen nationalen Wert mehr beisteuern.
-- „Lokale Rankings“ zeigt auch, an welchen Orten rund um dein Unternehmen es in Google Maps erscheint, mit Verlauf und Vergleich zu anderen Unternehmen. Vor dem Kauf siehst du Posten, Zahler und Höchstbetrag. Mit eigenem Anbieterkonto stehen je Termin, insgesamt und im Knopf die genauen Kosten in USD.
-- [Lokale Rankings](docs/public/de/mcp-local.md) zeigen den Stand je Punkt, Tageswerte und die Klicks der ganzen Website aus der Search Console. Du bekommst Vorschläge aus gespeicherten Suchbegriffen, erkennst Portale, misst eine Auswahl einmalig und legst Aufgaben für fehlende Punkte an.
-- Lokale Rankings sind neu um deine Standorte herum aufgebaut. Jeder Suchbegriff zeigt sein Raster als Punkte, dazu Position, Verlauf und wer meist vorn steht. Wähle einen, dann siehst du Karte, Treffer je Punkt, Wettbewerber und den nächsten Schritt nebeneinander. Während einer Messung erscheint jeder Punkt, sobald er da ist. [Anleitung](docs/public/de/area-tracking.md).
-- Einen Standort legst du in drei Schritten an: Ort finden, auch mit Tippfehler, Suchbegriffe aus Rankings, Listen oder Domain-Übersicht hinzufügen und einmal, wöchentlich oder monatlich starten. Der Höchstpreis steht am Knopf, ein Klick startet die Messung.
-- In der Cloud zahlst du bei einer lokalen Messung nur gelieferte Punkte. Connect berechnet jede Abfrage, die der Datenanbieter beantwortet hat, auch wenn die Antwort kein lesbares Ergebnis enthält. Mit eigenem Konto kann dein Anbieter jede angenommene Abfrage berechnen. [Lokale Rankings](docs/public/de/area-tracking.md).
-- Filter und Sortierung in den lokalen Rankings umfassen den ganzen Standort. Monatliche Messungen kehren nach einem kurzen Monat zum ursprünglichen Kalendertag zurück, und beim Bearbeiten eines Zeitplans siehst du den Preis der restlichen Messungen.
-- Ein Diagramm zeigt die Durchschnittsposition aller Suchbegriffe, getrennt nach Websuche und Google Maps, daneben die Klicks der ganzen Website aus der Search Console.
-- Der Reiter **Rückgänge** zeigt, welche Keywords verloren haben und was dahinterstecken kann. Position, andere Websites, Seitentitel, Textmenge, Ergebnisseite und Klicks stehen auf einer Zeitachse. Du siehst, was dafür und was dagegen spricht, was offen ist und was als Nächstes hilft. Auch Domains, die nicht mehr auf die Seite verlinken, werden genannt. Fehlen Klicks, steht da, ob die Search Console nicht verbunden ist, für diese Tage nichts gespeichert hat oder keine Zeile für die Suchanfrage nennt.
-- Der Reiter **Suchtrends** zeigt, wann nach einer Phrase gesucht wird und ab wann du dich vorbereiten solltest, als Tabelle oder Zeitplan. Ein Klick führt zu den Einzelheiten des Keywords.
-- Stell dein Profil auf Google Maps neben bis zu vier andere Unternehmen. Du siehst, was fehlt, wie sich Öffnungsstunden und Angaben für Kunden unterscheiden, was als Nächstes zu tun ist und worüber Kunden schreiben. Antworten auf Rezensionen schreibst du hier und fügst sie bei Google ein. Auf Wunsch schreibt die KI einen Vorschlag aus deinem bestätigten Wissen. Der Höchstpreis steht vor dem Klick daneben, veröffentlicht wird nichts.
-- Schlage die Ergebnisseite jeder Phrase nach und lies Treffer, Fragen, verwandte Suchen und deine Position im Jahr nebeneinander. Du siehst den Höchstpreis vor dem Kauf.
-- Verfolge, auf welchem Platz jede Website in den letzten zwölf Monaten stand. Der Knopf **Verlauf** steht bei jeder Phrase und in den Rankings.
-- Vergleiche deine Seite kostenlos mit den ersten zehn Treffern: Wörter, Überschriften, Links, Autorität, Gliederung und fehlende Wörter. Ratgeber werden mit Ratgebern verglichen und Produktseiten mit Produktseiten. Was fehlt, wird mit einem Klick zur Aufgabe.
+- Google AI answers now show Search Console clicks and impressions, trends, comparisons and top pages. The figures are included in search totals and available in Site Audit, Content, Action Center, exports, REST, MCP and chat.
 
-### Domains, Backlinks und KI-Sichtbarkeit
+- You need management access to change the website’s AI schedule. Before adding questions you see how many fit the approved maximum.
 
-- [Backlinks](docs/public/de/mcp-backlinks.md) hat drei Teile: Überblick mit nächsten Schritten, alle Links und Chancen. Klick eine Domain, einen Linktext oder eine Zielseite an, und ihre Links öffnen sich neben der Liste. Filtere nach Art, Platz, Autorität und Quelle und hol die Links einer einzelnen Domain zu ihrem eigenen Preis.
-- **Backlinks** nennt Links auf Seiten deiner Website, die es nicht mehr gibt, und schlägt für die Weiterleitung eine Seite auf demselben Host vor. Importierst du für denselben Tag eine andere Art von Datei aus der Search Console, bleiben die früheren erhalten, und der Import zeigt übersprungene Zeilen. Auch die Links gespeicherter Ordner und Seiten kannst du prüfen.
-- Hol Backlinks in drei Paketen mit einem gemeinsamen Höchstpreis. Aktuelle Listen nutzt du kostenlos weiter. Fehlende Domains filterst du nach Anzahl der Wettbewerber und Autorität, kopierst sie oder speicherst sie als Datei.
-- Sieh dir jede Domain mit geschätzten Besuchen, Keywords, Wettbewerbern, Keyword-Lücke und Verlauf an. Eine Zahl, die Keywords zählt, öffnet die Liste dahinter. [Domain-Übersicht](docs/public/de/domain-overview.md).
-- Die Domain-Übersicht kennzeichnet fehlende Angaben zu Bewegungen als unbekannt, in der App und für Programme, und lässt Lücken im Monatsverlauf offen. Der Verlauf trennt Gewinne und Verluste und fragt 18 Monate Rankings an, damit du mit dem Vorjahr vergleichen kannst. Gespeicherte Ranking-Keywords exportierst du von beiden Anbietern.
-- **Wettbewerb** vergleicht den gewählten Markt über alle gemessenen Keywords und sagt, wenn eine Keyword-Lücke nur teilweise vorliegt. Ein Keyword der Lücke öffnet seine Einzelheiten neben der Liste. Veraltete Berichte erneuerst du mit eigener Preisvorschau, und ein gescheiterter Kauf nennt seinen Grund.
-- Vergleiche bis zu 1.000 Domains auf einmal in der Massenprüfung, als Tabelle oder Punktwolke. Wähle Wettbewerber, Linkpartner, Backlinks und mehr aus, statt sie einzutippen. Eine Prüfung lässt sich mit einem Klick wiederholen, noch aktuelle Werte sind kostenlos.
-- Prüfe unter **Werkzeuge** jede Domain, Marke oder Frage, ohne eine Website anzulegen: Backlinks, KI-Antworten, Marke und einzelne Prompts. Du siehst vorher den Höchstpreis und zahlst nur, was ankommt. Eine Domain kannst du später in eine Website übernehmen. Ihre Linklisten kommen kostenlos mit und bleiben lesbar, auch ohne die Prüfung. Listen jeder Länge lassen sich vollständig exportieren. [Jede Domain prüfen](docs/public/de/tools.md).
-- Läuft dieselbe Prüfung unter **Werkzeuge** schon oder ist sie gerade fertig geworden, öffnet sie sich ohne zweite Berechnung. Eine kleinere Prüfung erweiterst du, sobald sie fertig ist, und der Prompt Explorer fragt nur die fehlenden Systeme erneut. Programme erhalten `already_bought`, wenn dieselbe KI-Frage bereits läuft. [Jede Domain prüfen](docs/public/de/tools.md).
-- Bezahlte Listen eines Backlink-Checks bleiben sichtbar, auch wenn die Übersicht fehlt, und jede Bewertung zeigt ihre Stichprobe. Einzelne Links öffnen ihre Einzelheiten neben der Liste. Erweitern kannst du eine Prüfung sieben Tage lang, und ein Export wartet, bis alle Seiten geladen sind.
-- Prüfe Backlinks wöchentlich oder monatlich und lass dir melden, wenn wichtige Domains nicht mehr auf dich verlinken.
-- Websites desselben Kunden teilen sich gekaufte Marktdaten. Ein Bereich, der noch aktuell ist, wird nicht erneut gekauft. Eine Website mit und ohne www. zählt als dieselbe Domain, auch bei regelmäßigen Backlink-Prüfungen, für Agenten und im Action Center.
-- Stelle im Prompt Explorer mehreren KI-Systemen dieselbe Frage und sieh, wer genannt wird und auf welche Websites sich die Antworten stützen. Dieselbe Frage öffnet 7 Tage lang kostenlos, und Fragen aus dem bisherigen Explorer bleiben lesbar. Ein Zeitplan je Website misst alle beobachteten Fragen bei allen gewählten Anbietern, mit einer Zustimmung, einem Höchstbetrag je Lauf, im Monat und insgesamt bis zum Ende und einem Eintrag in der Auftragsliste. Ist der Verkauf eines Anbieters gesperrt, misst ein Zeitplan die anderen und reserviert nur für sie Geld. Sobald der Verkauf wieder offen ist, misst er ohne neue Zustimmung wieder alles. [KI-Sichtbarkeit](docs/public/de/visibility.md).
-- Kann ein fälliger Zeitplan für eine einzelne KI-Frage nicht starten, behält er seine übrigen Läufe und versucht es zum nächsten regulären Termin wieder, ohne die Zeitpläne anderer Kunden aufzuhalten.
-- Sieh in der Übersicht, ob KI-Assistenten dich nennen und wie viele Besucher von ChatGPT, Perplexity, Claude und anderen kommen. [KI-Sichtbarkeit](docs/public/de/visibility.md#in-der-übersicht).
-- KI-Zeitpläne können auch die Apps von ChatGPT und Gemini fragen und zeigen, was Menschen dort lesen. Du wählst sie selbst aus, vorausgewählt sind sie nie. Ein Lauf zeigt, welche Antworten bestellt sind und welche noch warten. Für deutsche Fragen gibt es die Gemini-App noch nicht.
-- **Quellen** in der KI-Sichtbarkeit zeigt, welche Seiten und Websites KI-Antworten nennen, wie oft und bei welchen Fragen. Eine oft genannte Website übernimmst du dort direkt als Wettbewerber, und Antworten und Quellen lassen sich als Datei exportieren. [KI-Sichtbarkeit](docs/public/de/visibility.md).
-- Der Share of Voice vergleicht, wie oft Antworten dich und deine Wettbewerber nennen. Antworten aus Apps, aus der Google-Suche und von KI-Modellen zählen getrennt und werden nie addiert, in der App und in geteilten Berichten.
-- Vergleiche Themen in der KI-Sichtbarkeit: wie oft Antworten dich und deine Wettbewerber nennen, im Verlauf und jetzt. Zu jedem Thema siehst du, wer vorn liegt, wie oft Menschen danach suchen und wo sich Arbeit lohnt. Themen lassen sich umbenennen, zusammenlegen und wieder zurückholen.
-- Lehnt ein KI-Anbieter eine Frage ab, siehst du den Grund: Guthaben aufgebraucht, Kostenlimit erreicht, Zugang abgelehnt oder Überlastung. Berechnet wird dafür nichts, und der Betreiber bekommt eine E-Mail, wenn nur er helfen kann. [KI-Sichtbarkeit](docs/public/de/visibility.md#wenn-eine-antwort-fehlt).
-- Markiere Themen mit einem Stern als wichtig, um sie zu sortieren und zu filtern. Die Zahlen bleiben davon unberührt.
-- Sieh dir einen Ordner, eine Seite oder einen Hostnamen einer Domain in der Domain-Übersicht und bei den Backlinks an. Die gespeicherten Listen werden kostenlos gefiltert, die Seite nennt den Umfang, und Exporte enthalten denselben Teil. [Domain-Übersicht](docs/public/de/domain-overview.md).
-- Keywordlisten scheitern nicht mehr, wenn ein einzelner Treffer auf eine Seite zeigt, die nicht gespeichert wird, etwa eine Anmeldeseite. Das Keyword behält Platz und Werte, die Adresse steht als gekürzt da. Solche Listen werden jetzt geliefert und normal berechnet, nie über dem bestätigten Betrag.
-- Ein Backlink, der nur in der neuesten Liste fehlt, gilt nicht mehr als verloren, und Keywords werden nur zwischen gleich ausgewählten Listen verglichen.
+- Individual AI answers and Prompt Explorer count towards your budget even with your own provider account.
 
-### Besucher, Google-Suche und Berichte
+- Compare mentions and citations by assistant, topic and competitor. You choose app answers separately. The Gemini app is unavailable while you track a question in German.
 
-- Nutze die eingebaute Besuchermessung oder verbinde Umami, Google Analytics, Matomo, Plausible oder Cloudflare Web Analytics. Von jeder Seite aus öffnet sich dasselbe geführte Fenster, auch für Search Console und Bing, mit einem Bild der Stelle beim Anbieter und höchstens drei Anweisungen je Seite. Verbunden ist ein Dienst erst, wenn die Zahlen deiner Website ankommen.
-- **Mit Google verbinden** richtet Search Console und Analytics mit einer Anmeldung ein und zeigt für beide die passende Property. Gibst du nur einen Dienst frei, verbindest du ihn zuerst und holst den anderen später nach. Erneuerst du mit einem Google-Konto, das die verbundene Property nicht sieht, bleibt der bisherige Zugang bestehen.
-- **Verbinden** und **Beheben** bei den Verbindungen einer Organisation öffnen das Fenster des Dienstes an Ort und Stelle. Es nennt ein Problem in einem Satz und bietet **Nochmal prüfen** oder einen neuen Zugang an. Verbindest du Umami, Plausible, Matomo oder Cloudflare neu, bleiben die Besucherdaten erhalten.
-- Gespeicherte Besucherzahlen zeigen, wann sie erfasst wurden, und die Anteile von Geräten und Ländern enthalten auch nicht zugeordnete Besuche. Fehlt der Live-Wert, bleibt der Bericht verfügbar. Fehlende Vergleichswerte bleiben leer.
-- Der Reiter **Ziele** zeigt, welche Kanäle und Seiten zu Anmeldungen, Käufen und Umsatz aus Google Analytics führen. Wähle einen Abschnitt der Zeitleiste oder einen Kanal, dann folgen Kennzahlen, Fluss und Listen. Du bestimmst, welche Ereignisse zählen und wie sie heißen.
-- Überwache bis zu 50.000 Seiten einer Website im Google-Index, kostenlos über deine Search Console. Du siehst, welche Seiten im Index sind, warum andere fehlen und welche herausgefallen oder neu dabei sind. Google erlaubt 2.000 Prüfungen je Property und Tag, ein voller Durchgang über 50.000 Seiten dauert deshalb etwa einen Monat. Ein Hinweis meldet sich, wenn Seiten aus dem Index fallen.
-- Vergleiche Zeiträume von 7 Tagen bis 16 Monaten. Jede Seite nutzt dieselben Stufen. [Zeiträume](docs/public/de/periods.md).
-- Erstelle Kundenberichte mit eigenem Branding, verschicke sie einmalig oder regelmäßig per E-Mail oder teile einen Link, der ablaufen und ein Passwort tragen kann. Die automatischen Texte richten sich an deinen Kunden und passen zu du und Sie. Jeder Bericht vergleicht mit dem Zeitraum davor, zeigt dieselben Zahlen wie die Seiten der App, und die Kurzform enthält nur, was sich verändert hat. Gekaufte Backlinks stehen erst in Berichten, wenn der Betreiber sie für Kundenberichte freigegeben hat.
-- Gekaufte Rankings darfst du in einem Kundenbericht per Link oder E-Mail teilen, wenn die Vereinbarung mit dem Datenanbieter das abdeckt, und nur mit dem Kunden dieser Website. Enthält der Zeitraum gekaufte Daten, gilt das auch für eigene Texte, geänderte Titel, E-Mail-Notizen und ältere Texte, die sich am gespeicherten Bericht nicht prüfen lassen. Anonyme Links und E-Mails an andere Empfänger sind dann gesperrt.
-- Berichte zeigen, warum eine Ausgabe oder eine Sofortsendung nicht hinausging und welche Empfänger noch warten. Bei vollem Postausgang folgt für geplante E-Mails ein neuer Versuch, und wiederholst du einen Versand nach einer verlorenen Antwort, entstehen keine doppelten E-Mails. Wer bearbeiten darf, stellt den Rhythmus ein, die Empfänger legt fest, wer verwalten darf.
-- **Erledigte Arbeiten** im Bericht vergleicht die Google-Klicks 28 Tage vor und nach jeder Aufgabe. Lokale Messungen zählen über den ganzen Zeitraum, und längere Diagramme vergleichen Tagesdurchschnitte. Gekürzte Tabellen zeigen, wie viele Zeilen es insgesamt gibt.
-- Für einen Bericht reicht eine gespeicherte Messung, etwa ein Site-Audit von heute. Das Fenster nennt die Kapitel, für die noch Daten fehlen.
-- Erstelle einen Bericht in drei kurzen Schritten: der Inhalt neben einer Vorschau zum Blättern, die Abschnitte und der Versand. Alles ist schon ausgefüllt. Die Fenster für Branding, Versand und Links passen auch am Handy ganz auf den Bildschirm.
-- Exportiere Keywords, Rankings und Backlinks als PDF, Excel oder CSV. Ein Keyword-Bericht zeigt Suchvolumen, Schwierigkeit, die Veränderung zum Vormonat und den Verlauf über zwölf Monate und lässt Spalten ohne Werte weg. Importiertes Suchvolumen gibt gekaufte Linkwerte beim Export einer Recherche nicht mehr frei. [Daten exportieren](docs/public/de/market-export.md).
-- Google und Bing stehen unter **Übersicht → Suche** nebeneinander, mit Zahlen, Verläufen und einer gemeinsamen Tabelle. Du siehst, wo du weiter vorn stehst und welche Suchanfragen nur Bing nennt. [Bing Webmaster Tools verbinden](docs/public/de/bing.md).
-- Lade für den gewählten Bericht weitere Zeilen der Google-Suche. Einzelheiten und Exporte zeigen, für welche Tage Google geliefert hat, und Bing-Tabellen nennen den letzten Tag der gelieferten Wochen. Die Tabelle zeigt auch, was weggefallen ist und wie viele deiner Klicks sie erklärt.
+### Reports
 
-### Agenten
+- Share reports with your logo by link or email. You can attach a PDF through your mail server. If it exceeds 7 MB or you edit the report before delivery, the email only includes the link.
 
-- Starte einen Agenten direkt auf der Karte oder in der Agentenliste. Du siehst vorher Modell und Höchstpreis, und die Karte sagt dir, wenn ein Ergebnis auf dich wartet. Ändert sich der Preis eines anderen Modells, bleiben deine Vorschau und laufende Aufträge unverändert.
-- Agenten nutzen die kostenlose öffentliche Modellliste von OpenRouter, die täglich aktualisiert wird. **Automatisch** wählt bekannte Hersteller ohne Speicherung, andere Modelle und die Zustimmung zur Speicherung wählst du im selben Fenster. Die Agentenliste zeigt, wenn ein Modell einen Nachfolger hat, und ein Klick wechselt dort das Modell eines einzelnen Agenten. [Modelle der Agenten](docs/public/de/agent-key.md).
-- Kann ein Agent nicht arbeiten, steht überall derselbe Grund, dazu wer helfen kann und ein Knopf, der dorthin führt. Einzelheiten zum Anbieterkonto sieht nur der Betreiber.
-- Hat ein Agent sein Monatsbudget aufgebraucht, startet er zum Beginn des nächsten Monats (UTC) von allein wieder. Das Action Center nennt den Tag, und mit Verwaltungsrecht änderst du dort das Budget. Deine eigenen Pausen und Pausen durch Archivieren bleiben bestehen.
-- Für Handstarts gilt derselbe Höchstbetrag je Lauf wie im Zeitplan, und die Wochenkosten trennen abgerechnete von reservierten Beträgen. Ist der Anbieter ausgelastet und berechnet nichts, versucht es der Agent im selben Lauf noch einmal. Bestätigst du denselben Start erneut, bleibt es beim ersten, und der Betreiber bekommt eine E-Mail bei Ablehnungen und ungeklärten Kosten.
-- Agenten in Crawl Foundry können mehr gespeicherte Daten der Website aus ihrem Auftrag nachschlagen, je nach Aufgabe und eingeschalteten Bereichen. Sie lesen sie nur. Für gekaufte Zahlen gilt dieselbe Freigabe wie für verbundene Programme. [Was deine Agenten lesen können](docs/public/de/agent-key.md#was-deine-agenten-lesen-können).
-- Pausierst du einen Agenten mitten in der Arbeit, schließt er den laufenden Schritt ab, hält fest, was er getan hat, und beginnt nichts Neues. Nach spätestens 30 Sekunden hört er auf.
-- Richte ein Team aus Agenten mit monatlichem Kostenrahmen ein. Der Text über deine Firma füllt sich aus deinem letzten Site Audit von allein, für höchstens 2 Cent. In der Cloud startest du ihn mit einem Klick, und dein Guthaben zahlt nur für einen brauchbaren Text. Die Kosten zählen zu deinen Ausgaben und stehen im Ausgabenbericht. Du kannst ihn ändern oder eine weitere Seite, eine Unterlage oder eigene Worte ergänzen. Mit dem Start des Teams gilt er als bestätigt.
-- Das Action Center zeigt jede Aufgabe vom Befund bis zur Änderung auf der Website, als eine Liste nach Stand. Eine Aufgabe öffnet sich daneben unter einer Adresse, die du speichern kannst. Mit drei Eingaben legst du selbst eine Aufgabe an und bekommst bis zu drei passende Seiten aus der letzten Prüfung vorgeschlagen. Du gibst Ergebnisse frei, bevor etwas veröffentlicht wird.
-- Verbinde GitHub, um Änderungen vorher und nachher zu sehen. Eine Freigabe öffnet einen Pull Request, den du selbst zusammenführst, oder führt die Änderung auch zusammen, wenn du das erlaubst. Agenten können auch JSON-Dateien unterhalb von `content` ändern. Erledigt ist eine Aufgabe erst, wenn die Änderung auf der Website gefunden wurde. Schützt Vercel deine Vorschauen, trägst du den Schlüssel in den Einstellungen unter GitHub ein, damit Änderungen weiter live gehen können. Du kannst bei GitHub alle Projekte freigeben und pro Website eines auswählen. Das geht auch über einen Kundenlink. Eine Organisation kann mit mehreren GitHub-Konten arbeiten. Ein Kunde gibt sein Projekt über einen Link frei und braucht hier kein Konto. Der Betreiber schaltet das mit einem Befehl ein. [Änderungen über GitHub](docs/public/de/repository-read.md).
-- Die Wirkung vergleicht die Klicks auf geänderte Seiten 28 Tage vor und 28 Tage nach jeder Änderung.
-- Lass Agenten auf deinem Computer mit deinem eigenen KI-Konto arbeiten oder nutze ein Modell auf eigener Hardware. Auch ein Stratege mit **Auto** kann dort Aufgaben übernehmen. [Eigener Computer oder Server](docs/public/de/external-agent.md).
+- Clients can approve a shared report or ask up to three questions. You see the response beside the report and in the notifications.
 
-### Käufe und Zeitpläne
+- Editors can schedule reports. You need management access to choose recipients or send a report immediately.
 
-- Jeder Kauf zeigt zuerst seinen Höchstpreis, auf den Cent aufgerundet. Ein Einzelpreis unter einem Cent steht je 1.000 da. Ein Auftrag nennt, was geliefert wurde und was fehlt, und holt nur das Fehlende nach.
-- In der Cloud bezahlst du Keyword-Kennzahlen, Suchergebnisse, Rankings, Keyword-Recherche, Domaindaten, Backlinks und lokale Messungen aus deinem Guthaben. Vor jedem Kauf siehst du den Höchstpreis, berechnet wird nur, was geliefert wurde. [Ausgaben](docs/public/de/spending.md).
-- Lade Guthaben selbst über Polar oder Stripe auf, sobald der Betreiber einen Anbieter eingerichtet hat. Du siehst, ob das Geld angekommen ist, und kannst eine Erstattung für Unbenutztes anfragen. [Guthaben aufladen](docs/public/de/payments.md).
-- Trage deine Rechnungsangaben direkt im Kauffenster ein und finde alle Rechnungen für dein Guthaben in einem eigenen Reiter, mit Vorschau und einem PDF, das Buchhaltungsprogramme lesen können. Jede Rechnung kommt auch per E-Mail. Betreiber tragen ein, wer verkauft, bevor sich Stripe oder Überweisungen nutzen lassen. [Rechnungen](docs/public/de/payments.md#rechnungsangaben-und-rechnungen).
-- Geht die Antwort auf einen Kauf verloren, lassen sich dieselben Daten spätestens nach 24 Stunden mit einem neuen Angebot wieder kaufen. Antworten, die nie ankamen oder nicht lesbar waren, kosten kein Guthaben.
-- Lässt ein Zeitplan einen Termin aus, steht dabei, ob das Guthaben oder das Budget der Verbindung nicht reichte. Die Vorschau eines neuen Zeitplans rechnet mit, was die anderen Zeitpläne der Verbindung brauchen.
-- Richte einen Zeitplan in kurzen Schritten ein: die Termine, die Meldungen und, wenn er etwas kostet, den Preis mit dem Höchstbetrag je Lauf und insgesamt. Keyword-Daten und Ergebnisseiten rufst du genauso ab, erst die Auswahl, dann die Posten des Preises. Die Fenster passen auch am Handy ganz auf den Bildschirm.
-- Zeitpläne haben eine Obergrenze je Lauf und je Monat und können an einem Datum enden. Beim Bearbeiten bleiben alle gewählten Wochentage und Monatstage bis zum 31. erhalten. Sie melden verlorene Plätze, verlorene Sichtbarkeit, eine gefallene Bewertung und neue Fehler.
-- Pausierst du einen Zeitplan, fallen nur seine kommenden Termine aus. Ein schon gestarteter Lauf endet wie gewohnt, bei lokalen Rankings nur mit den schon gesendeten Abfragen. Löschst du den Zeitplan, stoppt alles, was noch nicht gesendet ist.
-- Neu aufgeladenes Guthaben zählt in der Preisvorschau der KI-Sichtbarkeit sofort.
-- In der Cloud stehen Keyword-Recherche und lokale Rankings unter ihrer Website in den Ausgaben, sobald ihr Preis reserviert ist, und bis zur Abrechnung als laufend. Auch die Aktivität führt sie auf. Die Summen bleiben gleich. Der Monatsverlauf zum Monatslimit verschwindet nach einem solchen Kauf nicht mehr, auch auf deinem eigenen Server. Das Limit hat sie immer mitgezählt. [Ausgaben](docs/public/de/spending.md).
-- Das erste Tageslimit zählt alles mit, was die Organisation an diesem Tag schon gekauft hat. Keyword-Recherche, lokale Rankings, KI-Sichtbarkeit, Agenten, Domainprüfungen und Texte über die Firma fehlten bisher. An diesem ersten Tag ließ sich deshalb mehr kaufen, als das Limit erlaubt. Schon gesetzte Limits bleiben, wie sie sind. [Limits und Kundenabrechnung](docs/public/de/billing-report.md).
-- Aufträge warten bei einem Ausfall oder Neustart und laufen danach weiter.
-- Beim Neustart wartet der Server zuerst auf Keyword-, Domain- und Backlinkdaten, die er beim Anbieter schon bestellt hat, und speichert sie. Auch Connect speichert die Antworten auf schon gesendete Käufe und schließt laufende Buchungen ab.
+- Purchased backlinks appear in client reports only after the operator approves this use.
 
-### Organisationen und Konten
+- You may share purchased rankings only with the website’s client and only if the supplier allows it. The same restriction covers custom text for periods with purchased data. Anonymous links are blocked in those cases.
 
-- Leg ein Konto mit E-Mail-Adresse, Passwort und einem Code aus einer E-Mail an. Gib deine erste Website ein, ihre Prüfung startet auf derselben Seite. Ein vergessenes Passwort setzt du selbst neu.
-- Schütze dein Konto mit einem Code aus einer Authenticator-App und acht Ersatzcodes. [Zweite Anmeldung](docs/public/de/account.md#zweite-anmeldung).
-- Betreiber entscheiden, ob sich jeder registrieren darf, mit einem Code per E-Mail oder indem sie jede Anfrage selbst freigeben. Ohne Mailserver geben sie jedes Konto frei. Links zu Nutzungsbedingungen, Datenschutz und Impressum sind freiwillig. [Registrierung erlauben](docs/public/de/installation.md#registrierung-erlauben).
-- Verwalte mehrere Kunden und ihre Websites in einer Organisation. Gib Personen Zugriff auf einzelne Websites und [übergib eine Website](docs/public/de/site-transfer.md) an eine andere Organisation.
-- Blendest du ein Modul aus, ruhen seine Zeitpläne, Käufe und Agentenstarts auf den betroffenen Websites. Öffentliche Links öffnen ausgeblendete Berichte nicht mehr. Die Daten bleiben erhalten.
-- Archiviere eine Website, einen Kunden oder eine ganze Organisation, dann bleibt alles lesbar und kostet nichts mehr. Gelöschtes kommt in den Papierkorb und lässt sich zurückholen. Endgültig gelöscht wird vorerst nichts. Dein eigenes Konto löschst du im Profil. [Archivieren und löschen](docs/public/de/closing.md).
-- Sieh alles, was auf einer Website gelöscht wurde, in einem Papierkorb: wer es gelöscht hat, wann und wie viele Tage noch bleiben. Was jemand in einem Zug gelöscht hat, kommt mit einem Klick zurück. Ein Papierkorbsymbol oben in jedem Bereich öffnet ihn, und direkt nach dem Löschen geht „Rückgängig“. Zeitpläne kommen pausiert zurück. [Papierkorb einer Website](docs/public/de/closing.md#einzelne-dinge-einer-website).
-- Lege fest, wie viel jedes Mitglied im Monat ausgeben darf, dazu Limits je Kunde und Website. [Ausgaben je Mitglied](docs/public/de/spending.md).
-- Sieh deine Sitzungen einzeln, beende sie und ändere deine E-Mail-Adresse selbst. [Dein Konto](docs/public/de/account.md).
-- Lade Personen mit oder ohne Konto ein und bestimme, was sie auf welchen Websites dürfen. Über Admins entscheidet nur der Inhaber, deshalb können Admins sich nicht gegenseitig entfernen. Alles andere dürfen sie, auch Websites anlegen und Module schalten. Wer bearbeiten darf, kauft Daten im eigenen Ausgabelimit. Einzelne Berichte versenden, Empfänger festlegen und endgültig löschen darf nur, wer verwalten darf. [Personen einladen](docs/public/de/account.md#personen-einladen).
-- Betreiber sehen alle Konten der Installation, laden Personen ein, sperren sie und verschicken Links für ein neues Passwort. [Nutzer verwalten](docs/public/de/users.md).
-- Ohne gespeicherte Wahl folgen Seiten der Sprache deines Browsers, sonst sind sie englisch. Nach der Anmeldung gilt die Sprache deines Kontos. Einladungen und Passwortlinks folgen der Sprache des Empfängers, und Hinweise an den Betreiber kommen ohne gespeicherte Sprache in beiden Sprachen.
-- Was du in ein Fenster eingibst, bleibt erhalten. Ein Klick daneben schließt nichts, und Escape fragt vorher nach.
+- Unsubscribe links for reports and alerts keep recipient addresses private.
+
+- Add the optional **Completed work** chapter to show finished tasks, next steps and measured results.
+
+### Knowledge
+
+- The app reads documents and HTML files in isolation. Update soon to get this protection.
+
+- You can import six files per minute per person and per organization. Reading stops after five seconds per file.
+
+- Review text from pages, PDFs or Word files before saving it. Analyze up to 500 pages at a time. Programs and briefs use confirmed facts.
+
+### Action Center and agents
+
+- Review the evidence and expected benefit before selecting tasks from stored data. Related findings for the same page now share a task. New measurements mark work that needs review and retire untouched tasks that no longer apply without counting a success.
+- Keyword gaps need evidence from your website. Search losses require comparable periods. The schedule preview shows when planned audits exceed the monthly limit. A site refusing an external link check leaves the link unverified.
+
+- The plan opens in Kanban by default. You can switch to the list. Your browser remembers your choice.
+
+- Review proposed changes before approving them for GitHub. Compare Google clicks on up to 50 pages per task for the 28 days before and after the change.
+
+- You can still answer an open question after 200 steps on a task. Open questions block submission. Sending work back stops further publication.
+
+- Operators can enable immediate revocation of GitHub access.
+
+- Use your own AI account or a local model for agents. Manual and scheduled runs have the same maximum per run. Paying for runs from your balance is not enabled yet.
+
+- Agents working on a task can propose changes to existing files in the connected GitHub project. You review one untested proposal per run.
+
+- Changes can go live in GitHub projects that require squash or rebase.
+
+### Search
+
+- The page title ends the navigation path. Ctrl+K or ⌘K opens search on the right of the header. Search app areas and websites for free. On the current website you can also find keywords, crawled pages, tasks and reports.
+
+- Website search accepts 2 to 100 characters and returns up to four results per category. The app shows up to nine results and allows five requests per second per session.
+
+- **Ask AI** is always the first entry in search. While chat is off, owners and admins turn it on right there and their question continues. Everyone else reads who can help.
+
+- Search understands everyday words in German and English. It leads to tabs, settings and individual audit checks. Without a match, you can research the text as a keyword or open it as a domain.
+
+- Your private history keeps up to 20 opened results per website for 90 days. Search shows the latest four. Delete one or all. REST and MCP searches stay out of this history.
+
+- Private chat is off by default on your own installation. The limits are €1 per conversation and €20 per month for the organization. Cloud chat is not available yet.
+
+- Chats expire 90 days after the last question. Your organization can choose 30 or 365 days. Shorter periods also apply to existing chats.
+
+- Signing out ends the chat’s access to website data. The chat can use purchased figures only if the supplier allows both chat and MCP access.
+
+- Chats stay with the original client. Even an empty chat prevents you from correcting the website’s domain.
+
+- **Show all matches** opens every match in a bar beside the page. It stays open while you move between pages.
+
+- [Website chat](docs/public/chat.md) answers questions in the same bar with the page behind each figure. Owners and admins turn it on under **Modules**. Operators can set up a local model under **Providers**.
+
+### Account and organization
+
+- Hide chat, text suggestions and agents [for yourself](docs/public/account.md#hide-ai-features) in your account. Other members keep them, and AI visibility stays.
+
+- Only the owner can appoint, change or remove admins. Editors can buy data within their allowance. Permanent deletion requires management access.
+
+- Archiving pauses invitations. Pending invitations drop deleted clients and websites as well as transferred websites. The same link still works for the rest.
+
+- Hiding a module pauses schedules, purchases and agent starts. Public links to hidden reports stop working.
+
+- The three latest password reset codes work once each for 24 hours. Each has 12 characters. Changing your password invalidates all codes and ends all sessions.
+
+- Deleting your account removes your permission to change website budgets. Existing limits and grants to others remain.
+
+- Downloads of organization exports recheck your current permissions and website access. Recreate older spending and activity exports after updating.
+
+- Before you buy, you see who pays, what you can reuse for free, the maximum charge and the tightest budget. Receipts keep the original payer when you switch accounts.
+
+- New monthly budgets for clients and websites include earlier spending and reservations. Connect purchases count by receipt date.
+
+- When you first set a daily limit, it includes all purchases your organization already made that day.
+
+- Spending limits for checks and local search volume now include orders still awaiting receipts.
+
+- Monthly spending no longer shows email addresses used as names.
+
+- With Polar you can top up any whole euro amount from €5 to €200. Your balance shows what you can spend today and groups spending by current client.
+
+- Long lists in dialogs now have pages. Longer forms and purchases take you through the steps one at a time.
+
+- Owners and admins can let team members change the budgets of individual websites.
+
+### Operators
+
+- Cloud operators need two-step sign-in to see installation status.
+
+- Expired signup requests can no longer be approved.
+
+- Review costs and margins by channel. The monthly OpenRouter limit includes Cloud and Connect sales. You can pause supplier purchases across both channels.
+
+- In Cloud, teams without a qualifying top-up share up to 10% of the monthly OpenRouter budget. Pending and unusable texts count towards a separate daily limit.
+
+- Each approval authorizes at most one Polar refund. Keep live payments off in the Docker preview. [Check pending refunds](docs/public/payments.md) from 0.0.2 before updating.
+
+- After a Polar payment, the address in your browser no longer grants access to the customer portal.
+
+- Organizations take turns running agents. You can set 1 to 8 simultaneous runs.
+
+### Connect
+
+- [Connect](docs/public/connect.md) keeps existing offers available to installations on 0.0.5 and 0.0.6. New products require support on both sides.
+
+- Connect shows the maximum price for available tools. Paying for company descriptions and review replies from your balance is not enabled yet. Email delivery through Connect is also unavailable.
+
+- Connect rechecks the connection before sending each request. Revoked purchase rights also apply to pending text requests.
+
+- Connect charges for saved research results, including valid empty lists. You see the price for an empty list in advance. Unreadable research replies cost nothing in Cloud or through Connect.
+
+- After 20 unusable or uncollected answers in a day, Connect pauses AI measurements and tools for that payer until midnight UTC. This includes app answers. Only answers for which the supplier charges up to the maximum count here.
+
+- Answers above the maximum are free. After 20 in one day, Connect pauses purchases only on that connection until midnight UTC.
+
+### API and MCP
+
+- Existing read keys for one website still work. You can no longer create them. Use a connection with read access instead.
+
+- As owner you can change which clients and websites a connection may access. Its budget still covers only the websites you approved.
+
+- Organization records require team read permission and access to the whole organization. Selecting websites individually does not qualify.
+
+- On your own installation, an admin must allow programs to read or buy SEO data separately for each supplier account. Admins can revoke permission at any time.
+
+- Programs need a saved preview, purchase permission and an owner’s spending mandate for agent runs, company descriptions and review replies. Runs also require permission to start them.
+
+- Each paid run on a program’s schedule counts as one purchase. Restored schedules stay paused until you confirm the price again.
+
+- Creating tasks from keyword gaps requires write access to both Competitors and the Action Center.
+
+- To stop a domain check from the job list, a program must be allowed to run checks in that area.
+
+- After a wait, programs need fresh permission checks to save website settings, disconnect or pause agents. Programs see activity only for websites they can still access.
+
+- An unknown ID on the website now returns an error instead of an empty list. REST errors follow RFC 9457 and include a code and a reference.
+
+- If the same AI question is already running, confirming the purchase returns a conflict (409).
+
+- When an AI answer is missing, REST and MCP now report the citation as unknown.
+
+- Domain previews price advertising keywords and lost keywords separately. A request for lost keywords alone through Connect returns 409. Mixed previews flag the omitted list and exclude it from the price.
+
+- MCP marks organization, connection and model names as external text. This includes assistant IDs based on model names, plus schedule names and keyword matches in errors.
+
+- Cost fields are always present. Without permission to buy in that area they are `null`.
+
+- Programs can plan, change, pause and resume local measurements, ask your own models and read stored AI answers in full with their sources.
+
+- Calculate monthly costs per client, page through all search results, filter runs by your connection and export the audit report as Markdown.
+
+### Installation and updates
+
+- **Security update:** This version uses Node.js 24.24.0 and Hono 5.0.6. We recommend that all installations update.
+
+- [Install or update](docs/public/installation.md) on Windows, macOS or Linux. Installing from source requires Git and Node.js 24 with Corepack, starting at 24.15. Docker must run locally with Linux containers on AMD64 and Compose.
+
+- New standard online installations send the phrase, country and language to Google for free suggestions as you type. Updates keep your previous setting.
+
+- New online installations can crawl public websites without a contact address. Crawls stay off if isolation is unavailable.
+
+- Docker encrypts daily backups and verifies each by restoring it. Keep the recovery key separate. Store a backup copy on another device.
+
+- Signed updates check free space and verify a backup before switching versions. Changes to managed service files stop the update. You can resume an interrupted update.
+
+- After a restore, the amount for a stopped agent run without a receipt stays reserved in the budget.
+
+## Unveröffentlicht
+
+- In der [KI-Sichtbarkeit](docs/public/de/visibility.md#eine-frage-messen) öffnet **Jetzt messen** ein Fenster. Dort wählst du, welche KI antwortet: eine allein, mehrere oder alle, jede mit ihrem üblichen Preis. Der Kaufknopf nennt den Höchstpreis. Kann eine KI deutlich teurer werden als die anderen, siehst du den Höchstpreis ohne sie.
+- In der Cloud kannst du Aufgaben auf deinem Computer starten, ohne Guthaben bei Crawl Foundry zu reservieren oder auszugeben.
+- Ein Maker auf deinem Computer kann Dateien aus dem verbundenen Repository der Website lesen und dir eine Änderung zur Freigabe vorschlagen.
+
+- Frühere Recherchen sind leichter zu lesen. Jede Zeile zeigt das erste Keyword, wie viele folgen und wann du gestartet hast. Land und Sprache stehen dabei, wenn sie von deiner Website abweichen. Der Filter **Noch nicht beobachtet** sitzt jetzt oben in der Karte der Search Console.
+- Bei Google-Suchen fragen wir die Ziele von Weiterleitungen ohne Aufpreis ab. Eine Suche kann bis zu 260 Sekunden dauern. Du behältst Fragen, ähnliche Suchen und die KI-Übersicht, auch wenn alle Websites unbekannt bleiben. Ein unlesbarer Platz belegt keinen Rankingverlust. Eine bezahlte Antwort geht nicht mehr verloren, wenn die Uhr deines Servers leicht nachgeht.
+- Lehnt ein KI-Modell deinen Höchstpreis kostenlos ab, prüft Crawl Foundry den Preis. Ist er gestiegen, kannst du ihn vor einem neuen Auftrag prüfen. Die abgelehnte Anfrage wird nicht automatisch wiederholt.
+- Der [Content-Vergleich](docs/public/de/content.md#eine-frage-vergleichen) sagt, was fehlt und warum, zum Beispiel bei leerem Guthaben beim Anbieter. Google-Ergebnisse, einzelne Antworten und den KI-Textvergleich kannst du einzeln erneut abrufen. Unbekannte Plätze bleiben unbekannt, Fragen müssen zu deiner Suche passen, und deine Seite wird nur bei einem klaren Treffer gewählt. Das gilt auch für gespeicherte Vergleiche. Bricht eine KI-Antwort ab, bleiben ihre brauchbaren Zeilen erhalten. Bei Preisfragen prüfen wir auch deine Preisseite.
+
+- Bricht die Verbindung beim Kauf von KI-Antworten, eines Content-Vergleichs oder eines neuen Standorts ab, bleiben Preis und Auftrag stehen, bis das Ergebnis klar ist. Ein zweiter Klick löst keinen zweiten Auftrag mehr aus. Entfernte Dateien bleiben entfernt, und was du während des Einlesens tippst, bleibt erhalten. Zeitpläne lehnen Tage ab, die es nicht gibt.
+
+- „Stimmt nicht“ gilt im Action Center für alle Schreibweisen auf einer Karte. Bei gleich passenden Seiten entscheiden die Impressionen. Du siehst alle Seiten mit weitergeleiteten internen Links oder kaputten externen Links. Seiten mit denselben Linkzielen teilen sich einen Vorschlag. Der Reiter öffnet schneller, wenn sich nichts geändert hat. Für ältere Antwortzeiten und kaputte externe Links brauchst du ein neues Site Audit.
+
+- Du kannst Vorschläge aus Messdaten eigener Seiten wieder einplanen oder ablehnen. Das Action Center nennt die passendste Seite zum Verbessern. Es bündelt gleiche Titel und Beschreibungen, kaputte Links mit ihrem Ziel und zu große Seiten mit den größten zuerst. Unveränderte Prüfungen aus dem vorherigen Regelstand bleiben nutzbar. Ist ein neuer Crawl nötig, kommst du direkt zum Site Audit.
+
+- Anbieterpreise und Ausgaben erscheinen in Euro, wenn ein Kurs vorliegt. Mit der Tabulatortaste siehst du den ursprünglichen Dollarbetrag. Beim Export von Ausgaben und lokalen Klickpreisen stehen beide Währungen nebeneinander.
+
+- Das Action Center bündelt ähnliche Suchbegriffe, zeigt dir die passende eigene Seite und erkennt Chancen auf der zweiten Ergebnisseite auch ohne Klicks. Nach dem Update prüft es unberührte Aufgaben erneut. Die Website-Prüfung erkennt beschriftete Überschriften vor und nach dem Laden.
+- Wiederkehrende Fehler prüfst du in einem Vorschlag. Du entscheidest einmal und verfolgst jede Seite einzeln. Bei Klickverlusten siehst du beide Zeiträume. Die Ablage zeigt die gespeicherte Seite und den Suchbegriff oder die Fehlerregel, sofern vorhanden.
+- Im Action Center kannst du Vorschläge mit Belegen prüfen, gemeinsam einplanen oder mit Grund ablehnen. Solange niemand angefangen hat, kannst du die Entscheidung zurücknehmen. Verbundene Programme sehen Vorschläge und Einträge in der Ablage nur für Quellen, die sie lesen dürfen.
+- Die Keyword-Recherche überspringt unbrauchbare gespeicherte Begriffe und erklärt abgelehnte Eingaben. Auch in großen Datenbanken kannst du Listen speichern. Vor dem Kauf siehst du, welche Keywords ausfallen und was die übrigen kosten.
+- Suchfelder und Namen weisen auf unlesbare Eingaben hin. Die URL-Suche im Audit akzeptiert Emoji. Lange Backlink-Suchen kannst du korrigieren. Der Aufgabenverlauf erklärt ältere Ablehnungen und umgesetzte Aufgaben.
+- Ein Doppelklick oder zweimal schnell die Eingabetaste bestätigt keinen Kauf und hält keinen Keyword-Import an. Budgetfelder weisen mehrdeutige Beträge zurück. Zeitpläne melden ein zu frühes Ende sofort. Beim Linkimport siehst du die Grenze von 5.000 Zeilen.
+- Die Domain-Chancen zeigen an, wenn Suchvolumen fehlt. Bei einem Seitenfehler bleibt das Menü erreichbar. Nach erneuter Anmeldung im selben Tab kannst du längere Texte fortsetzen. Aufgaben und Fragen erklären ungültige Eingaben. Fehler beim Speichern und einzelne Einträge sind klarer benannt.
+- Das Action Center hat einen neuen Reiter **Vorschläge**. Er zeigt einen Vorschlag nach dem anderen mit Messwert, Schritten und Quellen. Du übernimmst ihn in den Plan oder lehnst ihn mit einem Grund ab. Solange niemand angefangen hat, nimmst du die Entscheidung zurück. Der Reiter ersetzt den Knopf **Aus Daten einplanen**. Verbundene Programme können die Durchsicht und die Ablage ebenfalls nutzen.
+- Selbst angelegte Aufgaben zeigen jetzt **Offen** und zählen nicht mehr als wartende Freigabe. Entfällt der Grund für eine Aufgabe, an der schon jemand arbeitet, fragt ihre Karte nur, ob du sie noch brauchst.
+
+- Das Action Center hält unterschiedliche Seiten und Suchbegriffe auseinander, findet ältere Aufgaben und prüft ausstehende Korrekturen beim nächsten Crawl. Weiterleitungen schlägt es nur für fehlende Seiten vor (404 oder 410).
+- Beim Keyword-Import bleiben Messtage erhalten und fehlerhafte Zeilen außen vor. Große Monatssummen laden wieder. Die Themenmatrix zeigt deine Status, unterscheidet Null von fehlenden Werten und öffnet das gewählte Thema.
+
+- Der Domainverlauf hält deinen Zeitraum ein. Massenprüfungen trennen Listennamen von Prüfnummern und empfehlen nur Domains mit gemessenem Spam-Wert.
+- Der Wettbewerbsvergleich unterscheidet fehlende Werte von null. Wenn du einen Wettbewerber aufnimmst und das rückgängig machst, bleibt sein Name erhalten.
+- Gibst du mehr als 20 Begriffe ein, bleibt deine Eingabe in der Keyword- und Fragensuche vollständig erhalten. Du kannst sie vor dem Start korrigieren. Trends lassen widersprüchliche Monate aus. Rankings zählen nur bestätigte Änderungen und markieren unlesbare Plätze im Verlauf.
+- Überschneidungen in Backlink-Listen führen nicht mehr zu falschen Verlustmeldungen. Die Linkstärke nutzt nur gemessene Werte. Lokale Rankings trennen Raster und weisen bei Lücken zuerst auf fehlende Ergebnisse hin.
+
+- Die KI-Sichtbarkeit hebt gezählte Namen hervor, beachtet überlappende Ausschlüsse und lässt leere Antworten aus. Fragen und Quellen öffnen sich auch bei mehr als 100 importierten Modellen.
+- Über REST und MCP kannst du einem Kunden erstmals einen Namen geben. Beim Export von Läufen sind freigegebene Agentenläufe dabei. Läufe und Ausgaben zeigen auch die Kosten früherer Linkprüfungen. Die Posten der Vorschau ergeben zusammen den Höchstpreis.
+- Programme erfahren genauer, was fehlt oder welche Meldung zu einem Zeitplan passt. Wenn du das Thema einer KI-Frage änderst, bekommt sie eine neue Version. Die deutsche Anleitung erklärt häufige Angaben auf Deutsch. Beide Fassungen nennen die REST-Pfade.
+- Kennzahlen-Zeitpläne schützen vor Doppelkäufen. [Verbundene Programme](docs/public/de/mcp.md) finden KI-Prüfungen auf freigegebenen Websites, nutzen bei Beispieldaten den vereinbarten Zahler und sehen die schwersten Seitenbefunde zuerst.
+- Die [Bestätigung deiner Aufladung](docs/public/de/payments.md) unterscheidet Zahlung, Gutschrift und Bonus. Bei neuen Aufladungen bleiben das gesamte und das sofort verfügbare Guthaben davor und danach nachvollziehbar. Das Fenster führt zurück zur Seite, von der du kamst. Nach dem Schließen zählt das Guthaben in der Kopfzeile hoch. Schon beim Auswählen zeigt ein Balken dein Guthaben vorher und danach. Ein Guthaben beim Datenanbieter steht in der Kopfzeile jetzt in Euro. Fehlgeschlagene, abgebrochene und abgelaufene Zahlungen nennen jeweils den nächsten Schritt.
+- Beim [Content-Vergleich](docs/public/de/content.md) siehst du die Höchstpreise für Daten und Text getrennt und bestätigst sie zusammen. Passende Messungen kannst du 24 Stunden lang kostenlos wiederverwenden. In Aufgaben siehst du die Frage und, falls vorhanden, die Zielseite.
+- [Vergleiche eine Frage](docs/public/de/content.md#eine-frage-vergleichen) in vier Schritten: was Suchende wissen wollen, wer es beantwortet, was bei dir fehlt und was du schreibst. Jedes Zitat öffnet seine Quelle. Am Ende hast du einen Entwurf oder eine Aufgabe.
+- Beim [Content-Vergleich](docs/public/de/content.md#was-ein-content-vergleich-kostet) siehst du die Höchstpreise für Daten und Text getrennt und bestätigst sie zusammen. Passende Messungen kannst du 24 Stunden lang kostenlos wiederverwenden. In Aufgaben siehst du die Frage und, falls vorhanden, die Zielseite.
+- Verbinde Claude, ChatGPT oder Gemini direkt bei deiner Frage, neben einem Text oder unter [Mein Konto](docs/public/de/chat.md#wer-zahlt-für-chat-und-texte). Du siehst immer, wer antwortet, warum etwas nicht geht und was hilft. Dein Guthaben zahlt nur nach einem eigenen Klick und mit Preis.
+
+- Der Claude-Starter zeigt nach dem Verbinden deinen Namen und die App-Adresse. Ein Passwortwechsel, eine Rücksetzung oder eine Kontosperre trennt deine gekoppelten Computer. Nur als Betreiber kannst du ChatGPT verbinden und trennen, auch ohne Mitgliedschaft in einer Organisation.
+
+- Auf [deinem Computer](docs/public/de/external-agent.md) kannst du ab Werk dein Claude- oder ChatGPT-Abo nutzen. Für Zeitpläne gibst du beim Verbinden deine Zustimmung. API-Schlüssel funktionieren wie bisher. Als Betreiber kannst du Abos mit `CF_COMPUTER_SUBSCRIPTION=0` ausschalten.
+- Für [Chat und Texte](docs/public/de/chat.md) gilt deine Wahl oder die zuletzt hergestellte Verbindung. Mit deinem persönlichen Gemini-Schlüssel erhältst du die Rechnung von Google. Bei einem Abbruch siehst du den Grund. Claude startet den Auftrag nie von selbst erneut.
+- Betreibst du Crawl Foundry auf deinem eigenen Rechner, kannst du dein [ChatGPT-Abo](docs/public/de/chat.md) für Chat, Firmentexte und Antworten auf Rezensionen nutzen. Pausiert das Abo, stoppt die Anfrage. Für Texte hat dein eigener Schlüssel Vorrang vor Connect.
+- Mit dem [Claude-Starter](docs/public/de/claude-starter.md) nutzt du dein eigenes Abo für Chat und Texte. Ist dein Computer aus, bleibt deine Frage ungesendet. Texte können bis zu 24 Stunden warten. Du kannst sie abbrechen.
+
+- Lange Namen und Wörter brechen um oder werden gekürzt und schieben Seiten und Fenster nicht mehr auseinander. „Schließen“ und „Weiter“ bleiben auf jedem Bildschirm erreichbar.
+
+- Mit der [Tiefenanalyse](docs/public/de/competitor-study.md) vergleichst du kostenlos starke und schwache Beiträge eines Wettbewerbers. Prüfe die Belege und übernimm eine Idee als Aufgabe ins Action Center. Für bessere Formulierungen per KI brauchst du einen eigenen Zugang.
+
+### Dashboard und Aufträge
+
+- Öffne zu jeder Website die passenden Aufträge. Filtere nach Agent oder Startzeit. Aufträge, die sich anhalten lassen, kannst du gemeinsam stoppen.
+
+- Vergleiche Google und Bing und exportiere Besucherdaten. Beim Vorjahresvergleich gelten die 90 Tage nur für einzelne Zeilen der Google-Suche. Gespeicherte Summen kannst du über längere Zeiträume vergleichen.
+
+- Käufe über deinen eigenen Anbieterzugang stehen jetzt überall in Euro. Zeig auf einen Preis oder tippe ihn an. Dann siehst du die genaue Rechnung in Dollar, den Einzelpreis und den Kurs. Die Posten ergeben immer die Summe. Mehr dazu unter [Preise in Euro](docs/public/de/spending.md#preise-in-euro).
+
+- Fehlt bei einem Auftrag etwas, zeigt das Fenster, was schon da ist, was fehlt und warum. Dazu siehst du, was bisher berechnet wurde und was der neue Versuch kostet.
+
+### Recherche
+
+- Starte die [Keyword-Recherche](docs/public/de/keyword-discovery.md) mit kostenlosen Vorschlägen und Suchanfragen aus gespeicherten KI-Antworten. Ohne Auswahl kaufst du nur Kennzahlen für sichtbare Keywords.
+
+- Rufe bis zu 250 KI-Fragen auf einmal ab. Bei 5.000 Vorschlägen je Recherche zeigen dir REST und MCP, wie viele neue Fragen keinen Platz mehr hatten.
+
+- In der Auftragsliste der App siehst du Recherchekosten nur mit Kaufrecht.
+
+- Beim Export deiner Recherche gelten die Rechte für gekaufte Linkwerte unabhängig vom importierten Suchvolumen.
+
+- Im Prompt Explorer und im KI-Checker siehst du je Frage, ob die Antwort deine Marke nennt oder verlinkt und welche beobachteten Wettbewerber vorkommen. Gespeicherte Antworten kannst du kostenlos filtern und exportieren.
+
+### Keyword-Recherche
+
+- Wähle für verwandte Keywords und Google-Fragen einen deiner beiden Zugänge oder beide. Du siehst beide Preise zusammen und verfolgst jeden Auftrag einzeln. Finde kostenlos Suchanfragen, die du noch nicht beobachtest oder die mehrere KI-Modelle ausgeführt haben.
+
+### Keyword-Datenbank
+
+- Importiere bis zu 10.000 Keywords auf einmal, auch aus Excel. Filtere gespeicherte Ansichten nach Fragen, Suchabsicht oder gemessenen Suchfunktionen.
+
+- Rufe Kennzahlen für bis zu 1.000 gespeicherte Keywords auf einmal ab. Für örtliches Suchvolumen gilt dieselbe Grenze. Fehlende Ortswerte bleiben leer.
+
+- Du kannst Kennzahlen ab dem Abruf 30 Tage kostenlos wiederverwenden.
+
+- Preisgrenzen gelten für alle Währungen, bis du eine auswählst. Das gilt auch für bestehende Regeln und Ansichten.
+
+### Wettbewerb und Backlinks
+
+- Du kannst leere Berichte ohne erneuten Kauf wiederverwenden und siehst gelieferte Treffer auch dann, wenn der Anbieter keine Gesamtzahl nennt.
+
+- Die Heatmap zählt Subdomains der Wettbewerber mit. Deine Treffer zählen nur für dich. Unter „Nur du“ stehen dadurch eventuell weniger Keywords. Beste Positionen und Abstände können sich ändern. Frühere Tagessummen bleiben gleich.
+
+- Für „Nur du“ brauchst du vollständige Listen aller gewählten Wettbewerber. REST und MCP nennen fehlende Listen. Eine lückenhafte Liste belegt keinen Verlust.
+
+- Vergleiche bis zu 1.000 Domains auf einmal. Je Website siehst du deine letzten 20 Domains. Für bis zu 20 Vorschläge kannst du gespeicherte Daten kostenlos prüfen.
+
+- Backlink-Alarme zählen jede verweisende Domain einmal. Eine kostenpflichtige Zusatzliste erfasst verspätet gemeldete Verluste. Ein fehlender Eintrag allein zählt nicht als Verlust.
+
+- Dein Backlink-Zeitplan pausiert, wenn der Restbetrag für die nächste Bestellung nicht reicht. Offene Bestellungen zählen mit.
+
+- Wähle für Backlink-Listen und Exporte einen früheren Tag. Die Verluste passen dann zu diesem Tag.
+
+- Du kannst gespeicherte Links, verweisende Domains und Ankertexte der zweiten Quelle exportieren.
+
+- **Daten holen** ordnet die Berichte nach Keywords, Backlinks und Wettbewerbern. Jede Zeile hat einen Preis, die Summe steht beim Knopf.
+- Beim Öffnen der Backlinks sieht nichts mehr nach einem Abruf aus. Der Knopf nennt im Tooltip den Stand der Daten und markiert Teile, die nicht angekommen sind. Nur ein laufender Auftrag zeigt, dass Links geholt werden.
+
+### Site Audit
+
+- Nach einem Neustart bleiben bereits geprüfte Seiten und Wartezeiten erhalten. Fehlende Vergleichsseiten und ungeprüfte Sitemap-Einträge zählen nicht mehr als Behebung. JavaScript-Prüfungen speichern alle Seiten innerhalb des gewählten Limits.
+- Die Websiteprüfung unterscheidet versteckte Überschriften, Artikelköpfe und Bildvarianten. Bekannte Linkfehler bleiben bei Teilprüfungen sichtbar. Klicks zählen ab der Startseite.
+- Im Site Audit siehst du, wenn nach JavaScript Text oder Links verschwinden. Der Gerätevergleich berücksichtigt jetzt die Wörter im Haupttext und die einzelnen Datentypen. Unabhängige Angaben werden auch geprüft, wenn ein anderer Block unlesbar ist.
+- **Was zuerst zählt** ordnet alle Befunde: Fehler vor Warnungen, dann nach Google-Klicks der betroffenen Seiten. Von jedem Befund kommst du mit einem Klick zu seinen Seiten, zur Lösung und zur Aufgabe im Action Center.
+- Site Audit zeigt die [Struktur deiner Website](docs/public/de/site-audit.md#schwach-verlinkte-seiten-finden) nach Ordnern und Klicks von der Startseite und vergleicht zwei Crawls nach neuen, behobenen und unveränderten Befunden.
+- Site Audit gleicht Hauptadressen und Sprachverweise aus Seitenkopf, Serverantwort und Sitemap ab. Unvollständige Sitemaps und ausgebliebene Antworten führen nicht mehr zu Meldungen über fehlende oder defekte Seiten.
+- Der Site Audit beachtet robots.txt auch bei externen Links, lässt unklare Ergebnisse offen und prüft das Ziel von Weiterleitungen. In den Seitendetails siehst du Vorgaben für Suchmaschinen und die Messzeit externer Prüfungen. Die Antwortzeit zählt jetzt bis zum ersten Byte.
+- Der Site Audit meldet Fehlerseiten, die mit Status 200 antworten, und führt leere Antworten (204) als Seiten auf.
+- Im Site Audit siehst du ungeprüfte und bestandene Prüfungen getrennt. Mit Regelsatz 15 beginnt eine neue Vergleichsreihe. Ausgelassene Seiten und fehlgeschlagene Prüfungen zählen nicht als Behebung. Bei sehr vielen Bildern siehst du eine Mindestzahl.
+
+- Prüfe bis zu 5.000 Seiten pro Durchlauf. Im Eigenbetrieb kann der Betreiber für deine Website bis zu 10.000 freigeben.
+
+- Neue Läufe und Zeitpläne für bis zu 5.000 Seiten prüfen standardmäßig bis zu 500 Dateien. Bestehende Zeitpläne bleiben bis zur Bearbeitung unverändert. Bei ausgelassenen Prüfungen bleiben Dateifehler offen.
+
+- Beobachte in der Search Console bis zu 50.000 Seiten im Google-Index. Google erlaubt je Property 2.000 Prüfungen am Tag.
+
+- Prüfst du Subdomains, steht die Domain in Befunden, Seitendetails und Linkexporten.
+
+- Zeitpläne halten gewählte Ordner, Sitemap oder Seitenliste ein. Ist die Auswahl nicht ausführbar, startet der Crawl nicht.
+
+- Die Dateiprüfung meldet ohne weitere Abrufe auch leere Dateien, falsche Dateitypen, fehlende Angaben zum Speichern und langsame Antworten.
+
+### Rankings und Local
+
+- Wähle in Rankings 24 Monate und vergleiche gleich lange Zeiträume. REST und MCP erlauben bis zu 732 Tage. Die Diagramme markieren Google-Updates.
+
+- Lege je Website Gerät, Ort und Suchtiefe für neue Keywords fest. Wähle zwischen 10 und 100 Treffern in Zehnerschritten.
+
+- Übernimm die Keywords eines Geräts auf das andere: alle, eine Liste, einen Tag oder einzelne. Den Preis der ersten Messung siehst du, bevor du bestätigst.
+
+- Die Knöpfe oben in Rankings und den anderen Bereichen bleiben an ihrem Platz, während Preise laden und Messungen laufen.
+
+- Der Schutz vor gekürzten Trefferlisten kostet eine zusätzliche Ergebnisseite. Verschwindet ein Ranking, deckt der Höchstpreis eine mögliche Nachmessung ab. Du zahlst sie nur, wenn sie stattfindet.
+
+- Vergleiche lokale Rankings im Web und in Google Maps auf einer Karte. In der Cloud zahlst du für gelieferte Punkte. Bei Connect zahlst du für jede vom Anbieter beantwortete Abfrage, auch bei unlesbarem Ergebnis.
+
+### Content
+
+- Nutze Seitenbewertungen und gespeicherte Suchergebnisse für Briefings. Gleiche Entwürfe kostenlos mit bestätigten Fakten ab. Für fehlende Seiten kannst du auch ohne Bewertung Weiterleitungen oder das Entfernen von Links planen.
+
+### KI-Sichtbarkeit
+
+- Für Google-KI-Antworten siehst du Klicks und Einblendungen aus der Search Console mit Verlauf, Vergleich und den häufigsten Seiten. Diese Anteile der Gesamtzahlen findest du auch in Site Audit, Content, Action Center, Exporten, REST, MCP und Chat.
+
+- Um den KI-Zeitplan der Website zu ändern, brauchst du Verwaltungsrechte. Vor dem Hinzufügen siehst du, wie viele Fragen in den bestätigten Höchstbetrag passen.
+
+- Einzelne KI-Antworten und der Prompt Explorer zählen auch mit deinem eigenen Anbieterkonto zum Budget.
+
+- Vergleiche Nennungen und Quellen nach Assistent, Thema und Wettbewerber. Antworten aus Apps wählst du gesondert aus. Die Gemini-App ist nicht verfügbar, solange du eine deutsche Frage beobachtest.
+
+### Berichte
+
+- Teile Berichte mit deinem Logo per Link oder E-Mail. Über deinen Mailserver kannst du ein PDF anhängen. Ist es größer als 7 MB oder änderst du den Bericht vor dem Versand, geht nur der Link raus.
+
+- Kunden können einem geteilten Bericht zustimmen oder bis zu drei Fragen stellen. Du siehst die Antwort neben dem Bericht und in den Benachrichtigungen.
+
+- Mit Bearbeitungsrecht kannst du Berichte einplanen. Um Empfänger festzulegen oder sofort zu versenden, brauchst du Verwaltungsrechte.
+
+- Gekaufte Backlinks erscheinen erst im Kundenbericht, wenn der Betreiber diese Nutzung freigibt.
+
+- Gekaufte Rankings darfst du nur mit dem Kunden der Website teilen und nur, wenn der Anbieter es erlaubt. Bei gekauften Daten im Zeitraum gilt das auch für eigene Texte. Anonyme Links sind dann gesperrt.
+
+- Abmeldelinks für Berichte und Alarme geben die Adresse des Empfängers nicht preis.
+
+- Mit dem optionalen Kapitel **Erledigte Arbeit** zeigst du erledigte Aufgaben, nächste Schritte und gemessene Ergebnisse.
+
+### Wissen
+
+- Die App liest Dokumente und HTML-Dateien abgeschirmt ein. Aktualisiere sie zeitnah, damit dieser Schutz greift.
+
+- Du kannst je Person und je Organisation sechs Dateien pro Minute einlesen. Nach fünf Sekunden endet das Einlesen einer Datei.
+
+- Prüfe Text aus Seiten, PDFs oder Word-Dateien vor dem Speichern. Werte bis zu 500 Seiten auf einmal aus. Programme und Briefings nutzen bestätigte Fakten.
+
+### Action Center und Agenten
+
+- Du siehst Belege und erwarteten Nutzen, bevor du Aufgaben aus Daten auswählst. Weitere Hinweise zur gleichen Handlung auf einer Seite stehen in einer Aufgabe. Neue Messungen markieren Aufgaben zur Prüfung oder legen unberührte Aufgaben als nicht mehr nötig ab. Das zählt nicht als Erfolg.
+- Für Keyword-Lücken braucht es Belege von deiner Website. Suchverluste brauchen vergleichbare Zeiträume. Vor dem Speichern siehst du, wenn geplante Prüfungen die Monatsgrenze überschreiten. Verweigert eine fremde Website die Prüfung, gilt der Link als nicht prüfbar.
+
+- Der Plan öffnet sich standardmäßig in der Kanban-Ansicht. Du kannst zur Liste wechseln. Dein Browser merkt sich deine Wahl.
+
+- Prüfe vorgeschlagene Änderungen vor der Freigabe für GitHub. Vergleiche je Aufgabe die Google-Klicks von bis zu 50 Seiten in den 28 Tagen vor und nach der Änderung.
+
+- Auch nach 200 Schritten in einer Aufgabe kannst du eine offene Rückfrage beantworten. Offene Fragen verhindern die Abgabe. Gibst du ein Ergebnis zurück, stoppt die weitere Veröffentlichung.
+
+- Als Betreiber kannst du den sofortigen Widerruf von GitHub-Zugriffen aktivieren.
+
+- Nutze für Agenten dein eigenes KI-Konto oder ein lokales Modell. Für manuelle und geplante Läufe gilt derselbe Höchstbetrag je Lauf. Agentenläufe aus Guthaben sind noch nicht freigeschaltet.
+
+- Agenten können für ihre Aufgabe Änderungen an vorhandenen Dateien im verbundenen GitHub-Projekt vorschlagen. Du prüfst einen ungetesteten Vorschlag je Lauf.
+
+- Änderungen gehen auch in GitHub-Projekten live, die Squash oder Rebase verlangen.
+
+### Suche
+
+- Der Seitentitel steht am Ende des Pfads. Mit Strg+K oder ⌘K öffnest du die Suche rechts in der Kopfzeile. Du findest kostenlos Bereiche und Websites. Auf der geöffneten Website findest du auch Keywords, geprüfte Seiten, Aufgaben und Berichte.
+
+- Die Website-Suche nimmt 2 bis 100 Zeichen an und liefert bis zu vier Treffer je Art. Die App zeigt bis zu neun Treffer. Je Sitzung sind fünf Anfragen pro Sekunde möglich.
+
+- **Mit KI fragen** ist in der Suche immer der erste Eintrag. Ist der Chat aus, schalten Inhaber und Admins ihn direkt dort ein und ihre Frage geht weiter. Alle anderen lesen, wer helfen kann.
+
+- Die Suche versteht Alltagswörter auf Deutsch und Englisch. Sie führt zu Reitern, Einstellungen und einzelnen Prüfungen im Site Audit. Ohne Treffer recherchierst du den Text als Keyword oder öffnest ihn als Domain.
+
+- Dein privater Verlauf speichert je Website bis zu 20 geöffnete Treffer für 90 Tage. Die Suche zeigt die letzten vier. Du kannst einzelne Einträge oder alle löschen. Suchen über REST und MCP erscheinen dort nicht.
+
+- Im Eigenbetrieb ist der private Chat anfangs aus. Es gelten höchstens 1 € je Gespräch und 20 € im Monat für die Organisation. In der Cloud ist der Chat noch nicht freigeschaltet.
+
+- Chats verfallen 90 Tage nach der letzten Frage. Deine Organisation kann 30 oder 365 Tage wählen. Eine kürzere Frist gilt auch für bestehende Chats.
+
+- Mit der Abmeldung endet der Zugriff des Chats auf die Website. Gekaufte Werte darf der Chat nur nutzen, wenn der Anbieter sie für Chat und MCP freigibt.
+
+- Chats bleiben beim ursprünglichen Kunden. Auch ein leerer Chat verhindert, dass du die Domain der Website korrigierst.
+
+- **Alle Treffer ansehen** öffnet alle Treffer in einer Leiste neben der Seite. Sie bleibt beim Seitenwechsel offen.
+
+- Der [Website-Chat](docs/public/de/chat.md) beantwortet Fragen in derselben Leiste und nennt zu jeder Zahl die Seite dahinter. Inhaber und Admins schalten ihn unter **Module** ein. Betreiber können unter **Anbieter** ein lokales Modell einrichten.
+
+### Konto und Organisation
+
+- Blende Chat, Textvorschläge und Agenten in deinem Konto [nur für dich aus](docs/public/de/account.md#ki-funktionen-ausblenden). Andere Mitglieder behalten sie, und die KI-Sichtbarkeit bleibt.
+
+- Nur der Inhaber darf Admins ernennen, ändern oder entfernen. Mit Bearbeitungsrecht kaufst du Daten im eigenen Budget. Zum endgültigen Löschen brauchst du Verwaltungsrechte.
+
+- Im Archiv ruhen Einladungen. Aus offenen Einladungen verschwinden gelöschte Kunden und Websites sowie übergebene Websites. Für die übrigen Ziele gilt derselbe Link weiter.
+
+- Blendest du ein Modul aus, ruhen Zeitpläne, Käufe und Agentenstarts. Öffentliche Links zu ausgeblendeten Berichten funktionieren dann nicht mehr.
+
+- Zum Zurücksetzen deines Passworts gelten nur die drei neuesten Codes mit je zwölf Zeichen. Jeder gilt einmal für 24 Stunden. Änderst du dein Passwort, verfallen alle Codes und alle Sitzungen enden.
+
+- Löschst du dein Konto, endet dein Recht, Websitebudgets zu ändern. Bestehende Grenzen und Rechte anderer bleiben erhalten.
+
+- Beim Herunterladen von Organisationsexporten prüft die App deine Rechte und Websites erneut. Erstelle ältere Ausgaben- und Aktivitätsexporte nach dem Update neu.
+
+- Vor dem Kauf siehst du, wer zahlt und was du kostenlos wiederverwenden kannst. Die Vorschau nennt den Höchstpreis und das knappste Budget. Bei einem Kontowechsel bleibt der ursprüngliche Zahler auf dem Beleg.
+
+- Neue Monatsbudgets für Kunden und Websites zählen bisherige Ausgaben und Reservierungen mit. Für Connect zählt das Belegdatum.
+
+- Legst du erstmals eine Tagesgrenze fest, zählen alle bisherigen Käufe deiner Organisation an diesem Tag mit.
+
+- Bei Prüfungen und örtlichem Suchvolumen zählen auch Aufträge mit ausstehendem Beleg für die Ausgabengrenze.
+
+- In den Monatsausgaben bleiben E-Mail-Adressen verborgen, die als Namen dienen.
+
+- Über Polar kannst du ganze Eurobeträge von 5 bis 200 € aufladen. Unter Guthaben siehst du, wie viel du heute nutzen kannst. Du kannst Ausgaben nach aktuellem Kunden gruppieren.
+
+- Lange Listen in Fenstern haben jetzt Seiten. Durch längere Formulare und Käufe gehst du Schritt für Schritt.
+
+- Inhaber und Admins können Teammitgliedern erlauben, die Budgets einzelner Websites zu ändern.
+
+### Betreiber
+
+- Als Betreiber der Cloud brauchst du die Anmeldung in zwei Schritten, um den Zustand der Installation zu sehen.
+
+- Abgelaufene Registrierungsanfragen kannst du nicht mehr freigeben.
+
+- Prüfe Kosten und Marge je Vertriebsweg. Die Monatsgrenze für OpenRouter zählt Verkäufe in der Cloud und über Connect mit. Du kannst Anbieterkäufe für beide Vertriebswege gemeinsam anhalten.
+
+- In der Cloud teilen sich Teams ohne anrechenbare Aufladung höchstens 10 % des OpenRouter-Monatsbudgets. Für offene und unbrauchbare Texte gilt eine eigene Tagesgrenze.
+
+- Je Freigabe geht höchstens eine Erstattung an Polar. Lass echte Zahlungen in der Docker-Vorabversion aus. [Prüfe offene Erstattungen](docs/public/de/payments.md) aus 0.0.2 vor dem Update.
+
+- Nach einer Zahlung über Polar gewährt die Adresse im Browser keinen Zugang mehr zum Kundenportal.
+
+- Bei Agentenläufen wechseln sich die Organisationen ab. Du kannst 1 bis 8 gleichzeitige Läufe einstellen.
+
+### Connect
+
+- Mit [Connect](docs/public/de/connect.md) kannst du in 0.0.5 und 0.0.6 deine bisherigen Angebote weiter nutzen. Neue Produkte müssen beide Seiten unterstützen.
+
+- Connect zeigt dir den Höchstpreis für verfügbare Werkzeuge. Firmentexte und Antworten auf Bewertungen kannst du noch nicht aus Guthaben bezahlen. Auch der E-Mail-Versand über Connect ist noch nicht freigeschaltet.
+
+- Connect prüft die Verbindung vor dem Versand erneut. Widerrufene Kaufrechte gelten auch für noch offene Textanfragen.
+
+- Connect berechnet gespeicherte Rechercheergebnisse, auch gültige leere Listen. Den Preis für eine leere Liste siehst du vorab. Unlesbare Rechercheantworten kosten in der Cloud und über Connect nichts.
+
+- Nach 20 unbrauchbaren oder nicht abgeholten Antworten am Tag pausiert Connect KI-Messungen und Werkzeuge für diesen Zahler bis Mitternacht UTC. Antworten aus Apps zählen mit. Es zählen nur Antworten, für die der Anbieter Kosten bis zum Höchstpreis berechnet.
+
+- Antworten über dem Höchstpreis bleiben kostenlos. Nach 20 an einem Tag pausiert Connect Käufe nur auf dieser Verbindung bis Mitternacht UTC.
 
 ### API und MCP
 
-- Als Inhaber kannst du Websites und ganze Kunden ohne neuen Schlüssel oder neue Anmeldung ein- und ausschalten. Die [Zugriffsliste](docs/public/de/mcp-sites.md) zeigt dir den Grund je Website. Das bestätigte Budget gilt weiter nur für die ursprünglich freigegebenen Websites.
-- Verbinde Claude, ChatGPT, Codex und andere Programme in den Einstellungen unter **Agenten und API**. Ein Befehl fügt sie hinzu und meldet sie an. Das Fenster merkt selbst, wenn es geklappt hat. [Programme verbinden](docs/public/de/mcp.md).
-- Lege je Organisation, Kunde oder Website fest, wo jedes Programm und jeder Schlüssel arbeitet. Ein Baum mit einem Schalter je Stelle zeigt auf einen Blick, was überall Zugriff hat. Budget, Ausgaben und Rechte stehen daneben, und die Seite zum Bestätigen eines neuen Programms bietet dieselbe Auswahl. [Reichweite wählen](docs/public/de/mcp.md#reichweite-wählen).
-- Programme arbeiten über MCP und die REST-API in jedem Bereich: Sie lesen Daten, bearbeiten Listen, Aufgaben und Berichte, starten Prüfungen und legen Einträge in den Papierkorb. Für beide gelten dieselben Rechte, Grenzen und Antworten. [REST-API](docs/public/de/rest-api.md).
-- API und MCP liefern mehr gespeicherte Daten, soweit vorhanden: Plätze und Seiten der Wettbewerber, Linkstärke, weitere Suchabsichten, Monate zu KI-Suchvolumen, den tatsächlichen Platz in der Suche, defekte Links mit möglicher Weiterleitung, Öffnungsstunden und Profilmerkmale. Besucherberichte können auf eine Datenschutzschwelle hinweisen. Fehlt das Leserecht für die Websiteprüfung, sagt die Antwort, warum Vorschläge für Seiten oder Weiterleitungen fehlen.
-- Beim Bestätigen liest du in einem Satz, was ein Programm für welche Website darf und wie viel es höchstens ausgibt. Jede Stelle lässt sich direkt ändern.
-- Programme kaufen Marktdaten im Budget, das du festlegst, und sehen vor jedem Kauf Posten und Höchstbetrag. Außerhalb des Budgets fragen sie dich. Was noch aktuell ist, wird nicht erneut gekauft, egal welches Programm fragt. [Budget und Einkäufe](docs/public/de/mcp.md#budget-und-einkäufe).
-- Programme messen Rankings, legen ein Raster über eine Stadt und stellen deine Fragen an KI-Assistenten. Mit Daten, die über Connect gekauft werden, geht das genauso.
-- Programme nennen einen Betrag und sehen die größte Messung dafür. Den Preis für das Suchvolumen beliebiger Begriffe bekommen sie in einem Schritt, und neue Begriffe werden erst mit dem Kauf zu Keywords.
-- Das Wissen hält Marke, Ziele, Regeln und Entscheidungen eines Kunden fest. Jedes verbundene Programm liest es vor der Arbeit und ergänzt, was es lernt, und du bestätigst neue Einträge. [Wissen](docs/public/de/mcp-knowledge.md).
-- Programme mit Anzeigen, etwa Claude und ChatGPT, zeigen Antworten als kleine Seite im Chat. Du sortierst, filterst, legst Aufgaben an und misst neu, nachdem du den Preis gesehen hast, ohne das Gespräch zu verlassen. Andere Programme bekommen dieselbe Antwort als Text. [Anzeigen und Anleitungen](docs/public/de/mcp-displays.md).
-- Jede Verbindung bringt neun Anleitungen mit, von der Keyword-Recherche bis zum Monatsbericht. Der Agent kennt damit Werkzeuge, Reihenfolge und Kosten und weiß, wann er dich fragt. Für Claude Code, Codex und andere gibt es sie auch als Plugin.
-- Antworten sagen genauer, was fehlt und was hilft, vom leeren Kapitel eines Berichts bis zur Quelle, die nicht verbunden ist. Ohne Markt und Sprache gelten die der Website.
-- Ein Briefing nutzt jedes gespeicherte Suchvolumen, nennt deine eigenen Seiten zum Thema und nimmt Notizen und eine Gliederung auf. Worte fremder Websites sind auch dort als solche gekennzeichnet. [Content](docs/public/de/mcp-content.md).
-- Die Aktivität nennt bei jeder Änderung das Programm und die Person, für die es arbeitet, von Zeitplänen und Keywords bis zu Briefings und Berichten. Was ein Programm getan hat, steht dort nie nur unter dem Namen der Person.
-- Der Zeitplan eines Programms sagt vor deiner Zusage, dass jeder Lauf wie ein Kauf zählt, für wie viele Läufe die Grenze je Monat reicht und wie viel Guthaben für alle fehlt. Ein gelöschter Zeitplan, den ein Programm zurückholt, bleibt pausiert, bis sein Preis neu bestätigt ist. [Zeitpläne](docs/public/de/mcp-automation.md).
-- Eine bestätigte lokale Messung ist sofort sichtbar und lässt sich abbrechen, solange sie auf den Start wartet. Ihr Betrag ist danach wieder frei.
-- Startet ein Kauf oder ein Zeitplan nicht, erfährt das Programm den genauen Grund, den nächsten Schritt und dass nichts berechnet wurde.
-- Auf deiner eigenen Installation erlaubt der Admin verbundenen Programmen mit einem Haken, Daten des eigenen Kontos bei DataForSEO zu lesen und einzukaufen, und nimmt das jederzeit zurück. Wer ein Programm verbindet, sieht sofort, ob er noch fehlt. [Verbundene Programme](docs/public/de/providers.md#verbundene-programme).
-- Mit SE Ranking als zweitem Datenanbieter sehen Programme, wer eine Antwort gemessen hat und nach welcher Skala eine Schwierigkeit gilt. Dessen Zahlen lesen und kaufen sie erst, wenn der Admin es auch für dieses Konto erlaubt hat. Eine Vorschau und ein Budget umfassen beide Anbieter. [Keywords über MCP und API](docs/public/de/mcp-keywords.md).
-- Bestehende Leseschlüssel für eine Website funktionieren weiter. [Ältere Leseschlüssel](docs/public/de/mcp.md#ältere-leseschlüssel).
-- Abgelehnte Anfragen antworten mit Problem Details nach RFC 9457, einem festen Code und einer Referenz. [Fehler](docs/public/de/errors.md).
-- Programme erfahren, welcher Wert nicht stimmt und wo seine Grenze liegt, etwa die höchste Zahl an Tagen eines Zeitraums. Eine Kennung, die es auf der Website nicht gibt, ist ein Fehler und keine leere Liste mehr. Ändert sich eine Liste, während ein Programm sie liest, sagt die Antwort das.
+- Bestehende Leseschlüssel für eine Website funktionieren weiter. Neue kannst du nicht mehr anlegen. Nutze dafür eine Verbindung mit Leserecht.
 
-### Eigenbetrieb
+- Als Inhaber bestimmst du, auf welche Kunden und Websites eine Verbindung zugreift. Ihr Budget gilt weiter nur für die bestätigten Websites.
 
-- Installiere mit einem Docker-Befehl. Nach einer abgebrochenen Erstinstallation kannst du ihn wiederholen. PostgreSQL ist die einzige Datenbank. [Installieren und betreiben](docs/public/de/installation.md).
-- Eine neue Installation richtest du Seite für Seite auf Deutsch oder Englisch ein und siehst, was jede Antwort verändert, von Modulen und Registrierung bis zu Datenquellen, E-Mail, Bezahlung und der ersten Website. Pflicht ist nur das Betreiberkonto. Du kannst auf jeder Seite pausieren und später jedes Thema unter **Einstellungen → Betreiber → Übersicht** ändern. [Deine Installation einrichten](docs/public/de/installation.md#deine-installation-einrichten).
-- Verbinde eigene Konten für SEO-Daten und KI-Modelle unter Einstellungen → Betreiber, mit Tages- und Monatslimits. Jeder Anbieter, der E-Mail-Versand und GitHub öffnen sich in einem Fenster mit einem Bild der Stelle beim Anbieter und höchstens drei Anweisungen je Seite. Du kannst bei jedem Schritt aufhören und später weitermachen. [Datenanbieter](docs/public/de/providers.md).
-- Schlüssel und Mail-Einstellungen werden kostenlos geprüft und gelten erst nach erfolgreicher Prüfung, sonst bleiben die bisherigen bestehen. Ein Schlüssel ohne Guthaben bleibt gespeichert, und du siehst, wo du es auflädst. Lehnt ein Anbieter den Zugang ab oder reicht das Guthaben nicht, führt die Meldung den Betreiber zum verwendeten Konto.
-- Den Google-Zugang für Search Console und Analytics speicherst du in der App, ohne Dateiänderung und Neustart. Vor einem Wechsel siehst du, wie viele Konten und Website-Verbindungen eine neue Anmeldung brauchen. Eine Probe-Anmeldung belegt den Zugang zu Google oder Bing, bevor eine Website ihn nutzt.
-- Polar oder Stripe richtest du ein, indem du den Schlüssel einfügst. Crawl Foundry prüft ihn kostenlos und legt das Produkt bei Polar und mit öffentlicher HTTPS-Adresse die Zahlungsmeldungen in deinem Konto an. Einschalten musst du das Konto selbst, und scheitert ein Schlüsselwechsel, bleibt das bisherige unverändert. [Bezahlung für Betreiber](docs/public/de/payments.md#für-betreiber).
-- Verbindest du dasselbe Zahlungskonto erneut, bleiben offene Käufe erhalten. Die Einrichtung ersetzt ein archiviertes oder gelöschtes Produkt bei Polar und verkauft Guthaben auch dann in Euro, wenn deine Organisation dort eine andere Standardwährung nutzt. Eine abgelehnte Erstattung zeigt, welchen Zugang du vor der nächsten Freigabe ändern musst.
-- Die Keyword-Recherche läuft im Dienst für den Datenkauf, und gekaufte Daten folgen, sobald dein Konto gespeichert ist. Neue reguläre Online-Installationen schalten kostenlose Google-Vorschläge ein und senden Suchbegriff, Land und Sprache an Google, während du tippst oder eine Recherche startest. Updates schalten sie nicht ein, du kannst sie ohne Neustart pausieren, und sperrt Google Anfragen, springt keine bezahlte Quelle ein. [Keyword-Vorschläge](docs/public/de/providers.md#keyword-vorschläge).
-- Neue Online-Installationen im Eigenbetrieb erlauben [Website-Crawls](docs/public/de/installation.md#öffentliche-websites-crawlen) ohne Kontaktadresse. Fehlt die Abschirmung, endet die Installation mit ausgeschalteten Crawls, und Updates behalten deine Wahl bei. Entferne eine Vorschau mit `site --disable`, bevor du Crawls wieder einschaltest.
-- Verbinde eine selbst gehostete Installation einmal und kaufe SEO-Daten und KI-Antworten aus deinem Guthaben bei Crawl Foundry, ohne Konto bei einem Datenanbieter. Setze Limits je Installation und Organisation, sieh jeden Kauf und wechsle jederzeit zurück zu deinem eigenen Schlüssel. Ein Kauf, den Crawl Foundry nicht annehmen kann, endet ohne Berechnung und nennt den Grund. Preise, Aufträge und Belege stehen durchgehend in Euro. [Connect](docs/public/de/connect.md).
-- Ist Connect verfügbar, wählt die Ersteinrichtung es für die Teile vor, die es liefert. Das Verbinden allein stimmt keinem Kauf zu. Bessere Nutzungsrechte gelten auch für frühere Käufe, selbst während einer Verkaufspause.
-- Connect ist für Agenten, Firmentexte, Antworten auf Bewertungen, die Website-Auswertung und Hinweise per E-Mail vorbereitet, aber nichts davon ist schon freigegeben. Bis dahin brauchst du deinen eigenen Modellzugang und deinen eigenen Mailserver. Für Codes, Einladungen und Passwortlinks brauchst du den Mailserver auch danach.
-- Docker sichert deine Daten täglich verschlüsselt, ab der Installation oder dem nächsten Update, und spielt jede Sicherung zur Prüfung wieder ein. Geht der ganze Rechner verloren, geht auch die lokale Sicherung verloren, bewahre deshalb den Wiederherstellungsschlüssel getrennt auf und [richte einen zweiten Ablageort](docs/public/de/installation.md#sichern-und-aktualisieren) auf einem anderen Gerät ein oder kopiere die Archive dorthin. Fällt der zweite Ort aus, läuft die lokale Sicherung weiter.
-- Als Betreiber siehst du unter **Einstellungen → Betreiber → System** die letzte Sicherung und ihre Prüfung, die nächste und den Stand der Dienste, und **Jetzt sichern** startet eine. Jeder Fehler nennt den Grund und den nächsten Schritt. Du bekommst einen Hinweis, wenn offene Aufträge die Sicherung sechs Stunden lang aufhalten oder 36 Stunden lang keine geprüfte Sicherung vorliegt.
-- Eine Installation aus dem Quellcode bringst du mit `git pull` und `node deploy/start.mjs --update` auf den neuen Stand. Vorher entsteht eine geprüfte Sicherung, Daten und Schlüssel bleiben, und scheitert etwas vor der Umstellung der Datenbank, läuft die bisherige Version weiter. Mehrere Installationen können sich einen Quellcode-Ordner teilen, und jede startet nur mit ihrem eigenen Paket. [Aus dem Quellcode aktualisieren](docs/public/de/installation.md#aus-dem-quellcode-aktualisieren).
-- Veröffentlichte Versionen sind signiert. Ein Update legt zuerst eine Sicherung an und testet sie. Es erneuert auch die Dienstdateien, samt der für getrennt laufende Agenten, und hält an, wenn du eine davon geändert hast. Nach dem Wiederherstellen einer Sicherung bleibt der Betrag eines gestoppten Agentenlaufs ohne Beleg im Budget reserviert. [Signierte Updates](docs/public/de/update-policy.md) und [Sicherung wiederherstellen](docs/public/de/recovery.md).
-- Oberfläche und Anleitungen gibt es auf Deutsch und Englisch.
+- Für Organisationsdaten braucht ein Programm Leserecht für das Team und Zugriff auf die ganze Organisation. Einzeln ausgewählte Websites reichen nicht aus.
+
+- Im Eigenbetrieb muss ein Admin den Lesezugriff und den Kauf von SEO-Daten für Programme je Anbieterkonto freigeben. Die Freigabe lässt sich jederzeit widerrufen.
+
+- Für Agentenläufe, Firmentexte und Antworten auf Bewertungen brauchen Programme eine gespeicherte Vorschau, Kaufrecht und ein Ausgabenmandat des Inhabers. Für Läufe brauchen sie außerdem das Recht zum Starten.
+
+- Jeder kostenpflichtige Lauf im Zeitplan eines Programms zählt als ein Kauf. Wiederhergestellte Zeitpläne bleiben pausiert, bis du den Preis erneut bestätigst.
+
+- Für Aufgaben aus Keyword-Lücken braucht dein Programm Schreibrechte für Wettbewerber und das Action Center.
+
+- Ein Programm darf eine Domainprüfung in der Auftragsliste nur stoppen, wenn es in diesem Bereich Prüfungen starten darf.
+
+- Nach einer Wartezeit prüft die App die Rechte erneut, bevor ein Programm Website-Einstellungen speichert, die Verbindung trennt oder Agenten pausiert. Das Programm sieht nur Aktivitäten auf Websites, auf die es noch Zugriff hat.
+
+- Bei einer unbekannten Kennung auf der Website erhältst du jetzt einen Fehler statt einer leeren Liste. REST-Fehler folgen RFC 9457 und enthalten einen Code und eine Referenz.
+
+- Läuft dieselbe KI-Frage schon, erhältst du beim Bestätigen des Kaufs einen Konflikt (409).
+
+- Fehlt eine KI-Antwort, melden REST und MCP den Quellenverweis jetzt als unbekannt.
+
+- Die Domainvorschau nennt getrennte Preise für Anzeigen-Keywords und verlorene Keywords. Fragst du über Connect nur verlorene Keywords an, erhältst du den Fehler 409. Bei gemischten Anfragen nennt die Vorschau die ausgelassene Liste. Du zahlst dafür nichts.
+
+- MCP kennzeichnet Namen von Organisationen, Verbindungen und Modellen als fremden Text. Das gilt auch für Assistentenkennungen aus Modellnamen und für Zeitpläne und Keyword-Treffer in Fehlermeldungen.
+
+- Kostenfelder sind immer vorhanden. Ohne Kaufrecht in diesem Bereich sind sie `null`.
+
+- Programme können lokale Messungen planen, ändern, anhalten und fortsetzen, eigene Modelle fragen und gespeicherte KI-Antworten samt Quellen vollständig lesen.
+
+- Berechne Monatskosten je Kunde, blättere durch alle Suchtreffer, filtere Aufträge nach deiner Verbindung und lade den Auditbericht als Markdown.
+
+### Installation und Updates
+
+- **Sicherheitsupdate:** Diese Version nutzt Node.js 24.24.0 und Hono 5.0.6. Wir empfehlen allen Installationen das Update.
+
+- Unter Windows, macOS und Linux kannst du [installieren oder aktualisieren](docs/public/de/installation.md). Für die Installation aus dem Quellcode brauchst du Git, Corepack und Node.js 24 ab Version 24.15. Docker muss lokal mit Linux-Containern auf AMD64 und Compose laufen.
+
+- Neue Online-Installationen senden beim Tippen standardmäßig Suchbegriff, Land und Sprache für kostenlose Vorschläge an Google. Updates behalten deine Einstellung bei.
+
+- Neue Online-Installationen können öffentliche Websites ohne Kontaktadresse prüfen. Fehlt die Abschirmung, bleiben diese Prüfungen ausgeschaltet.
+
+- Docker verschlüsselt tägliche Sicherungen und prüft jede durch Wiederherstellen. Verwahre den Schlüssel getrennt. Lege eine Kopie der Sicherung auf einem anderen Gerät ab.
+
+- Signierte Updates prüfen den freien Speicher und eine Sicherung vor dem Versionswechsel. Hast du Dienstdateien geändert, hält das Update an. Ein unterbrochenes Update kannst du fortsetzen.
+
+- Nach dem Wiederherstellen bleibt der Betrag für einen gestoppten Agentenlauf ohne Beleg im Budget reserviert.

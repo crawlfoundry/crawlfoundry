@@ -52,7 +52,7 @@ export function googleFinder(
     fresh: boolean,
   ) {
     for (const [key, entry] of recent) if (entry.until <= now()) recent.delete(key)
-    if (actor.kind === 'own_agent') throw new Fault('forbidden')
+    if (actor.kind === 'own_agent' || actor.kind === 'chat') throw new Fault('forbidden')
     const who = actor.kind === 'session' ? actor.subject : actor.digest
     const key = JSON.stringify([who, site, provider, account])
     const known = recent.get(key)

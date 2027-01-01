@@ -4,13 +4,14 @@ import { readFileSync } from 'node:fs'
 import { buildCatalog, type CatalogData } from '@crawlfoundry/core/agent-model-catalog-source'
 import { agentModels, connectLinks, type Database } from '@crawlfoundry/database'
 import { AgentRunId } from '@crawlfoundry/contracts/agents'
-import { AgentAnswer, LinkCall } from '@crawlfoundry/contracts/connect-link'
+import { AgentAnswer, LinkCall, SignedReply } from '@crawlfoundry/contracts/connect-link'
+import { ProviderResponse } from '@crawlfoundry/core/providers'
 import { priceProof } from '@crawlfoundry/core/agent-model-catalog'
 import { linkedAgents, playbookVersion } from '@crawlfoundry/core/agent-loop'
 import { modelTariff } from '@crawlfoundry/core/platform-catalog'
 import { linkClient, type Post } from '../../packages/core/src/connect-relay/client.ts'
 import type { RelayConfig } from '../../packages/core/src/connect-relay/config.ts'
-import { identity } from '../../packages/core/src/connect-relay/signature.ts'
+import { contexts, identity, signed } from '../../packages/core/src/connect-relay/signature.ts'
 import { supplierAccount } from '../../packages/core/src/connect-relay/supplier.ts'
 import { createRelay } from '../../apps/server/src/connect-relay.ts'
 import type { TestSystem } from '../setup.ts'
@@ -164,9 +165,54 @@ export async function checkAgentSale({
        VALUES($1,'connect','openrouter',$2,ARRAY['agent'],ARRAY['wallet','connect','app','export'],'agent-test',$3,1,billing.now_ms())`,
     [epoch, account, 'c'.repeat(64)],
   )
+  const input = { role: 'user' as const, content: 'Check the task' }
+  const rejectedId = AgentRunId.parse(randomUUID())
+  const rejected = peer.run(rejectedId, 100, profile, terms)
+  assert.equal(await rejected.open(), 'ready')
+  const refreshed = (await db.entry(agentModels.state)).catalog!
+  const changed = refreshed.models.find((m) => m.model === model.model)!
+  changed.price = { ...changed.price, outputUsdPer1M: '999', steps: [] }
+  let sends = 0
+  app = createRelay({
+    config: modelConfig,
+    db,
+    store: connectLinks.relayStore(db),
+    supplier: supplierAccount(
+      modelConfig,
+      () => {
+        sends++
+        return Promise.reject(new ProviderResponse(404))
+      },
+      () => Promise.resolve(refreshed),
+    ),
+  }).app
+  assert.equal(await rejected.turn(1, [input], () => Promise.resolve(true)), 'model_price')
+  app = restart()
+  assert.deepEqual(await client.part({ action: 'fetch', operation: rejectedId, part: 1 }), {
+    state: 'failed',
+    reason: 'model_price',
+    free: true,
+  })
+  // An installation up to 0.0.6 asks without `reasons` and refuses an unknown field in the reply.
+  const envelope = {
+    link: buyer.link,
+    installation: buyer.installation,
+    epoch: buyer.epoch,
+    key: buyer.key.keyHash,
+    nonce: randomUUID(),
+    at: Date.now(),
+    call: { action: 'fetch', operation: rejectedId, part: 1 },
+  }
+  const former = await app.request('/v1/link', {
+    method: 'POST',
+    body: JSON.stringify({ envelope, signature: signed(buyer.key, contexts.call, envelope) }),
+  })
+  assert.deepEqual(SignedReply.parse(await former.json()).reply.body, { state: 'failed', free: true })
+  assert.equal((await rejected.close())?.chargedCents, 0)
+  assert.equal(sends, 1)
+  assert.deepEqual(await wallet(org), before)
   assert.deepEqual(await Promise.all([run.open(), run.open()]), ['ready', 'ready'])
   assert.equal((await wallet(org)).reserved, before.reserved + 300)
-  const input = { role: 'user' as const, content: 'Check the task' }
   const turn = { action: 'agent-turn' as const, operation, profile, round: 1, messages: [input] }
   assert.equal(LinkCall.safeParse({ ...turn, tools: [] }).success, false)
   const first = await client.agentTurn(turn)

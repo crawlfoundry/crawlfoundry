@@ -1,4 +1,4 @@
-import type { KeywordRow } from '@crawlfoundry/contracts/keywords'
+import type { eligibleKeywords, KeywordRow } from '@crawlfoundry/contracts/keywords'
 import {
   RankDepth,
   rankDepths,
@@ -71,6 +71,16 @@ export function useSearchPlaces(rows: KeywordRow[]) {
 }
 
 // The chosen keywords with what is saved for each and, once there is a price, what it covers.
+export function KeywordSkips({ skipped }: Pick<ReturnType<typeof eligibleKeywords>, 'skipped'>) {
+  const { t } = usePage()
+  const notes = [
+    skipped.length && t('koSkipLength', { count: skipped.length }),
+    skipped.words && t('koSkipWords', { count: skipped.words }),
+    skipped.operator && t('koSkipOperator', { count: skipped.operator }),
+  ].filter(Boolean)
+  return notes.length ? <span role="status">{notes.join(' ')}</span> : null
+}
+
 export function Selection({
   rows,
   kind,

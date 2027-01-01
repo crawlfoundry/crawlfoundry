@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { listScopes } from '@crawlfoundry/database'
+import { listScopes, work } from '@crawlfoundry/database'
 import { authorizedHttps } from '@crawlfoundry/database/testing'
 import {
+  auditOverview,
   createPackage,
   decidePackage,
   getAuditDetails,
   getAuditInsights,
+  getAuditStats,
+  startSiteCrawl,
   getOperation,
   getPackage,
   startAudit,
@@ -118,6 +121,164 @@ await test('a relational finding is fixed only when its compared page or request
   }
 })
 
+await test('file changes follow the failing paths in both directions and require two checks', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const worker = await t.worker()
+  try {
+    await t.admin.query(
+      "UPDATE app.workspace SET offline=true,domain='garten.auditfixture' WHERE id=$1",
+      [a],
+    )
+    await work.markSiteCrawl(worker, true)
+    const run = async (second: boolean, assets = true, exclude?: string[]) => {
+      const job = await startSiteCrawl(t.app, owner, a, randomUUID(), {
+        pageLimit: 5,
+        assets,
+        ...(exclude && { scope: { exclude } }),
+      })
+      const source = samples(undefined, ({ path, resource }) => {
+        if (resource === 'asset') {
+          if (path === '/other.png' || (second && path === '/unknown.png'))
+            return Promise.resolve({ ok: false, reason: 'robots' })
+          if (path === '/ok.png' || path === '/partial.png') {
+            if (second && path === '/partial.png')
+              return Promise.resolve({
+                ok: true,
+                path,
+                status: 200,
+                redirects: 0,
+                asset: true,
+                html: '',
+              })
+            const delivery = second
+              ? ({ type: 'image', cache: true, ttfb: 800 } as const)
+              : ({ type: 'html', cache: false, ttfb: 801 } as const)
+            return Promise.resolve({
+              ok: true,
+              path,
+              status: 200,
+              redirects: 0,
+              asset: true,
+              html: '',
+              assetBytes: second ? 1 : 0,
+              delivery,
+            })
+          }
+          const status = second ? 301 : 404
+          return Promise.resolve({ ok: true, path, status, redirects: 0, asset: true, html: '' })
+        }
+        if (resource) return Promise.resolve({ ok: false, reason: 'unsupported' })
+        const embedded =
+          path === '/'
+            ? '<a href="/removed">A</a><a href="/unknown">B</a><img src="/move.png">'
+            : path === '/removed'
+              ? second
+                ? ''
+                : '<img src="/gone.png">'
+              : '<img src="/unknown.png">'
+        return Promise.resolve({
+          ok: true,
+          path,
+          status: 200,
+          redirects: 0,
+          html: page(
+            path,
+            embedded +
+              '<img src="/other.png">' +
+              (path === '/unknown' ? '<img src="/partial.png">' : '<img src="/ok.png">'),
+          ),
+        })
+      })
+      await processAudit(worker, source, job.operationId)
+      const result = await getOperation(t.app, owner, a, job.operationId)
+      assert.ok(result.auditId)
+      return result.auditId
+    }
+    const off = await run(false, false)
+    const before = await run(false)
+    const after = await run(true)
+    const { reader, other } = t.fixture
+    const target = { workspaceId: a, auditId: before }
+    const read = await getAuditDetails(t.app, reader, target)
+    assert.ok(read.pages.some((p) => p.findings.some((f) => f.rule === 'asset_type' && f.count === 1)))
+    await assert.rejects(getAuditDetails(t.app, other, target), { code: 'not_found' })
+    await assert.rejects(
+      startSiteCrawl(t.app, reader, a, randomUUID(), { pageLimit: 5, assets: true }),
+      { code: 'forbidden' },
+    )
+    const [scope] = await t.app.read(owner, (tx) => listScopes(tx, a))
+    assert.ok(scope)
+    const actor = { ...owner, expectedAccess: scope.stamp }
+    const compare = await getAuditStats(
+      t.app,
+      actor,
+      { workspaceId: a },
+      { part: 'compare', before, after },
+    )
+    assert.ok(compare.part === 'compare')
+    assert.deepEqual(compare.pages?.asset_broken, { new: 0, unchanged: 0, fixed: 2 })
+    // A 200 without measurements on /unknown proves none of the four fixes.
+    for (const rule of ['asset_empty', 'asset_type', 'asset_cache', 'asset_slow'])
+      assert.deepEqual(compare.pages?.[rule], { new: 0, unchanged: 0, fixed: 2 }, rule)
+    const changed = await getAuditStats(
+      t.app,
+      actor,
+      { workspaceId: a },
+      {
+        part: 'changes',
+        before,
+        after,
+        rule: 'asset_broken',
+        state: 'fixed',
+      },
+    )
+    assert.ok(changed.part === 'changes')
+    assert.deepEqual(
+      changed.rows.map((r) => r.path),
+      ['/', '/removed'],
+    )
+    // Two fixes are proven, but the third page is still unknown.
+    const overview = await auditOverview(t.app, actor, a, { audit: after, compare: before })
+    assert.equal(overview.compared?.auditId, before)
+    assert.ok(!overview.better.some((row) => row.rule === 'asset_broken'))
+    const skipped = await getAuditStats(
+      t.app,
+      actor,
+      { workspaceId: a },
+      { part: 'compare', before: off, after: before },
+    )
+    assert.ok(skipped.part === 'compare')
+    assert.equal(skipped.before.stats?.assets, undefined)
+    assert.equal(skipped.pages?.asset_broken, undefined)
+    const narrowed = await run(true, true, ['/move.png'])
+    const filtered = await getAuditStats(
+      t.app,
+      actor,
+      { workspaceId: a },
+      { part: 'changes', before, after: narrowed, rule: 'asset_broken', state: 'fixed' },
+    )
+    assert.ok(filtered.part === 'changes')
+    assert.deepEqual(
+      filtered.rows.map((r) => r.path),
+      ['/removed'],
+    )
+    const restricted = await t.admin.query("SELECT data.asset_count('asset_broken',$1::jsonb) AS n", [
+      {
+        relations: {
+          assets: [401, 403, 429, 503, 404].map((httpStatus) => ({
+            path: '/' + httpStatus,
+            httpStatus,
+          })),
+        },
+      },
+    ])
+    assert.deepEqual(restricted.rows, [{ n: 1 }])
+  } finally {
+    await worker.close()
+  }
+})
+
 await test('the URL inventory keeps explicit unknown image sizes and pages with only asset proofs', async () => {
   await using t = await setup()
   const { a, editor, reader } = t.fixture
@@ -188,11 +349,19 @@ await test('the URL inventory keeps explicit unknown image sizes and pages with 
       height: null,
       lazy: false,
     }
+    const delivery = { type: 'script', cache: false, ttfb: 801 }
     const stored = [
       [app, { kind: 'style', path: '/site.css', httpStatus: null }, { ...image, httpStatus: 404 }],
       [
-        { kind: 'script', path: '/ok.js', httpStatus: 200 },
-        { kind: 'style', path: '/last.css', httpStatus: 599 },
+        {
+          kind: 'script',
+          path: '/ok.js',
+          httpStatus: 200,
+          bytes: 1000001,
+          private: 'hidden',
+          delivery: { ...delivery, private: 'hidden' },
+        },
+        { kind: 'style', path: '/last.css', httpStatus: 599, bytes: 1000001, delivery },
         { kind: 'script', path: '/low.js', httpStatus: 199 },
         { kind: 'script', path: '/high.js', httpStatus: 600 },
       ],
@@ -218,7 +387,7 @@ await test('the URL inventory keeps explicit unknown image sizes and pages with 
         },
         b: {
           assets: [
-            { kind: 'script', path: '/ok.js', httpStatus: 200 },
+            { kind: 'script', path: '/ok.js', httpStatus: 200, bytes: 1000001, delivery },
             { kind: 'style', path: '/last.css', httpStatus: 599 },
             { kind: 'script', path: '/low.js' },
             { kind: 'script', path: '/high.js' },

@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { cleanResetCode, ResetCode } from './mail.ts'
+import { reasonEnum } from './errors.ts'
 import { InvitationSignup } from './organization.ts'
 import { RegistrationLinks, Setup } from './session.ts'
 
@@ -21,7 +23,10 @@ export type WelcomeState = z.infer<typeof WelcomeState>
 export type WelcomeOverview = z.infer<typeof WelcomeOverview>
 export type SignupRequests = z.infer<typeof SignupRequests>
 // The same shape and the same answer whether or not the address has an account.
-export const SignupState = z.strictObject({
+export const codeDeliveryFamily = { code_undelivered: 'transient' } as const
+export const CodeDeliveryReason = reasonEnum(codeDeliveryFamily)
+export const CodeState = z.strictObject({ reason: CodeDeliveryReason.optional() })
+export const SignupState = CodeState.extend({
   email: Setup.shape.email,
   step: SignupStep,
   codeUntil: Time.nullable(),
@@ -38,9 +43,15 @@ export const SignupResult = z.strictObject({ result: z.enum(['done', 'wrong', 's
 // The task of the browser (ALTCHA). The server signs it and checks its own signature.
 export const HumanTask = z.looseObject({ parameters: z.looseObject({}), signature: z.string() })
 export const ForgotPassword = z.strictObject({ email: Setup.shape.email, proof: HumanProof })
-export const Accepted = z.strictObject({ accepted: z.literal(true) })
+export const Accepted = SignupTicketInput.extend({ accepted: z.literal(true) })
+export const ResetByCode = z.strictObject({
+  email: Setup.shape.email,
+  code: z.string().max(128).transform(cleanResetCode).pipe(ResetCode),
+  password: Setup.shape.password,
+})
+export const ResetResult = z.strictObject({ result: z.enum(['done', 'wrong']) })
 
-// Part of GET /capabilities. reset: the installation can mail a new password link.
+// Part of GET /capabilities. reset: the installation can send a password code.
 export const Registration = z.enum(['closed', 'code', 'approval'])
 
 // RegistrationLinks lives in session.ts, the entry pages read it from there.
@@ -50,7 +61,15 @@ export const SignupRequests = z.strictObject({
   chosen: Registration.optional(),
   links: RegistrationLinks,
   requests: z
-    .array(z.strictObject({ id: z.uuid(), email: z.string(), createdAt: Time, known: z.boolean() }))
+    .array(
+      z.strictObject({
+        id: z.uuid(),
+        email: z.string(),
+        createdAt: Time,
+        expiresAt: Time,
+        known: z.boolean(),
+      }),
+    )
     .max(200),
 })
 export const RegistrationSetting = z.union([
@@ -126,6 +145,7 @@ export const WelcomeOverview = z.strictObject({
         organizationId: z.uuid(),
         at: Time,
         claimed: z.boolean(),
+        reason: z.enum(['address', 'refund']),
       }),
     )
     .max(200),

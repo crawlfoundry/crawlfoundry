@@ -3,9 +3,10 @@ import { WorkspaceId } from './access.ts'
 import { PagePath } from './fetch.ts'
 import { WebsiteDomain } from './settings.ts'
 import { shortText } from './documents.ts'
-import { SearchRowFailure } from './analytics.ts'
+import { SearchRowFailure, Day, RowComparison, Window, SearchValue } from './analytics.ts'
 import {
   AnalyticsProvider,
+  AnalyticsValues,
   RealTime,
   ReportData,
   VitalMetric,
@@ -215,7 +216,9 @@ export const PeriodRequest = z
     span: DashboardSpan,
     refresh: z.boolean(),
     selection: PeriodSelection.optional(),
+    compare: RowComparison.optional(),
   })
+  .refine((v) => !v.selection || v.compare !== 'year', { path: ['compare'] })
   .refine(
     (row) =>
       !row.selection ||
@@ -223,6 +226,13 @@ export const PeriodRequest = z
         (!row.selection.saved || row.selection.saved.span === row.span)),
   )
 export type PeriodRequest = z.infer<typeof PeriodRequest>
+const ComparisonResult = z.union([
+  z.strictObject({ reason: z.literal('no_comparison'), availableFrom: Day.nullable() }),
+  z.strictObject({
+    period: Window,
+    values: z.union([AnalyticsValues, SearchValue.safeExtend({ ctr: z.number().nullable() })]),
+  }),
+])
 export const PeriodResult = z
   .strictObject({
     workspaceId: WorkspaceId,
@@ -230,6 +240,7 @@ export const PeriodResult = z
     key: PeriodBinding,
     span: DashboardSpan,
     selection: PeriodSelection.nullable(),
+    comparison: ComparisonResult.optional(),
     fetchedAt: ms.nullable(),
     stale: z.boolean(),
     issue: SourceFailure.nullable(),

@@ -8,21 +8,22 @@ import type { LinkStatus, PartReply } from '@crawlfoundry/contracts/connect-link
 import {
   company,
   connectInstallation as store,
+  spendLimits,
   type Database,
   type Principal,
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
+import { maximumRequestUsd, pickModel, type PickedModel } from './agent-model-catalog.ts'
+import { decimal, units } from './amount.ts'
 import type { ConnectService } from './connect-installation.ts'
 import { RelayUnavailable, type linkClient } from './connect-relay/client.ts'
-import { maximumRequestUsd, pickModel, type PickedModel } from './agent-model-catalog.ts'
 import { fitTextBody, textInputTokens } from './connect-relay/texts.ts'
-import { untilStop } from './purchase-stop.ts'
 import { Fault } from './fault.ts'
-import { decimal, units } from './amount.ts'
+import type { TextSize } from './model-texts.ts'
 import { moduleQuery } from './modules.ts'
 import { platformDesk } from './platform-catalog.ts'
-import type { TextSize } from './model-texts.ts'
+import { untilStop } from './purchase-stop.ts'
 
 type Client = ReturnType<typeof linkClient>
 type Link = NonNullable<Awaited<ReturnType<typeof company.textLink>>>
@@ -30,6 +31,7 @@ export type TextAccess = Pick<ConnectService, 'textClient' | 'textProof'>
 export type TextQuote = {
   link: Link
   preview: TextPreview
+  hiddenBudget: boolean
   picked: PickedModel
   usd: string
   groups?: { rate: string; totals: number[]; quantity?: number }
@@ -49,29 +51,65 @@ function textBudget(link: Link, status: LinkStatus) {
   )
 }
 
+function offersText(status: LinkStatus) {
+  return (
+    status.state === 'active' &&
+    status.products.some((p) => p.product === 'text' && p.supplier === 'openrouter' && !p.blocked)
+  )
+}
+
+// One signed ceiling per selection, never a sum of rounded parts.
+async function textCeilings(
+  client: Client,
+  usd: string,
+  size: TextSize,
+  link: Link,
+  stop: AbortSignal,
+  accepted?: Consent,
+) {
+  const amounts = Array.from({ length: size.groups ?? 1 }, (_, i) => decimal(units(usd) * BigInt(i + 1)))
+  // Old relays quote up to 50 prices but refuse knowledge part 11.
+  const extended = amounts.length > 10
+  const price = await untilStop(client.price(amounts, stop, extended ? 50 : undefined), stop, null)
+  if (!price) return null
+  if (!('maximumCents' in price) || price.priceVersion !== link.priceVersion) {
+    if (accepted) throw new Fault('conflict')
+    return null
+  }
+  return extended && price.knowledgeParts !== 50 ? null : price
+}
+
+type QuoteSize = TextSize & { questions?: boolean; comparison?: boolean }
+
+function textOrigin(size: QuoteSize, review?: string) {
+  if (size.comparison) return 'comparison'
+  if (size.questions || review) return 'review'
+  return size.groups ? 'analysis' : 'stored'
+}
+
 // Network calls take place outside the website transaction.
 export async function quoteText(
   db: Database,
   access: TextAccess,
   actor: Principal,
   site: WorkspaceId,
-  size: TextSize,
+  size: QuoteSize,
   selection?: ModelSelection | null,
   review?: string,
   accepted?: Consent,
 ): Promise<TextQuote | undefined | null> {
-  const origin = review ? 'review' : size.groups ? 'analysis' : 'stored'
+  const origin = textOrigin(size, review)
   const context = await moduleQuery(
-    review ? 'keywords' : 'knowledge',
+    origin === 'comparison' ? 'content' : origin === 'review' ? 'keywords' : 'knowledge',
     db,
     actor,
     site,
-    z.custom<{ link: Link | null; org: string; buyer: string }>(),
-    async (tx, s) => ({
-      link: await company.textLink(tx, s, origin),
-      org: s.org,
-      buyer: s.actor,
-    }),
+    z.custom<{ link: Link | null; org: string; buyer: string; hiddenBudget: boolean }>(),
+    async (tx, s) => {
+      const link = await company.textLink(tx, s, origin)
+      const room = link ? await spendLimits.purchase(tx, s, 0) : null
+      return { link, org: s.org, buyer: s.actor, hiddenBudget: room?.limit?.remainingCents === null }
+    },
   )
   const { link, org, buyer } = context
   if (!link) {
@@ -84,14 +122,15 @@ export async function quoteText(
   const stop = AbortSignal.timeout(8_000)
   const status = await untilStop(client.status(false, stop), stop, null)
   if (!status) return null
-  if (
-    status.state !== 'active' ||
-    !status.products.some((p) => p.product === 'text' && p.supplier === 'openrouter' && !p.blocked)
-  ) {
+  if (!offersText(status)) {
     if (accepted) throw new Fault('conflict')
     return null
   }
-  const catalog = await untilStop(client.agentModels(stop), stop, null)
+  const catalog = await untilStop(
+    size.questions ? client.questionModel(stop) : client.agentModels(stop),
+    stop,
+    null,
+  )
   if (!catalog) return null
   const desk = platformDesk(link, catalog)
   const input = textInputTokens(size)
@@ -110,14 +149,8 @@ export async function quoteText(
   })
   if (typeof picked === 'string') return null
   const usd = maximumRequestUsd(picked.price, input, size.tokens)
-  // One signed ceiling for each possible selection, never a sum of rounded parts.
-  const amounts = Array.from({ length: size.groups ?? 1 }, (_, i) => decimal(units(usd) * BigInt(i + 1)))
-  const price = await untilStop(client.price(amounts, stop), stop, null)
+  const price = await textCeilings(client, usd, size, link, stop, accepted)
   if (!price) return null
-  if (!('maximumCents' in price) || price.priceVersion !== link.priceVersion) {
-    if (accepted) throw new Fault('conflict')
-    return null
-  }
   const unitCents = price.maximumCents[0]
   if (!unitCents || unitCents > 100) return null
   const request = accepted?.request ?? randomUUID()
@@ -139,6 +172,8 @@ export async function quoteText(
   ])
   if (expiresAt <= Date.now() || expiresAt > until || (accepted && accepted.connect?.proof !== proof))
     throw new Fault('conflict')
+  const remaining = textBudget(link, status)
+  const { hiddenBudget } = context
   const preview: TextPreview = {
     request,
     proof,
@@ -149,9 +184,9 @@ export async function quoteText(
     unitCents,
     feesCents: 0,
     reused: 0,
-    availableCents: textBudget(link, status),
+    availableCents: hiddenBudget && !size.groups ? (remaining >= unitCents ? unitCents : 0) : remaining,
   }
-  const quote = { link, preview, client, picked, usd }
+  const quote = { link, preview, client, picked, usd, hiddenBudget }
   if (!size.groups) return quote
   const tariff = status.tariff
   if (!tariff || tariff.priceVersion !== link.priceVersion || price.maximumCents.length !== size.groups)
@@ -163,7 +198,9 @@ export async function currentText(tx: Tx, s: Scope, source: company.TextSource, 
   const now = await company.textLink(tx, s, source)
   const { link, preview, groups } = quote
   const maximumCents =
-    source === 'analysis' ? groups?.totals[(groups.quantity ?? 0) - 1] : preview.unitCents
+    source === 'analysis' || source === 'comparison'
+      ? groups?.totals[(groups.quantity ?? 0) - 1]
+      : preview.unitCents
   if (
     !maximumCents ||
     !now ||
@@ -199,6 +236,7 @@ export async function collectText(
   first?: PartReply,
 ) {
   let text: string | string[] | null = null
+  let reason: 'model_price' | undefined
   if (kind !== 'saved') {
     const fetch = () => client.part({ action: 'fetch', operation, part: 1 })
     let reply = first ?? (await fetch())
@@ -210,9 +248,10 @@ export async function collectText(
     if (reply.state === 'pending') return undefined
     if (reply.state === 'refused' && !first && !['unknown', 'closed'].includes(reply.reason))
       return undefined
+    if (reply.state === 'failed' && reply.free) reason = reply.reason
     if (reply.state === 'answered')
       text = (kind === 'brief' ? lines : answer).parse(JSON.parse(reply.answer))
-    const saved = await store.saveText(db, operation, text)
+    const saved = await store.saveText(db, operation, text, reason)
     if (!saved) return undefined
     if (saved === 'failed') text = null
   }
@@ -223,11 +262,13 @@ export async function collectText(
   } else if (receipt.state !== 'pending') {
     await store.settleText(db, operation, receipt.saleId, receipt.chargedCents, receipt.state)
   } else return undefined
-  return { text, free: receipt.state === 'refused' || receipt.chargedCents === 0 }
+  const free = receipt.state === 'refused' || receipt.chargedCents === 0
+  return { text, free, reason: free ? reason : undefined }
 }
 
 export async function buyText(
   db: Database,
+  actor: Principal,
   operation: string,
   quote: TextQuote,
   kind: 'brief' | 'review',
@@ -248,7 +289,7 @@ export async function buyText(
       priceVersion: link.priceVersion,
     })
     const reply =
-      open.state === 'open' && (await company.textCurrent(db, operation))
+      open.state === 'open' && (await company.textCurrent(db, actor, operation))
         ? await client.sendText(operation, path, body)
         : { state: 'failed' as const }
     return await collectText(db, client, operation, kind, reply)

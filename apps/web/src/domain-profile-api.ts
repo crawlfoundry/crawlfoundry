@@ -8,6 +8,8 @@ import {
   DomainTarget,
   DomainTrends,
   OpenSurface,
+  RecentDomains,
+  RecentQuery,
   StatusQuery,
   SurfaceOpened,
   TargetQuery,
@@ -79,6 +81,8 @@ export function domainProfileApi(session: string, { workspaceId, accessRevision 
       ),
     trends: (json: TrendQuery, signal?: AbortSignal) =>
       read(route.trends.$post({ param, json: TrendQuery.parse(json) }, init(signal)), DomainTrends),
+    recent: (json: RecentQuery, signal?: AbortSignal) =>
+      read(route.recent.$post({ param, json: RecentQuery.parse(json) }, init(signal)), RecentDomains),
     opened: (json: OpenSurface, signal?: AbortSignal) =>
       read(route.opened.$post({ param, json: OpenSurface.parse(json) }, init(signal)), SurfaceOpened),
     modules: (json: ModulesQuery, signal?: AbortSignal) =>

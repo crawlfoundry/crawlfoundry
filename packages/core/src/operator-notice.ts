@@ -1,3 +1,4 @@
+import { operatorReportMessages } from '@crawlfoundry/contracts/operator-board'
 import { backupMessages, type Language } from '@crawlfoundry/contracts/session'
 import { supplierNames } from '@crawlfoundry/contracts/data-suppliers'
 import type { MarketFailure } from '@crawlfoundry/contracts/backlinks'
@@ -10,6 +11,8 @@ import {
   localVolume,
   mail,
   marketOrders,
+  studyWork,
+  operatorBoard,
   purchaseChannels,
   visibilityRuns,
   type Database,
@@ -204,7 +207,9 @@ async function noticeBackup(db: Database, uptimeMs: number) {
 export async function noticeOperator(
   db: Database,
   ...order:
-    | [area: 'agents']
+    | [area: 'agents' | 'study']
+    | [lab: { kind: 'answer_lab'; operationId: string }]
+    | [comparison: { kind: 'comparison'; operationId: string }]
     | [alert: { kind: 'relay'; link: string; event: string }]
     | [backup: { kind: 'backup'; uptimeMs: number }]
     | [
@@ -220,8 +225,51 @@ export async function noticeOperator(
 ) {
   if (order.length === 1) {
     const alert = order[0]
+    if (alert === 'study')
+      return db.process(async (tx) => {
+        const due = await studyWork.notices(tx)
+        for (const { id, reason, day, operator } of due) {
+          const lost = reason === 'unknown_receipt'
+          logEvent('warn', 'operator.notice', { operationId: id, code: reason, family: 'operator' })
+          await enqueueOperator(
+            tx,
+            db.queue,
+            operator,
+            'operator:study:' + reason + ':' + day,
+            (language) =>
+              noticeMessage(
+                language,
+                [
+                  'Tiefenanalyse',
+                  lost
+                    ? 'Prüfe den fehlenden Beleg beim Anbieter. Sende den Auftrag nicht erneut.'
+                    : 'Prüfe den Dienst zum Lesen öffentlicher Seiten.',
+                  id,
+                ],
+                [
+                  'Deep analysis',
+                  lost
+                    ? 'Check the missing receipt with the provider. Do not send the order again.'
+                    : 'Check the public page reading service.',
+                  id,
+                ],
+              ),
+            4,
+            id,
+          )
+        }
+        return due.length > 0
+      })
     if (alert === 'agents') return noticeAgentRuns(db)
     if (alert.kind === 'backup') return noticeBackup(db, alert.uptimeMs)
+    if (alert.kind === 'answer_lab' || alert.kind === 'comparison') {
+      logEvent('warn', 'operator.notice', {
+        operationId: alert.operationId,
+        code: alert.kind === 'comparison' ? 'operator' : 'provider_setup',
+        family: 'operator',
+      })
+      return true
+    }
     logEvent('warn', 'operator.notice', { operationId: alert.event, code: 'setup', family: 'operator' })
     const queued = await mail.relayAlert(
       db,
@@ -339,22 +387,29 @@ export async function noticeLostVolume(db: Database, orderId: string) {
   })
 }
 
-// A supplier contract ends on a date. Without a new one the Cloud stops selling,
-// so the operator hears of it 60, 30, 14, 7 and 1 day before. One mail per step.
+// The recorded permission ends at an exclusive UTC cutoff. The supplier's
+// contract may outlast it, and each channel has its own permission.
 export function agreementMail(a: purchaseChannels.AgreementWarning, language: Language | null = null) {
-  const day = new Date(a.endsAt).toISOString().slice(0, 10)
+  const end = new Date(a.endsAt)
+  const day = (locale: string) => end.toLocaleDateString(locale, { dateStyle: 'long', timeZone: 'UTC' })
+  const de = day('de-DE')
+  const en = day('en-GB')
+  const time = end.toISOString().slice(11, 16) + ' UTC'
   const name = { ...supplierNames, openrouter: 'OpenRouter' }[a.supplier]
+  const channel = { cloud: 'Cloud', connect: 'Connect', selfhost: null }[a.channel]
+  const german = `${name} (${channel ?? 'Eigenbetrieb'})`
+  const english = `${name} (${channel ?? 'Self-hosted'})`
   return noticeMessage(
     language,
     [
-      name + ' Vertrag endet am ' + day,
-      `Der Vertrag ${a.reference} mit ${name} endet am ${day} (UTC).`,
-      'Danach verkauft diese Installation keine neuen Daten dieses Anbieters. Bezahlte Daten bleiben lesbar. Hinterlege vorher den neuen Vertrag.',
+      `${german} – Einkaufsfreigabe endet am ${de}`,
+      `Die in Crawl Foundry hinterlegte Einkaufsfreigabe für ${german} endet am ${de} um ${time}.`,
+      `Prüfe vor Ablauf die Rechte und den Tarif für die Freigabe ${a.reference}. Ohne neue Freigabe pausieren Käufe der betroffenen Produkte. Bereits gekaufte Daten bleiben lesbar.`,
     ],
     [
-      name + ' contract ends on ' + day,
-      `The contract ${a.reference} with ${name} ends on ${day} (UTC).`,
-      'After that date this installation sells no new data from this supplier. Paid data stays readable. Add the new contract before that date.',
+      `${english} – Purchase approval expires on ${en}`,
+      `The purchase approval recorded in Crawl Foundry for ${english} expires on ${en} at ${time}.`,
+      `Review the rights and rates for approval ${a.reference} before it expires. Without a new approval, purchases of the affected products pause. Previously purchased data remains readable.`,
     ],
   )
 }
@@ -414,8 +469,62 @@ export function supplyMail(
   )
 }
 
+export async function sendOperatorReport(db: Database) {
+  return db.process(async (tx) => {
+    const report = await operatorBoard.dailyReport(tx)
+    if (!report) return false
+    const { day, key, to, figures, deposits, credits, failed, accounts } = report
+    const date = new Date(day).toISOString().slice(0, 10)
+    const language = await installation.mailLanguage(tx, to)
+    function lines(locale: Language): [string, ...string[]] {
+      const t = operatorReportMessages[locale]
+      const money = (amount: number) => euros(amount, locale === 'de' ? 'de-DE' : 'en-IE')
+      return [
+        t.title + ' ' + date,
+        date + ' (UTC)',
+        t.deposits + ' ' + money(deposits),
+        t.refunds + ' ' + money(figures.refundCents),
+        t.chargebacks + ' ' + money(figures.chargebackCents),
+        t.restored + ' ' + money(figures.restoredCents),
+        t.uncovered + ' ' + money(figures.uncoveredCents),
+        t.fees + ' ' + money(figures.paymentFeeCents),
+        t.revenue + ' ' + money(figures.revenueCents),
+        t.gifts + ' ' + money(figures.giftCents),
+        t.credits + ' ' + money(credits),
+        t.cost + ' ' + money(figures.supplierCents),
+        t.margin + ' ' + money(figures.marginCents),
+        t.lost + ' ' + money(figures.lostCents),
+        t.failed + ' ' + failed,
+        t.accounts + ' ' + accounts,
+      ]
+    }
+    const body = noticeMessage(language, lines('de'), lines('en'))
+    return !!(await enqueueMail(tx, db.queue, { key, to, ...body }))
+  })
+}
+
 export async function warnSupply(db: Database) {
   return db.process(async (tx) => {
+    const price = await purchaseChannels.connectPriceWarning(tx)
+    if (price)
+      await enqueueOperator(
+        tx,
+        db.queue,
+        price.operator,
+        'operator:connect-price:' + price.day,
+        (language) =>
+          noticeMessage(
+            language,
+            [
+              'Connect · Höchstpreis überschritten',
+              'Prüfe die Preise für KI-Antworten. Die zu teure Antwort wurde nicht berechnet.',
+            ],
+            [
+              'Connect · Price cap exceeded',
+              'Check the AI answer rates. The customer was not charged for the overrun.',
+            ],
+          ),
+      )
     const due = await purchaseChannels.supplyWarnings(tx)
     for (const w of due) {
       logEvent('warn', w.percent ? 'connect.supply_limit_near' : 'connect.supply_limit_missing')
@@ -463,8 +572,8 @@ const refusedAnswers = {
   provider_limit: {
     title: ['Guthaben oder Kostenlimit aufgebraucht', 'credit or cost limit used up'],
     fix: [
-      'Prüfe im Konto des Anbieters Guthaben, Limit und Kontingent.',
-      'Check the credit, the limit and the quota in your account there.',
+      'Prüfe deine Monatsgrenze und das Guthaben beim Anbieter.',
+      'Check your monthly limit and your balance with the provider.',
     ],
   },
 } as const satisfies Record<OperatorReason<'visibility'>, Remedy>
@@ -489,14 +598,18 @@ export async function noticeVisibility(db: Database) {
               `${label}: ${title[0]} · ${day}`,
               `${label}: ${title[0]} (${reason})`,
               fix[0],
-              'Bis dahin bleiben Fragen der KI-Sichtbarkeit an diesen Anbieter ohne Antwort. Berechnet wird dafür nichts. Diese Mail kommt höchstens einmal je Tag und Grund.',
+              provider === 'openrouter' && reason === 'provider_limit'
+                ? 'Prüfe auch die offenen Käufe und die Verkäufe über Connect.'
+                : 'Bis dahin bleiben Fragen der KI-Sichtbarkeit an diesen Anbieter ohne Antwort. Berechnet wird dafür nichts. Diese Mail kommt höchstens einmal je Tag und Grund.',
               day + ' (UTC)',
             ],
             [
               `${label}: ${title[1]} · ${day}`,
               `${label}: ${title[1]} (${reason})`,
               fix[1],
-              'Until then this provider answers no AI visibility questions. Nothing is charged. This email arrives at most once per day and reason.',
+              provider === 'openrouter' && reason === 'provider_limit'
+                ? 'Also check outstanding purchases and sales through Connect.'
+                : 'Until then this provider answers no AI visibility questions. Nothing is charged. This email arrives at most once per day and reason.',
               day + ' (UTC)',
             ],
           ),

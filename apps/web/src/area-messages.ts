@@ -37,8 +37,8 @@ export const areaMessages = {
   arNotFoundDepth: ['> {n}', '> {n}'],
   arKeywords: ['Keywords (max. 20)', 'Keywords (max 20)'],
   arRatesMissing: [
-    'Kein aktiver Tarif für automatische Gebietsabrufe verdrahtet. Standort, Raster und Höchstbeträge lassen sich speichern; Ergebnisse können per JSON importiert werden.',
-    'No active tariff is wired for automated area lookups. Location, grid and budget caps can be saved; results can be imported as JSON.',
+    'Für automatische Messungen fehlt ein Tarif. Du kannst Ort, Raster und Höchstbeträge speichern und Ergebnisse aus einer JSON-Datei importieren.',
+    'Automated measurements need an active rate. You can save the location, grid and spending limits and import results from a JSON file.',
   ],
   arReasonRates: ['Tarif nicht verfügbar', 'Rate unavailable'],
   arReasonBudget: ['Höchstbetrag überschritten', 'Budget cap exceeded'],

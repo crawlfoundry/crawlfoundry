@@ -116,6 +116,7 @@ export async function crossedLimits(tx: Tx, facts: automation.AlertFacts, nowMs:
       case 'errors_min':
       case 'index_dropped':
       case 'links_lost':
+      case 'links_gained':
       case 'rank_drop':
       case 'score_drop':
       case 'visibility_drop':

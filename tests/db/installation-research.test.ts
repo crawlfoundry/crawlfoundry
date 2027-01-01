@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
-import { keywordDiscoveryService, policy } from '@crawlfoundry/core'
+import { finishPurchases, keywordDiscoveryService, policy } from '@crawlfoundry/core'
 import {
   installationMeter,
   providerHub,
@@ -17,6 +17,7 @@ import { openDatabase, type Database } from '@crawlfoundry/database'
 import { marketAccount } from '@crawlfoundry/database/market-wait'
 import { researchWorker } from '@crawlfoundry/worker/discovery'
 import { closeWorker, runInstallationSupplier } from '@crawlfoundry/worker/run'
+import { visibilityJobs } from '../../apps/server/src/visibility.ts'
 import { priceReply } from '../dataforseo-rates.ts'
 import { setup } from '../setup.ts'
 import { overview, statedReply } from './keyword-discovery-fixture.ts'
@@ -58,13 +59,13 @@ async function installation() {
       return statedReply
     },
   }
-  const research = (database: Database) =>
-    keywordDiscoveryService(database, {
-      profile: hub.profile,
-      autocomplete: () => hub.suggestions(),
-      meter: installationMeter(database),
-      send,
-    })
+  const supply = (database: Database) => ({
+    profile: hub.profile,
+    autocomplete: () => hub.suggestions(),
+    meter: installationMeter(database),
+    send,
+  })
+  const research = (database: Database) => keywordDiscoveryService(database, supply(database))
   const discovery = research(t.app)
   const save = async (input: Parameters<typeof settings.save>[1]) =>
     assert.ok((await settings.save(owner, input)).ok)
@@ -88,6 +89,7 @@ async function installation() {
       lookups,
       paid,
       hold,
+      supply,
       research,
       discovery,
       settings,
@@ -421,8 +423,17 @@ for (const kind of ['related', 'fanout'] as const)
           },
     )
     await discovery.confirm(owner, a, 1, randomUUID(), w.consent(quote))
-    // Local development answers AI questions as well and holds the whole key.
+    // The app answers AI questions, the market service buys the rest. Both stop as their main files do.
     const start = async () => {
+      if (kind === 'fanout') {
+        const app = await openDatabase({ url: t.urls.app, role: 'app', epoch: t.epoch, policy })
+        const jobs = visibilityJobs(app, undefined, undefined, undefined, w.supply(app))
+        return async () => {
+          await finishPurchases(app)
+          await jobs.close()
+          await app.close()
+        }
+      }
       const worker = await t.worker()
       const stop = await researchWorker(worker, providerHub(worker, w.root), {
         test: { send: w.send },

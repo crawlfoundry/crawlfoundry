@@ -30,6 +30,7 @@ import {
 } from '@crawlfoundry/database'
 import { Fault } from './fault.ts'
 import { keywordView } from './keyword-orders.ts'
+import { keywordOfQuestion } from './question-links.ts'
 import { moduleQuery } from './modules.ts'
 import { points as whole, stakes } from './visibility-figures.ts'
 import { direction, measuredHead, openMeasurements } from './visibility-measurements.ts'
@@ -402,6 +403,10 @@ export function readMeasuredQuestions(
   return moduleQuery('visibility', db, actor, site, MeasuredQuestions, async (tx, s) => {
     const { reader, ordered, head, pair, steps } = await open(tx, s, days)
     const questions = await stored.questions(tx, s, filter)
+    const link =
+      filter.prompts?.length === 1 && questions[0] && actor.kind !== 'own_agent' && actor.kind !== 'chat'
+        ? await keywordOfQuestion(tx, s, questions[0].body)
+        : {}
     const prompts = questions.map(({ id }) => id)
     const run = visibilityMeasurements.underway(reader)
     const found = await stored.answers(tx, s, reader, pair, { prompts, ordered, run, track })
@@ -437,6 +442,7 @@ export function readMeasuredQuestions(
       )
       const mine = new Map(course.get(id)?.map((point) => [point.point, point]))
       return {
+        ...link,
         ...{ prompt: id, version, question: body.text, brand: body.brand, topic },
         ...{ market: body.market, language: body.language, answers: answers.length, mentioned },
         cited: answers.filter((answer) => answer.cited).length,

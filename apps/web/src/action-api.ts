@@ -8,6 +8,7 @@ import {
   type SetModelSelection,
 } from '@crawlfoundry/contracts/agent-model-catalog'
 import { type AgentWork, Environment, ImpactView, RunsView } from '@crawlfoundry/contracts/agents'
+import { workListLimit } from '@crawlfoundry/contracts/evidence'
 import { type FreeTask, TaskBoard } from '@crawlfoundry/contracts/task-work'
 import { read, RequestError } from './api.ts'
 import { usePage } from './context.ts'
@@ -33,10 +34,9 @@ const Basics = z.object({
 export type Basics = z.infer<typeof Basics>
 
 // Tasks and runs one answer holds.
-const boardPart = 300
 const runsPart = 50
 
-function useActionClient() {
+export function useActionClient() {
   const { data, site } = usePage()
   const org = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
   const cache = useQueryClient()
@@ -152,15 +152,15 @@ export function useTaskBoard() {
   const query = useSiteQuery(['task-board'], async (signal) => {
     const work = new Map<string, AgentWork>()
     const free = new Map<string, FreeTask>()
-    for (let offset = 0; ; offset += boardPart) {
+    for (let offset = 0; ; offset += workListLimit) {
       const path = '/workspaces/' + site.workspaceId + '/tasks' + (offset ? '?offset=' + offset : '')
       const board = await optional(read(send(path, { signal }), TaskBoard))
       if (board && board.workspaceId !== site.workspaceId) throw new RequestError('proxy')
-      const before = free.size
+      const before = free.size + work.size
       for (const { packageId, ...row } of board?.tasks ?? []) work.set(packageId, row)
       for (const task of board?.free ?? []) free.set(task.packageId, task)
       // A part without anything new ends the list, whatever the server says.
-      if (!board?.more || free.size === before) break
+      if (!board?.more || free.size + work.size === before) break
     }
     return { work, free: withAgentWork([...free.values()], work) }
   })
@@ -243,9 +243,11 @@ export function useBasics(enabled = true) {
 export function useAgentCommands() {
   const { site } = usePage()
   const cache = useQueryClient()
-  const { commands, agents, send } = useActionClient()
+  const { commands, agents, detail, send } = useActionClient()
   return {
     ...commands,
+    // The task as it is now, for a decision about what the page still shows.
+    detail: (packageId: PackageId) => detail(packageId, new AbortController().signal),
     // The saved team, read again after a command that changed several agents.
     agents: () => agents(new AbortController().signal),
     allowStorage: async () => {

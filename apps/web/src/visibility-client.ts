@@ -23,6 +23,7 @@ import {
   type TopicUndo,
 } from '@crawlfoundry/contracts/visibility-export'
 import type { DocumentId } from '@crawlfoundry/contracts/documents'
+import { KeywordsWatched, type FromKeywords } from '@crawlfoundry/contracts/agent/ai-visibility'
 import {
   MeasuredQuestions,
   MeasuredQuestionsQuery,
@@ -47,7 +48,7 @@ import {
   type MeasurementQuery,
   type VisibilitySummaryQuery,
 } from '@crawlfoundry/contracts/visibility-summary'
-import { read } from './api-response.ts'
+import { read, write } from './api-response.ts'
 
 type Records = ReturnType<typeof hc<DocumentApi>>['api']['v1']['workspaces'][':workspaceId']['documents']
 const cancel = (signal?: AbortSignal) => (signal ? { init: { signal } } : {})
@@ -66,7 +67,10 @@ export function visibilityClient(records: Records, param: { workspaceId: Workspa
         MeasuredQuestions,
       ),
     changeQuestions: (json: QuestionBatch) =>
-      read(records['visibility-questions'].$post({ param, json }), QuestionBatchResult),
+      write(records['visibility-questions'].$post({ param, json }), QuestionBatchResult),
+    // Watches saved keywords that are questions, and names what that means for the schedules.
+    watchKeywords: (json: FromKeywords) =>
+      write(records['visibility-from-keywords'].$post({ param, json }), KeywordsWatched),
     measuredTopics: (json: MeasuredTopicsQuery, signal: AbortSignal) =>
       read(records['visibility-measured-topics'].$post({ param, json }, cancel(signal)), MeasuredTopics),
     measuredSources: (json: MeasuredSourcesQuery, signal: AbortSignal) =>
@@ -94,7 +98,11 @@ export function visibilityClient(records: Records, param: { workspaceId: Workspa
       ),
     // Without a choice it only reads.
     assistantDefaults: (json: Partial<z.infer<typeof AssistantChoice>>, signal?: AbortSignal) =>
-      read(records['visibility-defaults'].$post({ param, json }, cancel(signal)), AssistantDefaults),
+      read(
+        records['visibility-defaults'].$post({ param, json }, cancel(signal)),
+        AssistantDefaults,
+        Object.keys(json).length > 0,
+      ),
     visibilitySummary: (json: VisibilitySummaryQuery, signal: AbortSignal) =>
       read(
         records['visibility-summary'].$post({ param, json }, { init: { signal } }),
@@ -110,21 +118,21 @@ export function visibilityClient(records: Records, param: { workspaceId: Workspa
     exportAnswers: (json: AnswerExportQuery, signal?: AbortSignal) =>
       read(records['visibility-answer-export'].$post({ param, json }, cancel(signal)), AnswerExport),
     moveTopics: (json: MoveTopics) =>
-      read(records['visibility-topic-move'].$post({ param, json }), TopicChange),
+      write(records['visibility-topic-move'].$post({ param, json }), TopicChange),
     markTopics: (json: MarkTopics) =>
-      read(records['visibility-topic-mark'].$post({ param, json }), TopicsMarked),
+      write(records['visibility-topic-mark'].$post({ param, json }), TopicsMarked),
     assignTopic: (json: AssignTopic) =>
-      read(records['visibility-topic-assign'].$post({ param, json }), QuestionBatchResult),
+      write(records['visibility-topic-assign'].$post({ param, json }), QuestionBatchResult),
     undoTopics: (json: TopicUndo) =>
-      read(records['visibility-topic-undo'].$post({ param, json }), TopicUndone),
+      write(records['visibility-topic-undo'].$post({ param, json }), TopicUndone),
     ownBrand: (signal: AbortSignal) =>
       read(records['visibility-brand'].$post({ param, json: {} }, cancel(signal)), OwnBrand),
     saveOwnBrand: (json: SaveOwnBrand) =>
-      read(records['visibility-brand-save'].$post({ param, json }), OwnBrand),
+      write(records['visibility-brand-save'].$post({ param, json }), OwnBrand),
     rivalNames: (signal: AbortSignal) =>
       read(records['visibility-rival-names'].$post({ param, json: {} }, cancel(signal)), NamedRivals),
     nameRival: (json: RivalNames) =>
-      read(records['visibility-rival-rename'].$post({ param, json }), NamedRival),
+      write(records['visibility-rival-rename'].$post({ param, json }), NamedRival),
     adoptRivals: (json: AdoptRivals, signal?: AbortSignal) =>
       read(records['visibility-rivals'].$post({ param, json }, cancel(signal)), AdoptedRivals),
   }

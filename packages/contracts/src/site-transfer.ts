@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { OrganizationId, Revision, Site, WorkspaceId } from './access.ts'
 import { Organization } from './organization.ts'
-import { MailAddress } from './mail.ts'
+import { InvitationReceipt, LinkDelivery, MailAddress } from './mail.ts'
 import { Preferences } from './settings.ts'
 
 // Sixteen characters in groups of four, 80 random bits. No letter looks like a digit, so
@@ -59,6 +59,7 @@ const Customer = z.uuid().nullable()
 const Invitation = Ticket.extend({ scope: HandoverScope })
 const Proof = Invitation.extend({ recipient: Recipient, confirmed: z.literal(true) })
 const Entry = Invitation.extend({
+  delivery: LinkDelivery.optional(),
   direction: z.enum(['outgoing', 'incoming']),
   // Whether this person may finish it. Another owner of the same organization can withdraw it.
   own: z.boolean(),
@@ -75,7 +76,12 @@ export const HandoverCommand = z.strictObject({
     z.strictObject({ action: z.literal('check'), workspaceId: WorkspaceId }),
     z.strictObject({ action: z.literal('create'), scope: HandoverScope, email: MailAddress.optional() }),
     z.strictObject({ action: z.literal('inspect'), code: InputCode }),
-    Invitation.extend({ action: z.literal('claim'), customerId: Customer, code: InputCode }),
+    Invitation.extend({
+      action: z.literal('claim'),
+      customerId: Customer,
+      code: InputCode,
+      receipt: InvitationReceipt.optional(),
+    }),
     Proof.extend({ action: z.literal('confirm') }),
     z.strictObject({ action: z.literal('withdraw'), id: Ticket.shape.id }),
   ]),
@@ -95,6 +101,7 @@ export const HandoverResult = z.discriminatedUnion('action', [
     // The same code behind the #. Without a public address of the installation only the path.
     link: z.union([z.url(), z.string().startsWith('/#handover=')]),
     mailed: z.boolean(),
+    delivery: LinkDelivery.optional(),
   }),
   // Domain and room at the destination, before anybody claims.
   Invitation.extend({ action: z.literal('inspect'), blockers: z.array(HandoverBlocker) }),

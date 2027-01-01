@@ -45,12 +45,15 @@ export async function begin(
     netCents: number
     grossCents: number | null
     business: boolean
+    returnPath?: string | null
+    connectId?: string | null
   },
 ) {
   return Started.parse(
     await value(
       tx,
-      sql`billing.begin_checkout(${team},${order.requestId},${order.netCents},${order.accountId},${order.grossCents},${order.business})`,
+      sql`billing.start_payment(${team},${order.requestId},${order.netCents},${order.accountId},
+        ${order.grossCents},${order.business},${order.returnPath ?? null},${order.connectId ?? null})`,
     ),
   )
 }
@@ -62,9 +65,18 @@ export async function bind(tx: Tx, team: OrganizationId, id: string, session: st
 export async function check(tx: Tx, team: OrganizationId, id: string) {
   return z.boolean().parse(await value(tx, sql`billing.check_checkout(${team},${id})`))
 }
-const State = PaymentStatus.extend({ paymentId: z.string().nullable(), accountId: z.uuid().nullable() })
 export async function status(tx: Tx, team: OrganizationId, id: string) {
-  return State.nullable().parse(await value(tx, sql`billing.payment_status(${team},${id})`))
+  return PaymentStatus.nullable().parse(await value(tx, sql`billing.payment_status(${team},${id})`))
+}
+export async function claimCelebration(tx: Tx, team: OrganizationId, id: string) {
+  return z.boolean().parse(await value(tx, sql`billing.claim_payment_celebration(${team},${id})`))
+}
+const DocumentSource = z.strictObject({
+  paymentId: z.string().nullable(),
+  accountId: z.uuid().nullable(),
+})
+export async function documentSource(tx: Tx, team: OrganizationId, id: string) {
+  return DocumentSource.nullable().parse(await value(tx, sql`billing.payment_document(${team},${id})`))
 }
 const Buyer = z.object({
   email: z.string(),
@@ -349,6 +361,16 @@ export async function claim(db: Database) {
   return Claimed.nullable().parse(await db.process((tx) => value(tx, sql`billing.claim_delivery()`)))
 }
 type Attempt = { id: string; attempts: number }
+export function noteState(
+  db: Database,
+  { id, attempts }: Attempt,
+  checkout: string | null,
+  state: 'failed' | 'cancelled' | 'expired' | 'review',
+) {
+  return db.process((tx) =>
+    value(tx, sql`billing.note_payment_state(${id},${attempts},${checkout},${state})`),
+  )
+}
 // The round to order in, or null if nothing may be ordered now.
 export function sendRefund(db: Database, { id, attempts, refund }: z.infer<typeof Claimed>) {
   if (!refund) return Promise.resolve(null)

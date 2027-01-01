@@ -8,16 +8,26 @@ import type { Note, Profile } from '@crawlfoundry/contracts/documents'
 import { PeriodResult, SourceState } from '@crawlfoundry/contracts/sources'
 import { ReportSnapshot } from '@crawlfoundry/contracts/shared-reports'
 import { WorkPackage, ActionList, SearchWorkPackage } from '@crawlfoundry/contracts/evidence'
-import { addReading, importKeywords, importSite, policy, registerSite } from '@crawlfoundry/core'
+import {
+  addReading,
+  decidePackage,
+  importKeywords,
+  importSite,
+  policy,
+  registerSite,
+} from '@crawlfoundry/core'
 import type { Transport } from '@crawlfoundry/core/providers'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { openDatabase } from '@crawlfoundry/database'
 import { sampleSource } from '@crawlfoundry/worker/sample'
 import { featureClient, ok } from '../features.ts'
 import { googleFixture } from '../google.ts'
+import { compareOpened } from './content-comparison-fixture.ts'
 import { connectSearch } from './content-site.ts'
 import { product } from './product.ts'
 import { periodPicker } from './period.ts'
+import { switchLanguage, switchTheme } from './language.ts'
+import { back } from './shell.ts'
 
 const domain = 'rosarium.example'
 const origin = 'https://' + domain
@@ -35,9 +45,14 @@ function searchFixture() {
       .replaceAll(origin + '/rosen', origin + '/rosen/')
     if (!input.url.endsWith('/searchAnalytics/query') || !input.body) return data
     const params = z
-      .object({ endDate: z.string(), dimensions: z.array(z.string()), type: z.string() })
+      .object({
+        endDate: z.string(),
+        dimensions: z.array(z.string()),
+        type: z.string(),
+        scope: z.string().optional(),
+      })
       .parse(JSON.parse(input.body))
-    if (params.type !== 'web') return data
+    if (params.type !== 'web' || params.scope === 'generativeAi') return data
     const previous = params.endDate < '2026-11-15'
     const result = z
       .looseObject({
@@ -100,7 +115,7 @@ const guide =
 await test('Google landing pages work before the first audit and keep paired rows separate from page totals', async () => {
   const { providers, calls } = searchFixture()
   await using p = await product(providers)
-  const { page, site, visible, click, screens } = p
+  const { page, site, visible, screens } = p
   const { owner, org, a } = site.fixture
   const { workspaceId } = await registerSite(site.db, owner, a, {
     domain,
@@ -124,12 +139,12 @@ await test('Google landing pages work before the first audit and keep paired row
   assert.equal(await list.locator('.cx-print').count(), 0)
   assert.equal(await page.getByRole('group', { name: 'Darstellung' }).count(), 0)
   await screens('content-google-only')
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await visible('Not scored yet.')
   await screens('content-google-en')
-  await click('Light theme')
-  await click('Change language · DE')
+  await switchTheme(page, 'light')
+  await switchLanguage(page, 'DE')
   // An answer for another website is never shown.
   const wrong = '**/workspaces/' + workspaceId + '/sources/googleSearch'
   await page.route(wrong, async (route) => {
@@ -373,16 +388,17 @@ await test('content links observed HTML, query and page evidence and saved ranki
   await row('/rosen/').waitFor()
 
   await click('Text prüfen')
-  await dialog
-    .getByLabel('Seitentext')
+  await page
+    .getByLabel('Text oder Adresse deiner Seite')
     .fill('Ernteplus von 25 Prozent.\n\n[Quelle](https://elsewhere.example/) mit weiteren Daten.')
-  await click('Weiter')
-  await dialog.getByText('1 von 1 Kriterium erfüllt').waitFor()
-  await dialog.getByText('Im Absatz 1').waitFor()
-  await dialog.getByText('Absätze unter 100 Wörtern').waitFor()
+  await click('Vergleichen')
+  await click('Aufbau 1 von 1')
+  await visible('1 von 1 Kriterium erfüllt')
+  await visible('Zahlen ohne Markdown-Link')
+  await page.getByRole('button', { name: 'Absatz 1', exact: true }).waitFor()
+  await visible('Absätze unter 100 Wörtern')
   await screens('content-text')
-  await page.keyboard.press('Escape')
-  await click('Verwerfen')
+  await back(page, 'Content')
   assert.doesNotMatch(
     await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])),
     /Ernteplus/,
@@ -509,6 +525,12 @@ await test('content links observed HTML, query and page evidence and saved ranki
   await query('rosen 180').waitFor()
   assert.equal(await period.selected(), 180)
 
+  // The comparison takes the page along.
+  const opened = page.url()
+  await click('Mehr')
+  await page.getByRole('menuitem', { name: 'Frage vergleichen', exact: true }).click()
+  await compareOpened(page, undefined, '/rosen/')
+  await page.goto(opened)
   await click('Mehr')
   await page.getByRole('menuitem', { name: 'Im Site Audit öffnen', exact: true }).click()
   await page.locator('.tabs').getByRole('button', { name: 'Übersicht', exact: true }).click()
@@ -530,14 +552,14 @@ await test('content links observed HTML, query and page evidence and saved ranki
   assert.doesNotMatch(page.url(), /rosen|Winter/i)
   await page.goto(performance)
   await query('rosen pflegen').waitFor()
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await places('Measured positions')
     .getByText(/Showing 1 of 1 position\./)
     .waitFor()
   await screens('content-performance-en')
-  await click('Light theme')
-  await click('Change language · DE')
+  await switchTheme(page, 'light')
+  await switchLanguage(page, 'DE')
 
   // Pages that fit but have no link yet, in both directions.
   await page.goto(address)
@@ -716,7 +738,7 @@ await test('content links observed HTML, query and page evidence and saved ranki
   assert.equal(await compared.locator('.rp-bar').count(), 4)
   await page.getByLabel('Titel des Berichts').fill('Ergebnisse der Website-Prüfung')
   await click('Entwurf speichern')
-  await visible('Entwurf bearbeiten')
+  await page.getByRole('button', { name: 'Entwurf bearbeiten', exact: true }).waitFor()
   await page.reload()
   await article.getByText('Als umgesetzt markiert', { exact: true }).waitFor()
   assert.doesNotMatch(
@@ -730,29 +752,50 @@ await test('content links observed HTML, query and page evidence and saved ranki
   await page.evaluate(() => (document.documentElement.dataset.theme = 'light'))
   await page.unroute('**/workspaces/' + workspaceId + '/work-packages')
   await page.unroute('**/workspaces/' + workspaceId + '/report-builder/readings')
-  for (const phrase of ['rosen 180', null]) {
+  // The comparison of half a year contains Christmas. Only the year before could show a loss.
+  await page.goto(halfYear)
+  await query('rosen 180').click()
+  await chosen.getByRole('listitem').first().waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Suchchance einplanen' }).count(), 0)
+  let open: SearchWorkPackage | undefined
+  for (const phrase of ['rosen 90', null]) {
     await page.goto(halfYear)
-    await query('rosen 180').waitFor()
+    await period.choose(90)
+    await query('rosen 90').waitFor()
     if (phrase) await query(phrase).click()
-    const result = page.waitForResponse(
-      (response) =>
-        response.request().method() === 'POST' && response.url().endsWith('/work-packages/search'),
-    )
     // One search beside the table, or the whole page above it.
-    await (phrase ? chosen.getByRole('listitem').first() : page.locator('main .panel-title'))
-      .getByRole('button', { name: 'Suchchance einplanen' })
-      .click()
-    const response = await result
+    const plan = async () => {
+      const result = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'POST' && response.url().endsWith('/work-packages/search'),
+      )
+      await (phrase ? chosen.getByRole('listitem').first() : page.locator('main .panel-title'))
+        .getByRole('button', { name: 'Suchchance einplanen' })
+        .click()
+      return result
+    }
+    // A page has one open task at a time. Once that is decided, the next one may begin.
+    if (open) {
+      assert.equal((await plan()).status(), 409)
+      await decidePackage(
+        site.db,
+        owner,
+        { workspaceId, packageId: open.packageId },
+        { decision: 'declined', revision: open.revision },
+      )
+    }
+    const response = await plan()
     assert.doesNotMatch(response.request().postData() ?? '', /rosen|example/)
     const work = SearchWorkPackage.parse(await response.json())
+    open = work
     assert.equal(work.workspaceId, workspaceId)
     assert.equal(work.before.state, 'retained')
     assert.equal(work.before.snapshot.url, origin + '/rosen/')
     assert.equal(work.before.snapshot.query, phrase)
-    assert.equal(work.before.snapshot.span, 180)
-    assert.deepEqual(work.before.snapshot.period, currentWindow)
-    assert.deepEqual(work.before.snapshot.previous?.period, previousWindow)
-    assert.equal(work.before.snapshot.values.clicks, 14)
+    assert.equal(work.before.snapshot.span, 90)
+    assert.deepEqual(work.before.snapshot.period, { from: '2026-08-20', to: '2026-11-17' })
+    assert.deepEqual(work.before.snapshot.previous?.period, { from: '2026-05-22', to: '2026-08-19' })
+    assert.equal(work.before.snapshot.values.clicks, 13)
     assert.equal(work.before.snapshot.previous?.values.clicks, 38)
     await page.waitForURL((url) => /\/actions\/packages\/\d+$/.test(url.pathname))
   }

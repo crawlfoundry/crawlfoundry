@@ -17,6 +17,11 @@ import {
   reconcileAutomationCompletions,
   runAutomationPlannerTick,
 } from '@crawlfoundry/core/worker'
+import { installationMeter, installationVisibility } from '@crawlfoundry/core/provider-settings'
+import { garbled, linkedSale, restoredOrder, straight } from './connect-linked-fixture.ts'
+import { ProviderResponse } from '../../packages/core/src/providers/provider-http.ts'
+import { value } from './connect-link-fixture.ts'
+import { consent as approve } from './visibility-app-runs.ts'
 import { listScopes } from '@crawlfoundry/database'
 import { revokeAgreement, type SupplierAgreement } from '../../packages/database/src/purchase-channel.ts'
 import { agreedCloud } from '../cloud-purchase.ts'
@@ -321,4 +326,175 @@ await test('the Cloud sells answers from the apps under their own agreement', as
     )
     assert.deepEqual(rows, [{ status: 'failed', reason: 'sale_closed' }])
   })
+})
+
+async function connectedApps(
+  stack: AsyncDisposableStack,
+  send: Parameters<typeof linkedSale>[2],
+  providers: VisibilityProvider[],
+) {
+  const link = await linkedSale(stack, ['keywordMetrics', 'organic', 'visibility_app'], send)
+  const { own, hub, worker } = link
+  const { owner, a } = own.fixture
+  const ai = visibilityService(own.app, {}, undefined, link.connectionKey)
+  const configure = async () => {
+    await hub.refresh()
+    ai.configure(installationVisibility(hub.profile()), installationMeter(own.app))
+  }
+  const text = 'Where can I buy a garden shed?'
+  const doc = await storeDocument(own.app, owner, a, {
+    id: DocumentId.parse(randomUUID()),
+    version: null,
+    maximumCents: 0,
+    title: text,
+    body: { kind: 'prompt', text, brand: 'GartenHaus', market: 'US', language: 'en', tracked: true },
+  })
+  const target = {
+    action: 'run-batch',
+    prompts: [{ prompt: doc.id, version: doc.version }],
+    providers,
+  }
+  const call = (action: unknown) => ai.change(owner, a, VisibilityAction.parse(action), signal)
+  const preview = async () => (await call({ action: 'quote', target }))?.quote
+  const tick = () => processVisibilityApps(worker, () => Promise.resolve(hub.appAccounts()), signal)
+  return { link, ai, configure, target, call, preview, tick }
+}
+
+for (const stage of ['open', 'send', 'fetch', 'restore']) {
+  await test('Connect app reservations after ' + stage, async () => {
+    await using stack = new AsyncDisposableStack()
+    const supplier = appService(true)
+    let posts = 0
+    const { link, configure, target, call, preview, tick } = await connectedApps(
+      stack,
+      (request) => {
+        if (!request.url.endsWith('/task_post')) return supplier.send(request)
+        posts++
+        return Promise.reject(new ProviderResponse(429))
+      },
+      ['chatgpt_app'],
+    )
+    await configure()
+    const quote = await preview()
+    assert.ok(quote?.affordable)
+    await call(approve(target, quote))
+    const { wire, own } = link
+    wire.line = async (action, forward) => {
+      if (stage === 'open' && action === 'open') return garbled()
+      const reply = await forward()
+      return action === 'send' && stage !== 'send' ? garbled() : reply
+    }
+    const meter = () =>
+      value(
+        own.admin,
+        `jsonb_build_array(d.state,u.cost_cents) FROM jobs.visibility_dispatch d
+        JOIN app.provider_usage u ON u.id=d.id WHERE u.kind='connect'`,
+      )
+    await tick()
+    if (stage === 'fetch' || stage === 'restore') {
+      assert.deepEqual(await meter(), ['unclear', null])
+      await own.admin.query("UPDATE jobs.visibility_dispatch SET next_check=0 WHERE state='unclear'")
+      wire.line = (action, forward) => (action === 'fetch' ? garbled() : forward())
+      await tick()
+      assert.deepEqual(await meter(), ['unclear', null])
+      assert.equal(posts, 1)
+      if (stage === 'restore') {
+        await restoredOrder(stack, own, 'visibility_app')
+        assert.equal(
+          await value(own.admin, "cost_cents FROM app.provider_usage WHERE kind='connect'"),
+          0,
+        )
+        return
+      }
+      await own.admin.query("UPDATE jobs.visibility_dispatch SET next_check=0 WHERE state='unclear'")
+      wire.line = straight
+      await tick()
+    }
+    assert.deepEqual(await meter(), ['rejected', 0])
+    assert.equal(posts, stage === 'open' ? 0 : 1)
+    assert.equal(await value(own.admin, "receipt->>'httpStatus' FROM data.visibility_run"), '429')
+  })
+}
+
+await test('Connect collects both app receipts by part after losing the replies', async () => {
+  await using stack = new AsyncDisposableStack()
+  const supplier = appService(true)
+  const { link, ai, configure, target, call, preview, tick } = await connectedApps(
+    stack,
+    supplier.send,
+    ['chatgpt_app', 'gemini_app'],
+  )
+  const { own, hub, wire } = link
+  const before = await link.wallet()
+  await own.admin.query(`UPDATE billing.connect_local SET status=jsonb_set(status,'{products}',
+    (SELECT jsonb_agg(x) FROM jsonb_array_elements(status->'products') x WHERE x->>'product'<>'visibility_app'))`)
+  await configure()
+  assert.equal(installationVisibility(hub.profile()).apps, false)
+  await assert.rejects(preview(), refused)
+  assert.ok(hub.appAccounts().current === undefined)
+  await link.refresh()
+  await configure()
+  const quote = await preview()
+  assert.ok(quote?.affordable)
+  assert.equal(quote.lines.length, 2)
+  await own.admin.query(
+    "UPDATE billing.connect_local SET status=jsonb_set(status,'{sellableCents}','0')",
+  )
+  assert.equal((await preview())?.affordable, false)
+  assert.equal((await call(approve(target, quote)))?.issue, 'limit')
+  assert.deepEqual(await link.wallet(), before)
+  await link.refresh()
+  await configure()
+  const fresh = await preview()
+  assert.ok(fresh?.affordable)
+  await call(approve(target, fresh))
+  wire.line = async (action, forward) => {
+    const reply = await forward()
+    return action === 'send' ? garbled() : reply
+  }
+  await tick()
+  wire.line = straight
+  assert.equal(
+    await value(own.admin, "count(*)::int FROM jobs.visibility_dispatch WHERE state='unclear'"),
+    2,
+  )
+  for (let i = 0; i < 2; i++) {
+    await own.admin.query(
+      "UPDATE jobs.visibility_dispatch SET next_check=0 WHERE state IN ('unclear','accepted')",
+    )
+    await tick()
+  }
+  await ai.runBatches(signal)
+  await ai.batchesIdle()
+  await link.upkeep()
+  assert.equal(supplier.sent.length, 2)
+  assert.equal(supplier.reads.length, 2)
+  assert.equal(await value(own.admin, "count(*)::int FROM data.document WHERE kind='answer'"), 2)
+  assert.deepEqual(
+    await value(
+      own.admin,
+      `jsonb_build_array(o.source,o.charged,count(a.part),count(distinct a.part))
+    FROM billing.connect_order o JOIN billing.connect_answer a ON a.order_id=o.id
+    WHERE o.product='visibility_app' GROUP BY o.id`,
+    ),
+    ['visibility_app', 1, 2, 2],
+  )
+  assert.deepEqual(
+    await value(
+      own.admin,
+      `jsonb_agg(jsonb_build_array(a.tool,a.site,c.cents))
+       FROM billing.connect_ai_work($1,0,billing.now_ms()) a
+       CROSS JOIN LATERAL billing.connect_charge(a.id) c`,
+      [own.fixture.org],
+    ),
+    [['visibility', own.fixture.a, 1]],
+  )
+  assert.deepEqual(await link.wallet(), { balance: before.balance - 1, reserved: 0 })
+  await link.revoke()
+  assert.equal((await link.refresh()).issue, null)
+  await configure()
+  assert.ok(hub.appAccounts().current === undefined)
+  await assert.rejects(preview(), refused)
+  assert.equal(supplier.sent.length, 2)
+  assert.deepEqual(await link.wallet(), { balance: before.balance - 1, reserved: 0 })
 })

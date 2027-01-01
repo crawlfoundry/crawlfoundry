@@ -1,0 +1,95 @@
+/* The path in the top bar with the title of the open page as its last member (PageTrail). */
+.trail {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+  padding: 4px;
+  overflow: hidden;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+.trail-path,
+.trail-path > span {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+.trail-path svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0 7px;
+  color: var(--sub);
+}
+.trail-path .btn.link {
+  color: var(--sub);
+  font-size: 13.5px;
+  font-weight: 520;
+  white-space: nowrap;
+  &:hover {
+    color: var(--fg);
+  }
+}
+.trail-path .btn.ac-more {
+  width: 28px;
+  min-height: 28px;
+  padding: 0;
+  & svg {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+  }
+}
+.trail-crumb[data-over] {
+  position: absolute;
+  visibility: hidden;
+}
+.trail-title {
+  display: grid;
+  flex: 0 1 auto;
+  min-width: 0;
+  & > h1 {
+    margin: 0;
+    overflow: hidden;
+    font-size: 15px;
+    font-weight: 640;
+    line-height: 1.4;
+    letter-spacing: -0.01em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* What the page is about, when that is not the open website. */
+  & > h1 > bdi {
+    margin-inline-start: 3px;
+    color: var(--sub);
+    font-weight: 480;
+  }
+  /* The website below the title of a phone. Without room for the whole name its kind. */
+  & > small {
+    position: relative;
+    overflow: hidden;
+    color: var(--sub);
+    font-size: 11.5px;
+    line-height: 1.3;
+    white-space: nowrap;
+    &:not([data-long]) > span:last-child,
+    &[data-long] > span:first-child {
+      position: absolute;
+      visibility: hidden;
+    }
+  }
+}
+@container (max-width: 1008px) {
+  .trail {
+    padding: 0 2px;
+  }
+  .trail-title {
+    flex: 1 1 auto;
+  }
+  .btn.trail-back {
+    flex: none;
+    width: 36px;
+  }
+}

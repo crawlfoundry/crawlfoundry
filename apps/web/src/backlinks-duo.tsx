@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
-import { Button } from '@crawlfoundry/ui'
+import { Button, pageScroller } from '@crawlfoundry/ui'
 import { useSessionPage } from './context.ts'
 
 // A list whose rows open beside it: closed the table fills the page, open it is a short list on
@@ -29,12 +29,13 @@ export function useOpened(
     shown.current = open
     const { list, row } = place.current
     const now = rowTop(open)
-    if (open === undefined) window.scrollTo(0, list ?? window.scrollY)
-    else if (now === undefined) window.scrollTo(0, 0)
-    else window.scrollBy(0, now - (row ?? now))
+    const page = pageScroller()
+    if (open === undefined) page.scrollTo(0, list ?? page.scrollTop)
+    else if (now === undefined) page.scrollTo(0, 0)
+    else page.scrollBy(0, now - (row ?? now))
   }, [open])
   const show = (next: string | undefined) => {
-    const now = window.scrollY
+    const now = pageScroller().scrollTop
     place.current = { list: open ? (place.current.list ?? now) : now, row: rowTop(next) }
     const replace = !!open || next === undefined
     if (keep) keep(next, replace)

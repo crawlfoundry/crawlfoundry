@@ -1,0 +1,121 @@
+/* What an order lacks: the bar, the names, the costs. */
+.om-balance {
+  display: grid;
+  gap: 8px;
+}
+.om-balance > p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 16px;
+  margin: 0;
+}
+.om-balance strong {
+  flex: 1;
+  font-size: 1.07rem;
+}
+.om-balance span[data-tone='warn'] {
+  color: var(--viz-warn-text);
+}
+.om-bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+}
+.om-bar > span {
+  flex: 1 1 0;
+  min-width: 8px;
+  border-radius: 2px;
+  background: var(--viz-warn);
+}
+.om-bar > .om-there {
+  background: var(--viz-good);
+}
+.om-bar > .om-running {
+  background: var(--viz-info);
+}
+.om-list:not(ul) {
+  display: grid;
+  gap: 14px;
+}
+.om-list h3 {
+  margin: 0 0 4px;
+  color: var(--sub);
+  font-size: 0.89rem;
+  font-weight: 550;
+}
+ul.om-list,
+.om-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.om-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 16px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+/* One line each, so turning a page moves nothing. */
+.om-list li > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.om-list li > strong {
+  font-weight: 550;
+}
+/* A part of the order opens its own window. */
+.om-list li > .btn {
+  min-height: 0;
+  padding: 0;
+  text-align: start;
+}
+.om-list li > [data-tone='good'] {
+  color: var(--viz-good-text);
+}
+.om-list li > [data-tone='warn'] {
+  color: var(--viz-warn-text);
+}
+.om-list li > .sub {
+  flex: none;
+  max-width: 55%;
+  text-align: end;
+}
+.om-costs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: stretch;
+  gap: 12px;
+  margin: 0;
+}
+.om-costs > div {
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.om-costs dt {
+  color: var(--sub);
+  font-size: 0.93rem;
+}
+.om-costs dd {
+  margin: 0;
+  font-size: 1.14rem;
+  font-weight: 600;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.om-costs dd.sub {
+  font-size: 0.89rem;
+  font-weight: 400;
+}
+.om-bone {
+  display: inline-block;
+  width: 72px;
+  height: 11px;
+  border-radius: 4px;
+  background: var(--line);
+}

@@ -48,7 +48,7 @@ async function garden(resources: AsyncDisposableStack) {
     )
     return rows[0] ?? assert.fail()
   }
-  return { t, owner, site, plans, keywordIds, preview, start, due }
+  return { t, owner, site, plans, keywordIds, preview, start, due, getRates }
 }
 
 await test('a date without enough balance names the balance', async () => {
@@ -65,6 +65,25 @@ await test('a date without enough balance names the balance', async () => {
   )
   assert.deepEqual(await due(id), { status: 'blocked_budget', reason: 'insufficient_balance' })
   assert.equal((await t.wallet())?.reserved, balance - 1)
+})
+
+await test('a client budget set after confirmation blocks one due date without a retry', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { t, start, due, getRates } = await garden(resources)
+  const program = await t.server.connect('mcp')
+  await t.agree(program)
+  const { id } = await start(program)
+  const before = await t.wallet()
+  await t.admin.query(
+    `INSERT INTO billing.budget(id,kind,subject,unit,period,maximum)
+     VALUES(gen_random_uuid(),'customer',$1,'cents','monthly',0)`,
+    [t.fixture.customerA],
+  )
+  assert.deepEqual(await due(id), { status: 'blocked_budget', reason: 'denied' })
+  await runAutomationPlannerTick(t.worker, getRates, Date.now)
+  const runs = await t.admin.query('SELECT status FROM jobs.automation_run WHERE schedule_id=$1', [id])
+  assert.deepEqual(runs.rows, [{ status: 'blocked_budget' }])
+  assert.deepEqual(await t.wallet(), before)
 })
 
 await test('a date beyond the budget of the connection names the budget', async () => {

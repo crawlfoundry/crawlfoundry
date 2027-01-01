@@ -1,11 +1,12 @@
-import { OrderPage, OrderQuery } from '@crawlfoundry/contracts/orders'
+import { cancellationReceipt, RunCancellation, RunId } from '@crawlfoundry/contracts/runs'
+import { OrderPage, OrderQuery, StatesQuery, WebsiteStates } from '@crawlfoundry/contracts/orders'
 import { AttentionQuery, OrderAttention } from '@crawlfoundry/contracts/order-attention'
-import { ordersAttention, ordersPage } from '@crawlfoundry/core'
+import { dashboardStates, ordersAttention, ordersPage, runService } from '@crawlfoundry/core'
 import type { SupplierSource } from '@crawlfoundry/core/market-supplier'
 import { Hono } from 'hono'
 import { validator } from 'hono/validator'
 import type { ApplyGlobalResponse } from 'hono/client'
-import { OperationId, WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
+import { OperationId, OrganizationId, WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
 import {
   Accepted,
   CancelAudit,
@@ -96,9 +97,13 @@ import {
   SavedExceptions,
   SaveExceptions,
 } from '@crawlfoundry/contracts/audit-preferences'
-import { input, respond, type FailureStatus } from '../transport.ts'
+import { input, respond, sessionOnly, type FailureStatus } from '../transport.ts'
 import type { Services } from '../services.ts'
 
+function millis(text: unknown) {
+  if (typeof text !== 'string' || !/^\d+$/.test(text)) throw new Fault('invalid_request')
+  return Number(text)
+}
 function noFilters(address: string) {
   if (new URL(address).search) throw new Fault('invalid_request')
 }
@@ -107,10 +112,64 @@ function pageFilter({ limit, ...query }: FindingQuery) {
 }
 export function auditRoutes(services: Services, supplier?: SupplierSource) {
   const { db, actor } = services
+  const stop = async (request: Request, runId: string, place: { site: string } | { org: string }) => {
+    const person = await sessionOnly(actor)(request)
+    if (person.kind !== 'session' || !person.expectedAccess) throw new Fault('forbidden')
+    const runs = runService(db)
+    const id = input(RunId, runId)
+    const run =
+      'site' in place
+        ? await runs.cancel(person, input(WorkspaceId, place.site), id)
+        : await runs.organization.cancel(person, input(OrganizationId, place.org), id)
+    return cancellationReceipt(run)
+  }
   return new Hono()
     .basePath('/api/v1')
     .get('/dashboard', async (c) =>
-      respond(c, Dashboard, await dashboard(db, await actor(c.req.raw)), 200),
+      respond(c, Dashboard, await dashboard(db, await actor(c.req.raw), supplier), 200),
+    )
+    .get(
+      '/dashboard/states',
+      validator('query', ({ from, to, ...query }) =>
+        input(StatesQuery, {
+          ...query,
+          ...(from !== undefined && { from: millis(from) }),
+          ...(to !== undefined && { to: millis(to) }),
+        }),
+      ),
+      async (c) =>
+        respond(
+          c,
+          WebsiteStates,
+          await dashboardStates(
+            db,
+            await sessionOnly(actor, 'validated')(c.req.raw),
+            c.req.valid('query'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/workspaces/:workspaceId/runs/:runId/cancel',
+      validator('json', (raw) => input(CancelAudit, raw)),
+      async (c) =>
+        respond(
+          c,
+          RunCancellation,
+          await stop(c.req.raw, c.req.param('runId'), { site: c.req.param('workspaceId') }),
+          200,
+        ),
+    )
+    .post(
+      '/organizations/:organizationId/runs/:runId/cancel',
+      validator('json', (raw) => input(CancelAudit, raw)),
+      async (c) =>
+        respond(
+          c,
+          RunCancellation,
+          await stop(c.req.raw, c.req.param('runId'), { org: c.req.param('organizationId') }),
+          200,
+        ),
     )
     .post(
       '/dashboard/jobs',

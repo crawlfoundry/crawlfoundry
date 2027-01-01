@@ -84,6 +84,13 @@ const name = (part: PropertyKey) =>
   typeof part === 'number'
     ? String(part)
     : (/^[A-Za-z][A-Za-z0-9]{0,39}$/.exec(String(part))?.[0] ?? '?')
+function issueName(issue: z.core.$ZodIssue) {
+  if (issue.code !== 'custom') return issue.code
+  if (issue.path.at(-1) === 'domain') return 'invalid_domain'
+  if (issue.params?.issue === 'visible_text_required') return 'visible_text_required'
+  if (issue.params?.issue === 'incomplete_positions') return 'incomplete_positions'
+  return issue.code
+}
 export function fieldIssues(schema: z.ZodType, error: z.ZodError, raw: unknown): FieldIssue[] {
   const seen = new Set<string>()
   return error.issues
@@ -94,7 +101,7 @@ export function fieldIssues(schema: z.ZodType, error: z.ZodError, raw: unknown):
         return [
           absent(raw, issue.path)
             ? issueOf(path.join('.'), 'required', valuesOf(issue))
-            : { ...issueOf(path.join('.'), code, valuesOf(issue)), ...boundOf(issue) },
+            : { ...issueOf(path.join('.'), issueName(issue), valuesOf(issue)), ...boundOf(issue) },
         ]
       const fields = fieldsAt(schema, issue.path)
       return issue.keys.map((key) =>
@@ -105,19 +112,18 @@ export function fieldIssues(schema: z.ZodType, error: z.ZodError, raw: unknown):
     .slice(0, 20)
 }
 // The path to the first text the database cannot keep: with a null character or half of a pair.
-function unstorable(value: unknown): PropertyKey[] | undefined {
-  if (typeof value === 'string') return value.includes('\0') || !value.isWellFormed() ? [] : undefined
-  if (typeof value !== 'object' || value === null) return undefined
-  const entries: Iterable<[PropertyKey, unknown]> = Array.isArray(value)
-    ? value.entries()
-    : Object.entries(value)
-  for (const [part, entry] of entries) {
-    const path = unstorable(entry)
-    if (path) return [part, ...path]
+export function textIssue(raw: unknown): FieldIssue | undefined {
+  const pending = [{ value: raw, path: '' }]
+  const broken = (s: string) => s.includes('\0') || !s.isWellFormed()
+  while (pending.length) {
+    const { value, path } = pending.pop()!
+    if (typeof value === 'string' && broken(value)) return issueOf(path, 'invalid_characters')
+    if (!value || typeof value !== 'object') continue
+    const entries = Array.isArray(value) ? value.entries() : Object.entries(value)
+    for (const [part, child] of entries) {
+      if (typeof part === 'string' && broken(part)) return issueOf(path, 'invalid_characters')
+      pending.push({ value: child, path: ((path && path + '.') + name(part)).slice(0, 200) })
+    }
   }
   return undefined
-}
-export function textIssue(value: unknown): FieldIssue | undefined {
-  const path = unstorable(value)
-  return path && issueOf(path.map(name).join('.'), 'invalid_characters')
 }

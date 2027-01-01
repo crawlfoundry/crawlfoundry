@@ -25,6 +25,7 @@ export const auditCrawlMessages = {
   crStop_unreachable: ['Ende: Website nicht erreichbar', 'Ended: site unreachable'],
   crStop_skipped: ['Vollständig, einzelne Pfade übersprungen', 'Complete, some paths skipped'],
   crStopNone: ['Vollständig', 'Complete'],
+  crThrottleUnknown: ['Drosselungen – · Wartezeit –', 'Rate limits – · Wait time –'],
   crThrottled: [
     '{count, plural, one {# Drosselung} other {# Drosselungen}}',
     '{count, plural, one {# rate limit} other {# rate limits}}',
@@ -109,6 +110,11 @@ export const auditCrawlMessages = {
   crUnreachable: ['Nicht erreichbare Seiten', 'Unreachable pages'],
   crVariantsSkipped: ['Übersprungene Varianten', 'Skipped variants'],
   crVariantsLimit: ['Höchstens {count, number} je Pfad', 'At most {count, number} per path'],
+  crReason: ['Grund', 'Reason'],
+  crFailedShown: [
+    '{shown, number} von {total, number} gespeichert',
+    '{shown, number} of {total, number} stored',
+  ],
   crFail_unreachable: ['Keine Antwort', 'No answer'],
   crFail_dns: ['DNS-Fehler', 'DNS error'],
   crFail_redirect: ['Fehlerhafte Weiterleitung', 'Broken redirect'],

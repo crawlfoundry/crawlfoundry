@@ -6,17 +6,27 @@ Verbinde einen Computer mit deinem eigenen KI-Konto oder lass ein Modell auf eig
 
 ## Das eigene KI-Konto auf dem Computer nutzen
 
-Verwalter können im Action Center einen Computer je Organisation verbinden. Dort führt ein Docker-Paket das offizielle Programm des Anbieters aus: Claude Code, Codex oder Gemini CLI. Die Agenten behalten dieselben Rollen, Werkzeuge und Freigaben wie in der Cloud. Dein Anbieter rechnet über dein Konto ab.
+Als Verwalter kannst du im Action Center einen Computer je Organisation verbinden. Ein Docker-Paket führt dort Claude Code, Codex oder Gemini CLI aus. Der Agent behält seine Rollen, Werkzeuge und Freigaben. Dein Anbieter rechnet über dein Konto ab.
 
 Das Paket braucht ein aktuelles Docker Desktop oder unter Linux die Docker Engine mit Compose. Docker Desktop ist in größeren Firmen kostenpflichtig. Das Paket hat keinen Zugriff auf deine Dateien, deinen Benutzerordner oder Docker selbst.
 
-1. Wähle dein Programm im Action Center und kopiere den Befehl. Der Code darin gilt einmal und 15 Minuten lang.
+1. Wähle dein Programm im Action Center und klicke auf **Computer verbinden**. Wenn du dein Abo auch für deine Zeitpläne nutzen möchtest, setze das Häkchen **Darf nach Zeitplan laufen, auch wenn ich nicht da bin**. Es ist anfangs aus. Kopiere den angezeigten Befehl. Der Code darin gilt einmal und 15 Minuten lang.
 2. Füge den Befehl in ein Terminal ein. Das Paket verbindet sich, lädt das Programm beim Anbieter und prüft die Prüfsumme.
-3. Füge auf Nachfrage einen API-Schlüssel deines Anbieters ein. Er bleibt in einem Docker-Speicher auf deinem Computer. Crawl Foundry erhält ihn nie.
+3. Wähle bei Claude Code oder Codex, wie du dich anmelden möchtest. Du kannst dein Claude-Abo oder dein ChatGPT-Abo nutzen. Folge den Anweisungen des Anbieters. Du kannst auch einen API-Schlüssel verwenden. Bei Gemini CLI brauchst du einen API-Schlüssel. Deine Anmeldung bleibt auf deinem Computer.
+
+Jede Person nutzt ihr eigenes Abo. Damit bearbeitet der Computer nur Aufgaben, bei denen die letzte Anweisung von dir stammt. Ohne weitere Anweisung zählt, wer die Aufgabe gestellt hat. Für deine Zeitpläne brauchst du zusätzlich das Häkchen. Du kannst weiterhin selbst starten. Um die Erlaubnis zu widerrufen, trenne den Computer und verbinde ihn ohne Häkchen neu. Zeitpläne mit API-Schlüssel laufen wie bisher.
+
+Dein Anbieter zählt die Nutzung zu deinem Abo. Ist dein Limit erreicht, wartet die Arbeit. Crawl Foundry wechselt nie von selbst zu deinem Guthaben.
 
 Wähle **Dein Computer** als Arbeitsort. Das Action Center zeigt dann Programm, Version, Anmeldung und die letzte Meldung des Computers. Ist der Computer aus, pausiert die Arbeit. Ein Agent mit festem Modell startet nur, wenn das Programm auf deinem Computer dieses Modell bietet. Wähle sonst Automatisch. Dein Computer sendet die Aufgaben und Messwerte an deinen KI-Anbieter. Je nach Aufgabe kann das Modell auch das bestätigte Firmenprofil, Ziele, bis zu acht Notiztitel und abgerufene Werkzeugergebnisse erhalten. Prüfe vor dem Verbinden, welche Informationen du unter deinem Vertrag weitergeben darfst.
 
+Auch in der Cloud kannst du mit **Jetzt starten** eine Aufgabe auf deinem Computer ausführen. Crawl Foundry reserviert dafür kein Guthaben und bucht nichts ab. Für dein KI-Konto gelten die Preise deines Anbieters.
+
+Wenn du ein Repository mit der Website verbindest, kann ein Maker für seine Aufgabe Dateien lesen und dir eine Änderung zur Freigabe vorschlagen. Die gelesenen Dateien gehen dabei an deinen KI-Anbieter. Dein Computer bekommt keinen Zugang zum Repository.
+
 Kopiere den jeweiligen Befehl für die Aktualisierung oder die neue Anmeldung direkt aus dem Action Center. Er enthält die Paketadresse deiner Installation aus `CF_COMPUTER_PACKAGE`.
+
+Hast du den Computer verbunden, trennt Crawl Foundry ihn, wenn du dein Passwort änderst oder zurücksetzt oder dein Konto gesperrt wird. Verbinde ihn danach erneut. Beendest du nur eine andere Sitzung, bleibt er verbunden.
 
 Um die lokale Anmeldung und alle Daten des Computerpakets dauerhaft zu löschen, trenne zuerst den Computer. Führe erst danach `docker compose -p crawlfoundry-computer down --volumes` auf diesem Rechner aus.
 
@@ -24,7 +34,9 @@ Wenn du den Computer im Action Center trennst, wird sein Geräteschlüssel sofor
 
 ### Betrieb auf deiner Installation
 
-Der [Agentendienst](agent-key.md) muss laufen. Er liest Aufgaben und führt jedes Werkzeug aus, der Webserver reicht nur Nachrichten weiter. `CF_COMPUTER_PACKAGE` nennt die Adresse des Pakets. Ohne sie bietet die App keinen eigenen Computer an. Die Anmeldung mit einem Abo statt eines API-Schlüssels ist eine Vorschau und ausgeschaltet. `CF_COMPUTER_SUBSCRIPTION=1` schaltet sie ein und muss für den Webserver und den Agentendienst gesetzt sein. Prüfe vorher die Bedingungen des Anbieters. Mit einem Abo bearbeitet der Computer nur Aufgaben, deren letzte Anweisung von der Person stammt, die ihn verbunden hat.
+Der [Agentendienst](agent-key.md) muss laufen. Er liest Aufgaben und führt jedes Werkzeug aus. Der Webserver reicht Nachrichten weiter. Der signierte Installer setzt `CF_COMPUTER_PACKAGE` für beide Dienste. Ohne Paketadresse fehlt die Auswahl in der App.
+
+Abos sind ab Werk eingeschaltet. Prüfe die Bedingungen deines Anbieters. Nur `CF_COMPUTER_SUBSCRIPTION=0` schaltet Abos aus. Setze den Wert für beide Dienste und erstelle sie neu. Wenn du den Installer nutzt, gib den Wert bei jedem Aufruf mit.
 
 Nach einer Wiederherstellung gilt kein früherer Geräteschlüssel. Verbinde den Computer neu.
 

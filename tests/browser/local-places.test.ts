@@ -8,9 +8,10 @@ import {
   placeAttribution,
   type AreaScheduleCommand,
 } from '@crawlfoundry/contracts/documents'
+import { samplePolar } from '../../tools/sample-payments.ts'
 import { exampleRates } from '../keyword-orders.ts'
 import { day, localRecords } from '../local-fixture.ts'
-import { accessibility, verifyLayout } from './checks.ts'
+import { accessibility, verifyLayout, windowFits } from './checks.ts'
 import { product } from './product.ts'
 import { theme } from './ranking-fixture.ts'
 
@@ -136,11 +137,13 @@ await test('a place is found despite a typo and measured after one confirmed pri
   const finish = dialog.locator('.btn.primary')
   assert.ok(await finish.isDisabled())
   await accept('Erneuern')
-  // 50 points at 0.0006 USD. The own account sees dollars to the last decimal.
+  // 50 points at 0.0006 USD. A simulated own account knows no rate, so dollars stay, rounded up.
   await dialog.getByText(/^50 Abfragen für höchstens 0,03\sUSD$/).waitFor()
   await fits(page, dialog, 'price')
   await accept('Einmal')
-  await dialog.getByText(/Dein Anbieter berechnet auch angenommene Abfragen/).waitFor()
+  // A simulated price never says that a provider charges for it.
+  await dialog.getByText(/Ergebnisse und Kosten sind simuliert/).waitFor()
+  assert.equal(await dialog.getByText(/Dein Anbieter berechnet/).count(), 0)
   await dialog.getByRole('button', { name: /^Jetzt messen · höchstens 0,03\sUSD$/ }).waitFor()
   await accept('Monatlich')
   await dialog.getByText(/^12 Messungen, zusammen höchstens 0,36\sUSD\./).waitFor()
@@ -277,5 +280,73 @@ await test('without a price a place is kept, changed and removed, and never boug
     ['save', 'save', 'delete'],
   )
   assert.deepEqual(failed, [])
+  p.clean()
+})
+
+await test('a top-up keeps the location draft and never starts a measurement', async () => {
+  const sample = samplePolar()
+  await using p = await product({ keywordRates: selfhost() }, undefined, undefined, {
+    payments: sample.payments,
+    open: false,
+  })
+  const { page, context, site, click, accept, dialog } = p
+  await sample.enable(site)
+  let short = true
+  let payments = 0
+  let changes = 0
+  page.on('request', (request) => {
+    if (request.method() !== 'POST') return
+    if (request.url().endsWith('/payments')) payments++
+    if (request.url().endsWith('/documents/change-area-schedule')) changes++
+  })
+  await page.route('**/documents/preview-area-schedule', async (route) => {
+    const response = await route.fetch()
+    const quote = AreaQuote.parse(await response.json())
+    assert.ok(quote.priced)
+    await route.fulfill({ response, json: short ? { ...quote, reason: 'balance' } : quote })
+  })
+  await page.goto(site.origin + '/#/gebiet?site=' + site.fixture.a)
+  await click('Standort anlegen')
+  await dialog.getByRole('combobox').first().fill('52.498, 13.403')
+  await dialog.getByRole('option').first().click()
+  await accept('Weiter')
+  const word = dialog.getByRole('textbox', { name: 'Suchbegriff' })
+  await word.fill('gärtnerei')
+  await word.press('Enter')
+  await accept('Weiter')
+  const original = page.url()
+  const top = dialog.getByRole('button', { name: 'Guthaben aufladen' })
+  await top.waitFor()
+  const frame = await dialog.boundingBox()
+  await top.press('Enter')
+  await dialog.locator('.dialog-page h2:focus').waitFor()
+  assert.deepEqual(await dialog.boundingBox(), frame)
+  await page.keyboard.press('Escape')
+  assert.ok(await top.evaluate((node) => document.activeElement === node))
+  await top.click()
+  await dialog.getByRole('textbox', { name: /Wunschbetrag in Euro/ }).fill('17')
+  await windowFits(page, 'top-up amount')
+  await accept('Betrag prüfen')
+  await dialog
+    .getByText(/^17,00\s*€$/)
+    .first()
+    .waitFor()
+  await windowFits(page, 'top-up review')
+  assert.equal(payments, 0)
+  const opened = context.waitForEvent('page')
+  await accept('Weiter zu Polar')
+  const provider = await opened
+  await provider.getByText('Bezahlung nachstellen').click()
+  await provider.getByText('Guthaben aufgeladen', { exact: true }).waitFor()
+  await provider.close()
+  await page.bringToFront()
+  await dialog.getByText('Guthaben aufgeladen', { exact: true }).waitFor()
+  short = false
+  await accept('Fertig')
+  await top.waitFor({ state: 'detached' })
+  await dialog.locator('.lr-sum').getByText('gärtnerei', { exact: true }).waitFor()
+  assert.equal(page.url(), original)
+  assert.equal(payments, 1)
+  assert.equal(changes, 0)
   p.clean()
 })

@@ -22,8 +22,6 @@ const plain: Record<string, string> = {
   kind: 'a kind this server names',
   status: 'a key of letters and digits',
   statuses: 'keys of letters and digits',
-  model: 'an AI model this installation offers',
-  models: 'AI models this installation offers',
 }
 // Files are named and served by this server.
 const files: Record<string, string> = {
@@ -102,6 +100,50 @@ await test('every free text of an answer is marked as untrusted or named as an e
   )
   assert.deepEqual(open, [])
 })
+
+await test('organization and connection names are untrusted even for the same team', () => {
+  for (const [id, paths] of Object.entries({
+    'sites.connection': ['organization.name', 'label'],
+    'sites.list': ['organization.name'],
+    'sites.context': ['website.organization'],
+    'sites.card': ['organization.name'],
+  })) {
+    const use = capabilities.capabilities.find((entry) => entry.id === id)
+    for (const path of paths) assert.ok(use?.untrusted.includes(path), id)
+  }
+})
+
+await test('IDs made from model names are untrusted even when the field is called id', () => {
+  for (const [id, path] of Object.entries({
+    'actions.agent_models': 'items.id',
+    'ai_visibility.measured_questions': 'assistants.id',
+    'ai_visibility.measured_sources': 'assistants.id',
+  })) {
+    const use = capabilities.capabilities.find((entry) => entry.id === id)
+    assert.ok(use?.untrusted.includes(path), id)
+  }
+})
+
+await test('comparison quotes, answers and drafts are untrusted', () => {
+  for (const id of ['content.comparison', 'content.comparison_stop']) {
+    const entry = capabilities.capabilities.find((use) => use.id === id)
+    assert.ok(entry)
+    for (const path of [
+      'phrase',
+      'entries',
+      'result.sources.title',
+      'result.answers.text',
+      'result.topics.cells.quote.text',
+      'result.own',
+      'result.drafts.parts.text',
+    ])
+      assert.ok(
+        entry.untrusted.some((mark) => covers(mark, path)),
+        id + ' ' + path,
+      )
+  }
+})
+
 await test('marked fields and exceptions exist', () => {
   const known = new Map(capabilities.capabilities.map((use) => [use.id, fields(use)]))
   const stale = [

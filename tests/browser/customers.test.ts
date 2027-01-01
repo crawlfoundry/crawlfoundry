@@ -9,16 +9,17 @@ import { googleFixture } from '../google.ts'
 import { addClient } from './clients.ts'
 import { product } from './product.ts'
 import { periodLoads, periodPicker, periodsSettled } from './period.ts'
+import { switchLanguage } from './language.ts'
 
 await test('a website and its new client are added in one dialog, every client has a page and websites move between them', async () => {
   await using p = await product()
-  const { site, page, dialog, accept, click, visible, screens } = p
+  const { site, page, dialog, accept, visible, screens } = p
   const { org } = site.fixture
   const main = page.getByRole('main')
   const list = page.locator('.db-registry')
   const button = (name: string) => main.getByRole('button', { name, exact: true })
   const client = (name: string) => list.locator('.db-client').filter({ hasText: name })
-  const title = (name: string) => main.getByRole('heading', { name, level: 1, exact: true }).waitFor()
+  const title = (name: string) => page.getByRole('heading', { name, level: 1, exact: true }).waitFor()
   const siteName = 'auftrag.example'
   const crawls: string[] = []
   page.on('request', (req) => {
@@ -43,7 +44,7 @@ await test('a website and its new client are added in one dialog, every client h
   await accept('Für einen Kunden?')
   const add = dialog.getByRole('button', { name: 'Website hinzufügen' })
   assert.ok(await add.isDisabled())
-  await dialog.getByRole('textbox', { name: 'Name des Kunden' }).fill('Müller')
+  await dialog.getByRole('textbox', { name: 'Name des Kunden' }).fill('Mülvox')
   await screens('customers-new-site')
   await add.click()
   await title('Site Audit')
@@ -52,11 +53,11 @@ await test('a website and its new client are added in one dialog, every client h
   assert.deepEqual(crawls, [])
 
   // The way back names the client.
-  const trail = page.locator('.breadcrumb')
-  await trail.getByRole('link', { name: 'Müller' }).click()
-  await title('Müller')
+  const trail = page.locator('.trail')
+  await trail.getByRole('link', { name: 'Mülvox' }).click()
+  await title('Mülvox')
   await trail.getByRole('link', { name: 'Dashboard' }).click()
-  await client('Müller').getByText('1 Website').waitFor()
+  await client('Mülvox').getByText('1 Website').waitFor()
   await button('Kunde anlegen').click()
   await dialog.getByRole('textbox', { name: 'Kundenname' }).fill('Werkstatt')
   await accept('Kunde anlegen')
@@ -65,12 +66,12 @@ await test('a website and its new client are added in one dialog, every client h
   await button('Alle Websites').click()
   await page.waitForURL(/sites=all/)
   const row = list.locator('.db-row').filter({ hasText: siteName })
-  await row.getByText('Müller').waitFor()
+  await row.getByText('Mülvox').waitFor()
   assert.equal(await list.locator('.db-client').count(), 0)
   // A search finds the client and its websites.
   const field = list.getByLabel('Website oder Kunde suchen')
-  await field.fill('muller')
-  await client('Müller').waitFor()
+  await field.fill('mulvox')
+  await client('Mülvox').waitFor()
   assert.equal(await client('Werkstatt').count(), 0)
   await field.fill('')
   await button('Kunden').click()
@@ -79,12 +80,14 @@ await test('a website and its new client are added in one dialog, every client h
     label: 'radhaus.example',
   })
   await dialog.getByRole('combobox', { name: 'Kunde', exact: true }).selectOption({ label: 'Werkstatt' })
+  await accept('Weiter')
   await visible('Der Zugriff auf diese Website kann sich ändern')
+  await accept('Weiter')
   await accept('Kunden zuordnen')
   await client('Werkstatt').getByText('1 Website').waitFor()
 
-  await client('Müller').getByRole('link', { name: 'Müller' }).first().click()
-  await title('Müller')
+  await client('Mülvox').getByRole('link', { name: 'Mülvox' }).first().click()
+  await title('Mülvox')
   const address = new URL(page.url())
   assert.match(address.pathname, /^\/o\/studio-nord\/clients$/)
   const customerId = address.searchParams.get('client')
@@ -96,13 +99,15 @@ await test('a website and its new client are added in one dialog, every client h
   await screens('customers-client')
   await button('Liste').click()
   await button('Umbenennen').click()
-  await dialog.getByRole('textbox', { name: 'Kundenname' }).fill('Müller GmbH')
+  await dialog.getByRole('textbox', { name: 'Kundenname' }).fill('Mülvox GmbH')
   await accept('Speichern')
-  await title('Müller GmbH')
+  await title('Mülvox GmbH')
   await button('Website zuordnen').click()
   await dialog
     .getByRole('combobox', { name: 'Website', exact: true })
     .selectOption({ label: 'garten.example' })
+  await accept('Weiter')
+  await accept('Weiter')
   await accept('Website zuordnen')
   await main.locator('.cu-table').getByText('garten.example', { exact: true }).waitFor()
 
@@ -119,7 +124,9 @@ await test('a website and its new client are added in one dialog, every client h
   const preview = dialog.getByRole('region', { name: 'Zugriff nach der Änderung' })
   await button('Zuordnung ändern').click()
   await destination.selectOption({ label: 'Werkstatt' })
+  await accept('Weiter')
   await visible('Der Zugriff auf diese Website kann sich ändern')
+  await accept('Weiter')
   await preview.getByText('Verlieren Zugriff (1)').waitFor()
   await preview.getByText('Jana Wolf').waitFor()
   await screens('customers-move')
@@ -128,10 +135,10 @@ await test('a website and its new client are added in one dialog, every client h
 
   // Former addresses of one client open its page.
   await page.goto(site.origin + '/#/org/kunden?org=' + org + '&filter=' + customerId)
-  await title('Müller GmbH')
+  await title('Mülvox GmbH')
   await page.goto(site.origin + '/#/org/kunden?org=' + org)
   await title('Dashboard')
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await list.getByText('Clients', { exact: true }).first().waitFor()
   await screens('customers-english')
   p.clean()

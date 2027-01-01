@@ -25,6 +25,9 @@ export const evaluationMessages = {
     'Ein Teil ist schon unterwegs und nicht im Preis enthalten.',
     'A part is already on its way and not included in the price.',
   ],
+  evStepChoice: ['Auswahl', 'Choice'],
+  evStepOptions: ['Angaben', 'Details'],
+  evStepPrice: ['Preis', 'Price'],
   evFirst: [
     'Der Preis erscheint hier, sobald alles ausgewählt ist.',
     'The price appears here once everything is chosen.',

@@ -3,7 +3,7 @@ import type { ComputerOrder, ComputerReply, ComputerResult } from '@crawlfoundry
 import { agentLimits, type AvailableModel } from '@crawlfoundry/contracts/agents'
 import type { computers } from '@crawlfoundry/database'
 import { StaleLease, type Lease } from './agent-call.ts'
-import { hasCompany, SeenEvidence } from './agent-company.ts'
+import { SeenEvidence } from './agent-company.ts'
 import {
   closingStep,
   contextMessage,
@@ -17,7 +17,7 @@ import {
 import { agentLabel, playbook, playbookVersion } from './agent-roles.ts'
 import { callTool, closeSteps, StepLog } from './agent-steps.ts'
 import {
-  toolsFor,
+  platformTools,
   toolSpecs,
   type KnowledgePort,
   type TaskState,
@@ -82,6 +82,7 @@ async function prepare(run: computers.Admitted, deps: ComputerDeps) {
     runId: run.runId,
     // One task per run. A handover ends it and the next run starts from there.
     directTask: task.packageId,
+    startedFor: task.packageId,
     agent,
     tasks: new Map([[task.packageId, state]]),
     team: agenda.team.some((m) => m.agentId === agent.agentId) ? agenda.team : [agent, ...agenda.team],
@@ -93,18 +94,20 @@ async function prepare(run: computers.Admitted, deps: ComputerDeps) {
     now: clock,
     writes: toolWrites(store, lease, steps, clock),
   }
-  const offered = toolsFor(agent.role, {
-    evidence: ctx.evidence,
-    knowledge: true,
-    company: hasCompany(ctx.company),
-    direct: true,
-  })
+  const { offered, files, notice } = await platformTools(
+    ctx,
+    info,
+    lease,
+    agenda.workspaceId,
+    store.catalog,
+    { filesOnly: true },
+  )
   const { rounds, runMs } = limitsOf(deps)
   const order: ComputerOrder = {
     agent: agentLabel(agent),
     role: agent.role,
     model: run.model,
-    system: playbook(agent),
+    system: playbook(agent, files) + notice,
     input: contextMessage(ctx, agenda, info, loopLimits.contextChars),
     tools: toolSpecs(offered),
     limits: { rounds, runMs },
@@ -149,6 +152,7 @@ export async function runComputer(run: computers.Admitted, deps: ComputerDeps) {
     for (;;) {
       const post = await mail.poll(lease, clock())
       if (post.stop || deps.shutdown?.aborted) return await settle(stopped)
+      const reads = post.calls.filter((call) => call.name === 'read_files').length
       // One after another in the order of arrival, the reads too.
       for (const call of post.calls) {
         if (finish !== undefined) {
@@ -162,7 +166,9 @@ export async function runComputer(run: computers.Admitted, deps: ComputerDeps) {
         }
         const { callId: id, name, arguments: input } = call
         const request = { id, name, arguments: input }
-        const result = await callTool(store, ctx, steps, offered, request, loopLimits.toolChars)
+        const max =
+          name === 'read_files' ? Math.floor(loopLimits.toolChars / reads) : loopLimits.toolChars
+        const result = await callTool(store, ctx, steps, offered, request, max)
         if (await paused()) {
           await mail.answer(lease, call.callId, { content: pauseMessage, finish: true })
           return await settle(stopped)
@@ -174,8 +180,9 @@ export async function runComputer(run: computers.Admitted, deps: ComputerDeps) {
           finish = result.finish
           finished = clock()
         }
-        const ended = result.finish !== undefined
-        await mail.answer(lease, call.callId, { content: result.content, finish: ended })
+        // A cut through a surrogate pair would make the mailbox reject the JSON.
+        const content = result.content.toWellFormed()
+        await mail.answer(lease, call.callId, { content, finish: result.finish !== undefined })
       }
       const { end } = post
       const summary = (finish ?? end?.summary ?? '').trim().slice(0, agentLimits.stepSummary)

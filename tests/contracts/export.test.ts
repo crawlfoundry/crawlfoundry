@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 import { Client } from 'pg'
 import { openDatabase } from '@crawlfoundry/database'
 import { policy } from '@crawlfoundry/core'
@@ -197,7 +197,7 @@ await test('a local folder stays bound to its registered site, queue, evidence a
     accepted.operationId,
     JSON.stringify(legacyImport),
   ])
-  const auditId = await run(accepted)
+  const legacyId = await run(accepted)
   const expired = Accepted.parse(await json(post(send, input), 202))
   await admin.query('UPDATE data.local_import SET expires_at=1 WHERE operation_id=$1', [
     expired.operationId,
@@ -212,19 +212,19 @@ await test('a local folder stays bound to its registered site, queue, evidence a
   )
   assert.equal((await admin.query('SELECT FROM data.local_import')).rowCount, 0)
   await expectProblem(await post(send, { ...input, files: [{ path: '/%/', html }] }), 400)
-  const report = AuditDetails.parse(await get(base + '/audits/' + auditId + '/details'))
+  const report = AuditDetails.parse(await get(base + '/audits/' + legacyId + '/details'))
   assert.equal(report.summary.source, 'export')
   assert.equal(report.summary.coverage, 'partial')
   assert.equal(report.pages.length, 2)
   assert.ok(report.pages.every((p) => p.status === null && p.findings.every((x) => x.status === null)))
-  const issue = report.pages[0]?.findings.find((row) => row.rule === 'title_missing')
-  assert.ok(issue)
+  const legacyIssue = report.pages[0]?.findings.find((row) => row.rule === 'title_missing')
+  assert.ok(legacyIssue)
   assert.equal(report.ruleVersion, 2)
   assert.ok(!report.pages.some((p) => p.findings.some((f) => f.rule === 'jsonld_malformed')))
   const dash = Dashboard.parse(await get(root + '/dashboard'))
   const links = AuditInsights.parse(
     await json(
-      fetch(base + '/audits/' + auditId + '/insights?part=links', {
+      fetch(base + '/audits/' + legacyId + '/insights?part=links', {
         headers: {
           cookie,
           'X-Crawl-Session': dash.identity.session,
@@ -240,7 +240,7 @@ await test('a local folder stays bound to its registered site, queue, evidence a
   assert.ok(links.rows.every((row) => row.requested === null))
   const redirects = AuditInsights.parse(
     await json(
-      fetch(base + '/audits/' + auditId + '/insights?part=links&rel=redirect', {
+      fetch(base + '/audits/' + legacyId + '/insights?part=links&rel=redirect', {
         headers: {
           cookie,
           'X-Crawl-Session': dash.identity.session,
@@ -254,7 +254,24 @@ await test('a local folder stays bound to its registered site, queue, evidence a
   assert.equal(links.distribution?.empty, null)
   assert.equal(links.distribution?.noindex, null)
   const list = '/work-packages'
-  await expectProblem(await post(list, { auditId, urlId: issue.urlId, rule: 'noindex' }), 409)
+  // Rule set 15 starts a new series. A finding of rule set 2 stays readable, but no later run
+  // could settle it, so it starts no work package. A current run of the same files does.
+  for (const rule of ['noindex', legacyIssue.rule])
+    await expectProblem(await post(list, { auditId: legacyId, urlId: legacyIssue.urlId, rule }), 409)
+  // It was sent two minutes ago, so the count per minute below stays the same.
+  const minutesLater = async <T>(minutes: number, send: () => Promise<T>) => {
+    const now = Date.now
+    const clock = mock.method(Date, 'now', () => now() + minutes * 60_001)
+    try {
+      return await send()
+    } finally {
+      clock.mock.restore()
+    }
+  }
+  const auditId = await run(Accepted.parse(await minutesLater(-2, () => json(post(send, input), 202))))
+  const current = AuditDetails.parse(await get(base + '/audits/' + auditId + '/details'))
+  const issue = current.pages[0]?.findings.find((row) => row.rule === 'title_missing')
+  assert.ok(issue)
   const entry = WorkPackage.parse(
     await json(post(list, { auditId, urlId: issue.urlId, rule: issue.rule })),
   )
@@ -415,7 +432,10 @@ await test('a local folder stays bound to its registered site, queue, evidence a
     ...input,
     files: [{ path: '/', html: '<html lang="de"><title>Blüten</title><h1>Blüten</h1></html>' }],
   }
-  const scoped = await run(Accepted.parse(await json(post(send, { ...short, subset: true }), 202)))
+  // Six files per minute and organization. The next one waits.
+  await expectProblem(await post(send, { ...short, subset: true }), 429, 'rate_limited')
+  const later = await minutesLater(1, () => json(post(send, { ...short, subset: true }), 202))
+  const scoped = await run(Accepted.parse(later))
   const partial = AuditDetails.parse(await get(base + '/audits/' + scoped + '/details'))
   assert.equal(partial.summary.coverage, 'partial')
   assert.equal(partial.summary.pagesChecked, 1)
@@ -473,5 +493,5 @@ await test('a local folder stays bound to its registered site, queue, evidence a
   assert.equal(legacyProof.requiresNewBaseline, true)
   assert.equal(legacyProof.state, 'not_comparable')
   assert.deepEqual(legacyProof.before, entry.before)
-  await expectProblem(await post(send, update), 409)
+  await expectProblem(await minutesLater(2, () => post(send, update)), 409)
 })

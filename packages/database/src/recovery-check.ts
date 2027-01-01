@@ -32,6 +32,16 @@ export const blockingOperations = `
 // table exists, and it runs under the same read-only transaction.
 const open = (table: string, orders: string) => `CASE WHEN to_regclass('${table}') IS NULL THEN false
     ELSE query_to_xml('${`SELECT 1 AS open FROM (${orders}) x LIMIT 1`.replaceAll("'", "''")}',false,true,'')::text<>'' END`
+export const labOrders = `
+  SELECT id FROM jobs.company_brief WHERE source='answer_lab' AND settled_at IS NULL
+  UNION SELECT job_id FROM jobs.answer_lab_part WHERE state IN ('sent','unknown')
+  UNION SELECT id FROM jobs.answer_lab WHERE state='unknown' OR (order_id IS NOT NULL AND state IN ('queued','running','waiting'))`
+const openLab = open('jobs.answer_lab_part', labOrders)
+export const studyOrders = open(
+  'jobs.competitor_study',
+  `
+  SELECT id FROM jobs.company_brief WHERE source='study' AND (settled_at IS NULL OR charged_cents IS NULL)`,
+)
 const openChecks = open('jobs.check_order', checkOrders)
 const openVolume = open('jobs.local_volume_order', localVolumeOrders)
 
@@ -42,6 +52,7 @@ export const recoveryCheckSql = `SELECT CASE
   WHEN EXISTS(${keywordOrders}) THEN 'keyword'
   WHEN EXISTS(${marketOrders}) THEN 'market'
   WHEN EXISTS(${discoveryOrders}${discoveryHolds}) THEN 'discovery'
+  WHEN ${openLab} THEN 'agent'
   WHEN ${openChecks} THEN 'check'
   WHEN ${openVolume} THEN 'volume'
   WHEN EXISTS(SELECT FROM billing.connect_sale s WHERE ${unresolved}) THEN 'connect'
@@ -53,6 +64,7 @@ export const recoveryCheckSql = `SELECT CASE
     OR EXISTS(SELECT FROM billing.agent_dispatch d JOIN app.provider_usage u ON u.id=d.ref
               JOIN jobs.agent_run r ON r.id=d.run_id
               WHERE u.cost_cents IS NULL AND r.failure IS DISTINCT FROM 'acceptance_unknown') THEN 'agent'
+  WHEN ${studyOrders} THEN 'agent'
   WHEN EXISTS(${blockingOperations}) THEN 'operation'
   WHEN EXISTS(${walletReservations}) THEN 'wallet'
   ELSE 'ok' END AS recovery`

@@ -22,6 +22,11 @@ export async function readSpending(tx: Tx, id: OrganizationId, { zone }: Spendin
   return report
 }
 
+export async function spendingClients(tx: Tx, id: OrganizationId) {
+  const result = await tx.execute(sql`SELECT billing.spending_clients(${id}) AS value`)
+  return z.record(z.uuid(), z.uuid()).parse(result.rows[0]?.value)
+}
+
 // Only parts with jobs are stored. The others count nothing.
 const Overview = SpendingOverview.extend({ course: z.array(SpendDay) })
 export async function readSpendingOverview(

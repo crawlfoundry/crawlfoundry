@@ -3,6 +3,8 @@ import { PgBoss, fromDrizzle } from 'pg-boss'
 import { sql } from 'drizzle-orm'
 import { JobMessage, type Accepted } from '@crawlfoundry/contracts/audit'
 import type { Tx } from './connection.ts'
+import { ComparisonJob } from '@crawlfoundry/contracts/content-comparison'
+import { StudyJob } from '@crawlfoundry/contracts/competitor-study'
 import { AgentRunMessage, type AgentRunId } from '@crawlfoundry/contracts/agents'
 
 export const queueName = 'audit-v1'
@@ -25,6 +27,10 @@ export const placeQueue = 'market-places-v1'
 export const localVolumeQueue = 'local-volume-v1'
 // One admitted agent run. The run row and its generation are the durable state.
 export const agentQueue = 'agent-v1'
+export const answerLabQueue = 'answer-lab-v1'
+export const chatQueue = 'chat-v1'
+export const comparisonQueue = 'content-comparison'
+export const studyQueue = 'competitor-study-v1'
 // A retry only resumes the durable state machine. It cannot POST again.
 const orderOptions = {
   retryLimit: 2,
@@ -37,6 +43,8 @@ const orderOptions = {
 export const placeAttempts = orderOptions.retryLimit + 1
 
 export const deliveryOptions = {
+  [comparisonQueue]: { ...orderOptions, expireInSeconds: 60 },
+  [studyQueue]: { ...orderOptions, expireInSeconds: 240 },
   [queueName]: {
     retryLimit: 5,
     retryBackoff: true,
@@ -56,6 +64,7 @@ export const deliveryOptions = {
   [keywordQueue]: orderOptions,
   [marketQueue]: orderOptions,
   [discoveryQueue]: orderOptions,
+  [answerLabQueue]: { ...orderOptions, expireInSeconds: 60 },
   [placeQueue]: orderOptions,
   [localVolumeQueue]: orderOptions,
   // A retry composes the same slot again. The delivery is the document identity.
@@ -95,6 +104,14 @@ export const deliveryOptions = {
     retentionSeconds: 172800,
   },
   // Retries can start a run only if the previous delivery never claimed it.
+  [chatQueue]: {
+    retryLimit: 0,
+    retryBackoff: false,
+    retryDelay: 0,
+    expireInSeconds: 100,
+    deleteAfterSeconds: 300,
+    retentionSeconds: 600,
+  },
   [agentQueue]: {
     retryLimit: 2,
     retryBackoff: true,
@@ -113,6 +130,26 @@ export const deliveryOptions = {
   },
 }
 export const deliveryQueues = Object.keys(deliveryOptions)
+export function enqueueComparison(tx: Tx, boss: PgBoss, job: ComparisonJob, wait = 0) {
+  return enqueueGeneration(tx, boss, comparisonQueue, ComparisonJob.parse(job), wait)
+}
+export function enqueueStudy(tx: Tx, boss: PgBoss, job: StudyJob, wait = 0) {
+  return enqueueGeneration(tx, boss, studyQueue, StudyJob.parse(job), wait)
+}
+async function enqueueGeneration(
+  tx: Tx,
+  boss: PgBoss,
+  name: string,
+  job: ComparisonJob | StudyJob,
+  wait: number,
+) {
+  const delivery = await boss.send(name, job, {
+    id: job.generation,
+    ...(wait > 0 && { startAfter: wait }),
+    db: fromDrizzle(tx, sql),
+  })
+  if (!delivery) throw new Error('Delivery was not recorded')
+}
 export async function connectQueue(
   connectionString: string,
   role: 'app' | 'agent' | 'worker' | 'migrate',
@@ -170,4 +207,27 @@ export async function enqueueAgentRun(tx: Tx, boss: PgBoss, runId: AgentRunId) {
   const delivery = await boss.send(agentQueue, message, { id: runId, db: fromDrizzle(tx, sql) })
   if (!delivery) throw new Error('Delivery was not recorded')
   return delivery
+}
+
+// pg-boss fetches by priority, not by ID. Only this transaction sees the
+// temporary priority. A rollback undoes both the selection and the fetch.
+export async function fetchAgentRun(tx: Tx, boss: PgBoss, slots: number) {
+  const result = await tx.execute<{ id: string | null }>(
+    sql`SELECT jobs.next_agent_job(${slots}::integer) AS id`,
+  )
+  const id = result.rows[0]?.id
+  if (!id) return
+  const marked = await tx.execute(sql`
+    UPDATE pgboss.job_common SET priority=1
+    WHERE name=${agentQueue} AND id=${id} AND state IN ('created','retry') AND priority=0`)
+  if (!marked.rowCount) return
+  const [job] = await boss.fetch(agentQueue, {
+    db: fromDrizzle(tx, sql),
+    minPriority: 1,
+    maxPriority: 1,
+    batchSize: 1,
+  })
+  if (job && job.id !== id) throw new Error('Unexpected agent queue selection')
+  await tx.execute(sql`UPDATE pgboss.job_common SET priority=0 WHERE name=${agentQueue} AND id=${id}`)
+  return job
 }

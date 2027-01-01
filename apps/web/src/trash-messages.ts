@@ -78,7 +78,6 @@ export const trashMessages = {
     '{count, plural, one {# Eintrag liegt} other {# Einträge liegen}} noch im Papierkorb.',
     '{count, plural, one {# entry is} other {# entries are}} still in the trash.',
   ],
-  tbWhy: ['Grund ansehen', 'See why'],
 
   // The result of restoring, one line for each entry.
   tbResult: ['Zurückgeholt', 'Restored'],

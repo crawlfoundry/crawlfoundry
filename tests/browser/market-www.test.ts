@@ -18,7 +18,7 @@ await test('a www website gets the real reason on every page', async () => {
   const db = new Client({ connectionString: site.urls.migrate })
   await db.connect()
   try {
-    await db.query("UPDATE app.workspace SET domain='www.x-trem1.example' WHERE id=$1", [ws])
+    await db.query("UPDATE app.workspace SET domain='www.rad-werk1.example' WHERE id=$1", [ws])
     const main = page.getByRole('main')
     const empty = main.locator('.empty-state')
     const rights = main.getByText('Freischalten kann')
@@ -77,7 +77,7 @@ await test('a www website gets the real reason on every page', async () => {
       return route.fulfill({ response: answer, json: { ...value, sources: [], packages: [] } })
     })
     await open('/backlinks?site=' + ws + '&blDomain=rivale.example')
-    await main.locator('h1').waitFor()
+    await page.locator('.trail h1').waitFor()
     await main.getByText('Wird geladen').waitFor({ state: 'detached' })
     assert.doesNotMatch(await main.innerText(), /0,00\s€/)
     await page.unroute('**/backlinks/prices*')
@@ -109,11 +109,11 @@ await test('a www website gets the real reason on every page', async () => {
     assert.equal(await activate.count(), 0)
 
     // Both names of the website are one line in the comparison.
-    await open('/domains?site=' + ws + '&term=x-trem1.example&rivals=rivale.example')
-    await main.getByText('www.x-trem1.example im Vergleich mit rivale.example').waitFor()
+    await open('/domains?site=' + ws + '&term=rad-werk1.example&rivals=rivale.example')
+    await main.getByText('www.rad-werk1.example im Vergleich mit rivale.example').waitFor()
     const choices = main.getByRole('combobox', { name: 'Domain für Messstand und Abruf' })
     assert.deepEqual(await choices.locator('option').allInnerTexts(), [
-      'www.x-trem1.example',
+      'www.rad-werk1.example',
       'rivale.example',
     ])
 

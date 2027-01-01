@@ -11,6 +11,7 @@ import {
   ProposerIssued,
   ProposerRevoked,
   StartQuote,
+  type StartTask,
   TaskAssigned,
   TaskDetail,
   type AddInstruction,
@@ -32,7 +33,7 @@ import {
   TaskChanged,
   type UpdateTask,
 } from '@crawlfoundry/contracts/task-work'
-import { read, RequestError } from './api-response.ts'
+import { read, write, RequestError } from './api-response.ts'
 
 // Action Center routes of the agents work (plan, ADR 0012). Each one may still be
 // missing on an older server. A read then returns null and the page shows its
@@ -116,7 +117,7 @@ export function actionClient(
   const commands = {
     configure: (agent: ConfigureAgent) =>
       done(
-        read(
+        write(
           agent.revision === undefined
             ? send(org + '/agents', { method: 'POST', body: agent, organization: true })
             : send(org + '/agents/' + agent.agentId, {
@@ -129,21 +130,21 @@ export function actionClient(
       ),
     setState: (agentId: AgentId, body: { state: 'active' | 'paused'; revision: number }) =>
       done(
-        read(
+        write(
           send(org + '/agents/' + agentId + '/state', { method: 'PUT', body, organization: true }),
           result(agentId),
         ),
       ),
     removeAgent: (agentId: AgentId, body: RemoveAgent) =>
       done(
-        read(
+        write(
           send(org + '/agents/' + agentId, { method: 'DELETE', body, organization: true }),
           result(agentId),
         ),
       ),
     environment: (body: SetEnvironment) =>
       done(
-        read(
+        write(
           send(org + '/agent-environment', { method: 'PUT', body, organization: true }),
           AgentEnvironment.refine(
             (value) => value.organizationId === site.organizationId && value.kind === body.kind,
@@ -154,21 +155,21 @@ export function actionClient(
     // The one-time key only returns to the caller. Never put it in a query.
     issueProposer: (body: IssueProposer) =>
       done(
-        read(
+        write(
           send(proposers, { method: 'POST', body }),
           ProposerIssued.refine((row) => inSite(row) && row.client === body.client),
         ),
       ),
     revokeProposer: (grantId: string) =>
       done(
-        read(
+        write(
           send(proposers + '/revoke', { method: 'POST', body: { grantId } }),
           ProposerRevoked.refine((row) => inSite(row) && row.grantId === grantId),
         ),
       ),
     assign: (packageId: PackageId, body: AssignTask) =>
       done(
-        read(
+        write(
           send(task(packageId) + '/assignment', { method: 'POST', body, key: body.key }),
           TaskAssigned.refine(
             (row) =>
@@ -184,7 +185,7 @@ export function actionClient(
       required(
         read(send(task(packageId) + '/start', { method: 'POST', body: { quote: true } }), StartQuote),
       ),
-    start: (packageId: PackageId, key: string, { maximumCents, direct, connect }: StartQuote) =>
+    start: (packageId: PackageId, key: string, { maximumCents, direct, connect, wallet }: StartQuote) =>
       done(
         read(
           send(task(packageId) + '/start', {
@@ -194,41 +195,45 @@ export function actionClient(
               key,
               ...(direct && { direct: { proof: direct.proof, expiresAt: direct.expiresAt } }),
               ...(connect && { connect: { proof: connect.proof, expiresAt: connect.expiresAt } }),
-            },
+              ...(wallet && { wallet: { proof: wallet.proof, expiresAt: wallet.expiresAt } }),
+            } satisfies StartTask,
             key,
           }),
           Started,
         ),
       ),
     remove: (packageId: PackageId, body: RemoveTask) =>
-      done(read(send(task(packageId) + '/remove', { method: 'POST', body, key: body.key }), Accepted)),
+      done(write(send(task(packageId) + '/remove', { method: 'POST', body, key: body.key }), Accepted)),
     instruct: (packageId: PackageId, body: AddInstruction) =>
       done(
-        read(send(task(packageId) + '/instructions', { method: 'POST', body, key: body.key }), Accepted),
+        write(
+          send(task(packageId) + '/instructions', { method: 'POST', body, key: body.key }),
+          Accepted,
+        ),
       ),
     stop: (packageId: PackageId) =>
       done(
-        read(
+        write(
           send(task(packageId) + '/stop', { method: 'POST', body: {} }),
           StopResult.refine((row) => inSite(row) && row.packageId === packageId),
         ),
       ),
     change: (packageId: PackageId, body: UpdateTask) =>
-      done(read(send(task(packageId), { method: 'PATCH', body }), changed(packageId))),
+      done(write(send(task(packageId), { method: 'PATCH', body }), changed(packageId))),
     restore: (packageId: PackageId) =>
-      done(read(send(task(packageId) + '/restore', { method: 'POST', body: {} }), changed(packageId))),
+      done(write(send(task(packageId) + '/restore', { method: 'POST', body: {} }), changed(packageId))),
     finish: (packageId: PackageId, finished: boolean) =>
       done(
-        read(
+        write(
           send(task(packageId) + '/finish', { method: 'POST', body: { done: finished } }),
           changed(packageId),
         ),
       ),
     setCap: (body: SetSiteCap) =>
-      done(read(send(workspace + '/agent-cap', { method: 'PUT', body }), SiteCap.refine(inSite))),
+      done(write(send(workspace + '/agent-cap', { method: 'PUT', body }), SiteCap.refine(inSite))),
     setSchedule: (body: SetAgentSchedule) =>
       done(
-        read(
+        write(
           send(org + '/agents/schedule', { method: 'PUT', body, organization: true }),
           AgentSchedule.refine((row) => row.organizationId === site.organizationId),
         ),
@@ -237,7 +242,7 @@ export function actionClient(
       required(read(send(task(packageId) + '/review', { method: 'POST', body }), TaskReview)),
     approve: (packageId: PackageId, body: ApproveTask) =>
       done(
-        read(
+        write(
           send(task(packageId) + '/approve', { method: 'POST', body, key: body.key }),
           TaskApproved.refine(
             (row) => inSite(row) && row.packageId === packageId && row.target === body.target,

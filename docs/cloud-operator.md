@@ -79,6 +79,7 @@ Use this profile before the first sale. It cannot settle earlier orders. Retries
    | `rateValidUntil` | Last day of that rate, as a date. After it nothing is sold, so renew the file in time.                |
    | `dataforseo`     | `login` and `password` of the approved DataForSEO account                                             |
    | `openrouter`     | `apiKey` in an object, or `null`                                                                      |
+   | `mail`           | Optional [Connect email](#connect-email) account. Omit to keep delivery off.                          |
 
 2. Add `templates/connect-relay.yaml` from the package to the Compose files you maintain. The proxy ends TLS for `connect.crawlfoundry.com` and forwards to `127.0.0.1:8360`. The service needs outgoing HTTPS to the supplier. `GET /health` answers 200 when database and settings are ready.
 3. Check the agreement locally with `node cf.mjs check-agreement --receipt "$CONTRACT" < agreement.json`. This checks the fields, expiry and readability of the document without Docker or a database. Compare the returned scope with the written terms. The check cannot establish what the supplier agreed to. It records nothing and never opens sales. After approval, record the agreement, set the monthly spending limit and open the sale. The limit also covers installations paired before permanent connections existed. Until it is set they buy nothing new, and orders under way are still settled.
@@ -127,6 +128,39 @@ Each new sale requires a single current agreement for the selling account and pr
 The operator receives an e-mail when the limit is missing, at 80 percent and when a purchase was refused because of it. A refused purchase reserves nothing and is closed on both sides without charge. `close-sales` stops new orders at once, orders under way are finished. `end-agreement` ends the agreement. An answer nobody collects is deleted after seven days.
 
 Compare the supplier invoice with these sales using [`check-invoice --grant`](public/invoice-check.md#check-sales-to-connected-installations), one connection at a time.
+
+## Connect email
+
+Install the mail migrations on the Cloud and update the relay before updating installations. Legacy clients receive the original boolean reply to `mail-ready`. New clients request the list with `templates: true`. Mail calls use no balance, reservation or sales approval. Pairing-only mode offers neither.
+
+1. Verify a separate sending domain in Resend, outside `get-crawlfoundry.com`. Set up SPF, DKIM and DMARC. Disable click and open tracking. Restrict a separate sending key to that domain. Keep Cloud and operator mail on their own account.
+2. Forward HTTPS requests for `/v1/mail/block`, `/v1/mail/unsubscribe/*` and `/v1/mail/webhook` to the relay. Pass the original webhook body and the three `svix-*` headers unchanged. Disable request body, authorization header and mail URL logging at the proxy and tracing service. Allow outbound HTTPS to `api.resend.com`.
+3. Configure the Resend webhook on the relay origin at `/v1/mail/webhook` for `email.sent`, `email.delivered`, `email.bounced`, `email.complained` and `email.suppressed`. Use a dedicated endpoint and synchronize both clocks. Signatures expire after five minutes. Duplicate IDs have no effect.
+4. In the full relay profile add `mail` with `origin` (public HTTPS relay origin), `sender` (verified mailbox), `apiKey` (send only), `webhookSecret` (endpoint signing secret) and `addressKey` (32 independent random bytes as 64 lowercase hex characters). Back up the address key securely and keep it stable across replicas and restores. Losing it breaks suppression, recipient limits and block links. Restart the relay. Legacy SMTP profiles alone leave mail off.
+5. Check the Cloud operator mailbox, its independent outgoing mail and the worker sweep. As `cf_migrate`, record the daily maximum in messages and a short operator reference. Pick a limit within the provider quota. The default and example use 1,000 messages per UTC day. Set at least two and leave room for multiple payers. After a restore explicitly reopen the new epoch.
+
+```sql
+SELECT billing.set_connect_mail(true,1000,'ops-approval');
+```
+
+Use `billing.set_connect_mail(false,1000,'ops-stop')` to close all new mail immediately. For one link use `billing.set_connect_mail(false,NULL,'ops-pause',:grant_id)` and resume with `true`. Review the decisions in `billing.connect_mail_control` ordered by `id`. These switches leave purchases unchanged.
+
+For invitations and transfers, allow outbound DNS and HTTPS on port 443 to public installation hosts. Forward GET `/.well-known/crawl-foundry-origin` and the `X-Crawl-Challenge` header unchanged on the installation. Do not cache or redirect this request. Set the same public origin on the app and market worker. The signed `origin` call negotiates link templates separately. Refresh after changing the address. Proof expires after 15 minutes. The installation limits challenges to 30 per network per minute. A local or unreachable address leaves manual sharing available.
+
+At 80% the relay alerts the operator. Limits include uncertain submissions.
+
+- All deliveries together have a UTC daily ceiling of 200 per paying organization or 80% of the configured total rounded down, whichever is smaller. All its installations count together. Until a live, undisputed top-up without a refund is at least seven days old the payer ceiling is 20 and new payers cannot use the last 20% of the global limit. Each payer can open up to ten active installation links. Existing links remain valid.
+- Account mail has a UTC daily ceiling of 20 per installation in the first seven days of a link, then 100. Reserve eight of 20 messages for password resets, address changes and invitations including transfers. Per recipient allow one every 45 seconds and ten codes or five other messages per rolling 24 hours per installation. The combined cap is 20 codes per payer, 50 codes across payers and 20 across installations for other messages. Count codes separately from other account messages. For comparisons only, ignore case and plus tags, fold Googlemail into Gmail and ignore dots for Gmail.
+- Invitations, transfers, receipts, report questions and report links share a payer limit of 20 per UTC day, reduced to five for payers without a qualifying top-up. They also count toward the installation and overall limits. The recipient limits apply separately to this group, with at most three unanswered invitations or transfers per payer and address, twelve overall, in 30 days. Receipts and reports do not use unanswered slots. A report question requires a verified origin. Allow at most 20 new questions per organization per UTC day and one per address in 30 days. Only a signed choice submitted within 14 days enables reports for that agency and domain. A refusal survives a change of agency name. A signed answer or acceptance of the emailed invitation or transfer frees its slot.
+- Activity and operator notices retain their separate 50 per connection and payer per UTC day, including ten slots reserved for warnings. Unsubscribing affects only these notices.
+- Registration, invitation codes and address changes allow three attempts in 15 minutes. Reset codes last 24 hours and work without the requesting browser. Only the latest three work. Each group allows ten requests per address in 24 hours and, with trusted visitor addresses, three per address and network. Connect retries valid codes and invitations after temporary throttling with the same event ID.
+- Within seven days, two complaints or more than 10% permanent bounces on at least 20 messages pause that payer across links. Review the operator notice and the latest decision for `payer_id` in `billing.connect_mail_control`. After resolving the cause, run `SELECT billing.resume_connect_payer(:payer_id,'ops-review')` as `cf_migrate`. This starts a new observation period. Individual address blocks and manual link pauses remain in force.
+
+A block applies across Connect. The signed link in a message can add or undo a recipient block for 30 days. Only signed feedback matching a relay dispatch can block an address after a permanent bounce, complaint or suppression. Temporary or unclassified bounces do not block. Ignored signed events return HTTP 200. A storage failure returns HTTP 503 for redelivery. Investigate `connect.mail_feedback_failed` promptly. Resend receives the address and message, including any code, with 30 days of retention.
+
+After verifying the recipient’s request and resolving any delivery issue with Resend, use the relay helper `addressMac(addressKey, address)` in a trusted process. As `cf_migrate`, bind only that digest to `SELECT billing.unblock_connect_mail($1)`. A true result means a block was removed. Keep the key and address out of SQL, shell history and logs. A separate notice unsubscribe stays in place.
+
+An uncertain submission counts against the limit. Check `billing.connect_send.confirmed_at` for signed provider confirmation. Never resubmit the message to settle a missing response. The original signed outcome remains stable. The sweep removes delivery records after 30 days, retaining only an opaque replay fingerprint and result for each active grant. Address blocks persist as keyed digests. Check provider retention and privacy terms before enabling delivery.
 
 ## Accept payments
 
@@ -202,6 +236,25 @@ node cf.mjs continue-connect-book TARGET --grant "$NEW_CLOUD_GRANT" --receipt "$
 
 The file is a statement with the destination `epoch`, the previous `sourceEpoch` and `agreement`. Each line adds `id`, `paymentId`, `netCents`, `taxCents`, `taxVersion` and `evidenceHash`. It covers every movement since the first payment, without the 31-day limit. If the book does not fit or anything differs, it stays locked. [ADR 0015](adr/0015-connect-recovery.md) explains the limits.
 
+## Sell agent runs in the Cloud app
+
+Check resale rights and customer disclosures, then [isolate the key and set up the agent login](public/agent-key.md), test the new OpenRouter key, enter the exchange rate including purchase fees and set monthly limits here and at the provider. Use the resulting `accountHash` to prepare, review and record the `cloud` agreement for `openrouter` with products `agent` and `visibility` and uses `wallet`, `app` and `export` only where authorized.
+
+```sh
+node cf.mjs model-account --home "$INSTANCE"
+# Review agreement.json against the written contract and the account above
+node cf.mjs record-agreement --home "$INSTANCE" --receipt "$CONTRACT" --confirm < agreement.json
+node cf.mjs open-sales --home "$INSTANCE" --channel cloud --supplier openrouter --confirm
+node cf.mjs agent-start --home "$INSTANCE" --slots 2 --confirm
+```
+
+Repeat `agent-start` after updates, omitting `--slots` to keep the saved value (1–8, default 2). While other organizations wait, each gets at most half the slots rounded down, with a minimum of one.
+
+```sh
+# Stop new Cloud sales for this provider
+node cf.mjs close-sales --home "$INSTANCE" --channel cloud --supplier openrouter --confirm
+```
+
 ## Approve model orders
 
 `maker_instruction` delivers one proposal for one task through the API. It is off by default and has no schedule. The seller approval covers one workspace, one fixed model and at most 24 hours. Verify the seller approval, the model terms and the customer disclosure in this order.
@@ -222,3 +275,21 @@ Only a saved proposal with a matching receipt charges the wallet. Without a prop
 ## Welcome credit
 
 The campaign starts off. In a hosted Cloud, open **Settings → Registration → Starting balance**. Before enabling it, set an overall budget and daily and monthly limits. Each new claim reserves room for both €5 stages. The second stage requires a successful top-up of at least €10 in net credit within 30 days. Saving the settings does not credit existing accounts. `welcome-owner` records that one person owns the accounts of a Cloud, relay and local installation. It returns a `binding` first and needs `--binding HASH --receipt FILE --confirm` after the review. It credits nothing.
+
+## Daily operator checks
+
+Only an operator session can use these routes under `/api/v1/operator`. Keep the second factor enabled. API keys and MCP have no access. Check `GET /board` first. Treat a missing section or `complete=false` as unknown. Compare the welcome budget with daily, monthly and overall caps. Check the Connect limit at 80% and after any refusal.
+
+Use `GET /figures?from=…&until=…` for up to 31 days. Use Unix milliseconds in UTC, including the start and excluding the end. Rows with activity appear in `daily`. Amounts are EUR cents. Revenue follows captures from paid lots. Gift-funded captures, including goodwill, stay separate. Margin subtracts supplier cost from revenue. A failed delivery with a known supplier charge contributes to lost cost. A direct account has costs and no platform revenue. Open maxima measure exposure and can include a confirmed partial cost. Wallet balance and reserved credit are current stocks and must never be added to revenue. `balanceGiftCents` is the part of `balanceCents` remaining from welcome gifts, bonuses and goodwill credit. In welcome reviews, `address` calls for an address check and `refund` for a check of the payment that earned the bonus.
+
+Use `GET /causes?since=…` with a UTC timestamp in milliseconds from the last 31 days. It shows up to 50 groups by state and reason. Unresolved runs count even before that timestamp. Failed and stalled runs count from that timestamp. A run counts once. The combined maximum is null for a group without a price. Send the same state, timestamp and reason to `POST /runs`, using `none` for a missing reason. Start with a null cursor, then pass the last row's `startedAt`, `id` and `kind` in the cursor while `more` is true. Omitting the reason preserves the time filter for every state. The organization's `open` totals cover all queued, running and unresolved runs.
+
+Reconcile against receipts, not allowance counters. The direct provider counter measures the installation's own allowance. Cloud keyword orders retain the supplier amount on the order. The Connect supply cap includes open exposures. A late invoice may correct a previous day's figures. Keep the sale ID when checking charges on a linked installation. Never resend an uncertain purchase. Follow the existing reconciliation instructions above. For queued work check the oldest ready job and the worker heartbeat. Runs still queued or running after one hour merit inspection.
+
+Stop the affected channel and supplier before investigating further sales. **Stop all** (`POST /sales/stop-all` with `{"confirmed":true}`) blocks new supplier purchases through Cloud and Connect, including individual approvals without a switch. It also blocks unsent requests at the final sales check. It cannot recall requests already sent. Settlement continues. **Paid Cloud audits and wallet top-ups remain available.** The response field `closed` counts each channel and supplier combination closed by this action once, including those without a previous switch. Repeating the stop returns zero.
+
+Check the agreement, account and usage rights before running `open-sales` on the server. Decreasing the Connect limit below current usage blocks new purchases. The first limit and increases require a fresh password check and the operator's app code when enabled. Reload after a conflict. The system journal records changes. No relay protocol change or new pairing is required.
+
+For goodwill credit confirm the organization and reason, then reuse one request ID for all retries. The ceiling is €500 per grant. Check the organization's activity before starting a new grant.
+
+Configure and test outbound email. The worker queues one report for the preceding UTC day, including deposits, revenue, gifts used, goodwill granted, supplier cost, margin, paid failures, failed runs and new accounts. The default is on in Cloud and off for self-hosting. `POST /daily` with `{"enabled":false}` disables future reports only. If the report is missing, check the worker, the operator address and the mail queue. The report uses local mail delivery and sends no financial details to the relay.

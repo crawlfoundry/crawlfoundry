@@ -1,8 +1,8 @@
 // node apps/external-agent/computer/build.mjs
 // Bundles our own code and collects the Docker context in computer/dist.
 import { build } from 'esbuild'
-import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { copyFile, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { join, resolve, sep } from 'node:path'
 
 const here = import.meta.dirname
 const root = resolve(here, '../../..')
@@ -21,9 +21,10 @@ const result = await build({
   legalComments: 'eof',
 })
 // Nothing but our own source and zod may end up next to a provider sign-in.
+const allowed = [resolve(here, '../src/computer'), await realpath(join(root, 'node_modules/zod'))]
 if (
   Object.keys(result.metafile.inputs).some(
-    (path) => !/^(apps\/external-agent\/src\/computer|node_modules\/(.*\/)?zod)\//.test(path),
+    (path) => !allowed.some((dir) => resolve(root, path).startsWith(dir + sep)),
   ) ||
   Object.values(result.metafile.outputs).some((file) =>
     file.imports.some((entry) => !entry.path.startsWith('node:')),

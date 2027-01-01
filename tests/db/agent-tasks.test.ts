@@ -189,4 +189,6 @@ await test('the board reports an extra free task only when a second page exists'
   const last = await taskBoard(t.app, owner, a, 300)
   assert.deepEqual([first.more, first.free.length, last.more, last.free.length], [true, 300, false, 1])
   assert.equal(new Set([...first.free, ...last.free].map((task) => task.packageId)).size, 301)
+  assert.deepEqual([first.tasks.length, last.tasks.length], [300, 1])
+  assert.equal(new Set([...first.tasks, ...last.tasks].map((task) => task.packageId)).size, 301)
 })

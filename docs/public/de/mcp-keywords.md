@@ -1,8 +1,18 @@
 # Keywords über MCP und API
 
+[Google-Fragen in der Keyword-Recherche](keyword-discovery.md#fragen-finden) zeigen Suchen bei Google. KI-Suchanfragen sind die Suchen eines Modells beim Antworten.
+
+Wenn du beim Anlegen Gerät oder Ort weglässt, gelten die Vorgaben der Website. Mit `both` speicherst du je Gerät ein Keyword. Mit `location: null` wählst du das ganze Land. Für die nächste Preisvorschau gilt die eingestellte Suchtiefe, außer du gibst eine andere an. Bestehende Keywords, Zeitpläne und bestätigte Käufe bleiben gleich.
+
 Ein [verbundenes Programm](mcp.md) liest die gespeicherten Keywords einer Website, findet, was sich lohnt, und hält Listen, Status und Notizen aktuell. Lesen und Ändern kosten nichts. Den Preis fehlender Kennzahlen nennt `keyword_data_preview`, bevor etwas gekauft wird.
 
 In `keywords_list` zeigen dir `rows` und `details` unter `serpLinks` die Durchschnittswerte der ersten zehn Treffer. `links` zählt Links und `domains` verweisende Domains. Wenn vorhanden, zählt `follow` die Follow-Links. `rank` und `domainRank` geben die Stärke von Seite und Domain auf einer Skala von 0 bis 1.000 an. `additionalIntents` nennt weitere Suchabsichten, etwa `local` für die Suche vor Ort. Beim Filtern zählt weiter die Hauptabsicht `intent`. Fehlt eine Angabe, ist sie unbekannt.
+
+Mit `filter.question=true` findest du in `keywords_list` Fragen, mit `false` die übrigen Keywords. Für intelligente Listen nutze `{"field":"question","operator":"yes"}` oder `no`. Im Export heißt die Spalte `question`.
+
+Mit `keywords_save` und `action=from_questions` oder `POST /api/v1/sites/{siteId}/keywords/from-questions` speicherst du 1 bis 200 beobachtete `promptIds` kostenlos. `list` ist der Name einer neuen oder vorhandenen manuellen Liste. Ohne Namen bleibt die Zuordnung unverändert. Du brauchst `read` für KI-Sichtbarkeit und `write` für Keywords. `saved` zählt auch wiederverwendete Keywords. `refused` nennt `promptId` und `reason`, etwa `too_long` über 180 Zeichen. Mit beiden Leserechten liefert `details` bei einem Treffer `question` mit `id` und `lists`.
+
+Mit `filter.serp` und `{"type":"ai_overview","present":true}` findest du Keywords mit einer KI-Übersicht in der letzten Messung. Mit `false` findest du nur bestätigte Treffer ohne KI-Übersicht. Unbekannte und ungemessene Ergebnisse bleiben bei beiden Filtern außen vor.
 
 ## So fragst du
 
@@ -37,21 +47,34 @@ Suchvolumen, Schwierigkeit und Positionen kommen von einem Datenlieferanten. Ein
 
 Mit einem [zweiten Datenanbieter](providers.md#verbundene-programme) kann die Vorschau eine Position `second_source` enthalten: Kennzahlen von SE Ranking für Keywords ohne Suchvolumen oder für alle, wenn SE Ranking zuerst kommt. Eine Bestätigung kauft beide Positionen, das Budget zählt beide, und `runs` nennt für jede einen Lauf. Der Preis der zweiten Position deckt die Lücken, die bleiben können. Gekauft werden nur die, die wirklich bleiben. Kommt SE Ranking zuerst und dürfen Programme es nicht nutzen, lehnt die Vorschau mit `not_shared` ab und kauft nichts.
 
+Für ein Keyword nutze `keywords_site_read` mit `view: results` oder `moves`. Wähle `target_pages` für Zielseiten oder `export` für eine Datei. Zum Löschen eines Keywords nutze `keywords_site_delete` mit `action: delete`. Zum Wiederherstellen nutze `keywords_site_write` mit `action: restore`. Für Listen heißen die Aktionen `list_delete` und `list_restore`. Das gleiche Muster gilt für `tag`, `topic` und `view`.
+
+Wähle in `keywords_site_delete` die Aktion `tag_delete`, `topic_delete` oder `view_delete`. Zum Zurückholen nutzt du `keywords_site_write` mit `tag_restore`, `topic_restore` oder `view_restore`. Gib je nach Auswahl `tagId`, `topic` oder `viewId` an.
+
 ## REST-Pfade
+
+Mit `keyword_groups_list` und `view: preview` oder `POST /keywords/lists/preview` siehst du die Vorschau einer Liste. Nutze danach `keyword_groups_save`. Zum Anlegen wählst du als `action` den Wert `list_add`, `tag_add` oder `view_add`. Zum Ändern nimmst du `list_change`, `tag_change` oder `view_change`. Mit `topic_rename` benennst du ein Thema um, mit `stages_save` speicherst du die Status.
 
 Alle Pfade stehen unter `/api/v1/sites/{siteId}`.
 
-| Pfad                                                                                       | Inhalt                                                             |
-| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
-| `GET` und `POST /keywords`, `GET` und `PATCH /keywords/{keywordId}`                        | Keywords finden, anlegen, lesen und ändern                         |
-| `POST /keywords/bulk`, `/keywords/lookup`                                                  | Mehrere ändern, prüfen, welche Begriffe es gibt                    |
-| `GET /keywords/insights/…`                                                                 | `chances`, `summary`, `overlaps`, `groups`, `compare` und weitere  |
-| `GET /keywords/{keywordId}/history`, `/results`, `/moves`                                  | Verlauf, gespeicherte Ergebnisseite und was sich darauf bewegt hat |
-| `POST /keywords/{keywordId}/readings`                                                      | Einen eigenen Messwert eintragen                                   |
-| `GET /keywords/target-pages`                                                               | Zielseiten mit ihren Keywords                                      |
-| `/keywords/lists`, `/tags`, `/topics`, `/stages`, `/views`                                 | Gruppen lesen, anlegen und ändern                                  |
-| `DELETE /keywords/{keywordId}` und `POST …/restore`, ebenso für Listen, Tags und Ansichten | 30 Tage Papierkorb und zurück                                      |
-| `DELETE /keywords/topics?topic=…` und `POST /keywords/topics/restore`                      | Ein Thema löschen und zurückholen                                  |
-| `GET /keywords/export`                                                                     | Eine Auswahl als CSV, Excel oder JSON                              |
+| Pfad                                                                                                | Inhalt                                                                                                |
+| --------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `GET` und `POST /keywords`, `GET` und `PATCH /keywords/{keywordId}`                                 | Keywords finden, anlegen, lesen und ändern                                                            |
+| `POST /keywords/bulk`, `/keywords/lookup`                                                           | Mehrere ändern, prüfen, welche Begriffe es gibt                                                       |
+| `GET /keywords/insights/…`                                                                          | `chances`, `summary`, `overlaps`, `groups`, `spread`, `scatter`, `matrix`, `opportunities`, `compare` |
+| `GET /keywords/{keywordId}/history`, `/keywords/{keywordId}/results`, `/keywords/{keywordId}/moves` | Verlauf, gespeicherte Ergebnisseite und was sich darauf bewegt hat                                    |
+| `POST /keywords/{keywordId}/readings`                                                               | Einen eigenen Messwert eintragen                                                                      |
+| `GET /keywords/target-pages`                                                                        | Zielseiten mit ihren Keywords                                                                         |
+| `GET` und `POST` · `/keywords/lists`, `/keywords/tags`, `/keywords/views`                           | Listen, Tags und gespeicherte Ansichten                                                               |
+| `PATCH /keywords/lists/{listId}`, `PATCH /keywords/tags/{tagId}`, `PATCH /keywords/views/{viewId}`  | Einzelnen Eintrag ändern                                                                              |
+| `GET /keywords/topics`, `PATCH /keywords/topics`, `GET /keywords/stages`                            | Themen und Status                                                                                     |
+| `PUT /keywords/stages`                                                                              | Status speichern                                                                                      |
+| `DELETE /keywords/{keywordId}` und `POST …/restore`, ebenso für Listen, Tags und Ansichten          | 30 Tage Papierkorb und zurück                                                                         |
+| `DELETE /keywords/topics?topic=…` und `POST /keywords/topics/restore`                               | Ein Thema löschen und zurückholen                                                                     |
+| `GET /keywords/export`                                                                              | Eine Auswahl als CSV, Excel oder JSON                                                                 |
 
 Statt `{keywordId}` kannst du den Begriff schreiben. Gibt es ihn für mehrere Länder oder Geräte, nennt die Antwort sie. Breite Listen antworten mit einer kurzen Auswahl der Spalten, die für die meisten Fragen reicht. Mit `fields` nennst du die Spalten selbst, etwa `phrase,cpc,lists`, und `all` liefert alle.
+
+## KI-Anfragen, geschätzt
+
+`keywords_list` und `GET /keywords` liefern `aiRequests` mit `estimate`, `engine` und `observedAt` in Millisekunden. Mit `filter.aiRequestsMin` und `filter.aiRequestsMax` grenzt du den Bereich einschließlich beider Grenzen ein. Fehlende Werte fallen heraus. Eine 0 zählt. Die Kurzfassung enthält `aiRequests` auch ohne `fields`. Bei `null` fordere mit `fields` auch `aiRequestsReason` an. `unknown` bedeutet keine verfügbare Messung, `not_reported` eine Antwort ohne Zahl. Der Export enthält Schätzung und Monat. Das Lesen löst keinen Kauf aus.

@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react'
-import type { KeywordRow } from '@crawlfoundry/contracts/keywords'
+import { eligibleKeywords, type KeywordRow } from '@crawlfoundry/contracts/keywords'
 import type { KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
+import { RequestError } from './api.ts'
+import { LoadProblem } from './evidence.tsx'
 import { usePage } from './context.ts'
 import { euro } from './order-money.tsx'
+import { KeywordSkips } from './keyword-orders-review.tsx'
 import { DataOrder } from './keyword-data-order.tsx'
 import { KeywordOrderButton, OrderWindow, type OrderAccess } from './keyword-orders.tsx'
 
@@ -35,7 +38,8 @@ function usePrice(status: OrderAccess, rows: KeywordRow[]) {
     rows.every((row) => row.location === null) &&
     new Set(rows.map((row) => row.market + '/' + row.language)).size === 1
   const key = ready ? previewKey(site.workspaceId, rows) : ''
-  const [found, keep] = useState<{ key: string; quote: KeywordQuote | null }>()
+  const [found, keep] = useState<{ key: string; quote?: KeywordQuote; error?: unknown }>()
+  const [attempt, repeat] = useState(0)
   useEffect(() => {
     if (!key) return
     const cached = kept.get(key)
@@ -57,29 +61,56 @@ function usePrice(status: OrderAccess, rows: KeywordRow[]) {
           targets: rows.map(({ id, version }) => ({ id, version })),
         })
         .then((quote) => {
-          if (quote.workspaceId !== site.workspaceId) throw new Error('forbidden')
+          if (quote.workspaceId !== site.workspaceId) throw new RequestError('forbidden')
           kept.set(key, quote)
           if (live) keep({ key, quote })
         })
-        .catch(() => live && keep({ key, quote: null }))
+        .catch((error: unknown) => live && keep({ key, error }))
     }, 700)
     return () => {
       live = false
       window.clearTimeout(timer)
     }
     // The key holds every row id and version.
-  }, [key, client, site.workspaceId])
-  return found?.key === key ? found.quote : undefined
+  }, [key, client, site.workspaceId, attempt])
+  const current = found?.key === key ? found : undefined
+  return { quote: current?.quote, error: current?.error, retry: () => repeat((n) => n + 1) }
 }
 
 // The data purchase button with its price next to it, before the click. With a second supplier
 // one price covers both: the leading one and, for what it has no value for, the other one.
 export function PricedOrder(props: Priced) {
   const { t } = usePage()
+  const { eligible, skipped } = eligibleKeywords(props.rows, props.tracking ? 'tracking' : 'metrics')
+  if (!props.rows.length || props.rows.length > 100) return null
+  return (
+    <>
+      <KeywordSkips skipped={skipped} />
+      {eligible.length === 0 && !props.tracking && !props.matrix && (
+        <KeywordOrderButton
+          status={props.status}
+          rows={props.rows}
+          tracking={false}
+          disabled={props.disabled}
+          head={props.head}
+        />
+      )}
+      {eligible.length > 0 && (
+        <EligiblePrice
+          {...props}
+          rows={eligible}
+          selection={props.rows}
+          label={props.matrix ? t('klEnrichCount', { count: eligible.length }) : props.label}
+        />
+      )}
+    </>
+  )
+}
+function EligiblePrice(props: Priced & { selection: KeywordRow[] }) {
+  const { t } = usePage()
   const [other, show] = useState(false)
   const { status, rows, disabled, tracking, label } = props
   if (tracking || !status.figures) return <SinglePrice {...props} />
-  if (!rows.length || rows.length > 100) return null
   const first = status.data?.enabled === true
   const missing = rows.every((row) => !row.metrics)
   return (
@@ -95,9 +126,10 @@ export function PricedOrder(props: Priced) {
         rows={rows}
         label={label ?? t(missing ? 'kdoMissing' : 'koRequest', { count: rows.length })}
         disabled={disabled}
+        head={props.head}
         other={status.allowed ? () => show(true) : undefined}
       />
-      {other && <OrderWindow status={status} rows={rows} close={() => show(false)} />}
+      {other && <OrderWindow status={status} rows={props.selection} close={() => show(false)} />}
     </>
   )
 }
@@ -105,31 +137,45 @@ type Priced = {
   status: OrderAccess
   rows: KeywordRow[]
   disabled: boolean
+  matrix?: boolean
   tracking?: boolean
   label?: string | undefined
   // Asks again for current figures too.
   fresh?: boolean
+  head?: 'icon' | 'main' | undefined
 }
-function SinglePrice({ status, rows, disabled, tracking = false, label }: Priced) {
+function SinglePrice({
+  status,
+  rows,
+  selection,
+  disabled,
+  tracking = false,
+  label,
+  head,
+}: Priced & { selection: KeywordRow[] }) {
   const { t, locale } = usePage()
-  const quote = usePrice(status, tracking ? [] : rows)
+  const { quote, error, retry } = usePrice(status, tracking ? [] : rows)
   if (!status.allowed || !rows.length || rows.length > 100) return null
+  const cost = quote && (
+    <span className="kl-price" title={t('klPriceHint')}>
+      {quote.maximumCents
+        ? t('klPriceAbout', { price: euro(quote.maximumCents, locale) })
+        : t('klPriceNone')}
+    </span>
+  )
   return (
     <span className="kl-priced">
       <KeywordOrderButton
         status={status}
-        rows={rows}
+        rows={selection}
         tracking={tracking}
-        disabled={disabled}
+        disabled={disabled || error !== undefined}
         label={label}
+        head={head}
+        note={head && (cost ?? undefined)}
       />
-      {quote && (
-        <span className="kl-price" title={t('klPriceHint')}>
-          {quote.maximumCents
-            ? t('klPriceAbout', { price: euro(quote.maximumCents, locale) })
-            : t('klPriceNone')}
-        </span>
-      )}
+      {!head && cost}
+      {error !== undefined && <LoadProblem priceCheck error={error} retry={retry} />}
     </span>
   )
 }

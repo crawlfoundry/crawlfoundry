@@ -417,6 +417,7 @@ await test('schedule alerts', async (suite) => {
   type Counts = {
     errors: number
     rules: Record<string, number>
+    assets?: boolean
     version?: number
     coverage?: string
     limit?: number
@@ -447,9 +448,19 @@ await test('schedule alerts', async (suite) => {
     await t.admin.query(
       `INSERT INTO jobs.operation(id,organization_id,workspace_id,customer_id,actor,input,created_at,status,
          result_id,price_version,access_revision,automation_schedule_id,scheduled_at,number)
-       SELECT $1,w.organization_id,w.id,w.customer_id,$6,jsonb_build_object('mode','http','pageLimit',$5::int),
+       SELECT $1,w.organization_id,w.id,w.customer_id,$6,jsonb_build_object('mode','http','pageLimit',$5::int)||$9::jsonb,
          $3,'completed',$7,1,'stamp',$2,$3,$8 FROM app.workspace w WHERE w.id=$4`,
-      [operation, id, slot, site, limit, editor.subject, result, ++revision],
+      [
+        operation,
+        id,
+        slot,
+        site,
+        limit,
+        editor.subject,
+        result,
+        ++revision,
+        counts.assets ? { assets: true } : {},
+      ],
     )
     await t.admin.query(
       `INSERT INTO data.audit(id,workspace_id,operation_id,domain,revision,checked_at,page_limit,pages_checked,
@@ -470,6 +481,17 @@ await test('schedule alerts', async (suite) => {
         {
           version: 1,
           checked: 10,
+          ...(counts.assets && {
+            assets: {
+              checked: 2,
+              unchecked: 0,
+              limit: 0,
+              robots: 0,
+              throttled: 0,
+              unreachable: 0,
+              restricted: 0,
+            },
+          }),
           errors,
           affected,
           rules,
@@ -516,6 +538,22 @@ await test('schedule alerts', async (suite) => {
     })
     await audited(plan.id, a, { errors: 7, rules: { http_error: 7 } })
     assert.equal((await alerts(plan.id)).length, 1, 'the limit was already reached')
+  })
+
+  await suite.test('the first file check keeps the earlier audit as the alert baseline', async () => {
+    const plan = await svc.createSchedule(manager, a, audit([rule('errors_min', 5)]))
+    await audited(plan.id, a, { errors: 1, rules: { http_error: 1 }, version: 13 })
+    await audited(plan.id, a, {
+      errors: 7,
+      rules: { http_error: 5, asset_broken: 2 },
+      version: 14,
+      assets: true,
+    })
+    assert.partialDeepStrictEqual((await alerts(plan.id))[0]?.detail, {
+      metric: 'errors_min',
+      before: 1,
+      now: 5,
+    })
   })
 
   await suite.test('score_drop fires for the same scope and rule set only', async () => {

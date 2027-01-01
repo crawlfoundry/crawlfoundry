@@ -44,7 +44,7 @@ function controller(t: TestContext) {
     export * from 'fs'
     export const statfsSync = () => ({
       bsize: 4096,
-      bavail: (process.env.ENGINE === 'disk' ? 3 : 8) * 1024 ** 2 / 4,
+      bavail: (process.env.ENGINE === 'full' ? 1 : process.env.ENGINE === 'disk' ? 3 : 8) * 1024 ** 2 / 4,
     })
   `,
   )
@@ -86,6 +86,11 @@ function controller(t: TestContext) {
       const ok = (stdout = '') => ({ status: 0, stdout })
       const engine = process.env.ENGINE
       appendFileSync(join(import.meta.dirname, 'commands'), args.join(' ') + '\\n')
+      if (args[0] === 'compose' && existsSync(join(import.meta.dirname, 'images/published.json'))) {
+        const { computer } = JSON.parse(readFileSync(join(import.meta.dirname, 'images/published.json')))
+        if (options.env.CF_COMPUTER_PACKAGE !== 'oci://' + computer.package)
+          throw new Error('Missing pinned computer package')
+      }
       if (engine === 'missing')
         return { status: null, error: Object.assign(new Error(), { code: 'ENOENT' }) }
       if (args[0] === 'context') return ok('unix:///mock')
@@ -126,6 +131,7 @@ function controller(t: TestContext) {
       if (args.at(-1) === 'src/operator.mjs') {
         appendFileSync(join(import.meta.dirname, 'commands'), options.input + '\\n')
         if (engine === 'migration' && JSON.parse(options.input).action === 'migrate') return {status:1}
+        if (engine === 'code' && JSON.parse(options.input).action === 'code') return {status:1}
         return ok(JSON.stringify({ code: 'ticket' }))
       }
       if (args[0] === 'volume') {
@@ -225,6 +231,11 @@ function controller(t: TestContext) {
       JSON.stringify({
         platforms: ['linux/amd64', 'linux/arm64'],
         images,
+        computer: {
+          image: 'registry.example:5000/crawlfoundry/computer@sha256:' + hash,
+          package: 'registry.example:5000/crawlfoundry/computer-package@sha256:' + hash,
+          source: hash,
+        },
         ...(renderer && { renderer, rendererSource: hash }),
       }),
     )
@@ -436,12 +447,18 @@ await test('schema 641 service files upgrade together and restart with the isola
   const crawl = template('site-crawl.yaml')
   const previous = compose
     .replaceAll('\r\n', '\n')
+    .replace(/^ +CF_COMPUTER_.*\n/gm, '')
     .replace('      CF_JAVASCRIPT_STATE: ${CF_JAVASCRIPT_STATE:-missing}\n', '')
     .replace(/ {2}backup:\n[\s\S]*?(?= {2}valkey:\n)/, '')
     .replace(/^ {2}backup-(key|password|profile): .*\n/gm, '')
     .replace('  backups:\n  backup-check:\n', '')
-  const isolated = agent
+    // The page fetcher had half the memory up to 0.0.6.
+    .replace('    mem_limit: 512m\n    volumes: [bridge:', '    mem_limit: 256m\n    volumes: [bridge:')
+  const single = agent
     .replaceAll('\r\n', '\n')
+    .replace(/^ +CF_COMPUTER_.*\n/gm, '')
+    .replace('      CF_AGENT_SLOTS: ${CF_AGENT_SLOTS:-2}\n', '')
+  const isolated = single
     .replace(/^ {4}volumes: \[agent-catalog:.*\]\n/gm, '')
     .replace('volumes:\n  agent-catalog:\n', '')
   const files = [
@@ -454,6 +471,11 @@ await test('schema 641 service files upgrade together and restart with the isola
     writeFileSync(join(home, file), old)
   }
   assert.equal(sameServices(services, templates), true)
+  // 0.0.6 shipped the agent service without a setting for its slots.
+  assert.notEqual(single, isolated)
+  writeFileSync(join(home, 'agent.yaml'), single)
+  assert.equal(sameServices(services, templates), true)
+  writeFileSync(join(home, 'agent.yaml'), isolated)
   for (const [file, old] of files) {
     writeFileSync(join(home, file), old + ' ')
     assert.equal(sameServices(services, templates), false)
@@ -519,6 +541,37 @@ await test('a migration attempt permanently closes automatic volume recovery', a
   const intact = await run(args)
   assert.equal(intact.status, 0, intact.stderr)
   assert.doesNotMatch(intact.trace, /volume rm/)
+})
+
+await test('low disk space stops a fresh install before download or provisioning', async (t) => {
+  const { home, run, publish } = controller(t)
+  publish()
+  const result = await run(['install', '--origin', 'http://127.0.0.1:1'], 'full', 'installer')
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /At least 2 GiB/)
+  assert.doesNotMatch(result.trace, / pull | up |"action":"migrate"/)
+  assert.equal(existsSync(home), false)
+})
+
+await test('install resumes the same instance after startup but before setup code delivery', async (t) => {
+  const { home, run, publish } = controller(t)
+  publish()
+  const args = ['install', '--origin', 'http://127.0.0.1:1']
+  const interrupted = await run(args, 'code', 'installer')
+  assert.equal(interrupted.status, 1)
+  assert.match(interrupted.trace, /"action":"migrate"[\s\S]*--no-deps proxy\n[\s\S]*"action":"code"/)
+  const config = join(home, 'instance.json')
+  const before = readFileSync(config, 'utf8')
+  const wrong = await run([...args, '--upstream', '3112'], 'ready', 'installer')
+  assert.equal(wrong.status, 1)
+  assert.match(wrong.stderr, /same package and settings/)
+  assert.doesNotMatch(wrong.trace, /volume rm|"action":"migrate"/)
+  const resumed = await run(args, 'ready', 'installer')
+  assert.equal(resumed.status, 0, resumed.stderr)
+  assert.match(resumed.stdout, /one-time setup code/)
+  assert.doesNotMatch(resumed.trace, /volume rm| down /)
+  assert.equal(readFileSync(config, 'utf8'), before)
+  assert.equal(existsSync(join(home, 'initializing')), false)
 })
 
 await test('an offline install with cached images keeps website crawls and suggestions off', async (t) => {

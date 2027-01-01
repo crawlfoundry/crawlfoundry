@@ -48,9 +48,14 @@ const group = z.object({
 function monthsOf(raw: z.infer<typeof row>): TrendMonth[] {
   const now = new Date().toISOString().slice(0, 7)
   const months = new Map<string, number>()
+  const conflicts = new Set<string>()
   for (const { year, month, search_volume } of raw.keyword_info?.monthly_searches ?? []) {
     const name = `${year}-${String(month).padStart(2, '0')}`
-    if (search_volume !== null && name < now) months.set(name, search_volume)
+    if (search_volume === null || name >= now || conflicts.has(name)) continue
+    if (months.has(name) && months.get(name) !== search_volume) {
+      conflicts.add(name)
+      months.delete(name)
+    } else months.set(name, search_volume)
   }
   return [...months].sort(([a], [b]) => a.localeCompare(b)).map(([month, volume]) => ({ month, volume }))
 }

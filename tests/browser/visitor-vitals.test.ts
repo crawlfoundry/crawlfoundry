@@ -8,6 +8,7 @@ import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { periodPicker } from './period.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 await test('stored visitor vitals switch metrics and device evidence without fetching new measurements', async () => {
   const { providers, calls } = analyticsFixture()
@@ -80,8 +81,8 @@ await test('stored visitor vitals switch metrics and device evidence without fet
   assert.equal(await detail.locator('.vv-context .figure').innerText(), '0,93 s')
   await metric('TTFB').click()
   assert.equal(await detail.locator('.vv-context .figure').innerText(), '410 ms')
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await screens('visitor-vitals-devices')
   await page.setViewportSize({ width: 1280, height: 940 })
   await page.evaluate(() => {

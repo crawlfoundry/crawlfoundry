@@ -39,6 +39,7 @@ export const BulkTarget = z
 // Undefined: no public domain and no page that can be looked up.
 export function readBulkTarget(input: string): string | undefined {
   const text = input.trim()
+  if (/\p{Cc}/u.test(text)) return
   const whole = /^https?:\/\//i.test(text)
   const url = URL.parse(whole ? text : 'https://' + text)
   const host = MarketDomain.safeParse(url?.hostname.replace(/\.$/, '')).data
@@ -169,12 +170,14 @@ export const BulkSaved = z.strictObject({
   missing: z.int().min(0),
 })
 
-// Checks of the same name are one list. A check without a name is a list of its own, called #
-// and its number.
+// A tab cannot occur in a stored name. Only names resembling check numbers need a tag.
+export const checkTag = '#check\t'
+export const nameTag = '#name\t'
+export const checkNumber = /^#[1-9][0-9]{0,9}$/
 export const CheckList = z.string().trim().min(1).max(64)
 export const CheckedFilter = z.strictObject({
   list: CheckList.optional().describe(
-    'Only targets of the checks with this name. # and its number for a check without a name.',
+    'Use the exact name from lists. A check without a name has its own list.',
   ),
   ...figureFilter,
 })

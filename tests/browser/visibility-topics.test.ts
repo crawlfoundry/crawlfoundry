@@ -11,6 +11,7 @@ import { visibilityRows } from '../db/visibility-rows.ts'
 import { pictures } from './browser.ts'
 import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 const day = 86_400_000
 const rivals = ['Beet & Balkon', 'Pflanzenhof', 'Hortus24', 'Grünkraft']
@@ -398,17 +399,18 @@ await test('topics show their share, move without a jump and can be put right', 
   await click('Marke')
   await dialog.getByText('So nennen Antworten deine Marke').waitFor()
   const spelling = await size(dialog)
-  await dialog.getByPlaceholder('Weitere Schreibweise').fill('Garten Haus')
-  await dialog.getByPlaceholder('Weitere Schreibweise').press('Enter')
+  const spellings = dialog.getByRole('textbox', { name: 'Weitere Schreibweise' })
+  await spellings.fill('Garten Haus')
+  await spellings.press('Enter')
   await dialog.getByPlaceholder('Nicht mitzählen').fill('GartenHaus Podcast')
   await dialog.getByPlaceholder('Nicht mitzählen').press('Enter')
   assert.deepEqual(await size(dialog), spelling)
   await look('marke')
   await dialog.getByRole('button', { name: /^Wettbewerber/u }).click()
-  await dialog.getByText('beetbalkon.example').waitFor()
+  await dialog.getByRole('button', { name: /^beetbalkon\.example/u }).click()
   assert.deepEqual(await size(dialog), spelling, 'the other half moves the window')
-  await dialog.getByPlaceholder('Weitere Schreibweise').first().fill('Beet und Balkon')
-  await dialog.getByPlaceholder('Weitere Schreibweise').first().press('Enter')
+  await spellings.fill('Beet und Balkon')
+  await spellings.press('Enter')
   await look('wettbewerber')
   await dialog.getByRole('button', { name: 'Speichern und neu zählen' }).click()
   await page.getByText(/^Schreibweisen gespeichert\./u).waitFor()
@@ -475,10 +477,10 @@ await test('topics show their share, move without a jump and can be put right', 
   await look('eine-messung')
   await page.getByRole('searchbox', { name: 'Thema suchen' }).fill('')
 
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await table.getByRole('columnheader', { name: 'Monthly searches' }).waitFor()
   await look('english')
-  await click('Change language · DE')
+  await switchLanguage(page, 'DE')
 
   await admin.query('DELETE FROM data.visibility_topic WHERE workspace_id=$1', [a])
   await page.reload()

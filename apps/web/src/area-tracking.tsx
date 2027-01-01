@@ -1,6 +1,16 @@
 import './local-rankings.css'
 import { useEffect, useRef, useState } from 'react'
-import { ActionMenu, Button, Dialog, Loading, Notice, PageHeader, PagePeriod } from '@crawlfoundry/ui'
+import {
+  ActionMenu,
+  Button,
+  Dialog,
+  Loading,
+  Notice,
+  PageHeader,
+  PagePeriod,
+  ToolButton,
+  HeadNote,
+} from '@crawlfoundry/ui'
 import {
   areaMaxKeywords,
   type LocalOverview,
@@ -18,15 +28,17 @@ import { exportPlan } from './area-export.ts'
 import { AreaImport } from './area-import.tsx'
 import { KeywordTable } from './area-keywords.tsx'
 import { useEndedRun, useGridRun, type EndedRun } from './area-measure.tsx'
-import { PlaceCards, Toast, usePlaceActions } from './area-places.tsx'
+import { PlaceCards, usePlaceActions } from './area-places.tsx'
+import { Price } from './order-money.tsx'
 import { runFacts, startsNow } from './area-run.tsx'
-import { usePlansAreas } from './area-plan.tsx'
+import { usePlanRoom, usePlansAreas } from './area-plan.tsx'
 import { useAreaTabs } from './area-tabs.ts'
-import { liveReadings, placeCode, type Device } from './area-view.ts'
+import { liveReadings, placeCode, rowFits, type Device, type RowFilter } from './area-view.ts'
 import { LocalWindow, type LocalWindowProps, type WindowStep } from './area-window.tsx'
 import { BusinessProfiles } from './business-profiles.tsx'
 import { usePage, type Search } from './context.ts'
 import { collectPages } from './collect-pages.ts'
+import { Toast } from './page-toast.tsx'
 import { RemoveDocument } from './documents.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { useSiteQuery } from './feature-state.tsx'
@@ -91,6 +103,10 @@ function useOpened(surface: LocalSurface) {
   const current = data?.places.find(({ key }) => key === data.chosen)
   const rows = data?.rows.items ?? []
   const wanted = areaDoc ? undefined : phrase
+  const inside = areaDoc !== undefined || wanted !== undefined
+  const list = inside ? undefined : current?.key
+  const [selection, select] = useState<{ list: string; filter: RowFilter }>()
+  if (selection && selection.list !== list) select(undefined)
   const sought =
     wanted === undefined || query.isPlaceholderData
       ? undefined
@@ -124,7 +140,9 @@ function useOpened(surface: LocalSurface) {
   return {
     ...{ surface, areaDoc, query, record, current, rows, doc, shown, move, openDocument, choose },
     forget,
-    inside: areaDoc !== undefined || wanted !== undefined,
+    inside,
+    filter: selection?.filter ?? 'all',
+    chooseFilter: (filter: RowFilter) => select(list ? { list, filter } : undefined),
     waits: query.isPlaceholderData || (id !== undefined && doc?.id !== id),
     openRow: (next: LocalOverviewRow) => {
       // While the list is renewed its measurement can already be gone. The keyword finds the next one.
@@ -161,14 +179,17 @@ function LocalRankings({ surface }: { surface: LocalSurface }) {
   const { t, site } = usePage()
   const tabs = useAreaTabs()
   const plan = usePlansAreas()
+  const planRoom = usePlanRoom()
   const service = useService(plan)
   const [open, show] = useState<Open>()
-  const [said, say] = useState<string>()
+  const [said, say] = useState<{ text: string; usd: string | null | undefined }>()
   const opened = useOpened(surface)
   const period = useSitePeriod()
   const { query, record, rows, areaDoc } = opened
   const runs = useRuns(opened, plan)
-  useFinished(runs.run, runs.ended, (cost) => say([t('lrFinished'), cost].filter(Boolean).join(' ')))
+  useFinished(runs.run, runs.ended, (cost) =>
+    say({ text: [t('lrFinished'), cost].filter(Boolean).join(' '), usd: runs.ended?.chargedUsd }),
+  )
   const actions = usePlaceActions(query.data?.places)
   const add = () => show({ kind: 'new' })
   const addLabel = t(surface === 'maps' ? 'lrAddBusiness' : 'lrAddPlace')
@@ -188,26 +209,21 @@ function LocalRankings({ surface }: { surface: LocalSurface }) {
               />
             ) : undefined
           }
-          // Not every tab has these, so they stand where nothing else has to move.
-          context={
-            <More
-              surface={surface}
-              ids={areaDoc ? [areaDoc] : rows.flatMap((entry) => entry.id ?? [])}
-              start={site.canStart}
-              removable={!!areaDoc && !!record.data}
-              act={(kind) => show({ kind })}
-            />
-          }
           actions={
-            plan && (
-              <Button
-                icon="plus"
-                className="icon-only"
-                aria-label={addLabel}
-                title={addLabel}
-                onClick={add}
+            <>
+              <More
+                surface={surface}
+                ids={
+                  areaDoc
+                    ? [areaDoc]
+                    : rows.filter(rowFits[opened.filter]).flatMap((entry) => entry.id ?? [])
+                }
+                start={site.canStart}
+                removable={!!areaDoc && !!record.data}
+                act={(kind) => show({ kind })}
               />
-            )
+              {planRoom && <ToolButton icon="plus" label={addLabel} disabled={!plan} onClick={add} />}
+            </>
           }
         />
       </PagePeriod>
@@ -221,7 +237,9 @@ function LocalRankings({ surface }: { surface: LocalSurface }) {
       {actions.windows}
       {said && (
         <Toast icon="done" close={() => say(undefined)}>
-          {said}
+          <Price invoice={said.usd ? { usd: said.usd, charged: true, rate: site.eurPerUsd } : undefined}>
+            {said.text}
+          </Price>
         </Toast>
       )}
     </div>
@@ -299,6 +317,8 @@ function Content({
       )}
       <KeywordTable
         key={current.key}
+        filter={opened.filter}
+        choose={opened.chooseFilter}
         {...{ surface, rows, run, known, ended, plan }}
         place={current}
         busy={query.isPlaceholderData}
@@ -376,7 +396,7 @@ function useFinished(
   ended: EndedRun | undefined,
   tell: (cost: string | null) => void,
 ) {
-  const { t, locale } = usePage()
+  const { t, locale, site } = usePage()
   const watched = useRef<{ id: string; at: number | null; before: string }>(undefined)
   useEffect(() => {
     // The report can arrive before the grid stops showing the same run as open.
@@ -392,8 +412,8 @@ function useFinished(
     if (active.at === null ? active.before === last : active.at !== ended.at) return
     watched.current = undefined
     if (ended.state === 'ready' || ended.state === 'partial')
-      tell(runFacts(ended, t, locale).cost ?? null)
-  }, [run, ended, tell, t, locale])
+      tell(runFacts(ended, t, locale, site.eurPerUsd).cost ?? null)
+  }, [run, ended, tell, t, locale, site.eurPerUsd])
 }
 
 // Without the service nothing that is due will start.
@@ -445,11 +465,15 @@ function More({
         ]
       : []),
   ]
-  if (!items.length) return output.problem
   return (
     <>
-      <ActionMenu label={t('lrMore')} hint={t('lrMore')} items={items} />
-      {output.problem}
+      {items.length ? (
+        <ActionMenu label={t('lrMore')} hint={t('lrMore')} items={items} />
+      ) : (
+        // Without use on this tab the button stays, so nothing beside it moves.
+        <ToolButton icon="more" label={t('lrMore')} disabled />
+      )}
+      <HeadNote>{output.problem}</HeadNote>
     </>
   )
 }

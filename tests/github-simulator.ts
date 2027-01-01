@@ -9,6 +9,7 @@ type Pull = {
   body: string
   draft: boolean
   merged: string | null
+  mergedBy?: number
   sha: string
   closed: boolean
 }
@@ -132,6 +133,9 @@ export function githubSimulator(files: Record<string, string>) {
     body: pull.body,
     user: { id: 94 },
     merged: pull.merged !== null,
+    merged_by: pull.mergedBy ? { id: pull.mergedBy } : null,
+    mergeable: !pull.draft,
+    mergeable_state: pull.draft ? 'draft' : 'clean',
     draft: pull.draft,
     state: pull.merged || pull.closed ? 'closed' : 'open',
     head: { repo: { id: 45 }, ref: pull.head, sha: pull.sha },
@@ -143,6 +147,7 @@ export function githubSimulator(files: Record<string, string>) {
     merge_commit_sha: pull.merged,
   })
   function repo(path: string, url: URL, method: string, token: string, body: Record<string, unknown>) {
+    if (path === '/branches/main') return { name: 'main', commit: { sha: at('main') }, protected: false }
     const sha = path.split('/').at(-1) ?? ''
     if (path.startsWith('/git/ref/heads/')) {
       const ref = path.slice('/git/ref/heads/'.length)
@@ -252,8 +257,10 @@ export function githubSimulator(files: Record<string, string>) {
     assert.ok(pull, 'unexpected GitHub request ' + path)
     if (!path.endsWith('/merge')) return view(pull)
     record('merge', token, 'contents')
+    assert.equal(body.merge_method, 'merge')
     assert.ok(!pull.draft && !pull.merged && body.sha === at(pull.head), 'second or stale merge')
     const tree = commits.get(at(pull.head))?.tree ?? ''
+    pull.mergedBy = 94
     pull.merged = commit(tree, [at('main'), at(pull.head)], 'Studio <s@example.invalid> 2 +0000', 'm')
     refs.set('main', pull.merged)
     return { merged: true, sha: pull.merged }
@@ -262,6 +269,13 @@ export function githubSimulator(files: Record<string, string>) {
   function api(url: URL, method: string, token: string, body: Record<string, unknown>): unknown {
     const { pathname } = url
     switch (pathname) {
+      case '/repos/studio/site':
+        return {
+          ...repository,
+          allow_merge_commit: true,
+          allow_squash_merge: true,
+          allow_rebase_merge: true,
+        }
       case '/app-manifests/manifestcode/conversions':
         return {
           id: 78,
@@ -399,6 +413,8 @@ export function githubSimulator(files: Record<string, string>) {
       if (how === 'close') pull.closed = true
       else {
         const tree = commits.get(pull.sha)?.tree ?? ''
+        pull.draft = false
+        pull.mergedBy = 95
         pull.merged = commit(tree, [at('main')], 'Dev <dev@example.invalid> 3 +0000', 'squash')
         refs.set('main', pull.merged)
         refs.delete(pull.head)

@@ -4,7 +4,8 @@ import { accessibility, windowEverywhere, windowSizes } from './checks.ts'
 
 // Drives a guided setup the way people do.
 export function guided(page: Page, name: string) {
-  const window = page.locator('dialog.guide[open]')
+  const selector = 'dialog.guide[open], dialog[open] > .dialog-page.guide'
+  const window = page.locator(selector)
   const field = (id: string) => window.locator(`input[name="guide-${id}"]`)
   const title = (text: string) => window.getByRole('heading', { name: text, exact: true }).waitFor()
   const press = (label: string) => window.getByRole('button', { name: label, exact: true }).click()
@@ -50,9 +51,9 @@ export function guided(page: Page, name: string) {
         assert.deepEqual(over, [], `${name}-${state} ${String(width)}`)
       }
       // Once on a phone, where less is written, and once with everything.
-      await accessibility(page, 'dialog.guide[open]')
+      await accessibility(page, selector)
       if (before) await page.setViewportSize(before)
-      await accessibility(page, 'dialog.guide[open]')
+      await accessibility(page, selector)
     },
   }
 }
@@ -61,7 +62,12 @@ export function guided(page: Page, name: string) {
 export async function supplied(
   page: Page,
   origin: string,
-  { login, key, programs = false }: { login?: string; key: string; programs?: boolean },
+  {
+    login,
+    key,
+    programs = false,
+    answers = false,
+  }: { login?: string; key: string; programs?: boolean; answers?: boolean },
 ) {
   const [kind, name] = login ? ['dataforseo', 'DataForSEO'] : ['seranking', 'SE Ranking']
   const guide = guided(page, kind)
@@ -72,6 +78,7 @@ export async function supplied(
   await guide.next()
   if (login) {
     await guide.title('Was darf Daten holen?')
+    if (answers) await guide.window.getByRole('checkbox', { name: 'KI-Antworten von Google' }).check()
     await guide.next()
   }
   await guide.title('Dürfen Programme mitlesen?')

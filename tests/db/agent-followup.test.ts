@@ -55,6 +55,7 @@ const report: GoogleReport = {
   },
 }
 type Brief = {
+  task: { id: string }
   goal: string | null
   rationale: string | null
   acceptance: string[]
@@ -184,10 +185,17 @@ await test('answers lead on to the next step', async (suite) => {
       common: { pages: number; metrics: Figure[] }
     }
     const of = (rows: Figure[], metric: string) => rows.find((row) => row.metric === metric)
-    // Both audits read the same four addresses, so every figure of both lists is the same.
+    // Both audits read the same four addresses, so the later figures of both lists are the same.
+    // The page about grills answers 404 now. Its earlier findings can no longer be checked, so the
+    // whole audits name no earlier figure and only the comparable findings do.
     assert.equal(common.pages, 4)
     assert.ok(common.metrics.length >= 6)
-    for (const row of common.metrics) assert.deepEqual(row, of(metrics, row.metric))
+    for (const row of common.metrics) {
+      const whole = of(metrics, row.metric)
+      assert.equal(whole?.after, row.after, row.metric)
+      assert.equal(whole.before, null, row.metric)
+      assert.notEqual(row.before, null, row.metric)
+    }
     // One page answers 404, three pages have an error of any kind.
     assert.equal(of(metrics, 'http_errors')?.after, 1)
     assert.equal(of(metrics, 'pages_with_errors')?.after, 3)
@@ -320,16 +328,54 @@ await test('a task from a ranking suggestion says what was lost, since when and 
   const change = today - 10
   const bed = await add('Hochbeet bauen')
   await measure(bed, change - 3, 3, 'hochbeet')
+  await measure(bed, change - 1, 9, 'hochbeet')
   await measure(bed, change, 9, 'hochbeet')
   // The same words in another market fell from another place.
   const abroad = await add('Hochbeet bauen', 'AT')
-  await measure(abroad, change - 3, 1, 'hochbeet')
-  await measure(abroad, change, 15, 'hochbeet')
+  await measure(abroad, change - 3, 1, 'hochbeet-at')
+  await measure(abroad, change - 1, 15, 'hochbeet-at')
+  await measure(abroad, change, 15, 'hochbeet-at')
   const lawn = await add('Rasen lüften')
   await measure(lawn, today - 2, 12, 'rasen')
-  await searchReport(t, change - 1, [
+  const source = await searchReport(t, change - 1, [
     { dimension: 'query', key: 'hochbeet bauen', impressions: [9500, 9000], clicks: [980, 470] },
   ])
+  const pairs = ['hochbeet', 'hochbeet-at', 'rasen'].map((path, i) => ({
+    page: page(path),
+    name: i === 2 ? 'Rasen lüften' : 'Hochbeet bauen',
+    impressions: 9000,
+    clicks: 470,
+    position: [9, 15, 12][i],
+    previous: { impressions: 9500, clicks: i === 2 ? 470 : 980, position: [3, 1, 12][i] },
+  }))
+  const dates = {
+    current: { from: '2026-03-01', to: '2026-03-28' },
+    previous: { from: '2026-02-01', to: '2026-02-28' },
+  }
+  await t.admin.query(
+    `UPDATE data.measurement_source SET snapshot=jsonb_set(jsonb_set(snapshot,'{current,period}',$3::jsonb),
+       '{previous,period}',$4::jsonb)||$5::jsonb WHERE workspace_id=$1 AND id=$2`,
+    [
+      a,
+      source,
+      dates.current,
+      dates.previous,
+      {
+        partial: false,
+        totals: 'direct',
+        queryPages: pairs,
+        groups: {
+          page: pairs.map(({ page, position, previous, clicks, impressions }) => ({
+            name: page,
+            position,
+            previous,
+            clicks,
+            impressions,
+          })),
+        },
+      },
+    ],
+  )
 
   await using server = await agentServer(t)
   const program = await server.connect('mcp')
@@ -356,9 +402,10 @@ await test('a task from a ranking suggestion says what was lost, since when and 
     assert.match(brief.rationale ?? '', /^Die Website ist für dieses Keyword bei Google zurückgefallen/)
     assert.partialDeepStrictEqual(values(brief), {
       Keyword: 'Hochbeet bauen',
-      [`Position am ${day(change - 3)}`]: 3,
+      'Mittlere Position davor': 3,
+      'Mittlere Position': 9,
       [`Position am ${day(change)}`]: 9,
-      'Rückgang gemessen am': day(change),
+      Zeitraum: '01.03.2026 – 28.03.2026',
       'Klicks von Google über dieses Keyword': 470,
       'Klicks davor': 980,
       'Fehlende Klicks': 510,
@@ -370,13 +417,20 @@ await test('a task from a ranking suggestion says what was lost, since when and 
 
   await suite.test('without a right its figures are left out, never zero', async () => {
     const limited = await server.connect('mcp', { rights: without('search_console', 'read') })
-    const brief = await open(await suggested('Hochbeet', 15), limited)
-    assert.equal(values(brief)[`Position am ${day(change - 3)}`], 1)
-    assert.ok(!Object.keys(values(brief)).some((label) => /Klicks/.test(label)))
+    const id = await suggested('Hochbeet', 15)
+    const hidden = dataOf<Suggested>(await ask('actions_list', { view: 'suggestions' }, limited))
+    assert.ok(!hidden.items.some((item) => item.id === id))
+    const brief = await open(id)
+    const masked = dataOf<Brief>(await ask('actions_get', { taskId: brief.task.id }, limited))
+    assert.ok(!Object.keys(values(masked)).some((label) => /Klicks/.test(label)))
   })
 
   await suite.test('the app writes the same words, bought figures stay closed to programs', async () => {
-    const { packages, created } = await createDataWork(t.app, owner, a, {})
+    const { suggestions } = await createDataWork(t.app, owner, a, {})
+    assert.ok(suggestions && suggestions.length === 1)
+    const { packages, created } = await createDataWork(t.app, owner, a, {
+      refs: suggestions.map((row) => row.ref),
+    })
     assert.equal(created, 1)
     const task = packages.find(
       ({ before }) =>

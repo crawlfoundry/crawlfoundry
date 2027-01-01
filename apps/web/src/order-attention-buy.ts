@@ -2,6 +2,7 @@ import type { KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
 import type { AttentionRanking, AttentionReport } from '@crawlfoundry/contracts/order-attention'
 import type { workspaceApi } from './api.ts'
 import { RequestError } from './api-response.ts'
+import { limitOf, offered, type ShownLimit } from './budget-data.ts'
 import { buyReviewed, checkedOffer, newBundle, reviewOffers } from './domain-view-purchase.ts'
 
 type Client = ReturnType<typeof workspaceApi>
@@ -11,7 +12,8 @@ export type Limit = {
   workspaceId: AttentionReport['workspaceId']
   refused?: boolean
   needed?: number
-  available?: number
+  available?: number | null
+  limit?: ShownLimit | undefined
 }
 export type Outcome = { ordered: number; stop?: Stop; limit?: Limit }
 
@@ -34,7 +36,7 @@ export async function buyMissing(
 ): Promise<Outcome> {
   let ordered = 0
   const fresh = newBundle('missing')
-  for (const item of items) {
+  for (const [index, item] of items.entries()) {
     const { workspaceId } = item
     const api = client(workspaceId)
     if (!api || !active()) return { ordered, stop: 'changed' }
@@ -53,8 +55,9 @@ export async function buyMissing(
     if (!quote.documentId && !quote.pending) {
       if (quote.matchesPreview !== true || quote.maximumCents !== item.maximumCents)
         return { ordered, stop: 'changed' }
+      const review = reviewOffers([checkedOffer(item.request, quote)])
       const outcome = await buyReviewed(
-        reviewOffers([checkedOffer(item.request, quote)]),
+        review,
         active,
         (consent) => api.buyMarket(consent),
         item.bundle ?? fresh,
@@ -62,9 +65,17 @@ export async function buyMissing(
       if (outcome === 'stopped') return { ordered, stop: 'unclear' }
       if (outcome === 'spending')
         return { ordered, stop: 'budget', limit: { workspaceId, refused: true } }
-      const { maximumCents: needed, availableCents: available } = quote
-      if (outcome === 'budget' && available < needed)
-        return { ordered, stop: 'budget', limit: { workspaceId, needed, available } }
+      if (outcome === 'budget' && review.short) {
+        // What is still to come for this website has to fit, too.
+        const later = items.slice(index + 1).filter((next) => next.workspaceId === workspaceId)
+        const open = [quote, ...later.map((next) => ({ maximumCents: next.maximumCents ?? 0 }))]
+        const limit = limitOf(open)
+        const needed = limit
+          ? open.reduce((sum, { maximumCents }) => sum + maximumCents, 0)
+          : quote.maximumCents
+        const available = review.availableCents
+        return { ordered, stop: 'budget', limit: { workspaceId, needed, available, limit } }
+      }
       if (outcome !== 'done') return { ordered, stop: outcome }
     }
     step(++ordered)
@@ -107,9 +118,16 @@ export async function measureMissing(
         )
       } catch (error) {
         if (!(error instanceof RequestError)) return { ordered, stop: 'unclear' }
-        if (error.code === 'limit_reached') return { ordered, stop: 'budget' }
+        const { workspaceId } = item
+        if (error.code === 'limit_reached') {
+          const offer = offered(quote)
+          const limit = limitOf([offer])
+          if (!limit) return { ordered, stop: 'budget' }
+          const needed = offer.maximumCents
+          return { ordered, stop: 'budget', limit: { workspaceId, needed, limit } }
+        }
         if (error.code === 'spending_limit')
-          return { ordered, stop: 'budget', limit: { workspaceId: item.workspaceId, refused: true } }
+          return { ordered, stop: 'budget', limit: { workspaceId, refused: true } }
         if (error.code === 'conflict') return { ordered, stop: 'changed' }
         if (['unauthorized', 'forbidden', 'not_found'].includes(error.code)) throw error
         return { ordered, stop: 'unclear' }

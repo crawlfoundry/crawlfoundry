@@ -14,6 +14,8 @@ export type Column<T> = {
   title: string
   display: (row: T) => ReactNode
   sort?: (row: T) => number | string
+  // Rows without a value stay last in both directions.
+  unknown?: (row: T) => boolean
   header?: ReactNode
   sortLabel?: string
   mobile?: boolean
@@ -60,8 +62,9 @@ export function DataTable<T>({
       columns.map((col) => ({
         id: col.id,
         header: col.title,
-        accessorFn: col.sort ?? (() => ''),
+        accessorFn: (row) => (col.unknown?.(row) ? undefined : (col.sort?.(row) ?? '')),
         enableSorting: Boolean(col.sort),
+        sortUndefined: 'last',
       })),
     [columns],
   )

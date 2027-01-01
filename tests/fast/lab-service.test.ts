@@ -1,14 +1,23 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { request, type IncomingMessage } from 'node:http'
 import { text } from 'node:stream/consumers'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { LabMeasurement } from '@crawlfoundry/contracts/audit-performance'
-import { LabMeasureInput, LabMeasureOutput, LabMetrics, labUrls } from '@crawlfoundry/contracts/lab'
+import {
+  LabMeasureInput,
+  LabMeasureOutput,
+  LabMetrics,
+  labTimeoutBounds,
+  labUrls,
+} from '@crawlfoundry/contracts/lab'
 import {
   browserLaunchArgs,
   cacheLifetime,
+  cleanLabProfiles,
   diagnose,
   labAgent,
   LabBrowserRunner,
@@ -90,6 +99,31 @@ async function sendHttp(
   })
   return { status: res.statusCode ?? 0, headers: res.headers, body: await text(res) }
 }
+
+await test('lab cleanup only removes stale browser profiles', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'lab-cleanup-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const old = await mkdtemp(join(root, 'cf-lab-'))
+  await writeFile(join(old, 'Preferences'), '{}')
+  const now = Math.floor(Date.now() / 1000) * 1000
+  const cutoff = new Date(now - labTimeoutBounds.max)
+  const stale = new Date(cutoff.getTime() - 1000)
+  await utimes(old, stale, stale)
+  for (const name of ['cf-lab-Ab1234', 'cf-lab-backup-long', 'other-Ab1234']) {
+    const path = join(root, name)
+    await mkdir(path)
+    const time = name === 'cf-lab-Ab1234' ? cutoff : stale
+    await utimes(path, time, time)
+  }
+  await writeFile(join(root, 'cf-lab-Ab1235'), '')
+  await cleanLabProfiles(root, now)
+  assert.deepEqual((await readdir(root)).sort(), [
+    'cf-lab-Ab1234',
+    'cf-lab-Ab1235',
+    'cf-lab-backup-long',
+    'other-Ab1234',
+  ])
+})
 
 await test('lab contracts validate public targets and CF_LAB_URLS strictly', () => {
   assert.ok(LabMeasureInput.safeParse({ origin, path: '/' }).success)
@@ -402,6 +436,8 @@ await test('lab compose overlay isolates the service with replicas and without s
   ])
     assert.ok(overlay.includes(required), required)
   assert.equal(overlay.includes('XDG_CACHE_HOME: /tmp/cache'), true)
+  // Compose rejects the project when pids_limit is combined with deploy.resources.limits.
+  assert.doesNotMatch(overlay, /^ *resources:/m)
   const [labSection = ''] = overlay.split(/\n {2}worker:\s*\n/)
   const nonComment = labSection
     .split('\n')

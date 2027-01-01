@@ -1,13 +1,14 @@
 import { z } from 'zod'
+import { Payer } from './order-money.ts'
 import { Cents, Revision, WorkspaceId } from './access.ts'
 import {
   AutomationRunRecord,
   AutomationRunStatus,
+  GivenRhythmChange,
   NotificationRule,
   NotificationRuleId,
   NotificationRuleInput,
   NotificationThreshold,
-  RhythmChange,
   RunLine,
   ScheduleFrequency,
   ScheduleId,
@@ -129,7 +130,7 @@ export type AlertInput = z.input<typeof AlertInput>
 const changes = {
   name: Name.optional(),
   scope: ScheduleScope.optional(),
-  rhythm: RhythmChange.optional(),
+  rhythm: GivenRhythmChange.optional(),
   alerts: z.array(AlertInput).max(8).optional(),
 }
 const limits = z
@@ -175,7 +176,7 @@ export const SchedulePreview = z.strictObject({
   runs: count.nullable(),
   currency: z.literal('EUR'),
   // supplier: the installation has an account of its own there and pays its invoice directly.
-  paidFrom: z.enum(['wallet', 'supplier']).nullable(),
+  paidFrom: Payer.nullable(),
   payer: z.string().nullable(),
   availableCents: Cents.nullable(),
   expected: z.strictObject({
@@ -186,6 +187,15 @@ export const SchedulePreview = z.strictObject({
     items: count,
     reusedItems: count,
     lines: z.array(RunLine).optional(),
+    linkLists: z
+      .array(
+        z.strictObject({
+          list: z.enum(['referrers', 'lostLinks']),
+          rows: z.int().positive(),
+          maximumCents: Cents,
+        }),
+      )
+      .optional(),
     priceVersion: z.int().positive().nullable(),
   }),
   limits: ScheduleLimits,
@@ -201,6 +211,13 @@ export const SchedulePreview = z.strictObject({
       accountPlanned: count,
       accountLimit: count,
       exceeded: z.boolean(),
+      conflict: z
+        .strictObject({
+          scope: z.enum(['site', 'account']),
+          runs: count,
+          limit: count,
+        })
+        .optional(),
     })
     .nullable(),
   // balance and quota only warn: it can be saved, but runs would be blocked.

@@ -12,6 +12,8 @@ import {
   ReportActivityQuery,
   ReportDeliveries,
   ReportPlan,
+  ReportMailStatus,
+  ReportMailWay,
   ReportRecipients,
   SaveBrand,
   SaveReportPlan,
@@ -23,16 +25,18 @@ import { MailAddress } from '@crawlfoundry/contracts/mail'
 import {
   reportDelivery,
   reportLinks,
-  signup,
   type Database,
   type Principal,
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
-import { appUrl } from './addresses.ts'
+import { appPaths, appUrl } from './addresses.ts'
+import { ReportTarget } from '@crawlfoundry/contracts/connect-link'
+import { digest } from './digest.ts'
 import { enqueueMail } from './mail.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
+import { reportSubject } from './person-mail.ts'
 import { newLink } from './report-links.ts'
 
 export function brand(db: Database, actor: Principal, id: WorkspaceId) {
@@ -70,9 +74,51 @@ export function suggestions(db: Database, actor: Principal, id: WorkspaceId) {
   )
 }
 
-// Without a mail server nothing can be sent.
+export function requestPdf(value?: boolean) {
+  if (value && process.env.CF_RENDER_ENABLED !== '1')
+    throw new Fault('not_configured', { fields: [{ path: 'pdf', issue: 'not_set_up' }] })
+  return value
+}
+
+async function connectRecipients(tx: Tx, site: string, delivery: string, origin: string) {
+  const result = await reportDelivery.queueConnect(tx, site, delivery, digest(new URL(origin).origin))
+  if (!result) throw new Fault('unavailable')
+  const labels = ReportTarget.pick({ domain: true })
+  const status = ReportMailStatus.extend({ address: MailAddress })
+  const parsed = z.array(status.extend(labels.shape)).safeParse(result)
+  if (!parsed.success)
+    throw new Fault('invalid_request', { fields: [{ path: 'domain', issue: 'invalid' }] })
+  // Only the check needs the domain.
+  return z.array(status.strip()).parse(parsed.data)
+}
+const addresses = (list: string[]) => list.map((address) => ({ address, mail: null }))
+
+export const mailPreview = (db: Database, actor: Principal, id: WorkspaceId, language: 'de' | 'en') =>
+  moduleQuery(
+    'reports',
+    db,
+    actor,
+    WorkspaceId.parse(id),
+    z.strictObject({
+      way: ReportMailWay,
+      subject: z.string().nullable(),
+    }),
+    async (tx, s) => {
+      const way = await reportDelivery.route(tx, s.site)
+      return {
+        way,
+        subject: way === 'connect' ? reportSubject(language, s.domain) : null,
+      }
+    },
+  )
+
+export const mailWay = (db: Database, actor: Principal, id: WorkspaceId) =>
+  moduleQuery('reports', db, actor, WorkspaceId.parse(id), ReportMailWay, (tx, s) =>
+    reportDelivery.route(tx, s.site),
+  )
+
 export const canMail = (db: Database, actor: Principal, id: WorkspaceId) =>
-  moduleQuery('reports', db, actor, WorkspaceId.parse(id), z.boolean(), (tx) => signup.mailReady(tx))
+  mailWay(db, actor, id).then((way) => way !== null)
 
 const mailText = {
   de: (title: string, url: string, agency: string | null, note: string | undefined) =>
@@ -126,7 +172,7 @@ type Mail = {
 // One outbox message per recipient. Undefined without a mail server, then nothing may be stored.
 async function mailReport(
   tx: Tx,
-  queue: Database['queue'],
+  queue: Database['queue'] | null,
   { key, url, title, language, agency, note, senderName, replyTo }: Mail,
   recipients: string[],
 ) {
@@ -145,7 +191,7 @@ async function mailReport(
   return mails
 }
 const linkUrl = (origin: string, link: { id: string; secret: string }) =>
-  appUrl(origin, '/r/' + link.id + '#' + link.secret)
+  appUrl(origin, appPaths.publicReport(link.id, link.secret))
 
 // Takes the addresses of a mail or plan and answers those that wait for a person.
 async function waitingFor(tx: Tx, s: Scope, list: string[], known?: string[]) {
@@ -179,8 +225,16 @@ export async function deliver(
       const waiting = await waitingFor(tx, s, input.recipients)
       if (waiting.length) return DeliveredReport.parse({ state: 'waiting', recipients: waiting })
       // Immediate mail uses the same recipient check and refusal record, without scheduling a job.
+      const way = await reportDelivery.route(tx, s.site)
+      const connect = way === 'connect'
+      if (connect && (input.pdf || note))
+        throw new Fault('invalid_request', {
+          fields: [{ path: input.pdf ? 'pdf' : 'note', issue: 'own_mail_server_required' }],
+        })
+      const pdf = requestPdf(input.pdf) ?? false
       const planned = await reportDelivery.planSend(tx, s, document, {
         id: delivery,
+        pdf,
         recipients: input.recipients,
         note,
         expiry: input.expiry,
@@ -191,6 +245,7 @@ export async function deliver(
       if (planned !== 'ok') throw new Fault(planned)
       if (input.at !== undefined)
         return DeliveredReport.parse({ state: 'planned', id: delivery, at: input.at })
+      if (!way) throw new Fault('unavailable')
       const link = newLink(input.expiry, now)
       const stored = await reportLinks.create(tx, s, document, {
         id: link.id,
@@ -205,21 +260,23 @@ export async function deliver(
       const content = (await reportLinks.lookup(tx, link.id))?.content
       if (!content) throw new Fault('not_found')
       const record = effectiveBrand(await reportDelivery.brand(tx, s))
-      const recipients = await mailReport(
-        tx,
-        queue,
-        {
-          key: delivery,
-          url: linkUrl(origin, link),
-          title: content.title,
-          language: content.language === 'en' ? 'en' : 'de',
-          agency: content.brand?.agency ?? null,
-          note,
-          senderName: record?.senderName ?? null,
-          replyTo: record?.replyTo ?? null,
-        },
-        input.recipients,
-      )
+      const recipients = connect
+        ? addresses(input.recipients)
+        : await mailReport(
+            tx,
+            pdf ? null : queue,
+            {
+              key: delivery,
+              url: linkUrl(origin, link),
+              title: content.title,
+              language: content.language === 'en' ? 'en' : 'de',
+              agency: content.brand?.agency ?? null,
+              note,
+              senderName: record?.senderName ?? null,
+              replyTo: record?.replyTo ?? null,
+            },
+            input.recipients,
+          )
       if (!recipients) throw new Fault('unavailable')
       const recorded = await reportDelivery.record(tx, s, {
         document,
@@ -230,7 +287,10 @@ export async function deliver(
       })
       if (recorded === 'not_shared') throw new Fault('not_shared', { reason: 'report_private' })
       if (recorded !== 'ok') throw new Fault(recorded)
+      if (pdf) await reportDelivery.queuePrint(tx, queue, s.site, delivery)
+      const status = connect ? await connectRecipients(tx, s.site, delivery, origin) : undefined
       return DeliveredReport.parse({
+        ...(status && { connect: status }),
         state: 'sent',
         link: { ...stored, secret: link.secret },
         queued: recipients.length,
@@ -255,8 +315,8 @@ export async function send(
     ...(now !== undefined && { now }),
   })
   if (result.state !== 'sent') throw new Fault('forbidden')
-  const { link, queued } = result
-  return SentReport.parse({ link, queued })
+  const { link, queued, connect } = result
+  return SentReport.parse({ link, queued, ...(connect && { connect }) })
 }
 
 // Mails of one report, sent and planned.
@@ -329,6 +389,11 @@ export async function storePlan(
   document: DocumentId,
   input: SaveReportPlan,
 ) {
+  if ((input.pdf || input.note) && (await reportDelivery.route(tx, s.site)) === 'connect')
+    throw new Fault('invalid_request', {
+      fields: [{ path: input.pdf ? 'pdf' : 'note', issue: 'own_mail_server_required' }],
+    })
+  requestPdf(input.pdf)
   const before = await reportDelivery.plan(tx, s, document)
   if (!before) throw new Fault('not_found')
   await waitingFor(tx, s, input.recipients, before.recipients)
@@ -345,17 +410,26 @@ async function dispatch(tx: Tx, queue: Database['queue'], { id, expiry, plan }: 
   let failure: Parameters<typeof reportDelivery.failSend>[2] = 'report'
   try {
     await tx.transaction(async (inner) => {
-      const mails = await mailReport(inner, queue, { key: id, url, ...plan }, plan.recipients)
+      const way = await reportDelivery.route(inner, plan.workspaceId)
+      if (!way) throw new Fault('unavailable')
+      const mails =
+        way === 'connect'
+          ? addresses(plan.recipients)
+          : await mailReport(inner, plan.pdf ? null : queue, { key: id, url, ...plan }, plan.recipients)
       if (!mails) throw new Fault('unavailable')
       const result = await reportDelivery.finishSend(inner, id, link, mails)
-      if (result === 'ok') return
+      if (result === 'ok') {
+        if (way === 'connect') await connectRecipients(inner, plan.workspaceId, id, plan.origin)
+        else if (plan.pdf) await reportDelivery.queuePrint(inner, queue, plan.workspaceId, id)
+        return
+      }
       if (result === 'not_shared' || result === 'recipients') failure = result
       throw new Fault('conflict')
     })
   } catch (error) {
     if (!(error instanceof Fault)) throw error
     if (error.code === 'unavailable' || error.code === 'limit_reached') return false
-    if (error.code !== 'conflict') throw error
+    if (error.code !== 'conflict' && error.code !== 'invalid_request') throw error
     await reportDelivery.failSend(tx, id, failure)
   }
   return true
@@ -368,6 +442,7 @@ export async function deliverEdition(tx: Tx, queue: Database['queue'], delivery:
 
 // A full outbox or missing mail server leaves the plan for the next minute.
 export async function sendDue(db: Database, signal?: AbortSignal, most = 20) {
+  if (!signal?.aborted) await reportDelivery.recoverPrint(db)
   for (let i = 0; i < most && !signal?.aborted; i++) {
     const more = await db.process(async (tx) => {
       const due = await reportDelivery.claimSend(tx)

@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { readiness } from './agent-readiness.ts'
 import { Client } from 'pg'
 import type { Page } from 'playwright'
 import type { AgentStartReason } from '@crawlfoundry/contracts/reasons'
+import { problemBody } from '@crawlfoundry/contracts/errors'
+import { PaymentView } from '@crawlfoundry/contracts/payments'
 import {
   AgentSchedule,
+  AgentsView,
   RunsView,
   StartQuote,
+  StartTask,
   TaskDetail,
   type AgentRun,
   type StartOutcome,
@@ -20,6 +25,7 @@ import { agent } from '../db/action-agent-fixture.ts'
 import { pictures } from './browser.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
+import { switchTheme } from './language.ts'
 
 // Whether the team can work, in the same words in the plan, the start window, the agents and
 // the settings. The server part is answered here, because each case needs its own outage.
@@ -61,22 +67,18 @@ async function setUp() {
         json: json(),
       })
     })
-  await reply('/agents/readiness', () => ({
-    organizationId: org,
-    reason: state.reason,
-    checks: [maker, helper].map(({ agentId }) => ({
-      agentId,
-      reason: state.checks[agentId] ?? null,
-    })),
-    source: { kind: 'own_key', options: [{ kind: 'own_key', ready: true, blockedBy: [] }] },
-    place: {
-      kind: 'crawlfoundry',
-      blockedBy: [],
+  await reply('/agents/readiness', () =>
+    readiness(org, {
+      reason: state.reason,
+      checks: [maker, helper].map(({ agentId }) => ({
+        agentId,
+        reason: state.checks[agentId] ?? null,
+      })),
       lastSeenAt: state.lastSeenAt,
       slots: state.slots,
       busy: state.busy,
-    },
-  }))
+    }),
+  )
   let quoted = 0
   const offer = (patch: Partial<StartQuote> = {}) =>
     StartQuote.parse({
@@ -134,10 +136,12 @@ async function setUp() {
       assert.equal(login.status(), 200)
     },
     async openStart() {
+      // A task of a person is free. Its start stands in the menu.
       await page
         .locator('.task-card')
-        .getByRole('button', { name: /^Agent starten:/ })
+        .getByRole('button', { name: /^Weitere Aktionen/ })
         .click()
+      await page.getByRole('menuitem', { name: 'Agent starten', exact: true }).click()
       await p.dialog.getByRole('heading', { name: 'Jetzt starten?' }).waitFor()
     },
     // The page keeps asking for the readiness, also while it closes.
@@ -149,10 +153,10 @@ async function setUp() {
 }
 
 async function dark(page: Page, name: string) {
-  await page.getByRole('button', { name: 'Dunkle Darstellung' }).click()
+  await switchTheme(page, 'dark')
   if (pictures)
     await page.screenshot({ path: '.agent-work/staging/browser/' + name + '-dark.png', fullPage: true })
-  await page.getByRole('button', { name: 'Helle Darstellung' }).click()
+  await switchTheme(page, 'light')
 }
 
 // Light and dark at the two usual widths, for people.
@@ -298,6 +302,159 @@ await test('an expired price is read again in the same window', async () => {
   p.clean()
 })
 
+await test('a simulated Cloud sale renews the price, returns from top-up and charges only the run', async () => {
+  await using p = await setUp()
+  const { page, dialog, packageId, maker, site } = p
+  const { org, a } = site.fixture
+  await page.route('**/organizations/' + org + '/agents', async (route) => {
+    const response = await route.fetch()
+    const view = AgentsView.parse(await response.json())
+    await route.fulfill({ response, json: { ...view, channel: 'cloud' } })
+  })
+  await p.reply('/agents/readiness', () => ({
+    ...readiness(org),
+    source: {
+      kind: 'cloud',
+      recommended: 'cloud',
+      revision: 1,
+      canChange: false,
+      options: [{ kind: 'cloud', ready: true, blockedBy: [] }],
+    },
+  }))
+  await p.reply('/payments/page/1', () =>
+    PaymentView.parse({
+      organizationId: org,
+      asOf: Date.now(),
+      accounts: [{ id: randomUUID(), provider: 'polar', mode: 'test', seller: 'polar' }],
+      quotes: [],
+      quoteBlock: null,
+      confirmed: false,
+      privateBuyer: false,
+      availableCents: 0,
+      debtCents: 0,
+      items: [],
+      total: 0,
+    }),
+  )
+  const keys = new Set<string>()
+  let quotes = 0
+  let proof = ''
+  let expiresAt = 0
+  await page.route('**/tasks/' + packageId + '/start', async (route) => {
+    const input = StartTask.parse(route.request().postDataJSON())
+    const response = await route.fetch({ method: 'GET', postData: '' })
+    if ('quote' in input) {
+      proof = String(++quotes).repeat(64)
+      expiresAt = quotes === 1 ? Date.now() - 1000 : Date.now() + 5 * minute
+      const json = p.offer({
+        direct: undefined,
+        availableCents: 500,
+        wallet: {
+          payer: 'wallet',
+          model: 'test/gross',
+          proof,
+          expiresAt,
+          markupPercent: 50,
+          rates: {
+            inputUsdPer1M: '2',
+            outputUsdPer1M: '8',
+            eurPerUsd: '0.9',
+            fetchedAt: Date.now(),
+            tariff: 'a'.repeat(64),
+          },
+        },
+      })
+      return route.fulfill({ response, status: 200, contentType: 'application/json', json })
+    }
+    assert.deepEqual(input, { key: input.key, maximumCents: 500, wallet: { proof, expiresAt } })
+    assert.equal(await route.request().headerValue('Idempotency-Key'), input.key)
+    assert.ok(!keys.has(input.key))
+    keys.add(input.key)
+    const reason = keys.size === 1 ? 'preview_outdated' : keys.size === 2 ? 'wallet_balance' : null
+    const json = reason
+      ? problemBody('conflict', randomUUID(), { reason })
+      : { workspaceId: a, packageId, status: 'requested', agentId: maker.agentId, wakeId: randomUUID() }
+    await route.fulfill({ response, status: reason ? 409 : 200, contentType: 'application/json', json })
+  })
+  async function check(name: string) {
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
+      for (const theme of ['dark', 'light']) {
+        await page.evaluate((value) => (document.documentElement.dataset.theme = value), theme)
+        assert.equal(await page.locator('dialog[open]').count(), 1)
+        const overflow = await dialog.evaluate((box) =>
+          Math.max(box.scrollHeight - box.clientHeight, box.scrollWidth - box.clientWidth),
+        )
+        assert.ok(overflow <= 1, `${name} at ${width} in ${theme} scrolls by ${overflow}px`)
+        if (pictures)
+          await page.screenshot({
+            path: `.agent-work/staging/browser/agent-wallet-${name}-${width}-${theme}.png`,
+          })
+      }
+    }
+  }
+  await page.goto(p.address() + '&ansicht=list')
+  await p.openStart()
+  const start = dialog.getByRole('button', { name: /Starten · max\. 5,00\s€/ })
+  await dialog.getByText('Die Preisanzeige ist abgelaufen').waitFor()
+  await check('expired')
+  assert.equal(keys.size, 0)
+  await dialog.getByRole('button', { name: 'Preis neu laden' }).click()
+  await start.waitFor()
+  await dialog
+    .getByText(/Höchstens 5,00\s€ aus deinem Guthaben\. Du zahlst nur den Verbrauch\./)
+    .waitFor()
+  assert.equal(await dialog.getByText(/ohne gespeicherte Arbeit kostet 0 €/).count(), 1)
+  await check('offer')
+  await dialog.getByText('Guthaben', { exact: true }).hover()
+  const tip = page.getByRole('tooltip')
+  await tip.getByText('test/gross').waitFor()
+  assert.match(await tip.innerText(), /2,00 USD.*8,00 USD/)
+  await start.click()
+  await dialog.getByText('Preis oder Aufgabe haben sich geändert').waitFor()
+  assert.ok(await dialog.getByRole('button', { name: 'Jetzt starten' }).isDisabled())
+  await check('outdated')
+  await dialog.getByRole('button', { name: 'Neuen Preis ansehen' }).click()
+  await start.click()
+  await dialog.getByRole('heading', { name: 'Guthaben aufladen' }).waitFor()
+  assert.equal(await dialog.getByRole('heading', { name: 'Jetzt starten?' }).count(), 0)
+  await check('top-up')
+  await dialog.getByRole('button', { name: 'Zurück', exact: true }).click()
+  await start.waitFor()
+  await dialog.getByText(topic, { exact: true }).waitFor()
+  assert.equal(keys.size, 2)
+  await start.click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(keys.size, 3)
+  await page.route('**/tasks/' + packageId, async (route) => {
+    const response = await route.fetch()
+    const detail = TaskDetail.parse(await response.json())
+    const now = Date.now()
+    const run = {
+      runId: randomUUID(),
+      agentId: maker.agentId,
+      packageId,
+      state: 'completed',
+      runner: 'platform',
+      provider: 'crawlfoundry',
+      model: 'test/gross',
+      chosenBy: 'strategist',
+      maximumCents: 500,
+      chargedCents: 17,
+      tokensIn: 100,
+      tokensOut: 200,
+      failure: null,
+      createdAt: now - 1000,
+      startedAt: now - 900,
+      finishedAt: now,
+    }
+    await route.fulfill({ response, json: TaskDetail.parse({ ...detail, runs: [run] }) })
+  })
+  await page.locator('.task-card .ac-open').click()
+  await page.getByText(/Letzter Lauf 0,17\s€ aus dem Guthaben/).waitFor()
+  p.clean()
+})
+
 await test('taken places are waiting time and a ready team shows nothing at all', async () => {
   await using p = await setUp()
   const { page, dialog, state, maker } = p
@@ -306,7 +463,8 @@ await test('taken places are waiting time and a ready team shows nothing at all'
   await page.goto(p.address())
   await p.openStart()
   await dialog.getByText('Alle Plätze sind belegt', { exact: true }).waitFor()
-  assert.ok(await dialog.getByRole('button', { name: 'Jetzt starten' }).isEnabled())
+  // Ready once the step was in sight for a moment.
+  await dialog.getByRole('button', { name: 'Jetzt starten', disabled: false }).waitFor()
   await fits(page, 'agent-state-busy')
   await dialog.getByRole('button', { name: 'Abbrechen', exact: true }).click()
 
@@ -419,7 +577,7 @@ await test('a used up budget names the day the agent goes on, a pause by a perso
   })
   p.setQuote(() => ({ ...p.offer(), reason: 'agent_budget' }))
   state.reason = null
-  await page.goto(p.address())
+  await page.goto(p.address() + '&ansicht=list')
   await main.locator('.task-card .ac-open').click()
   const pane = main.getByRole('complementary', { name: topic })
   await pane.getByText(reason, { exact: true }).waitFor()
@@ -615,7 +773,7 @@ await test('a plan of more than 300 tasks arrives whole and names no task twice'
       }),
     })
   })
-  await page.goto(p.address())
+  await page.goto(p.address() + '&ansicht=list')
   await main.getByRole('button', { name: 'Alle 340', exact: true }).waitFor()
   // The list stays short until somebody asks for all of a group.
   assert.equal(await main.locator('.task-card').count(), 20)
@@ -631,7 +789,7 @@ await test('a task opens beside the list and closes without a jump', async () =>
   await using p = await setUp()
   const { page } = p
   const main = page.getByRole('main')
-  await page.goto(p.address())
+  await page.goto(p.address() + '&ansicht=list')
   const card = main.locator('.task-card')
   await card.locator('.ac-open').click()
   const pane = main.getByRole('complementary', { name: topic })

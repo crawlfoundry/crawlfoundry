@@ -27,9 +27,15 @@ import {
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
-import { workspaceQuery } from '../access.ts'
+import { Fault, workspaceQuery } from '../access.ts'
 import { decimal, units } from '../amount.ts'
-import { buyMarket, currentTerms, previewMarket, quoteMarket, storedMonths } from '../market-orders.ts'
+import {
+  buyMarket,
+  currentTerms,
+  previewMarket,
+  quoteMarketList,
+  storedMonths,
+} from '../market-orders.ts'
 import { standardRows } from '../market-plan.ts'
 import { moduleQuery } from '../modules.ts'
 import type { SupplierSource } from '../providers/market-supplier.ts'
@@ -43,7 +49,7 @@ const moduleOf = Object.fromEntries(
 ) as Record<Part, ProfileModule>
 // Lists whose length the buyer chooses. Figures and histories have their own.
 const sized: ReadonlySet<Part> = new Set<Part>([
-  ...(['keywords', 'pages', 'rivals', 'keyword_gap'] as const),
+  ...(['keywords', 'paid_keywords', 'lost_keywords', 'pages', 'rivals', 'keyword_gap'] as const),
   ...(['linking_domains', 'links', 'anchors', 'linked_pages', 'link_gap'] as const),
 ])
 // How the list of orders shows the purchase, as one entry.
@@ -310,7 +316,7 @@ export async function packagePrices(
 // Paid from the balance there is one price for each row, never what the data costs us.
 export const perRow = (cents: number, rows: number) =>
   shortPrice(decimal((units(decimal(BigInt(cents), 100n)) + BigInt(rows - 1)) / BigInt(rows)))
-type Priced = { part: Part; quote: MarketQuote }
+type Priced = { part: Part; quote: MarketQuote; coverageCents: number }
 // One line for each part.
 function items(priced: Priced[]): Line[] {
   return [...Map.groupBy(priced, ({ part }) => part)].map(([part, rows]) => {
@@ -327,6 +333,14 @@ function items(priced: Priced[]): Line[] {
   })
 }
 
+function missingLosses(error: unknown) {
+  return (
+    error instanceof Fault &&
+    error.code === 'not_configured' &&
+    error.details.fields?.some(({ path, issue }) => path === 'report.type' && issue === 'lost_keywords')
+  )
+}
+
 const marketData = (area: SoldArea) => (deps: PurchaseDeps) =>
   purchaseSource({
     kind: `${area}.data`,
@@ -337,6 +351,7 @@ const marketData = (area: SoldArea) => (deps: PurchaseDeps) =>
       const running: string[] = []
       const times: number[] = []
       const priced: Priced[] = []
+      let skipped = 0
       const linked = (list: List) => isLinkModule(moduleOf[list.part])
       for (const group of ['keywords', 'backlinks'] as const) {
         const lists = wish.lists.filter((list) => linked(list) === (group === 'backlinks'))
@@ -346,17 +361,27 @@ const marketData = (area: SoldArea) => (deps: PurchaseDeps) =>
           if (order) running.push(...(order.id ? [order.id] : []))
           else if (fresh && copy) times.push(copy.fetched_at)
           else {
-            const quote = await quoteMarket(db, actor, site, request, supplier)
-            if (quote.maximumCents) priced.push({ part: partOf[listModule(list)], quote })
+            const result = await quoteMarketList(db, actor, site, request, supplier).catch(
+              (error: unknown) => {
+                if (list.part !== 'lost_keywords' || wish.lists.length === 1 || !missingLosses(error))
+                  throw error
+                return null
+              },
+            )
+            if (!result) {
+              skipped++
+              continue
+            }
+            if (result.quote.maximumCents) priced.push({ part: partOf[listModule(list)], ...result })
             // Fetched today, also under another name of the domain.
-            else if (quote.documentId) times.push(Date.parse(today()))
+            else if (result.quote.documentId) times.push(Date.parse(today()))
           }
         }
       }
       const quotes = priced.map(({ quote }) => quote)
       const maximumCents = quotes.reduce((sum, quote) => sum + quote.maximumCents, 0)
       const direct = quotes.filter(({ pricing }) => pricing)
-      const available = quotes.length ? Math.min(...quotes.map((quote) => quote.availableCents)) : null
+      const available = priced.length ? Math.min(...priced.map((list) => list.coverageCents)) : null
       const short = available !== null && available < maximumCents
       const payer = usualPayer(db)
       const balance =
@@ -367,6 +392,13 @@ const marketData = (area: SoldArea) => (deps: PurchaseDeps) =>
         payer,
         eurPerUsd: direct[0]?.pricing?.eurPerUsd,
         items: items(priced),
+        ...(skipped && {
+          unsuited: {
+            count: skipped,
+            reason: 'not_configured' as const,
+            part: 'lost_keywords' as const,
+          },
+        }),
         reused: { count: times.length, times },
         running,
         maximumCents,
@@ -374,7 +406,7 @@ const marketData = (area: SoldArea) => (deps: PurchaseDeps) =>
           ? sumUsd(direct.map(({ pricing }) => pricing?.externalUsd ?? '0'))
           : null,
         availableCents: balance,
-        budgetCents: available,
+        budgetCents: quotes.some((quote) => quote.limit?.remainingCents === null) ? null : available,
         // A quote knows the least of balance and limits. The balance tells which of them it is.
         blocked: !short
           ? null

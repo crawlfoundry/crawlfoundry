@@ -40,6 +40,7 @@ export function emptySearchRowPage(site: WorkspaceId, query: SearchRowQuery): Se
     unfilteredTotal: 0,
     counts: zeroCounts(),
     hasComparison: false,
+    ...(query.compare === 'year' && { comparisonReason: 'no_comparison' as const, availableFrom: null }),
     hasOverlap: false,
     limited: false,
     unavailable: false,
@@ -102,6 +103,11 @@ function ordered(rows: SearchRowItem[], query: SearchRowQuery, withBing: boolean
   })
 }
 
+function firstDay(report: GoogleReport) {
+  const first = report.previous ?? report.current
+  return first.availableFrom ?? first.period.from
+}
+
 export function paginateSnapshot(
   site: WorkspaceId,
   report: GoogleReport,
@@ -111,7 +117,9 @@ export function paginateSnapshot(
 ): SearchRowPage {
   const dim = query.dimension
   const queryDimension = dim === 'query' || dim === 'queryPage'
-  const hasComparison = searchComparison(report) && searchCoverage(report, dim)
+  // A snapshot can still show current rows, but never a previous year's changes.
+  const hasComparison =
+    query.compare !== 'year' && searchComparison(report) && searchCoverage(report, dim)
   const overlap = overlappingQueries(report)
   const unavailableDims = new Set(report.unavailable ?? [])
   const limitedDims = new Set(report.limited ?? [])
@@ -188,6 +196,10 @@ export function paginateSnapshot(
     unfilteredTotal: rawList.length,
     counts,
     hasComparison,
+    ...(query.compare === 'year' && {
+      comparisonReason: 'no_comparison' as const,
+      availableFrom: firstDay(report),
+    }),
     hasOverlap: queryDimension && overlap.size > 0,
     limited: limitedDims.has(dim),
     unavailable: unavailableDims.has(dim),

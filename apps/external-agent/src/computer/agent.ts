@@ -4,7 +4,7 @@ import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { setTimeout as wait } from 'node:timers/promises'
 import { z } from 'zod'
-import { adapters, classify, mcpName, mcpUrl, toolName } from './programs.ts'
+import { adapters, classify, mcpName, mcpUrl, offeredTools } from './programs.ts'
 import { ProgramId, Run, unknownSignIn, type Failure, type RunEnd, type Status } from './protocol.ts'
 
 // Runs the unmodified program of the provider. This container holds the
@@ -156,7 +156,7 @@ async function execute(program: ProgramId, path: string, run: Run, token: string
     signal('SIGTERM')
     setTimeout(() => signal('SIGKILL'), 3000).unref()
   }
-  const offered = new Set(run.tools.map((tool) => toolName(tool.name)))
+  const offered = offeredTools(program, run.tools)
   const heard: Heard = { text: '', error: '', until: null, tokens: { input: 0, output: 0 } }
   child.stdin.on('error', () => undefined)
   child.stdin.end(adapter.prompt(run))

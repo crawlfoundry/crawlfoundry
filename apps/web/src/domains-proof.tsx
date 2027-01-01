@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { Dialog, Notice, Select } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
-import { Pages } from './documents.tsx'
 import { intentLabels } from './domain-overview-table.tsx'
 import {
   comparisonMatches,
@@ -11,10 +10,10 @@ import {
   type MatchGroup,
 } from './domains-data.ts'
 import { readingLabel } from './keyword-library-data.ts'
+import { Paged } from './paged.tsx'
 import type { Channel } from './domain-overview-snapshot-data.ts'
 
 const intents = { all: 'doAllIntents', ...intentLabels, unknown: 'doUnknownIntent' } as const
-const limit = 10
 
 export function ComparisonProof({
   data,
@@ -34,7 +33,6 @@ export function ComparisonProof({
   const { t, locale } = usePage()
   const [group, select] = useState(initial)
   const [intent, filter] = useState<IntentFilter>('all')
-  const [page, go] = useState(1)
   const options: MatchGroup[] = ['dmFound', 'dmExclusive']
   if (anchor !== index) options.push('dmShared', 'dmGaps')
   const matches = comparisonMatches(data, index, anchor, group)
@@ -65,7 +63,6 @@ export function ComparisonProof({
             change={(value) => {
               select(value)
               filter('all')
-              go(1)
             }}
           />
           <Select<IntentFilter>
@@ -75,10 +72,7 @@ export function ComparisonProof({
               value,
               label: t(intents[value]) + ' · ' + n.toLocaleString(locale),
             }))}
-            change={(value) => {
-              filter(value)
-              go(1)
-            }}
+            change={filter}
           />
         </div>
         <div className="sub">
@@ -87,49 +81,50 @@ export function ComparisonProof({
             : group !== 'dmFound' && t('dmProofBase', { domain: data.domains[anchor] ?? '' })}
           <div>{t(imported ? 'dmSampleNote' : 'dmCoverage')}</div>
         </div>
-        <div className="feature-row split">
-          <span role="status">{t('doMatches', { n: rows.length, total: matches.length })}</span>
-          <Pages page={page} total={rows.length} limit={limit} change={go} />
-        </div>
+        <span role="status">{t('doMatches', { n: rows.length, total: matches.length })}</span>
         {!rows.length && <Notice title={t('dmNoProof')} icon="search" />}
-        <ul className="feature-plain dm-pages">
-          {rows.slice((page - 1) * limit, page * limit).map((row) => {
-            const { latest, phrase } = row
-            return (
-              <li key={phrase}>
-                <strong>
-                  <bdi>{phrase}</bdi> · {t(intents[searchIntent(row)])}
-                </strong>
-                <div className="sub">
-                  {t(imported?.channel === 'paid' ? 'dmPaid' : 'kwOrganic')} ·{' '}
-                  {imported?.source ?? t(readingLabel(latest.source))} · {date.format(latest.observedAt)}{' '}
-                  UTC · {t('kwDepth')} {latest.depth}
-                </div>
-                {data.domains.map((domain, i) => {
-                  const rank = latest.ranks[i]
-                  const url = latest.urls?.[i]
-                  return (
-                    <div key={domain} className="dm-market-hit">
-                      <span>
-                        <bdi>{domain}</bdi> ·{' '}
-                        {latest.observed?.[i] === false
-                          ? t('dmUncertain')
-                          : rank == null
-                            ? t('doMiss')
-                            : '#' + rank}
-                      </span>
-                      {rank != null && url && (
-                        <a target="_blank" rel="noopener noreferrer" href={url}>
-                          <bdi>{url}</bdi>
-                        </a>
-                      )}
+        <Paged items={rows} most={10} of={group + intent}>
+          {(shown) => (
+            <ul className="feature-plain dm-pages">
+              {shown.map((row) => {
+                const { latest, phrase } = row
+                return (
+                  <li key={phrase}>
+                    <strong>
+                      <bdi>{phrase}</bdi> · {t(intents[searchIntent(row)])}
+                    </strong>
+                    <div className="sub">
+                      {t(imported?.channel === 'paid' ? 'dmPaid' : 'kwOrganic')} ·{' '}
+                      {imported?.source ?? t(readingLabel(latest.source))} ·{' '}
+                      {date.format(latest.observedAt)} UTC · {t('kwDepth')} {latest.depth}
                     </div>
-                  )
-                })}
-              </li>
-            )
-          })}
-        </ul>
+                    {data.domains.map((domain, i) => {
+                      const rank = latest.ranks[i]
+                      const url = latest.urls?.[i]
+                      return (
+                        <div key={domain} className="dm-market-hit">
+                          <span>
+                            <bdi>{domain}</bdi> ·{' '}
+                            {latest.observed?.[i] === false
+                              ? t('dmUncertain')
+                              : rank == null
+                                ? t('doMiss')
+                                : '#' + rank}
+                          </span>
+                          {rank != null && url && (
+                            <a target="_blank" rel="noopener noreferrer" href={url} title={url}>
+                              <bdi>{url}</bdi>
+                            </a>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </Paged>
       </div>
     </Dialog>
   )

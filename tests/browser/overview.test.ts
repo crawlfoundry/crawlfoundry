@@ -4,6 +4,7 @@ import { googleFixture } from '../google.ts'
 import { featureClient, ok } from '../features.ts'
 import { overviewFixture } from './overview-fixture.ts'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 await test('overview offers the eight available tools without examples, links each card to its tool and only reads the selected workspace', async () => {
   const { providers, property, calls } = googleFixture()
@@ -17,10 +18,7 @@ await test('overview offers the eight available tools without examples, links ea
   const missing = () => setup.locator('li > strong').allTextContents()
   const noPreview = async () => {
     await board.waitFor()
-    assert.doesNotMatch(
-      await main.innerText(),
-      /alpenrad\.de|21\.480|e-bike kaufen|Audit-Score|radhaus-lindner/,
-    )
+    assert.doesNotMatch(await main.innerText(), /alpenrad\.|21\.480|e-bike kaufen|Audit-Score|radhaus-/)
   }
 
   await page.route('**/sources/monitoring', (route) => route.fulfill({ status: 503 }), { times: 1 })
@@ -35,12 +33,12 @@ await test('overview offers the eight available tools without examples, links ea
   assert.equal((await missing()).length, 8)
   assert.equal(await board.locator('.ov-stat').count(), 0)
   assert.equal(await main.getByText(/Beispieldaten|Example data/).count(), 0)
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await setup.getByRole('button', { name: 'Connect visitors' }).waitFor()
   await screens('overview-english-dark')
-  await click('Light theme')
-  await click('Change language · DE')
+  await switchTheme(page, 'light')
+  await switchLanguage(page, 'DE')
 
   assert.equal(calls.length, 0)
 

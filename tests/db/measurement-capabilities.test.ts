@@ -20,8 +20,10 @@ import {
   daily,
   savePeriod,
   search,
+  searchSeries,
   storeReport,
   traffic,
+  windows,
 } from './measured-fixture.ts'
 
 const dataOf = <T>(reply: Reply) => {
@@ -136,12 +138,52 @@ await test('a connection reads, pauses and disconnects sources', async (suite) =
       const shared = chances.find(({ query }) => query === 'gartenschere kaufen')
       assert.deepEqual(shared && [shared.impressions > 600, shared.pageImpressions], [true, 600])
       // The year before was never read, which is a reason and no silence.
+      const range = { from: '2025-03-26', to: '2025-03-28', interval: 'day' }
+      const series = await ask('search_performance', range)
+      const path = `/api/v1/sites/${a}/search-console/series?from=${range.from}&to=${range.to}&interval=day`
+      const web = await server.rest(rest, 'GET', path)
+      const updates = (reply: Reply) => dataOf<{ googleUpdates: unknown[] }>(reply).googleUpdates
+      assert.deepEqual(updates(web), updates(series))
+      for (const reply of [web, series])
+        assert.deepEqual(dataOf<Record<string, unknown>>(reply).googleUpdateCoverage, {
+          from: '2024-03-05',
+          asOf: '2026-12-09',
+        })
+      assert.partialDeepStrictEqual(updates(web), [{ name: 'March 2025 core update' }])
       const year = await ask('search_performance', { compare: 'year', interval: 'week' })
       const { before, seriesBefore } = dataOf<Record<string, unknown>>(year)
       assert.deepEqual([before, seriesBefore], [null, null])
-      assert.deepEqual(year.body.missing, [{ fields: ['before', 'change'], reason: 'no_comparison' }])
+      assert.deepEqual(year.body.missing, [
+        { fields: ['before', 'change'], reason: 'no_comparison', availableFrom: windows.previous.from },
+      ])
       const missing = await ask('search_performance', { view: 'queries', period: '12m' })
       assert.equal((missing.body.missing as { reason: string }[])[0]?.reason, 'not_measured')
+      assert.equal('searchAi' in dataOf<object>(series), false)
+      const period = { from: '2026-12-01', to: '2026-12-28' }
+      const values = { clicks: 28, impressions: 224 }
+      const searchAi = {
+        status: 'ready',
+        current: { period, values },
+        previous: null,
+        days: daily(period, { clicks: 1, impressions: 8 }),
+        pages: [{ name: 'https://garten.example/rosen', ...values, previous: null }],
+        limited: false,
+      }
+      await storeReport(t, gsc, {
+        ...search,
+        searchAi,
+        previous: null,
+        current: searchSeries({ ...period, to: '2026-12-30' }, 4, period.to),
+      })
+      const route = '/search-console/series?from=2026-12-01&to=2026-12-28&interval=day'
+      const api = (site: string) => server.rest(rest, 'GET', '/api/v1/sites/' + site + route)
+      const mcp = await ask('search_performance', { ...period, interval: 'day' })
+      for (const reply of [mcp, await api(a)]) {
+        const data = dataOf<{ figures: { clicks: number }; searchAi: unknown }>(reply)
+        assert.equal(data.figures.clicks, 112)
+        assert.deepEqual(data.searchAi, searchAi)
+      }
+      assert.equal((await api(b)).status, 404)
       const limited = await server.connect('mcp', { rights: without('search_console', 'delete') })
       assert.deepEqual(codeOf(await ask('search_disconnect', { action: 'google' }, limited)), [
         403,
@@ -283,6 +325,22 @@ await test('an answer about visitors names its rest and what the source splits b
   const why = ({ body }: Reply) =>
     (body.missing as { reason: string; next?: string }[]).map(({ reason, next }) => [reason, next])
 
+  const year = await ask({ view: 'summary', compare: 'year', interval: 'week' })
+  assert.partialDeepStrictEqual(year.body.data, { before: null, change: null, seriesBefore: null })
+  assert.partialDeepStrictEqual(year.body, {
+    missing: [
+      { fields: ['before', 'change'], reason: 'no_comparison', availableFrom: windows.previous.from },
+    ],
+  })
+  const api = await server.connect('api', { rights: { visitors: ['read'] } })
+  const path = '/api/v1/sites/' + a + '/visitors/summary'
+  const answer = await server.rest(api, 'GET', path + '?compare=year&interval=week')
+  assert.deepEqual(answer.body.data, year.body.data)
+  assert.deepEqual(answer.body.missing, year.body.missing)
+  const half = await ask({ view: 'summary', period: '6m', compare: 'year' })
+  assert.partialDeepStrictEqual(half.body.data, { days: 180, before: null, change: null })
+  const quarter = await server.rest(api, 'GET', path + '?from=2025-07-01&to=2025-09-30&compare=year')
+  assert.partialDeepStrictEqual(quarter.body.data, { days: 92, before: null })
   const ai = dataOf<{ value: number; withoutPage: number }>(await ask({ view: 'ai' }))
   assert.deepEqual([ai.value, ai.withoutPage], [9, 3])
   assert.deepEqual(why(await ask({ view: 'breakdown', by: 'referrer', search: 'bing' })), [

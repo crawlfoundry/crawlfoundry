@@ -315,94 +315,91 @@ export function SourceGuide({
     },
   }
   return (
-    <>
-      <Guide
-        tone="website"
-        name={name}
-        steps={(changing) => [
-          {
-            id: 'access',
-            label: t('gxAccess'),
-            done: changing ? false : !!source || link.joined,
-            pages: [
-              ...(kind === 'cloudflare' ? [] : [where]),
-              ...(home === 'linked' ? [] : [key]),
-              ...(choices.length > 1 ? [which] : []),
-            ],
-          },
-        ]}
-        settled={!!source}
-        end={{
-          title: t('gsLinked', words),
-          why: <DailyWords daily={daily} />,
-          picture: <Figures sources={source ? [source] : []} icon={sourceIcons[kind]} />,
+    <Guide
+      tone="website"
+      name={name}
+      steps={(changing) => [
+        {
+          id: 'access',
+          label: t('gxAccess'),
+          done: changing ? false : !!source || link.joined,
+          pages: [
+            ...(kind === 'cloudflare' ? [] : [where]),
+            ...(home === 'linked' ? [] : [key]),
+            ...(choices.length > 1 ? [which] : []),
+          ],
+        },
+      ]}
+      settled={!!source}
+      end={{
+        title: t('gsLinked', words),
+        why: <DailyWords daily={daily} />,
+        picture: <Figures sources={source ? [source] : []} icon={sourceIcons[kind]} />,
+        body: (
+          <GuideRecap
+            facts={[
+              { id: 'site', label: 'Website', value: source?.label ?? site.domain },
+              { id: 'access', label: t('gxAccess'), value: t('gsStored') },
+            ]}
+          />
+        ),
+        left: <GuideQuiet label={t('payFinish')} run={() => close(true)} />,
+        main: numbers,
+      }}
+      overview={(change) => {
+        const renew = () => {
+          fields.reset()
+          setLooked(undefined)
+          change('access')
+        }
+        const again = { label: t('gdCheckAgain'), run: check, busy }
+        const anew = { label: t('gsAnew'), run: renew, disabled: busy }
+        const access = !!source && needsAccess(source)
+        return {
+          title: t(trouble ? 'gsBroken' : 'gsLinked', words),
+          why: trouble ? t('gsDataStays') : <DailyWords daily={daily} />,
+          picture: <LinkPicture icon={sourceIcons[kind]} state={trouble ? 'late' : 'ok'} />,
           body: (
-            <GuideRecap
-              facts={[
-                { id: 'site', label: 'Website', value: source?.label ?? site.domain },
-                { id: 'access', label: t('gxAccess'), value: t('gsStored') },
-              ]}
-            />
+            <>
+              <GuideFacts
+                facts={[
+                  { id: 'site', label: 'Website', value: source?.label ?? site.domain },
+                  {
+                    id: 'numbers',
+                    label: t('gsLastNumbers'),
+                    value: source?.fetchedAt ? displayDate(source.fetchedAt, locale) : t('gsNoNumbers'),
+                    ...(trouble && { state: 'late' as const }),
+                  },
+                  {
+                    id: 'access',
+                    label: t('gxAccess'),
+                    value: t('gsStored'),
+                    ...(trouble
+                      ? { state: 'late' as const }
+                      : { action: <Change label={t('gxAccess')} run={renew} /> }),
+                  },
+                ]}
+              />
+              {(busy || line) && (
+                <GuideResult state={busy ? 'busy' : (line?.state ?? 'open')}>
+                  {busy ? t('gdAsking', { name }) : line?.say}
+                </GuideResult>
+              )}
+            </>
           ),
-          left: <GuideQuiet label={t('payFinish')} run={() => close(true)} />,
-          main: numbers,
-        }}
-        overview={(change) => {
-          const renew = () => {
-            fields.reset()
-            setLooked(undefined)
-            change('access')
-          }
-          const again = { label: t('gdCheckAgain'), run: check, busy }
-          const anew = { label: t('gsAnew'), run: renew, disabled: busy }
-          const access = !!source && needsAccess(source)
-          return {
-            title: t(trouble ? 'gsBroken' : 'gsLinked', words),
-            why: trouble ? t('gsDataStays') : <DailyWords daily={daily} />,
-            picture: <LinkPicture icon={sourceIcons[kind]} state={trouble ? 'late' : 'ok'} />,
-            body: (
-              <>
-                <GuideFacts
-                  facts={[
-                    { id: 'site', label: 'Website', value: source?.label ?? site.domain },
-                    {
-                      id: 'numbers',
-                      label: t('gsLastNumbers'),
-                      value: source?.fetchedAt
-                        ? displayDate(source.fetchedAt, locale)
-                        : t('gsNoNumbers'),
-                      ...(trouble && { state: 'late' as const }),
-                    },
-                    {
-                      id: 'access',
-                      label: t('gxAccess'),
-                      value: t('gsStored'),
-                      ...(trouble
-                        ? { state: 'late' as const }
-                        : { action: <Change label={t('gxAccess')} run={renew} /> }),
-                    },
-                  ]}
-                />
-                {(busy || line) && (
-                  <GuideResult state={busy ? 'busy' : (line?.state ?? 'open')}>
-                    {busy ? t('gdAsking', { name }) : line?.say}
-                  </GuideResult>
-                )}
-              </>
-            ),
-            left: <GuideQuiet label={t('gsDrop')} run={() => remove(true)} />,
-            ...(!trouble
-              ? { main: { ...again, label: t('gsCheckNow') } }
-              : access
-                ? {
-                    ...(!source.restored && { back: again }),
-                    main: { ...anew, primary: true },
-                  }
-                : { back: anew, main: { ...again, primary: true } }),
-          }
-        }}
-        close={() => close(link.joined)}
-      />
+          left: <GuideQuiet label={t('gsDrop')} run={() => remove(true)} />,
+          ...(!trouble
+            ? { main: { ...again, label: t('gsCheckNow') } }
+            : access
+              ? {
+                  ...(!source.restored && { back: again }),
+                  main: { ...anew, primary: true },
+                }
+              : { back: anew, main: { ...again, primary: true } }),
+        }
+      }}
+      close={() => close(link.joined)}
+    >
       {removing && source && (
         <RemovalDialog
           title={t('scDrop')}
@@ -416,7 +413,7 @@ export function SourceGuide({
           close={() => remove(false)}
         />
       )}
-    </>
+    </Guide>
   )
 }
 type Sketched = (first: number) => ReactNode

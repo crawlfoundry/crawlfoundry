@@ -19,6 +19,7 @@ import { discovery } from './keyword-discovery-fixture.ts'
 import { profileDocs, seedProfiles, type Profile } from './domain-view-seed.ts'
 import { supplied } from './guide.ts'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 // No name is looked up and no connection opens here. Only the free price question gets an answer.
 const prices = 'GET api.dataforseo.com/v3/appendix/user_data'
@@ -270,7 +271,8 @@ await test('one source, a comparison bought once and the choice between both', a
   })
 
   await suite.test('the choice changes the values, never the page', async () => {
-    const place = () => Promise.all(['.dv-domain', '.dv-kpis', '.dv-fig'].map((part) => top(page, part)))
+    const place = () =>
+      Promise.all(['.page-actions', '.dv-kpis', '.dv-fig'].map((part) => top(page, part)))
     await main.locator('.dv-kpi-second').first().waitFor()
     await page.waitForLoadState('networkidle')
     const before = await place()
@@ -367,12 +369,13 @@ await test('one source, a comparison bought once and the choice between both', a
     assert.equal(await main.locator('.bl2-cell-value').nth(2).textContent(), '68')
     await main
       .locator('.bl2-cell-foot')
-      .getByText(/^Links · \d+ Tage$/)
+      .getByText(/^Links · \d+ von \d+ Tagen$/)
       .waitFor()
     assert.equal(await main.locator('.bl2-cell:not(:disabled)').count(), 1)
     // A tile without a course cannot be chosen, its source is still within reach of the keyboard.
-    await main.getByRole('button', { name: 'Exportieren' }).focus()
-    await page.keyboard.press('Tab')
+    await main.locator('.page-actions .btn:enabled:visible').last().focus()
+    const tile = main.locator('.bl2-cells .src-tile:focus-within')
+    for (let step = 0; step < 8 && !(await tile.count()); step++) await page.keyboard.press('Tab')
     await tip.waitFor()
     assert.deepEqual(await tip.locator('dt').allTextContents(), ['DataForSEO', 'SE Ranking'])
     await page.keyboard.press('Escape')
@@ -390,7 +393,32 @@ await test('one source, a comparison bought once and the choice between both', a
       await page.goto(linkPage + '&blTable=' + table)
       await choose('SE Ranking')
       await main.getByRole('table').getByText(text).first().waitFor()
+      const file = page.getByRole('button', { name: 'Exportieren', exact: true })
+      assert.ok(await file.isEnabled())
+      const search = main.getByRole('searchbox', { name: 'Suchen' })
+      await search.fill(table === 'links' ? 'ref.example/99' : text)
+      await page.waitForURL((url) => url.searchParams.has('find'))
+      const pending = page.waitForEvent('download')
+      await file.click()
+      const download = await pending
+      assert.match(download.suggestedFilename(), new RegExp('^backlinks-second-' + table + '-'))
+      const chunks: Buffer[] = []
+      for await (const chunk of await download.createReadStream()) chunks.push(chunk as Buffer)
+      const csv = Buffer.concat(chunks).toString('utf8')
+      assert.ok(csv.includes(text))
+      if (table === 'links') {
+        assert.ok(csv.includes('ref.example/99'))
+        assert.ok(!csv.includes('ref.example/98'))
+      }
+      await search.fill('')
+      await page.waitForURL((url) => !url.searchParams.has('find'))
       await shots(page, 'liste-' + table)
+      await choose('DataForSEO')
+      assert.ok(await file.isEnabled())
+      await file.click()
+      await dialog.waitFor()
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'hidden' })
       await choose('Beide')
       await main.getByRole('table').first().waitFor()
     }
@@ -459,7 +487,7 @@ await test('one source, a comparison bought once and the choice between both', a
       .first()
       .getByRole('link', { name: 'Übersicht', exact: true })
       .getAttribute('href')
-    await page.goto(site.origin + overviewPage! + '/keywords/r/7')
+    await page.goto(site.origin + overviewPage! + '/keywords/r/7?results=keywords')
     const table = main.locator('.kd-table table').first()
     const marked = table.locator('.src-v.marked')
     await marked.first().waitFor()
@@ -478,8 +506,8 @@ await test('one source, a comparison bought once and the choice between both', a
 
   await suite.test('English and the other scheme', async () => {
     await page.goto(domainPage)
-    await page.getByRole('button', { name: 'Sprache wechseln · EN' }).click()
-    await page.getByRole('button', { name: 'Dark theme' }).click()
+    await switchLanguage(page, 'EN')
+    await switchTheme(page, 'dark')
     await choose('Both')
     await main.getByText(/^Values from .* and /).waitFor()
     await shots(page, 'domain-beide-en-dunkel')

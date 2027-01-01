@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { workspaceApi, errorLabel } from './api.ts'
 import { displayDate, type Page } from './context.ts'
 import type { Label } from './messages.ts'
+import { Paged } from './paged.tsx'
 import { sourceName, sourceIssue } from './source-info.tsx'
 import { connections, type Renewal } from './source-renewal.ts'
 
@@ -40,7 +41,15 @@ export function RefreshReports({
   )
 }
 
-function RefreshDialog({ page, targets, close }: { page: Board; targets: Target[]; close: () => void }) {
+export function RefreshDialog({
+  page,
+  targets,
+  close,
+}: {
+  page: Board
+  targets: Target[]
+  close: () => void
+}) {
   const { t, locale, feed } = page
   const [checked, select] = useState<string[]>([])
   const [batch, start] = useState<Target[]>()
@@ -120,66 +129,77 @@ function RefreshDialog({ page, targets, close }: { page: Board; targets: Target[
             </div>
           </>
         )}
-        <ul aria-label={t('ruOpen')}>
-          {(batch ?? targets).map((row, i) => {
-            const key = identity(row)
-            const picked = checked.includes(key)
-            const outcome = results[i]
-            const label = outcome?.label ?? (i === results.length ? 'ruWorking' : 'ruNext')
-            const live = !batch
-              ? row
-              : targets.find(
-                  (target) =>
-                    target.site.workspaceId === row.site.workspaceId &&
-                    target.site.accessRevision === row.site.accessRevision &&
-                    target.provider === row.provider,
+        <Paged
+          items={batch ?? targets}
+          most={7}
+          of={batch ? 'run' : 'choice'}
+          at={working ? results.length : undefined}
+        >
+          {(shown, first) => (
+            <ul aria-label={t('ruOpen')}>
+              {shown.map((row, at) => {
+                const i = first + at
+                const key = identity(row)
+                const picked = checked.includes(key)
+                const outcome = results[i]
+                const label = outcome?.label ?? (i === results.length ? 'ruWorking' : 'ruNext')
+                const live = !batch
+                  ? row
+                  : targets.find(
+                      (target) =>
+                        target.site.workspaceId === row.site.workspaceId &&
+                        target.site.accessRevision === row.site.accessRevision &&
+                        target.provider === row.provider,
+                    )
+                if (!live) return <li key={key}>{t('ruMissing')}</li>
+                const name = sourceName(t, row.provider)
+                return (
+                  <li key={key}>
+                    {!batch && (
+                      <Check
+                        label={live.site.domain + ' · ' + name + ' · ' + live.site.organization}
+                        hiddenLabel
+                        checked={picked}
+                        disabled={!picked && count >= limit}
+                        change={(on) =>
+                          select(
+                            on
+                              ? [...chosen.map(identity), key]
+                              : checked.filter((value) => value !== key),
+                          )
+                        }
+                      />
+                    )}
+                    <div className="grow">
+                      <strong>{live.site.domain}</strong>
+                      <span className="sub">
+                        {name} · {live.site.organization}
+                      </span>
+                    </div>
+                    <div className="source-update-state">
+                      {batch && (
+                        <strong
+                          data-outcome={outcome ? (label === 'ruSaved' ? 'ok' : 'warning') : undefined}
+                        >
+                          {t(label)}
+                        </strong>
+                      )}
+                      <span className="sub">
+                        {displayDate(outcome?.at ?? row.request.fetchedAt, locale)}
+                      </span>
+                    </div>
+                  </li>
                 )
-            if (!live) return <li key={key}>{t('ruMissing')}</li>
-            const name = sourceName(t, row.provider)
-            return (
-              <li key={key}>
-                {!batch && (
-                  <Check
-                    label={live.site.domain + ' · ' + name + ' · ' + live.site.organization}
-                    hiddenLabel
-                    checked={picked}
-                    disabled={!picked && count >= limit}
-                    change={(on) =>
-                      select(
-                        on ? [...chosen.map(identity), key] : checked.filter((value) => value !== key),
-                      )
-                    }
-                  />
-                )}
-                <div className="grow">
-                  <strong>{live.site.domain}</strong>
-                  <span className="sub">
-                    {name} · {live.site.organization}
-                  </span>
-                </div>
-                <div className="source-update-state">
-                  {batch && (
-                    <strong
-                      data-outcome={outcome ? (label === 'ruSaved' ? 'ok' : 'warning') : undefined}
-                    >
-                      {t(label)}
-                    </strong>
-                  )}
-                  <span className="sub">
-                    {displayDate(outcome?.at ?? row.request.fetchedAt, locale)}
-                  </span>
-                </div>
-              </li>
-            )
-          })}
-        </ul>
-        <div className="feature-row split">
+              })}
+            </ul>
+          )}
+        </Paged>
+        <div className="actions end">
           {!batch ? (
             <>
-              <Button variant="ghost" onClick={close}>
-                {t('cancel')}
-              </Button>
+              <Button onClick={close}>{t('cancel')}</Button>
               <Button
+                variant="primary"
                 icon="refresh"
                 disabled={!count}
                 onClick={() => {

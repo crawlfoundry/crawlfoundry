@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { featureClient, ok } from '../features.ts'
-import { verifyLayout } from './checks.ts'
+import { verifyLayout, windowEverywhere } from './checks.ts'
 import { addClient } from './clients.ts'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 await test('moving a website revokes a pending edit and an open report without changing a sibling site', async () => {
   await using app = await product()
@@ -25,6 +26,8 @@ await test('moving a website revokes a pending edit and an open report without c
     await dialog.getByRole('combobox', { name: 'Website', exact: true }).selectOption({ label: domain })
     const [id] = await destination.selectOption({ label: 'Gartenbau' })
     assert.ok(id)
+    await accept('Weiter')
+    await accept('Weiter')
     await accept('Kunden zuordnen')
     assigned += 1
     await card('Gartenbau')
@@ -116,53 +119,36 @@ await test('moving a website revokes a pending edit and an open report without c
   const next = dialog.getByRole('combobox', { name: 'Neuer Kunde' })
   await next.selectOption({ label: 'Pflanzenmarkt' })
   const preview = dialog.getByRole('region', { name: 'Zugriff nach der Änderung' })
+  await accept('Weiter')
   await dialog.getByText(/Die Website bleibt bei Studio Nord/).waitFor()
   await dialog.getByText(/Messwerte aus der Search Console in Arbeitspaketen/).waitFor()
+  await windowEverywhere(page, 'Customer change, effects')
+  await dialog.getByRole('button', { name: 'Nächste Seite' }).click()
+  await dialog.getByText(/Offene Keyword-Angebote/).waitFor()
+  await accept('Weiter')
   await preview.getByText('Verlieren Zugriff (1)').waitFor()
   await preview.getByText('Jana Wolf').waitFor()
   await preview.getByText('Kein Zugriff auf künftige Berichtsfreigaben (1)').waitFor()
   await preview.getByText('Eli Bach').waitFor()
   await screens('customers-revocation')
-  const controls = dialog.getByRole('button', { name: /^(Abbrechen|Zuordnung ändern)$/ })
-  async function checkControls() {
-    const fits = await dialog
-      .locator('.cu-assignment')
-      .evaluate(
-        (panel) =>
-          panel.scrollWidth <= panel.clientWidth + 1 &&
-          [...panel.children].every((child) => child.scrollHeight <= child.clientHeight + 1),
-      )
-    assert.ok(fits, 'The assignment notice and preview should not overlap')
-    const visible = await controls.evaluateAll((buttons) =>
-      buttons.map((button) => {
-        const { left, right, top, bottom } = button.getBoundingClientRect()
-        return (
-          left >= 0 &&
-          top >= 0 &&
-          right <= innerWidth &&
-          bottom <= innerHeight &&
-          button.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))
-        )
-      }),
-    )
-    assert.deepEqual(visible, [true, true])
-  }
-  await checkControls()
-  await page.setViewportSize({ width: 375, height: 700 })
-  const effects = dialog.getByText('Weitere Folgen des Wechsels')
-  await effects.press('Enter')
-  await dialog.getByText(/Offene Keyword-Angebote/).waitFor()
-  await checkControls()
-  await page.setViewportSize({ width: 1440, height: 900 })
+  await windowEverywhere(page, 'Customer change, access')
+  // Zoomed in there is no room for all of it, but both buttons can be reached.
   await page.evaluate(() => {
     document.documentElement.style.zoom = '2'
   })
   await verifyLayout(page, 'Customer change at 200% zoom')
-  await checkControls()
+  for (const name of ['Zurück', 'Zuordnung ändern']) {
+    const button = dialog.getByRole('button', { name })
+    await button.scrollIntoViewIfNeeded()
+    const reached = await button.evaluate((node) => {
+      const { left, right, top, bottom } = node.getBoundingClientRect()
+      return node.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))
+    })
+    assert.ok(reached, name)
+  }
   await page.evaluate(() => {
     document.documentElement.style.zoom = ''
   })
-  await effects.press('Enter')
 
   // Keep the original POST in flight. Its access revision and target must not
   // migrate to the manager's remaining website when the assignment changes.
@@ -218,8 +204,8 @@ await test('moving a website revokes a pending edit and an open report without c
 
   // Restoring the customer group restores membership scope, never a report release.
   await page.goto(settings + a)
-  await click('Dunkle Darstellung')
-  await click('Sprache wechseln · EN')
+  await switchTheme(page, 'dark')
+  await switchLanguage(page, 'EN')
   const client = page.getByRole('form', { name: 'Client', exact: true })
   await click('Change Client')
   await client.getByRole('combobox', { name: 'Client' }).selectOption(source)

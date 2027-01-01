@@ -1,8 +1,9 @@
 import { z } from 'zod'
+import { visibleIssue, visibleText } from './whitespace.ts'
 import { Revision, WorkspaceId } from './access.ts'
-import { DecimalAmount } from './order-money.ts'
-import { DocumentInfo, DocumentId, Prompt, Answer, shortText } from './documents.ts'
-import { TargetPage } from './keywords.ts'
+import { PurchaseLimit, DecimalAmount } from './order-money.ts'
+import { DocumentInfo, DocumentId, Prompt, Answer, RecordedAnswer, shortText } from './documents.ts'
+import { KeywordLink, TargetPage } from './keywords.ts'
 import { registrableDomain } from './site-hosts.ts'
 
 export const VisibilityQuery = z.strictObject({
@@ -28,6 +29,7 @@ export const explorerEngineLimit = 6
 export const Topic = shortText(80)
 export type Topic = z.infer<typeof Topic>
 export const Question = DocumentInfo.extend({
+  keyword: KeywordLink.optional(),
   kind: z.literal('prompt'),
   body: Prompt,
   topic: Topic.optional(),
@@ -99,7 +101,11 @@ const profile = z.string().regex(/^[0-9a-f]{64}$/)
 const intervalDays = z.union([z.literal(1), z.literal(7)])
 const promptRevision = { prompt: DocumentId, version: Revision }
 const providers = z.array(LiveVisibilityProvider).min(1).max(liveProviderLimit)
-export const NewQuestion = Prompt.omit({ kind: true }).extend({ topic: Topic.optional() })
+export const NewQuestion = Prompt.omit({ kind: true }).extend({
+  text: Prompt.shape.text.refine(visibleText, visibleIssue),
+  brand: Prompt.shape.brand.refine(visibleText, visibleIssue),
+  topic: Topic.refine(visibleText, visibleIssue).optional(),
+})
 const batch = {
   prompts: z
     .array(
@@ -141,6 +147,20 @@ const confirmation = {
   approval: VisibilityApproval.optional(),
   confirmed: z.literal(true),
 }
+export const ExplorationOrder = z.strictObject({
+  action: z.literal('explorer-run'),
+  approval: VisibilityApproval.optional(),
+  request: z.uuid(),
+  text: Prompt.shape.text,
+  brand: Prompt.shape.brand,
+  market: Prompt.shape.market,
+  language: Prompt.shape.language,
+  providers,
+  profiles: z.array(profile).min(1).max(liveProviderLimit),
+  maximumCents: cents,
+  priceVersion: priceVersion.nullable().optional(),
+  confirmed: z.literal(true),
+})
 export const VisibilityAction = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('status'), prompt: DocumentId }),
   z.strictObject({ action: z.literal('quote'), target: VisibilityTarget }),
@@ -175,6 +195,7 @@ export const VisibilityAction = z.discriminatedUnion('action', [
   }),
   z.strictObject({
     action: z.literal('explorer-status'),
+    explorationId: DocumentId.optional(),
     page: z.int().min(1).max(5000).optional(),
     search: shortText(200).optional(),
   }),
@@ -186,20 +207,7 @@ export const VisibilityAction = z.discriminatedUnion('action', [
     language: Prompt.shape.language,
     providers,
   }),
-  z.strictObject({
-    action: z.literal('explorer-run'),
-    approval: VisibilityApproval.optional(),
-    request: z.uuid(),
-    text: Prompt.shape.text,
-    brand: Prompt.shape.brand,
-    market: Prompt.shape.market,
-    language: Prompt.shape.language,
-    providers,
-    profiles: z.array(profile).min(1).max(liveProviderLimit),
-    maximumCents: cents,
-    priceVersion: priceVersion.nullable().optional(),
-    confirmed: z.literal(true),
-  }),
+  ExplorationOrder,
   z.strictObject({
     action: z.literal('explorer-save'),
     explorationId: DocumentId,
@@ -304,13 +312,14 @@ export function visibilityRunCents(
     whole,
   }
 }
-// Answers of Google and of the models are two orders at Crawl Foundry. Each is rounded up to a cent on
-// its own. Same rule as billing.connect_rounding.
+// Each Connect order rounds once, including a shared order for both apps.
 export function answerRounding(lines: readonly Pick<VisibilityOffer, 'provider' | 'via'>[]) {
-  const google = lines
+  const orders = lines
     .filter((line) => line.via === 'connect')
-    .map((l) => l.provider.startsWith('google_'))
-  return google.includes(true) && google.includes(false) ? 1 : 0
+    .map(({ provider }) =>
+      isAppProvider(provider) ? 'apps' : provider.startsWith('google_') ? 'google' : 'models',
+    )
+  return Math.max(0, new Set(orders).size - 1)
 }
 // How many questions a confirmed limit covers. Same rule as jobs.admit_automation_visibility.
 export function questionsWithin(lines: Parameters<typeof visibilityRunCents>[0], limitCents: number) {
@@ -372,6 +381,8 @@ export const ExplorationQuoteLine = ShownOffer
 export type ExplorationQuoteLine = z.infer<typeof ExplorationQuoteLine>
 
 export const VisibilityQuote = z.strictObject({
+  limit: PurchaseLimit.nullable().optional(),
+  blocked: z.enum(['limit', 'balance']).nullable().optional(),
   approval: VisibilityApproval,
   quantity: z.int().positive().max(promptLimit),
   lines: z.array(ExplorationQuoteLine).min(1).max(runProviderLimit),
@@ -404,7 +415,7 @@ export const ExplorationProviderResult = z.strictObject({
   refusal: z
     .enum(['balance', 'access', 'provider_limit', 'limit', 'request', 'searchFailure'])
     .optional(),
-  response: Answer.shape.response.nullable(),
+  response: RecordedAnswer.shape.response.nullable(),
   citations: Answer.shape.citations,
   sources: Answer.shape.sources,
   followUps: Answer.shape.followUps,
@@ -438,6 +449,15 @@ export const Exploration = z.strictObject({
   results: z.array(ExplorationProviderResult).min(1).max(8),
 })
 export type Exploration = z.infer<typeof Exploration>
+// Program readers may receive the answer without its price.
+export const SharedExploration = Exploration.extend({
+  maximumCents: cents.nullable(),
+  results: z
+    .array(ExplorationProviderResult.extend({ maximumCents: cents.nullable() }))
+    .min(1)
+    .max(runProviderLimit),
+})
+export type SharedExploration = z.infer<typeof SharedExploration>
 
 export const VisibilityWallet = z.strictObject({
   availableCents: cents,
@@ -487,6 +507,13 @@ type Names = { names: readonly string[]; excludes?: readonly string[] | undefine
 
 const normalized = (value: string) => value.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim()
 export const sameName = (a: string, b: string) => normalized(a) === normalized(b)
+// Older receipts do not tell us whether the final word was complete.
+export const beforeCut = (text: string) => text.replace(/(?<![\p{L}\p{N}\p{M}])[\p{L}\p{N}\p{M}]+$/u, '')
+
+export function countableAnswer(body: Answer, cut: boolean) {
+  return cut ? { ...body, response: beforeCut(body.response) } : body
+}
+
 const letter = /[\p{L}\p{N}\p{M}]/u
 function find(words: string, name: string, from = 0) {
   if (!name) return -1
@@ -494,18 +521,112 @@ function find(words: string, name: string, from = 0) {
     if (!letter.test(words[at - 1] ?? '') && !letter.test(words[at + name.length] ?? '')) return at
   return -1
 }
-// Match a whole name. A link or source list is evidence of a citation,
-// not necessarily a mention in the text of the answer.
-// Where the first of the names stands, null without any.
-export function firstName(text: string, { names, excludes = [] }: Names) {
-  let words = normalized(text).replace(/https?:\/\/\S+/gu, ' ')
+// Keep offsets stable. Parentheses inside a URL belong to it, its closing delimiter does not.
+function maskLinks(text: string) {
+  const scheme = /https?:\/\//gu
+  let result = ''
+  let from = 0
+  for (let match = scheme.exec(text); match; match = scheme.exec(text)) {
+    let depth = 0
+    let brackets = 0
+    let end = scheme.lastIndex
+    for (; end < text.length; end++) {
+      const ch = text[end]!
+      if (/[\s|>]/u.test(ch) || (ch === ')' && !depth) || (ch === ']' && !brackets)) break
+      if (ch === '(') depth++
+      if (ch === ')') depth--
+      if (ch === '[') brackets++
+      if (ch === ']') brackets--
+    }
+    result += text.slice(from, match.index) + '\n'.repeat(end - match.index)
+    from = end
+    scheme.lastIndex = end
+  }
+  return result + text.slice(from)
+}
+
+// Match all exclusions against the same text, including overlapping occurrences.
+function allowed(text: string, excludes: readonly string[] = []) {
+  if (!excludes.length) return text
+  const ends = new Uint32Array(text.length)
   for (const phrase of excludes.map(normalized))
-    // A line break never stands in a name, so the words around the gap form no new one. The gap keeps
-    // its length, because the order of the brands compares the places of their names.
-    for (let at = find(words, phrase); at >= 0; at = find(words, phrase, at + 1))
-      words = words.slice(0, at) + '\n'.repeat(phrase.length) + words.slice(at + phrase.length)
-  const positions = names.map((name) => find(words, normalized(name))).filter((at) => at >= 0)
-  return positions.length ? Math.min(...positions) : null
+    for (let at = find(text, phrase); at >= 0; at = find(text, phrase, at + 1))
+      ends[at] = Math.max(ends[at]!, at + phrase.length)
+  let result = ''
+  let end = 0
+  for (let i = 0; i < text.length; i++) {
+    end = Math.max(end, ends[i]!)
+    result += i < end ? '\n' : text[i]!
+  }
+  return result
+}
+
+function* hits(text: string, { names, excludes }: Names, first: boolean) {
+  const words = allowed(text, excludes)
+  for (const name of new Set(names.map(normalized)))
+    for (let at = find(words, name); at >= 0; at = find(words, name, at + 1)) {
+      yield { start: at, end: at + name.length }
+      if (first) break
+    }
+}
+
+// Map folded characters back to whole graphemes in the original answer.
+function offsets(text: string) {
+  const positions: number[] = []
+  let space = true
+  for (const { index, segment } of new Intl.Segmenter().segment(text)) {
+    for (const ch of segment.normalize('NFKC').toLowerCase()) {
+      const blank = /\s/u.test(ch)
+      if (!blank || !space) {
+        positions.push(index)
+        if (ch.length === 2) positions.push(index)
+      }
+      space = blank
+    }
+  }
+  positions.push(text.length)
+  return positions
+}
+
+function prepared(text: string) {
+  const plain = normalized(text)
+  const words = maskLinks(plain)
+  let positions: number[] | undefined
+  const unchanged = plain.length === text.length && plain === text.toLowerCase()
+  function original(at: number) {
+    if (unchanged) return at
+    positions ??= offsets(text)
+    return positions[at]!
+  }
+  function first(names: Names) {
+    let at = Infinity
+    for (const { start } of hits(words, names, true)) at = Math.min(at, start)
+    return at === Infinity ? null : original(at)
+  }
+  return { words, original, first }
+}
+
+export function nameMarks(text: string, own: Names, rivals: readonly Names[]) {
+  const { words, original } = prepared(text)
+  // Keep the longest spelling at each position. The own brand wins a tie.
+  const marks: { start: number; end: number; own: boolean }[] = []
+  for (const names of [own, ...rivals])
+    for (const hit of hits(words, names, false)) {
+      const start = original(hit.start)
+      const end = original(hit.end)
+      if (end > (marks[start]?.end ?? start)) marks[start] = { start, end, own: names === own }
+    }
+  let next = 0
+  return marks.filter(({ start, end }) => {
+    if (start < next) return false
+    next = end
+    return true
+  })
+}
+
+// Where the first of the names stands, null without any.
+export function firstName(text: string, names: Names) {
+  return prepared(text).first(names)
 }
 export function named(text: string, names: Names) {
   return firstName(text, names) !== null
@@ -571,15 +692,16 @@ export function citationPage(address: string) {
 
 // Raise it with every change of the functions above that counts a stored answer differently. The
 // server then counts all of them again.
-export const answerRule = 4
+export const answerRule = 5
 type Own = { domain: string; brand: string; spelling?: BrandSpelling | null }
 type Rival = { domain: string; brand?: string | undefined; names?: readonly string[] | undefined }
 // Everything the stored rows of an answer contain (visibility_evidence.sql). brands holds hits only.
 // spot orders the named brands, stated is the own place that a person read in the assistant.
 export function answerFindings(response: Answer, own: Own, rivals: readonly Rival[]) {
   const links = answerLinks(response)
+  const { first } = prepared(response.response)
   const found = (domain: string, names: Names) => {
-    const spot = firstName(response.response, names)
+    const spot = first(names)
     return { domain, named: spot !== null, cited: linksTo(domain, links.citationUrls), spot }
   }
   const mine = found(own.domain, ownNames(own.brand, own.spelling))

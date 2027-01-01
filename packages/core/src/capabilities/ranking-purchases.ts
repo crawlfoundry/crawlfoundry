@@ -3,6 +3,7 @@ import { rankDepths, type RankDepth } from '@crawlfoundry/contracts/keyword-orde
 import { PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
 import { MeasurePreview, sample } from '@crawlfoundry/contracts/agent/rankings'
 import { Fault, missedKeywords, tableKeywords, watchedOf } from '../index.ts'
+import { previewDefaults } from '../purchases/keywords.ts'
 import { wrong } from './execute.ts'
 import { rankSpan } from './measuring.ts'
 import { fewer, previewed, previewedWithin } from './purchases.ts'
@@ -48,16 +49,21 @@ const preview = capability({
   example: { keywordIds: [sample.keyword] },
   async run(call, { depth, fresh = false, maxCents, ...choice }) {
     const { ids, depth: missed } = await chosen(call, choice)
-    if (!ids.length) throw new Fault('not_found')
-    const named = depth ?? missed
+    if (!ids.length) {
+      if (choice.runId) throw new Fault('not_found')
+      throw new Fault('not_found', { fields: [{ path: 'keywordIds', issue: 'not_watched' }] })
+    }
+    const named = missed ?? depth
+    const defaults = named ? undefined : await previewDefaults(call.db, call.actor, call.site.id)
+    const ceiling = named ?? (defaults?.revision ? defaults.depth : 100)
     const wish = (count: number, depth: RankDepth) => ({
       input: () => ({ ids: ids.slice(0, count).sort(), depth, fresh }),
       ...{ count, depth },
     })
     if (maxCents === undefined)
-      return previewed(call, 'rankings.measurement', wish(ids.length, named ?? 100).input())
+      return previewed(call, 'rankings.measurement', wish(ids.length, ceiling).input())
     // A named depth stays. Otherwise all keywords in a shallower search come before fewer of them.
-    const depths = named ? [named] : rankDepths.toReversed()
+    const depths = named ? [named] : rankDepths.filter((d) => d <= ceiling).reverse()
     const least = depths.at(-1) ?? 10
     const choices = [
       ...depths.map((depth) => wish(ids.length, depth)),

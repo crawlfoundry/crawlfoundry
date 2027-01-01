@@ -113,8 +113,8 @@ await test('an unbound legacy OpenRouter plan preserves older bills, holds missi
   ])
   const lease = randomUUID()
   const receipt = { provider: 'openrouter' as const, hash: 'd'.repeat(64), usd: '0.01' }
-  await w.worker.process(async (tx) => {
-    const task = await store.claim(tx, lease, id)
+  await t.app.entry(async (tx) => {
+    const task = await store.claim(tx, lease, id, false, true)
     assert.ok(task && task !== 'skipped')
     assert.equal(await store.intent(tx, id, lease, 0, 0, quote.lines[0]!.unitPrice), 'revoked')
   })
@@ -124,10 +124,7 @@ await test('an unbound legacy OpenRouter plan preserves older bills, holds missi
      VALUES($1,0,0,$2,'sent',0.12,$3),($1,0,1,$2,'sent',0.02,$3)`,
     [id, lease, Date.now()],
   )
-  assert.equal(
-    await w.worker.process((tx) => store.answer(tx, id, lease, 0, 0, '0.0092', receipt)),
-    true,
-  )
+  assert.equal(await t.app.entry((tx) => store.answer(tx, id, lease, 0, 0, '0.0092', receipt)), true)
   await w.expire(id)
   await w.drain()
   const [done] = (await w.discovery.orders(owner, a, 1)).orders

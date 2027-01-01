@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { sample } from '@crawlfoundry/contracts/agent/reports'
 import type { ReportChapter } from '@crawlfoundry/contracts/documents'
 import { defaultReportSettings, TemplateId } from '@crawlfoundry/contracts/shared-reports'
@@ -9,10 +11,12 @@ import {
   reportDelivery,
   reportLinks,
   reportTemplates,
+  sharedReports,
   storeDocument,
   trashService,
 } from '@crawlfoundry/core'
-import { listScopes } from '@crawlfoundry/database'
+import { listScopes, organizations } from '@crawlfoundry/database'
+import type { TestSystem } from '../setup.ts'
 import type { Connected, Prepared } from './prepared.ts'
 
 const day = 86400000
@@ -23,7 +27,6 @@ export const plainTexts: Record<string, Record<string, string>> = {
   'reports.options': { 'steps.text': step },
   'reports.preview': { 'steps.text': step },
   'reports.create': { 'steps.text': step },
-  'reports.suggest_brand': { url: address },
   'reports.share': { url: address },
 }
 
@@ -41,6 +44,43 @@ export const october: Report = {
   intro: 'Der Oktober im Überblick.',
   sections: [section('summary', 'Das Wichtigste'), section('search', 'Google-Suche')],
 }
+export async function answeredReport({
+  admin,
+  app,
+  fixture,
+}: Pick<TestSystem, 'admin' | 'app' | 'fixture'>) {
+  const { a, org, owner, reader } = fixture
+  await admin.query(
+    "UPDATE app.membership SET level='customer',billing=false WHERE organization_id=$1 AND user_id=$2",
+    [org, reader.subject],
+  )
+  const [scope] = await app.read(owner, (tx) => listScopes(tx, a))
+  assert.ok(scope)
+  const manager = { ...owner, expectedAccess: scope.stamp }
+  const id = DocumentId.parse(randomUUID())
+  const title = 'Oktober im Garten'
+  await storeDocument(app, manager, a, { id, title, version: null, maximumCents: 0, body: october })
+  const { version, siteRevision } = await sharedReports.state(app, manager, a, id)
+  await sharedReports.change(app, manager, a, {
+    id,
+    version,
+    siteRevision,
+    action: 'release',
+    confirmed: true,
+  })
+  const info = await app.read(reader, (tx) => organizations.info(tx, org))
+  assert.ok(info)
+  const customer = { ...reader, expectedAccess: info.accessRevision }
+  const entry = (await sharedReports.list(app, customer, org, 1)).items.find(
+    (item) => item.title === title,
+  )
+  assert.ok(entry)
+  const question = 'Welche Seiten gewinnen Klicks?'
+  await sharedReports.reply(app, customer, org, entry.key, { kind: 'approve' })
+  await sharedReports.reply(app, customer, org, entry.key, { kind: 'question', text: question })
+  return { id, title, question, key: entry.key, customer }
+}
+
 // A keyword with a place on the first page, entered by hand and therefore free to leave the app.
 export async function ranked({ app, owner, site }: Pick<Prepared, 'app' | 'owner' | 'site'>) {
   const [id] = (

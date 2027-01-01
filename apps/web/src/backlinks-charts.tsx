@@ -300,7 +300,7 @@ export function CourseCard({
                 shortDay(changes.until, locale)
               : changes?.since && !foreign
                 ? t('b2Since', { date: shortDay(changes.since, locale) })
-                : t(foreign ? 'dsoLinksIn' : 'b2DomainsIn', { days: spanDays(view) })}
+                : line.period}
           </span>
         ),
         ready: alone || !!course?.points.some((p) => p.newDomains !== null),
@@ -476,9 +476,6 @@ export function CourseCard({
     </section>
   )
 }
-
-const spanDays = (view: BacklinkView) =>
-  Math.round((Date.parse(view.period.to) - Date.parse(view.period.from)) / 86400000) + 1
 
 // ---------------------------------------------------------------- score
 

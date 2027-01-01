@@ -19,6 +19,7 @@ import { analysisObject } from './route-access-company.ts'
 import { evaluationObjects } from './route-access-evaluations.ts'
 import { gridObjects } from './route-access-grids.ts'
 import { resultObjects } from './route-access-results.ts'
+import { studyObjects } from './route-access-study.ts'
 import { measured, visibilityRows } from './visibility-rows.ts'
 import type { Session } from './route-access-fixture.ts'
 import type { TestSystem } from '../setup.ts'
@@ -101,12 +102,15 @@ export async function routeObjects(
     }
     const previous = await crawl()
     const audit = await crawl()
+    // Before anything is bought for the website, so the study compares with its pages only.
+    const study = await studyObjects(t, people)
 
     const issue = await (async () => {
       const { pages } = await call('GET', 'site/audits/' + audit.auditId + '/details')
-      const found = (pages as { findings: { urlId: string; rule: string }[] }[]).flatMap(
-        (p) => p.findings,
-      )[0]
+      // Leave the missing title available for the suggestion decision.
+      const found = (pages as { findings: { urlId: string; rule: string }[] }[])
+        .flatMap((p) => p.findings)
+        .find((item) => item.rule !== 'title_missing')
       assert.ok(found)
       return { auditId: audit.auditId, urlId: found.urlId, rule: found.rule }
     })()
@@ -167,9 +171,13 @@ export async function routeObjects(
       list: null,
       tracked: true,
       maximumCents: 0,
-      entries: ['hochbeet', 'beet', 'gießkanne', 'spaten'].map((phrase) => ({ phrase, topic: null })),
+      entries: ['hochbeet', 'beet', 'gießkanne', 'spaten', 'rosen'].map((phrase) => ({
+        phrase,
+        topic: null,
+      })),
     })
-    const [keywordId, orderedId, doneId, editorKeywordId] = imported.ids as [
+    const [keywordId, orderedId, doneId, editorKeywordId, ideaId] = imported.ids as [
+      string,
       string,
       string,
       string,
@@ -527,6 +535,24 @@ export async function routeObjects(
         return repository.change(tx, s, 0, connection)
       })
     }
+    // Keep an independent ranking for the package, before connecting the old search report.
+    await t.admin.query(
+      `INSERT INTO data.keyword_reading(workspace_id,keyword_id,kind,observed_at,source,value,depth,position,landing)
+       VALUES ($1,$2,'serp',$3,'manual',$4,100,7,'https://garten.example/rosen')`,
+      [
+        ...[a, ideaId, at - day],
+        {
+          ...{ depth: 100, ended: true },
+          results: [{ absolute: 1, organic: 1, url: 'https://garten.example/rosen', title: null }],
+        },
+      ],
+    )
+    const preview = await post('site/work-packages/data', {})
+    const idea = (preview.suggestions as Json[]).find((item) => part(item.finding).keyword === 'rosen')
+    const dataWork = await post('site/work-packages/data', { refs: [text(idea?.ref)] })
+    assert.equal(dataWork.created, 1)
+    const ranking = (dataWork.packages as Json[]).find((item) => item.source === 'ranking')
+    assert.ok(ranking && ranking.state === 'open')
     // Sources
     await post('site/sources/connect', {
       request: randomUUID(),
@@ -595,32 +621,29 @@ export async function routeObjects(
           [id],
         )
       ).key
-    const dataWork = await (async () => {
-      for (const [ago, position] of [
-        [20, 4],
-        [1, 18],
-      ] as const)
-        await t.admin.query(
-          `INSERT INTO data.keyword_reading(workspace_id,keyword_id,kind,observed_at,source,value,depth,position,landing)
-           VALUES ($1,$2,'serp',$3,'manual',$5,100,$4,'https://garten.example/')`,
-          [
-            a,
-            keywordId,
-            at - ago * day,
-            position,
-            {
-              depth: 100,
-              ended: true,
-              results: [
-                { absolute: 1, organic: 1, url: 'https://garten.example/', title: null },
-                // A page to compare with (rankings/keywords/:keywordId/ahead).
-                { absolute: 2, organic: 2, url: 'https://beet.example/', title: null },
-              ],
-            },
-          ],
-        )
-      return post('site/work-packages/data', {})
-    })()
+    for (const [ago, position] of [
+      [20, 4],
+      [1, 18],
+    ] as const)
+      await t.admin.query(
+        `INSERT INTO data.keyword_reading(workspace_id,keyword_id,kind,observed_at,source,value,depth,position,landing)
+         VALUES ($1,$2,'serp',$3,'manual',$5,100,$4,'https://garten.example/')`,
+        [
+          a,
+          keywordId,
+          at - ago * day,
+          position,
+          {
+            depth: 100,
+            ended: true,
+            results: [
+              { absolute: 1, organic: 1, url: 'https://garten.example/', title: null },
+              // A page to compare with (rankings/keywords/:keywordId/ahead).
+              { absolute: 2, organic: 2, url: 'https://beet.example/', title: null },
+            ],
+          },
+        ],
+      )
     // Team
     const info = () => call('GET', 'team')
     await post('team/slug', { slug: 'studio-nord' })
@@ -912,6 +935,7 @@ export async function routeObjects(
       proposerToken: text(proposer.token),
       companyProposalId,
       analysisId: await analysisObject(t),
+      study,
       profileId,
       promptId,
       competitorId,
@@ -957,7 +981,8 @@ export async function routeObjects(
       waitingId: waiting.id,
       doneOrderId: text(doneOrder.id),
       findingId: text(finding.packageId ?? part(finding.package).packageId),
-      dataPackageId: text(first(dataWork.packages).packageId),
+      dataPackageId: text(ranking.packageId),
+      suggestionRef: text(first((await call('GET', 'site/suggestions')).items).ref),
       searchKey: await binding(searchSourceId),
       searchPeriod: googleFixture.current.period,
       proof: text(part(sources.install).proof),

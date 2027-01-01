@@ -417,6 +417,21 @@
   }
 }
 
+@container (max-width: 1520px) {
+  .cx-why {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
+  .cx-why > button {
+    grid-column: span 3;
+  }
+  .cx-why > button:nth-child(n + 5) {
+    grid-column: span 4;
+    border-top: 1px solid var(--line);
+  }
+  .cx-why > button:nth-child(5) {
+    border-left: 0;
+  }
+}
 @container (max-width: 1340px) {
   .cx-hero {
     grid-template-columns: 180px minmax(0, 1fr);
@@ -456,6 +471,29 @@
   }
   .cx-line {
     width: 58px;
+  }
+}
+/* The name of a page keeps its room, the figures beside it move together. */
+@container (max-width: 1199px) {
+  .cx-list-card {
+    & th.col-score {
+      width: 112px;
+    }
+    & .col-score .cx-print {
+      display: none;
+    }
+    & th.col-clicks {
+      width: 96px;
+    }
+    & th:is(.col-position, .col-potential) {
+      width: 90px;
+    }
+    & th.col-next {
+      width: 146px;
+    }
+    & :is(th, td).col-more {
+      width: 44px;
+    }
   }
 }
 @container (max-width: 1008px) {
@@ -559,8 +597,13 @@
   .cx-why {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .cx-why > button {
+  .cx-why > button:nth-child(n) {
+    grid-column: auto;
+    border-top: 0;
     padding: 0 12px 10px;
+  }
+  .cx-why > button:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
   .cx-why > button > i {
     margin: 0 0 8px -12px;

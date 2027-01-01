@@ -35,6 +35,8 @@ import {
   CreateListInput,
   DeleteListResult,
   DeleteSavedViewResult,
+  FromQuestions,
+  QuestionsSaved,
   type DirectAutocomplete,
   Suggestions,
   SuggestionQuery,
@@ -90,6 +92,7 @@ import {
   contentRankings,
   suggest,
   suggestQuestions,
+  saveQuestions,
   suggestionStatus,
   lookupKeywords,
   library,
@@ -728,6 +731,22 @@ export function keywordRoutes(
           ),
           200,
         ),
+      )
+      .post(
+        '/from-questions',
+        validator('json', (raw) => input(FromQuestions, raw)),
+        async (c) =>
+          respond(
+            c,
+            QuestionsSaved,
+            await saveQuestions(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
       )
       .post(
         '/import',

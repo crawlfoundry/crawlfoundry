@@ -24,7 +24,11 @@ Lässt du die Seite offen, siehst du eine Meldung, sobald die Messung Ergebnisse
 
 ## Die Liste und den Verlauf lesen
 
+Ein geplanter Standort zeigt nur Messungen mit gleichem Gerät, gleicher Sprache, gleichem Mittelpunkt, Radius, Raster und gleicher Suchtiefe. Andere Messungen am selben Ort findest du separat.
+
 Filter und Sortierung gelten für den ganzen gewählten Standort. Jede Zeile ist ein Suchbegriff mit seinem Raster als Punkte. Grün heißt Platz 1 bis 3, Blau Platz 4 bis 10, Rot nicht dabei, Grau ohne Ergebnis. **Ø Position** zählt nur Punkte, an denen deine Website gefunden wurde. Deshalb steht daneben, an wie vielen Punkten sie auf Seite 1 ist. **Meist vorn** nennt, wer an den meisten Punkten zuerst steht.
+
+Unter **Mehr** lädst du die Liste als CSV herunter. Die Datei enthält nur die gefilterten Suchbegriffe mit Messungen.
 
 Der Verlauf darüber zeigt den Durchschnitt aller Suchbegriffe, für einen Standort oder alle, getrennt nach Websuche und Google Maps. Jeder Tag zählt den neuesten Stand der letzten 35 Tage. So springt die Linie nicht, wenn Orte an verschiedenen Tagen gemessen werden, und ein großes Raster zählt nicht mehr als ein kleines. Eine Markierung zeigt, wann sich Suchbegriffe oder Raster geändert haben. Der Vergleich beginnt mit der letzten Änderung.
 
@@ -36,7 +40,7 @@ Wähle einen Suchbegriff. Die Karte zeigt deinen Platz an jedem Punkt, daneben s
 
 - **Veränderung** vergleicht mit einer früheren Messung derselben Punkte. Ein Punkt ohne Ergebnis zählt nie als Verlust.
 - **Wettbewerber** zeigt, wer an wie vielen Punkten steht. Wähle einen, um euch beide auf der Karte zu sehen. Bekannte Verzeichnisse und Plattformen lassen sich als Portale ausblenden. Das kostet nichts.
-- **Nächster Schritt** sagt, was am meisten bringt. Fehlst du an Punkten oder hast du noch keine Seite zum Begriff, kannst du daraus eine Aufgabe im Action Center anlegen.
+- **Nächster Schritt** empfiehlt dir bei fehlenden Antworten, erneut zu messen. Bei vollständigen Ergebnissen kannst du für Punkte außerhalb der Top 10 oder eine fehlende Seite eine Aufgabe im Action Center anlegen.
 - Unter der Karte stehen alle Messungen. Unter **Mehr** lädst du sie als CSV herunter oder löschst eine.
 
 ## Google Maps messen
@@ -50,7 +54,7 @@ Das Raster liegt um dein Unternehmen herum. Je Punkt werden bis zu 20 Einträge 
 
 ## Profile vergleichen und Rezensionen beantworten
 
-Der Reiter **Profile** stellt dein Profil auf Google Maps neben bis zu vier andere Unternehmen: Bewertung, Fotos, Kategorien, Öffnungsstunden je Woche, Angaben für Kunden und was fehlt. Fahre über die Stunden, dann siehst du jeden Tag.
+Der Reiter **Profile** stellt dein Profil auf Google Maps neben bis zu vier andere Unternehmen: Bewertung, Fotos, Kategorien, Öffnungsstunden je Woche, Angaben für Kunden und was fehlt. Fahre über die Stunden, dann siehst du jeden Tag. Stunden nach Mitternacht zählen zum Folgetag. Bei null Rezensionen siehst du in den Kartenergebnissen keine Sterne.
 
 Gespeicherte Rezensionen kannst du schon vor dem ersten Laden des Profils lesen. Für die Bewertung und die Zahl der Rezensionen siehst du jeweils den neuesten bekannten Wert. Am Profil erkennst du, von wann die Angaben stammen.
 
@@ -58,7 +62,7 @@ Gespeicherte Rezensionen kannst du schon vor dem ersten Laden des Profils lesen.
 - Zwei Schritte zeigen, was die anderen bieten: ob sie samstags geöffnet haben und du nicht, und welche Angaben für Kunden bei dir fehlen, etwa Parkplätze oder kontaktloses Zahlen. Öffne einen Schritt, um alle Zeilen zu sehen und daraus eine Aufgabe anzulegen.
 - **Darüber schreiben Kunden** zeigt die Wörter, die Google in den Rezensionen am häufigsten findet. Ein Klick zeigt die geladenen Rezensionen, in denen eines vorkommt.
 - **Antworten** öffnet eine Rezension mit Platz für deine Antwort an den Kunden. **Kopieren und bei Google öffnen** kopiert den Text und öffnet das Profil. Crawl Foundry veröffentlicht dort nichts.
-- **Vorschlag schreiben** entwirft diese Antwort in der Sprache der Rezension, mit Marke, Ton und Regeln, die du unter **Wissen** bestätigt hast. Ein Text, der eine Erstattung, einen Rabatt oder einen Betrag verspricht, den du nicht bestätigt hast, wird verworfen. Der Höchstpreis und wer zahlt stehen neben dem Knopf. Vom Guthaben wird nur ein brauchbarer Text berechnet. Beim eigenen KI-Zugang berechnet der Anbieter auch einen Versuch ohne brauchbaren Text. Dein eigener Text kommt mit **Rückgängig** zurück. Lies den Vorschlag immer, bevor du ihn veröffentlichst.
+- Ist **Vorschlag schreiben** verfügbar, nutzt der Entwurf die Sprache der Rezension sowie Marke, Ton und Regeln aus **Wissen**. Prüfe zuerst Zahler und Höchstpreis. Entwürfe aus dem Cloud-Guthaben sind noch nicht freigeschaltet. Beim eigenen KI-Zugang kann der Anbieter auch einen unbrauchbaren Versuch berechnen. Die App verwirft Zusagen zu nicht bestätigten Erstattungen, Rabatten oder Beträgen. **Rückgängig** holt deinen Text zurück. Lies den Entwurf vor der Veröffentlichung.
 
 **Aktualisieren** lädt Profile und die neuesten Rezensionen zu einem Preis mit Höchstbetrag. Werte der letzten 7 Tage sind kostenlos.
 

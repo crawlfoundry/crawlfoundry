@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { watchJourney, windowFits } from './checks.ts'
+import { tools } from './export-pages.ts'
+import { product } from './product.ts'
+
+await test('rankings: measure two keywords, shortlist one and find it in the keyword database', async () => {
+  await using p = await product(undefined, undefined, undefined, { open: false, simulateKeywords: true })
+  const { page, site, dialog, click, accept, visible } = p
+  const clean = watchJourney(page.context())
+  const rose = 'rosen schneiden'
+  const other = 'tulpen setzen'
+  await page.goto(site.origin + '/#/rankings?site=' + site.fixture.a)
+  await click('Keywords hinzufügen')
+  await dialog.getByRole('textbox', { name: /Keywords, eines je Zeile/ }).fill(rose + '\n' + other)
+  await dialog.getByText('2 erkannt').waitFor()
+  await accept('Desktop')
+  await windowFits(page, 'two desktop keywords')
+  const forward = dialog.getByRole('button', { name: 'Weiter', exact: true })
+  await forward.focus()
+  await page.keyboard.press('Enter')
+  const submit = dialog.locator('.step-form button[type=submit]')
+  // Native implicit submit, a second Enter and the second click must all stay in the review.
+  await page.keyboard.press('Enter')
+  const blocked = await submit.evaluate((button) => {
+    if (!(button instanceof HTMLButtonElement)) throw new Error('Missing submit button')
+    const blocked = button.disabled || button.getAttribute('aria-disabled') === 'true'
+    button.form?.requestSubmit()
+    button.click()
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 2 }))
+    return blocked
+  })
+  await dialog.getByText('2 Keywords speichern und messen').waitFor()
+  assert.ok(blocked)
+  const buy = dialog.getByRole('button', { name: /^Messen · 0,\d\d\s€$/ })
+  const price = (await buy.innerText()).split('·')[1]!.trim()
+  assert.notEqual(price.replace(/\s/g, ''), '0,00€')
+  await windowFits(page, 'measurement price')
+  await buy.click()
+  await visible('Messung gestartet · 2 Keywords · höchstens ' + price)
+  await page
+    .getByRole('navigation', { name: 'Bereiche der Rankings' })
+    .getByRole('button', { name: 'Keywords' })
+    .click()
+  const row = (phrase: string) => page.getByRole('row').filter({ hasText: phrase })
+  for (const phrase of [rose, other]) await row(phrase).getByText('3', { exact: true }).first().waitFor()
+  const search = page.getByRole('searchbox', { name: 'Keyword enthält' })
+  await search.fill('fichten')
+  await visible('Kein Keyword passt zu diesen Filtern')
+  await search.fill('rosen')
+  await row(rose).getByRole('button', { name: rose, exact: true }).click()
+  await dialog.getByText('Position · Desktop').waitFor()
+  const hit = dialog.getByRole('listitem').filter({ hasText: 'garten.example' })
+  await hit.getByText('3', { exact: true }).waitFor()
+  await windowFits(page, 'third organic result')
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  await row(rose).getByRole('checkbox').check()
+  await page
+    .getByRole('region', { name: 'Auswahl' })
+    .getByRole('button', { name: 'Liste', exact: true })
+    .click()
+  await dialog.getByRole('textbox', { name: 'Name der Liste' }).fill('Frühlingsaktion')
+  await windowFits(page, 'new shortlist')
+  await accept('Ein Keyword speichern')
+  await visible('Ein Keyword steht in der Liste Frühlingsaktion')
+  await page.reload()
+  await row(rose).getByText('3', { exact: true }).first().waitFor()
+  assert.equal(await search.inputValue(), 'rosen')
+  assert.equal(await row(other).count(), 0)
+  const file = tools(page)
+  await file.start()
+  await windowFits(page, 'filtered rankings')
+  const { lines } = await file.csv()
+  assert.equal(lines.length, 2)
+  assert.ok(lines[1]?.includes(rose))
+  assert.ok(lines[1]?.includes('Frühlingsaktion'))
+  await page.goto(site.origin + '/#/datenbank?site=' + site.fixture.a)
+  const lists = page.getByRole('navigation', { name: 'Listen, Tags und Status' })
+  await row(other).waitFor()
+  await lists.getByRole('button', { name: /^Frühlingsaktion\s*1/ }).click()
+  await row(other).waitFor({ state: 'hidden' })
+  await row(rose).getByRole('button', { name: rose, exact: true }).waitFor()
+  clean()
+  p.clean()
+})

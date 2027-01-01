@@ -9,6 +9,7 @@ import {
   type BrandQuestion,
 } from './ai-tools.ts'
 import type { BacklinkCheck } from './backlink-check.ts'
+import { questionFinding, type CheckedQuestion } from './ai-tools-report.ts'
 import { MarketLinks, type MarketLink } from './documents.ts'
 import { AiCheck, type CheckEntry, type CheckKind, type CheckPage } from './domain-checks.ts'
 import type { LinkReport } from './link-report.ts'
@@ -30,7 +31,11 @@ export type AiBody = z.infer<typeof AiBody>
 
 export type CheckResults = {
   links: BacklinkCheck
-  mentions: { report: StoredAnswers; domain: string; topic: string }
+  mentions: {
+    report: Omit<StoredAnswers, 'rows'> & { rows: CheckedQuestion[] }
+    domain: string
+    topic: string
+  }
   brand: BrandAnswers & { missingUncharged?: true }
   prompt: { answers: LiveAnswer[]; question: string; brand: string | null; domain: string | null }
 }
@@ -48,7 +53,7 @@ const once = <T>(rows: T[], key: (row: T) => string) => [
   ...new Map(rows.map((row) => [key(row), row])).values(),
 ]
 
-type Stored = Pick<CheckPage, 'module' | 'page' | 'day' | 'total' | 'body'>
+type Stored = Pick<CheckPage, 'module' | 'page' | 'day' | 'total' | 'body' | 'findings'>
 type Asked = Pick<CheckEntry, 'kind' | 'domain' | 'asked'> & Partial<Pick<CheckEntry, 'cost'>>
 
 // Null when the part every view needs is missing: nothing arrived yet, or the raw rows
@@ -65,16 +70,21 @@ export function checkResult(check: Asked, pages: readonly Stored[]): CheckResult
     bodies(module).flatMap((body) => (body.kind === 'liveAnswer' ? [body.answer] : []))
   if (check.kind === 'mentions') {
     const body = bodies('storedAnswers')[0]
-    return body?.kind === 'storedAnswers' && check.domain
-      ? {
-          kind: 'mentions',
-          data: {
-            report: body.stored,
-            domain: check.domain,
-            topic: z.string().parse(check.asked.topic),
-          },
-        }
-      : null
+    const findings = held('storedAnswers')[0]?.findings
+    const domain = check.domain
+    if (body?.kind !== 'storedAnswers' || !domain) return null
+    const rows = body.stored.rows.map((row, i) => ({
+      ...row,
+      ...(findings?.[i] ?? questionFinding(row, domain)),
+    }))
+    return {
+      kind: 'mentions',
+      data: {
+        report: { ...body.stored, rows },
+        domain,
+        topic: z.string().parse(check.asked.topic),
+      },
+    }
   }
   if (check.kind === 'prompt') {
     const { question, brand } = AiCheck.options[2]

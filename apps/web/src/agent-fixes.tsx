@@ -1,3 +1,4 @@
+import { amountOf } from './order-money-data.ts'
 import { useState, type ReactNode } from 'react'
 import { agentLimits, type AgentRow } from '@crawlfoundry/contracts/agents'
 import { Button, Dialog, Field } from '@crawlfoundry/ui'
@@ -90,8 +91,8 @@ function CapDialog({ close }: { close: () => void }) {
           maximumFractionDigits: 2,
         }),
   )
-  const cents = Math.round(Number(value.trim().replace(',', '.')) * 100)
-  const valid = value.trim() !== '' && cents >= 0 && cents <= agentLimits.siteCapCents
+  const cents = amountOf(value)
+  const valid = cents != null && cents <= agentLimits.siteCapCents
   const save = (monthlyCents: number | null) =>
     command.run(() => commands.setCap({ monthlyCents }), close)
   return (

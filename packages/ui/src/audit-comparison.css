@@ -1,0 +1,272 @@
+/* Two runs side by side: balance, rules, figures and the pages of one rule. */
+.af-runs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.af-runs > svg {
+  width: 15px;
+  color: var(--sub);
+}
+.af-balance {
+  display: grid;
+  grid-template-columns: 352px minmax(0, 1fr);
+}
+.af-parts {
+  display: grid;
+  border-right: 1px solid var(--line);
+}
+.af-parts button {
+  position: relative;
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 13px;
+  padding: 10px 18px;
+  text-align: left;
+}
+.af-parts button + button {
+  border-top: 1px solid var(--line);
+}
+.af-parts strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+}
+.af-parts small {
+  display: block;
+  overflow: hidden;
+  color: var(--sub);
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.af-parts b {
+  font-size: 23px;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+.af-swatch {
+  border-radius: 3px;
+}
+.af-parts .af-swatch {
+  width: 12px;
+  height: 36px;
+}
+.af-swatch.new {
+  background: var(--viz-bad);
+}
+.af-swatch.fixed {
+  background: var(--viz-good);
+}
+.af-swatch.unchanged {
+  background: var(--viz-neutral);
+}
+.af-swatch.open {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--viz-neutral) 0 2px,
+    var(--viz-neutral-soft) 2px 6px
+  );
+}
+.af-stream {
+  min-width: 0;
+  padding: 16px 20px;
+}
+.af-stream .good {
+  stop-color: var(--viz-good);
+}
+.af-stream .bad {
+  stop-color: var(--viz-bad);
+}
+.af-stream .soft {
+  fill: var(--viz-neutral-soft);
+}
+.af-stream .hatch {
+  stroke: var(--viz-neutral);
+  stroke-width: 2;
+}
+.af-flow {
+  cursor: pointer;
+  opacity: 0.62;
+  transition: opacity 0.12s;
+}
+.af-flow:hover,
+.af-flow.on {
+  opacity: 1;
+}
+.af-flow .af-text {
+  fill: var(--fg);
+}
+.af-flow.unchanged {
+  fill: var(--viz-neutral);
+}
+.af-flow.unchanged .band {
+  opacity: 0.2;
+}
+.af-flow.unchanged.on .band {
+  opacity: 0.4;
+}
+.af-flow.fixed {
+  fill: var(--viz-good);
+}
+.af-flow.new {
+  fill: var(--viz-bad);
+}
+.af-rules :is(.col-before, .col-after) {
+  width: 104px;
+}
+.af-rules .col-same {
+  width: 122px;
+}
+.af-rules .col-open {
+  width: 108px;
+}
+.af-rules .col-scale {
+  width: 36%;
+}
+.btn.link.af-rule {
+  min-height: 0;
+  color: var(--fg);
+  line-height: 1.35;
+  text-align: left;
+}
+.af-scale,
+.af-scale-head {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+}
+.af-scale-head {
+  gap: 16px;
+}
+:is(.af-scale, .af-scale-head) > * {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+:is(.af-scale, .af-scale-head) > :first-child {
+  justify-content: flex-end;
+}
+.af-scale .bar {
+  flex: 0 1 auto;
+  max-width: calc(100% - 44px);
+  height: 12px;
+  border-radius: 0 4px 4px 0;
+  background: var(--mark);
+  opacity: 0.5;
+}
+.af-scale > :first-child .bar {
+  border-radius: 4px 0 0 4px;
+}
+.af-scale .on .bar {
+  opacity: 1;
+}
+.af-scale b {
+  flex: none;
+  font-size: 13px;
+  font-weight: 620;
+}
+.af-fresh {
+  display: block;
+  color: var(--sub);
+  font-size: 13px;
+  text-align: center;
+}
+.af-aside {
+  color: var(--sub);
+}
+.af-aside.on {
+  color: var(--fg);
+  font-weight: 600;
+}
+.af-figures :is(.col-before, .col-after, .col-difference) {
+  width: 20%;
+}
+
+@container page (max-width: 1100px) {
+  .af-rules :is(th, td).col-before {
+    display: none;
+  }
+  .af-rules .col-scale {
+    width: 26%;
+  }
+}
+@container page (max-width: 900px) {
+  .af-balance {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .af-parts {
+    grid-template-columns: 1fr 1fr;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .af-parts button {
+    min-height: 74px;
+  }
+  .af-parts button:nth-child(2) {
+    border-top: 0;
+  }
+  .af-parts button:nth-child(even) {
+    border-left: 1px solid var(--line);
+  }
+}
+@container page (max-width: 560px) {
+  .af-parts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .af-parts button {
+    min-height: 60px;
+  }
+  .af-parts button:nth-child(2) {
+    border-top: 1px solid var(--line);
+  }
+  .af-parts button:nth-child(even) {
+    border-left: 0;
+  }
+  .af-stream {
+    padding-inline: 14px;
+  }
+  .af-rules .col-scale {
+    width: 136px;
+  }
+  .af-rules .col-after {
+    width: 62px;
+  }
+  .af-scale-head {
+    font-size: 11px;
+  }
+  .af-scale .bar {
+    max-width: calc(100% - 30px);
+  }
+  .af-figures :is(.col-before, .col-after) {
+    width: 58px;
+  }
+  .af-figures .col-difference {
+    width: 100px;
+  }
+}
+/* On a phone both runs share the row below the title. */
+@container page (max-width: 760px) {
+  .af-changes > .panel-title {
+    flex-wrap: wrap;
+  }
+  .af-changes > .panel-title > :not(h2) {
+    flex: 1 1 100%;
+  }
+  .af-runs {
+    flex-wrap: nowrap;
+    width: 100%;
+  }
+  .af-runs .select {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .af-runs .select select {
+    width: 100%;
+    font-size: 13px;
+  }
+}

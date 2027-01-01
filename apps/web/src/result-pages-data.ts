@@ -21,7 +21,7 @@ import {
   type ResultWish,
 } from '@crawlfoundry/contracts/result-pages'
 import type { ResultPagesApi } from '@crawlfoundry/server/result-pages'
-import { read } from './api.ts'
+import { budgets, read } from './api-response.ts'
 import { usePage, type Search } from './context.ts'
 import type { Locale, Translate } from './messages.ts'
 import { placeName } from './place-names.ts'
@@ -31,7 +31,7 @@ import { placeName } from './place-names.ts'
 export type Subject = Omit<ResultSubject, 'phrase'> & { phrase: string; town?: string | null }
 
 export function resultPagesApi(session: string, { workspaceId, accessRevision }: Site) {
-  const headers = { 'X-Crawl-Session': session, 'X-Crawl-Access': accessRevision }
+  const headers = { ...budgets, 'X-Crawl-Session': session, 'X-Crawl-Access': accessRevision }
   const route = hc<ResultPagesApi>('/', { headers }).api.v1.workspaces[':workspaceId']['result-pages']
   const param = { workspaceId }
   const subjects = (list: Subject[]) => ({ subjects: list.map(plain) })

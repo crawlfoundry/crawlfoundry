@@ -14,7 +14,7 @@ import {
 import { Fault } from '@crawlfoundry/core'
 import { logError, logEvent, logOutput, withLogContext } from '@crawlfoundry/core/log'
 import { release } from '../../apps/server/src/app.ts'
-import { input, problem, requestContext } from '../../apps/server/src/transport.ts'
+import { input, problem, programInput, requestContext } from '../../apps/server/src/transport.ts'
 import { toolFailure } from '../../apps/server/src/mcp-errors.ts'
 import { failureView } from '../../apps/web/src/failure-view.ts'
 import { failureMessages } from '../../apps/web/src/failure-messages.ts'
@@ -148,6 +148,27 @@ await test('an invalid input answers without quoting it', async () => {
       .fields,
     undefined,
   )
+  for (const reason of [
+    'no_open_steps',
+    'question_pending',
+    'not_connected',
+    'schedule_exists',
+    'grid_single',
+    'grid_inactive',
+    'ended',
+    'site_price',
+    'domain_unavailable',
+    'confirm_competitor',
+    'prompt_answered',
+    'claim_required',
+    'lab_text_missing',
+    'lab_gap_missing',
+    'lab_not_ready',
+  ] as const) {
+    const problem = Problem.parse(problemBody('conflict', crypto.randomUUID(), { reason }))
+    assert.deepEqual([problem.reason, problem.retry], [reason, 'no'])
+  }
+  assert.equal(problemBody('conflict', crypto.randomUUID(), { reason: 'changed_since' }).retry, 'reload')
   // A conflict may say why, for example a purchase that already went to the supplier.
   assert.equal(
     Problem.parse(problemBody('conflict', crypto.randomUUID(), { reason: 'already_sent' })).reason,
@@ -334,4 +355,42 @@ await test('the web client keeps retry rules and the last three refusals without
   } finally {
     Reflect.deleteProperty(globalThis, 'location')
   }
+})
+
+await test('NUL names the affected field in bodies, queries and program arguments', async () => {
+  const send = (tag: string) =>
+    app().request('/input', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'OK', tags: [tag] }),
+    })
+  const failed = await send('a\0b')
+  assert.equal(failed.status, 400)
+  const fields = [{ path: 'tags.0', issue: 'invalid_characters' }]
+  assert.deepEqual(Problem.parse(await failed.json()).fields, fields)
+  assert.equal((await send('a b')).status, 204)
+  for (const parse of [input, programInput]) {
+    const query = z.strictObject({ text: z.string() })
+    assert.throws(() => parse(query, Object.fromEntries(new URLSearchParams('text=a%00b'))), {
+      code: 'invalid_request',
+      details: { fields: [{ path: 'text', issue: 'invalid_characters' }] },
+    })
+    assert.equal(parse(query, { text: '👨‍👩‍👧‍👦' }).text, '👨‍👩‍👧‍👦')
+  }
+})
+
+await test('only a failed write says not saved, a preview still reports a read failure', async () => {
+  const { read, write, errorLabel, RequestError } = await import('../../apps/web/src/api-response.ts')
+  const id = crypto.randomUUID()
+  const failed = () => Promise.resolve(Response.json(problemBody('internal_error', id), { status: 500 }))
+  for (const [send, label] of [
+    [read, 'unavailable'],
+    [write, 'writeFailed'],
+  ] as const) {
+    const error = await send(failed(), z.string()).catch((e: unknown) => e)
+    assert.ok(error instanceof RequestError)
+    assert.equal(error.id, id)
+    assert.equal(errorLabel(error), label)
+    assert.equal(await send(Promise.resolve(Response.json('ok')), z.string()), 'ok')
+  }
+  assert.equal(errorLabel(new RequestError('network')), 'networkError')
 })

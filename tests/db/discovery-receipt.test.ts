@@ -224,11 +224,12 @@ await test('the worker can record only a priced AI cell with no pending dispatch
   })
   const { id } = await w.confirm(owner, a, 1, quote)
   const lease = randomUUID()
-  const claim = await w.worker.process((tx) => store.claim(tx, lease, id))
+  assert.equal(await w.worker.process((tx) => store.claim(tx, lease, id)), null)
+  const claim = await t.app.entry((tx) => store.claim(tx, lease, id, false, true))
   assert.ok(claim && claim !== 'skipped')
   const price = quote.lines[0]!.unitPrice
   const permit = (step: number, part = 0, maximum = price) =>
-    w.worker.process((tx) => store.intent(tx, id, lease, step, part, maximum))
+    t.app.entry((tx) => store.intent(tx, id, lease, step, part, maximum))
   assert.equal(await permit(0, 0, '0.01'), 'revoked')
   assert.equal(await permit(0, 1), 'revoked')
   assert.equal(await permit(2), 'revoked')

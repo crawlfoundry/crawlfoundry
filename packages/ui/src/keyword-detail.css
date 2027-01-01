@@ -156,12 +156,6 @@
 }
 
 /* Keyword detail */
-.kp .page-head h1 {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .kp-context {
   display: inline-flex;
   align-items: center;
@@ -591,7 +585,7 @@
 .kp-google-figures {
   font-size: 0.84rem;
 }
-@media (max-width: 1180px) {
+@container page (max-width: 1165px) {
   .kp-cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -658,22 +652,25 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.kp .page-actions:has(.kl-price) {
-  gap: 6px;
-}
 .kl-price.pending {
   visibility: hidden;
 }
-@media (max-width: 520px) {
-  .kp .page-head .kl-priced {
-    gap: 0;
-  }
-  .kp .page-head .kl-priced .btn.ghost {
-    padding-inline: 0 8px;
-  }
-}
 .kp-card .kl-priced {
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+  /* Why there is no price stands below the button, inside the card. */
+  & > .panel {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  & .notice {
+    flex-wrap: wrap;
+    padding: 14px;
+    & > div {
+      flex: 1 1 8rem;
+    }
+  }
 }
 
 /* SERP features as chips in the results head. */
@@ -772,7 +769,7 @@
 .kp-google-results li.own .kp-google-side {
   border-color: color-mix(in srgb, var(--viz-info) 40%, transparent);
 }
-@media (max-width: 1100px) {
+@container page (max-width: 1085px) {
   .kp-google-results li {
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;

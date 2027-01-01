@@ -127,7 +127,10 @@ export const aside = <T extends z.ZodType>(value: T) => value.nullable().catch(n
 // Reads a paid list row by row. An unreadable row or a second one with the same key is left out
 // and counted. Null: the answer has rows, but not one of them is readable.
 export function readRows<T>(raw: unknown, most: number, row: z.ZodType<T>, keyOf?: (row: T) => string) {
-  const all = z.array(z.unknown()).parse(raw).slice(0, most)
+  const all = z
+    .array(z.unknown())
+    .parse(raw === null ? [] : raw)
+    .slice(0, most)
   const seen = new Set<string>()
   const rows: T[] = []
   for (const item of all) {

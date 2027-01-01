@@ -46,6 +46,7 @@ export function useScatter(filter: BulkFilter, enabled: boolean) {
 // Ticks of the log volume axis: whole decades, with 2 and 5 between them when
 // the range spans few decades.
 export function volumeTicks(low: number, high: number) {
+  if (!(low > 0 && high >= low && Number.isFinite(high))) return []
   const decades = Math.round(Math.log10(high / low))
   const steps = decades <= 2 ? [1, 2, 5] : [1]
   const ticks: number[] = []
@@ -90,8 +91,10 @@ export function OpportunityMatrix({
   const gap = lane ? 14 : 0
   const x = (col: number) => ((col + 0.5) / cols) * w
   const y = (row: number) => h - ((row + 0.5) / rows) * h
-  const lo = Math.log(data.volume[0] ?? 1)
-  const hi = Math.log(data.volume.at(-1) ?? 10)
+  const low = data.volume[0] ?? 0
+  const high = data.volume.at(-1) ?? 0
+  const lo = Math.log(Math.max(1, low))
+  const hi = Math.log(Math.max(1, high))
   const vy = (v: number) => h - ((Math.log(Math.max(1, v)) - lo) / Math.max(0.001, hi - lo)) * h
   const mx = data.median ? (data.median.difficulty / 100) * w : w / 2
   const my = data.median ? vy(data.median.volume) : h / 2
@@ -105,7 +108,7 @@ export function OpportunityMatrix({
     data.color === 'intent'
       ? intentTone[IntentSchema.safeParse(value).data ?? 'unknown']
       : stages.tone(value)
-  const ticks = data.volume.length ? volumeTicks(data.volume[0] ?? 1, data.volume.at(-1) ?? 10) : []
+  const ticks = volumeTicks(low, high)
   function enter(cell: NonNullable<typeof hover>) {
     setHover(cell)
     light(cell)
@@ -132,7 +135,7 @@ export function OpportunityMatrix({
       {enrich && <span className="km-enrich">{enrich}</span>}
     </div>
   )
-  if (!data.volume.length)
+  if (!ticks.length)
     return (
       <div className="km">
         {head}

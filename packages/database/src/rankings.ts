@@ -1,3 +1,4 @@
+import { fixedHosts, hostMap } from './ranking-hosts.ts'
 import { searchPosition } from './search-position.ts'
 import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
@@ -20,6 +21,8 @@ import {
   stateCtes,
   baselineCtes,
   doubtCte,
+  joinDoubt,
+  undecided,
   lossSql,
   lostCte,
   statusSql,
@@ -55,7 +58,8 @@ export async function summary(tx: Tx, s: Scope, period: Period, filter: RankingF
   const result = await tx.execute(sql`WITH ${keywordCte(s, filter)},
       ${stateCtes('cur', s, w.to)},
       ${stateCtes('prv', s, w.previousTo)},
-      ${baselineCtes(s, 'previous', w.from)},${lostCte(s)}
+      ${baselineCtes(s, 'previous', w.from)},${lostCte(s)},${doubtCte(s, w.to)},
+      decided AS MATERIALIZED (SELECT c.* FROM cur c ${joinDoubt} WHERE NOT ${undecided})
     SELECT (SELECT count(*) FROM kw WHERE kw.tracked OR kw.id IN (SELECT keyword_id FROM cur)) AS keywords,
       (SELECT ${stateSql} FROM cur x) AS current,
       (SELECT ${stateSql} FROM prv x) AS previous,
@@ -63,12 +67,14 @@ export async function summary(tx: Tx, s: Scope, period: Period, filter: RankingF
       (SELECT ${stateSql} FROM cur x WHERE x.keyword_id IN (SELECT keyword_id FROM prv)) AS compared,
       (SELECT jsonb_object_agg(st,cnt) FROM (
         SELECT ${statusSql} AS st,count(*) AS cnt
-        FROM cur c LEFT JOIN baseline b ON b.keyword_id=c.keyword_id ${lossSql} GROUP BY 1) y) AS since_last,
+        FROM decided c LEFT JOIN baseline b ON b.keyword_id=c.keyword_id ${lossSql} GROUP BY 1) y) AS since_last,
       (SELECT jsonb_object_agg(st,cnt) FROM (
         SELECT ${statusSql} AS st,count(*) AS cnt
-        FROM cur c LEFT JOIN (SELECT keyword_id,day AS bday,observed_at AS bat,pos AS bpos,depth AS bdepth FROM prv) b
+        FROM decided c LEFT JOIN (SELECT keyword_id,day AS bday,observed_at AS bat,pos AS bpos,depth AS bdepth FROM prv) b
           ON b.keyword_id=c.keyword_id ${lossSql} GROUP BY 1) y) AS since_start,
-      (SELECT max(bat) FROM baseline) AS compared_at,
+      (SELECT count(*) FROM decided c WHERE c.pos IS NOT NULL
+        AND NOT EXISTS (SELECT FROM prv p WHERE p.keyword_id=c.keyword_id)) AS first_ranked,
+      (SELECT max(bat) FROM baseline JOIN decided USING (keyword_id)) AS compared_at,
       (SELECT max(observed_at) FROM cur) AS last_at`)
   return z
     .object({
@@ -79,6 +85,7 @@ export async function summary(tx: Tx, s: Scope, period: Period, filter: RankingF
       compared: RawState,
       since_last: Counts,
       since_start: Counts,
+      first_ranked: n,
       compared_at: z.coerce.number().int().nullable(),
       last_at: z.coerce.number().int().nullable(),
     })
@@ -195,10 +202,12 @@ export async function timeline(tx: Tx, s: Scope, period: Period, filter: Ranking
         FROM (SELECT * FROM first UNION ALL SELECT * FROM inside) e
         WINDOW k AS (PARTITION BY e.keyword_id ORDER BY e.day)
       ),`
+  // Expand each state only until the next change, clipped to the requested days.
+  const until = sql`lead(day,1,${w.to + 1}::integer) OVER (ORDER BY day) AS next_day`
+  const days = sql`generate_series(greatest(x.day,${w.from}::integer),x.next_day-1) g(d)`
   const result = await tx.execute(sql`WITH ${points} steps AS (${steps}),
-      state AS (SELECT day,${total} FROM steps)
-    SELECT g.d AS day,x.day AS since,${listed} FROM generate_series(${w.from}::integer,${w.to}::integer) g(d)
-    CROSS JOIN LATERAL (SELECT * FROM state WHERE state.day<=g.d ORDER BY state.day DESC LIMIT 1) x
+      state AS (SELECT day,${until},${total} FROM steps)
+    SELECT g.d AS day,x.day AS since,${listed} FROM state x CROSS JOIN LATERAL ${days}
     WHERE x.measured>0 ORDER BY g.d`)
   const rows = z.array(DayRow).parse(result.rows)
   // Never measured by a day: observed keywords of the selection (tracked or
@@ -210,9 +219,8 @@ export async function timeline(tx: Tx, s: Scope, period: Period, filter: Ranking
       WHERE ${keywordWhere(s, filter)} GROUP BY k.workspace_id,k.id),
       ev AS (SELECT born AS day,1 AS d FROM k WHERE (first IS NULL AND tracked) OR first>born
         UNION ALL SELECT first,-1 FROM k WHERE first>born),
-      run AS (SELECT day,sum(sum(d)) OVER (ORDER BY day) AS never FROM ev WHERE day<=${w.to} GROUP BY day)
-    SELECT g.d AS day,coalesce((SELECT never FROM run WHERE run.day<=g.d ORDER BY run.day DESC LIMIT 1),0) AS never
-    FROM generate_series(${w.from}::integer,${w.to}::integer) g(d)`)
+      run AS (SELECT day,${until},sum(sum(d)) OVER (ORDER BY day) AS never FROM ev WHERE day<=${w.to} GROUP BY day)
+    SELECT g.d AS day,x.never FROM run x CROSS JOIN LATERAL ${days}`)
   const never = new Map(
     z
       .array(z.object({ day: z.coerce.number(), never: z.coerce.number() }))
@@ -255,6 +263,7 @@ const bands: Record<RankBand, SQL> = {
   top100: sql`r.pos<=100`,
   notFound: sql`r.pos IS NULL AND r.depth>=100`,
   beyond: sql`r.pos IS NULL AND r.depth<100`,
+  unranked: sql`r.pos IS NULL AND r.depth IS NOT NULL`,
 }
 // Fixed expressions only. Every order ends with the phrase and the id.
 export function orderBy(sort: RankingSort, desc: boolean, alias = 'r') {
@@ -393,7 +402,6 @@ export function rowsSql(s: Scope, q: RowsInput & { withVolume?: boolean | 'measu
   const byCpc = q.sort === 'cpc'
   const stored = sql`CASE WHEN NOT (SELECT data.second_volumes_held(${s.site})) THEN c.volume::bigint END`
   // An unconfirmed loss keeps the old position but is no change until it is decided.
-  const undecided = sql`coalesce(d.state IN ('checking','open'),false)`
   const metrics = byVolume || byCpc ? sql`, metrics AS MATERIALIZED (${marketSql(s, null)})` : sql``
   return sql`WITH ${keywordCte(s, q.filter)},
       ${stateCtes('cur', s, w.to)},
@@ -416,7 +424,7 @@ export function rowsSql(s: Scope, q: RowsInput & { withVolume?: boolean | 'measu
       JOIN data.keyword k ON k.workspace_id=${s.site} AND k.id=kw.id
       LEFT JOIN ${baselineName(q.baseline)} b ON b.keyword_id=kw.id
       LEFT JOIN measuring m ON m.keyword_id=kw.id
-      LEFT JOIN doubt d ON d.keyword_id=kw.id AND c.pos IS NOT NULL AND d.observed_at>c.observed_at
+      ${joinDoubt}
       ${lossSql}
       ${byVolume || byCpc ? sql`LEFT JOIN metrics v ON v.keyword_id=kw.id` : sql``}
       WHERE kw.tracked OR c.keyword_id IS NOT NULL
@@ -808,7 +816,7 @@ export async function history(tx: Tx, s: Scope, id: string, period: Period) {
             await tx.execute(sql`SELECT host FROM data.rank_hit h
               WHERE h.workspace_id=${s.site} AND h.keyword_id=${id} AND h.day=${last.day} AND h.profile=${last.profile}
                 AND h.organic IS NOT NULL AND NOT ${ownSql(s, sql`h.host`)}
-                AND NOT h.host=ANY(${sql.param(fixed)}::text[])
+                AND NOT EXISTS (SELECT FROM (${fixedHosts(s)}) t WHERE data.rank_is_own(h.host,t.host))
               GROUP BY host ORDER BY min(h.organic) LIMIT 5`)
           ).rows,
         )
@@ -818,10 +826,17 @@ export async function history(tx: Tx, s: Scope, id: string, period: Period) {
   const series = hosts.length
     ? z.array(z.object({ host: z.string(), day: n, pos: n })).parse(
         (
-          await tx.execute(sql`SELECT h.host,h.day,min(h.organic) AS pos FROM data.rank_hit h
-              WHERE h.workspace_id=${s.site} AND h.keyword_id=${id} AND h.day BETWEEN ${w.from} AND ${w.to}
-                AND h.host=ANY(${sql.param(hosts)}::text[]) AND h.organic IS NOT NULL
-              GROUP BY h.host,h.day`)
+          await tx.execute(sql`WITH ${hostMap(
+            s,
+            sql`SELECT DISTINCT host FROM data.rank_hit WHERE workspace_id=${s.site} AND keyword_id=${id}
+              AND day BETWEEN ${w.from} AND ${w.to} AND organic IS NOT NULL`,
+            fixedHosts(s),
+            true,
+          )}
+            SELECT m.host,h.day,min(h.organic) AS pos FROM data.rank_hit h JOIN mapped m ON m.actual=h.host
+            WHERE h.workspace_id=${s.site} AND h.keyword_id=${id} AND h.day BETWEEN ${w.from} AND ${w.to}
+              AND m.host=ANY(${sql.param(hosts)}::text[]) AND h.organic IS NOT NULL AND NOT m.mine
+            GROUP BY m.host,h.day`)
         ).rows,
       )
     : []

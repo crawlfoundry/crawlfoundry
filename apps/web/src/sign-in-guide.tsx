@@ -401,71 +401,70 @@ export function SignInGuide({ access, close, ...way }: Way & { access: SignInAcc
   const picture = <LinkPicture icon="shield" state={works ? 'ok' : 'late'} />
   const title = t(kind === 'google' ? 'gxGoogle' : 'gxBing')
   return (
-    <>
-      <Guide
-        {...way}
-        name={title}
-        steps={steps}
-        // Back from the trial its own page says how it went.
-        settled={(filed || probe.proven) && !access.returned}
-        first={undefined}
-        end={{
-          title: t('gxOpenToAll', { name }),
-          why: t('gxOpenToAllWhy'),
-          picture: <LinkPicture icon="shield" state="ok" />,
-          body: <GuideRecap facts={facts} />,
-        }}
-        overview={(change) => ({
-          title: t(works ? 'gxOpenToAll' : 'gxBroken', { name }),
-          why: t(filed ? 'gxFiledWhy' : 'gvForAll'),
-          picture,
-          body: (
-            <>
-              <GuideFacts
-                facts={facts.map((fact) => ({
-                  ...fact,
-                  ...(fact.id !== 'probe' &&
-                    (fact.id !== 'publish' || testing) && {
-                      action: (
-                        <GuideQuiet
-                          label={t('gdChange')}
-                          about={`${fact.label}: ${t('gdChange')}`}
-                          run={() => {
-                            fields.reset()
-                            change(fact.id)
-                          }}
-                        />
-                      ),
-                    }),
-                }))}
-              />
-              {line}
-            </>
+    <Guide
+      {...way}
+      name={title}
+      steps={steps}
+      // Back from the trial its own page says how it went.
+      settled={(filed || probe.proven) && !access.returned}
+      first={undefined}
+      end={{
+        title: t('gxOpenToAll', { name }),
+        why: t('gxOpenToAllWhy'),
+        picture: <LinkPicture icon="shield" state="ok" />,
+        body: <GuideRecap facts={facts} />,
+      }}
+      overview={(change) => ({
+        title: t(works ? 'gxOpenToAll' : 'gxBroken', { name }),
+        why: t(filed ? 'gxFiledWhy' : 'gvForAll'),
+        picture,
+        body: (
+          <>
+            <GuideFacts
+              facts={facts.map((fact) => ({
+                ...fact,
+                ...(fact.id !== 'probe' &&
+                  (fact.id !== 'publish' || testing) && {
+                    action: (
+                      <GuideQuiet
+                        label={t('gdChange')}
+                        about={`${fact.label}: ${t('gdChange')}`}
+                        run={() => {
+                          fields.reset()
+                          change(fact.id)
+                        }}
+                      />
+                    ),
+                  }),
+              }))}
+            />
+            {line}
+          </>
+        ),
+        ...(item && {
+          left: (
+            <GuideQuiet
+              label={t('gdRemove')}
+              run={() => {
+                access
+                  .impactOf()
+                  .then(stop)
+                  .catch(() => stop({ accounts: 0, connections: 0 }))
+              }}
+            />
           ),
-          ...(item && {
-            left: (
-              <GuideQuiet
-                label={t('gdRemove')}
-                run={() => {
-                  access
-                    .impactOf()
-                    .then(stop)
-                    .catch(() => stop({ accounts: 0, connections: 0 }))
-                }}
-              />
-            ),
-          }),
-          ...(probe.site && {
-            main: {
-              label: t('gxSignTry', { name }),
-              run: probe.signIn,
-              busy: probe.state === 'busy',
-              primary: !works,
-            },
-          }),
-        })}
-        close={leave}
-      />
+        }),
+        ...(probe.site && {
+          main: {
+            label: t('gxSignTry', { name }),
+            run: probe.signIn,
+            busy: probe.state === 'busy',
+            primary: !works,
+          },
+        }),
+      })}
+      close={leave}
+    >
       {stopping && (
         <Form
           title={t('gdRemoveTitle', { name: title })}
@@ -481,6 +480,6 @@ export function SignInGuide({ access, close, ...way }: Way & { access: SignInAcc
           <p className="sub">{t('gxRemove', { name, count: stopping.connections })}</p>
         </Form>
       )}
-    </>
+    </Guide>
   )
 }

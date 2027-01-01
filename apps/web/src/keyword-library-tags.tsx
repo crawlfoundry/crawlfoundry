@@ -6,6 +6,7 @@ import { managesSite } from './automation-api.ts'
 import { usePage } from './context.ts'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
 import { colorKey } from './keyword-lists-dialogs.tsx'
+import { Paged } from './paged.tsx'
 import { useBinned } from './trash-api.ts'
 
 export function useKeywordTags(enabled = true) {
@@ -67,6 +68,10 @@ export function TagsDialog({
   const binned = useBinned()
   const [name, setName] = useState('')
   const [color, setColor] = useState<LookColor>('blue')
+  // The new one comes into view, wherever its name puts it.
+  const [created, create] = useState<string>()
+  const place = tags.findIndex((tag) => tag.name === created)
+  const added = place < 0 ? undefined : place
   const [editing, edit] = useState<{ id: KeywordTag['id']; name: string }>()
   const valid = TagName.safeParse(name.trim()).success
   return (
@@ -78,92 +83,96 @@ export function TagsDialog({
       settled={!name && !editing}
     >
       <div className="ktg">
-        <ul className="ktg-list">
-          {tags.map((tag) => (
-            <li key={tag.id}>
-              <Swatches
-                value={tag.color}
-                label={t('klTagColor', { tag: tag.name })}
-                change={(next) =>
-                  canEdit &&
-                  command.run(
-                    () => client.updateKeywordTag(tag.id, { color: next }),
-                    () => undefined,
-                  )
-                }
-              />
-              {editing?.id === tag.id ? (
-                <form
-                  className="ktg-rename"
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    const next = editing.name.trim()
-                    if (!TagName.safeParse(next).success) return
-                    command.run(
-                      () => client.updateKeywordTag(tag.id, { name: next }),
-                      () => {
-                        edit(undefined)
-                        done(t('klTagRenamed', { name: next }))
-                      },
-                    )
-                  }}
-                >
-                  <Field
-                    type="text"
-                    label={t('klTagName')}
-                    value={editing.name}
-                    maxLength={40}
-                    change={(v) => edit({ id: tag.id, name: v })}
+        <Paged items={tags} most={8} of="" at={added}>
+          {(shown) => (
+            <ul className="ktg-list">
+              {shown.map((tag) => (
+                <li key={tag.id} data-editing={editing?.id === tag.id || undefined}>
+                  <Swatches
+                    value={tag.color}
+                    label={t('klTagColor', { tag: tag.name })}
+                    change={(next) =>
+                      canEdit &&
+                      command.run(
+                        () => client.updateKeywordTag(tag.id, { color: next }),
+                        () => undefined,
+                      )
+                    }
                   />
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    icon="done"
-                    aria-label={t('klApply')}
-                    className="icon-only"
-                  />
-                </form>
-              ) : (
-                <span className="ktg-name">
-                  <i className={'kr-dot look-' + tag.color} />
-                  {tag.name}
-                </span>
-              )}
-              <span className="kr-count" title={t('klTagUse', { count: tag.count })}>
-                {tag.count.toLocaleString(locale)}
-              </span>
-              {canEdit && (
-                <span className="ktg-actions">
-                  <Button
-                    variant="ghost"
-                    icon="edit"
-                    className="icon-only"
-                    aria-label={t('klTagRename', { tag: tag.name })}
-                    onClick={() => edit({ id: tag.id, name: tag.name })}
-                  />
-                  {canDelete && (
-                    <Button
-                      variant="ghost"
-                      icon="trash"
-                      className="icon-only"
-                      aria-label={t('klTagDelete', { tag: tag.name })}
-                      onClick={() =>
+                  {editing?.id === tag.id ? (
+                    <form
+                      className="ktg-rename"
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        const next = editing.name.trim()
+                        if (!TagName.safeParse(next).success) return
                         command.run(
-                          () => client.deleteKeywordTag(tag.id),
+                          () => client.updateKeywordTag(tag.id, { name: next }),
                           () => {
-                            binned({ kind: 'keywords.tag', items: [tag.id], name: tag.name })
-                            done()
+                            edit(undefined)
+                            done(t('klTagRenamed', { name: next }))
                           },
                         )
-                      }
-                    />
+                      }}
+                    >
+                      <Field
+                        type="text"
+                        label={t('klTagName')}
+                        value={editing.name}
+                        maxLength={40}
+                        change={(v) => edit({ id: tag.id, name: v })}
+                      />
+                      <Button
+                        type="submit"
+                        variant="primary"
+                        icon="done"
+                        aria-label={t('klApply')}
+                        className="icon-only"
+                      />
+                    </form>
+                  ) : (
+                    <span className="ktg-name">
+                      <i className={'kr-dot look-' + tag.color} />
+                      {tag.name}
+                    </span>
                   )}
-                </span>
-              )}
-            </li>
-          ))}
-          {tags.length === 0 && <li className="sub">{t('klNoTags')}</li>}
-        </ul>
+                  <span className="kr-count" title={t('klTagUse', { count: tag.count })}>
+                    {tag.count.toLocaleString(locale)}
+                  </span>
+                  {canEdit && (
+                    <span className="ktg-actions">
+                      <Button
+                        variant="ghost"
+                        icon="edit"
+                        className="icon-only"
+                        aria-label={t('klTagRename', { tag: tag.name })}
+                        onClick={() => edit({ id: tag.id, name: tag.name })}
+                      />
+                      {canDelete && (
+                        <Button
+                          variant="ghost"
+                          icon="trash"
+                          className="icon-only"
+                          aria-label={t('klTagDelete', { tag: tag.name })}
+                          onClick={() =>
+                            command.run(
+                              () => client.deleteKeywordTag(tag.id),
+                              () => {
+                                binned({ kind: 'keywords.tag', items: [tag.id], name: tag.name })
+                                done()
+                              },
+                            )
+                          }
+                        />
+                      )}
+                    </span>
+                  )}
+                </li>
+              ))}
+              {tags.length === 0 && <li className="sub">{t('klNoTags')}</li>}
+            </ul>
+          )}
+        </Paged>
         {canEdit && (
           <form
             className="ktg-new"
@@ -174,6 +183,7 @@ export function TagsDialog({
                 () => client.createKeywordTag({ name: name.trim(), color }),
                 () => {
                   setName('')
+                  create(name.trim())
                   done(t('klTagCreated', { name: name.trim() }))
                 },
               )

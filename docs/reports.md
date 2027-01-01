@@ -17,7 +17,7 @@ A report is a frozen document (`kind: 'report'`). The server composes it from st
 
 - The public address is `/r/<id>#<secret>`. The server stores only the SHA-256 digest. Unknown, foreign and revoked links answer alike.
 - `app.report_projection` builds the public copy and removes internal sources.
-- Sending creates one link and one mail per recipient in the mail outbox within one transaction. Without a mail server nothing is stored and the answer is `unavailable`.
+- Immediate delivery commits one link and one job per address together. The installation’s mail server takes precedence and allows notes and PDFs. Connect stores pending work on the delivery recipients. The worker checks the signed consent for this organization and domain, rechecks the live link and sends only the latest pending report after acceptance. See [Customer reports](public/connect.md#customer-reports).
 - `reports.deliver` sends now or at a chosen time. The worker checks the rights, the report and every recipient again before a planned mail goes out and stores a reason when it does not.
 - An address that a person enters in the app is confirmed with that. An address from any other channel waits in `app.report_recipient` until a person who manages the website allows it once. Nothing is sent before.
 - A scheduled edition is composed by the worker with the current theme, depth and branding of its template. It creates its link for 90 days and its mails in the same transaction. A source without data says that the measurement is missing.

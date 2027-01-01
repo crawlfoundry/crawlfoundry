@@ -68,6 +68,7 @@ export const Maintenance = z.discriminatedUnion('action', [
   SupplierRevocation,
   CheckRankingProbe,
   RankingProbe,
+  z.strictObject({ action: z.literal('model-account') }),
   RecordAgreement,
   EndAgreement,
   OpenSales,
@@ -114,6 +115,8 @@ export const Maintenance = z.discriminatedUnion('action', [
       .strictObject({
         runId: z.uuid().toLowerCase(),
         ref: z.uuid().toLowerCase(),
+        accountId: z.uuid().toLowerCase().optional(),
+        model: z.string().min(1).max(100).optional(),
         externalId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{5,159}$/),
         evidenceSha256: digest,
         outcome: z.enum(['charged', 'not_charged']),

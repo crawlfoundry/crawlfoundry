@@ -1,13 +1,15 @@
-import { useState } from 'react'
+import { ClickPrice } from './order-money.tsx'
+import { useState, type ReactNode } from 'react'
 import { Badge, Button, Dialog, Icon, Pager, Segments, Table } from '@crawlfoundry/ui'
 import type { Detail, KeywordRow, Position } from '@crawlfoundry/contracts/keywords'
 import { displayDate, usePage } from './context.ts'
-import { currency, nationalAtPlace, readingLabel } from './keyword-library-data.ts'
+import { nationalAtPlace, readingLabel } from './keyword-library-data.ts'
 import { useLibrary } from './keyword-library-query.ts'
 import { DifficultyBar } from './keyword-library-table.tsx'
 import { intentName, positionText } from './keyword-library-view.tsx'
 import { ObservedResults } from './ranking-evidence.tsx'
 import { detailPagerText } from './keyword-detail-pager.ts'
+import { Paged } from './paged.tsx'
 
 type MetricReading = Detail['metricsHistory'][number]
 const sourceIcons = { manual: 'edit', file: 'document', provider: 'download' } as const
@@ -143,7 +145,9 @@ export function HistoryCard({ data }: { data: Detail }) {
                   <td>
                     <DifficultyBar value={r.value.difficulty} />
                   </td>
-                  <td className="num">{currency(r.value.cpc, locale)}</td>
+                  <td className="num">
+                    <ClickPrice price={r.value.cpc} />
+                  </td>
                   <td className="kp-source-col">
                     <Source source={r.source} />
                   </td>
@@ -165,19 +169,19 @@ export function HistoryCard({ data }: { data: Detail }) {
           />
         </div>
       )}
-      {opened && <Measurement reading={opened} close={() => open(undefined)} />}
+      {opened && <MeasurementDialog reading={opened} close={() => open(undefined)} />}
     </section>
   )
 }
 
-function Measurement({ reading, close }: { reading: MetricReading; close: () => void }) {
+export function MeasurementDialog({ reading, close }: { reading: MetricReading; close: () => void }) {
   const { t, locale } = usePage()
   const v = reading.value
-  const facts: [string, string][] = [
+  const facts: [string, ReactNode][] = [
     [t('kwVolume'), v.volume?.toLocaleString(locale) ?? '–'],
     [t('kwDifficulty'), v.difficulty == null ? '–' : String(v.difficulty)],
     [t('kwIntent'), intentName(v.intent, t)],
-    [t('klCost'), currency(v.cpc, locale)],
+    [t('klCost'), <ClickPrice key="price" price={v.cpc} />],
     [t('kwCompetition'), v.competition == null ? '–' : v.competition + ' / 100'],
   ]
   return (
@@ -197,24 +201,28 @@ function Measurement({ reading, close }: { reading: MetricReading; close: () => 
           ))}
         </dl>
         {v.trend.length > 0 && (
-          <div className="kp-table">
-            <Table caption={t('klMonthDisplay')}>
-              <thead>
-                <tr>
-                  <th>{t('klMonthDisplay')}</th>
-                  <th className="num">{t('kwVolume')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {v.trend.map((p) => (
-                  <tr key={p.month}>
-                    <td>{p.month.slice(0, 7)}</td>
-                    <td className="num">{p.volume.toLocaleString(locale)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
-          </div>
+          <Paged items={v.trend} most={12}>
+            {(shown) => (
+              <div className="kp-table">
+                <Table caption={t('klMonthDisplay')}>
+                  <thead>
+                    <tr>
+                      <th>{t('klMonthDisplay')}</th>
+                      <th className="num">{t('kwVolume')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {shown.map((p) => (
+                      <tr key={p.month}>
+                        <td>{p.month.slice(0, 7)}</td>
+                        <td className="num">{p.volume.toLocaleString(locale)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              </div>
+            )}
+          </Paged>
         )}
       </div>
     </Dialog>

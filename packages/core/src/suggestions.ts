@@ -1,3 +1,4 @@
+import { isQuestion } from '@crawlfoundry/contracts/question-text'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
@@ -97,18 +98,10 @@ export const questionWords = {
   de: ['wie', 'was', 'warum', 'welche', 'wann', 'wo'],
   en: ['how', 'what', 'why', 'which', 'when', 'where'],
 } as const satisfies Record<SuggestionQuery['language'], readonly string[]>
-const allQuestionWords = new Set<string>([
-  ...Object.values(questionWords).flat(),
-  'wer',
-  'kann',
-  'who',
-  'can',
-])
 
 // A phrase that already asks a question needs no variants.
 export function questionQueries(query: SuggestionQuery): SuggestionQuery[] {
-  const first = normalize(query.phrase).split(' ')[0] ?? ''
-  if (allQuestionWords.has(first)) return [query]
+  if (isQuestion(query.phrase, 'de') || isQuestion(query.phrase, 'en')) return [query]
   return questionWords[query.language].flatMap((word) => {
     const phrase = Phrase.safeParse(word + ' ' + query.phrase)
     return phrase.success ? [{ ...query, phrase: phrase.data }] : []

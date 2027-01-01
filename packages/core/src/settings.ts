@@ -29,7 +29,7 @@ import { Fault, digest, workspaceQuery, workspaceCommand } from './access.ts'
 
 export function getSettings(db: Database, actor: Principal, id: WorkspaceId) {
   if (actor.kind !== 'session') throw new Fault('forbidden')
-  return workspaceQuery(db, actor, WorkspaceId.parse(id), Settings, settings.preferences)
+  return workspaceQuery(db, actor, WorkspaceId.parse(id), Settings, settings.options)
 }
 async function connectionSettings(tx: Tx, s: Scope) {
   if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
@@ -64,7 +64,20 @@ export function removeConnection(
 export function updateSettings(db: Database, actor: Principal, id: WorkspaceId, body: PreferencePatch) {
   if (actor.kind !== 'session') throw new Fault('forbidden')
   return workspaceCommand(db, actor, WorkspaceId.parse(id), async (tx, s) => {
-    const { was, revision, ...change } = PreferencePatch.parse(body)
+    const { was, revision, tracking, domain, ...change } = PreferencePatch.parse(body)
+    if (tracking || domain) {
+      const current = await settings.options(tx, s)
+      if (!current.canManage) throw new Fault('forbidden')
+      if (current.revision !== revision) throw new Fault('conflict')
+      if (domain) {
+        if (!(await settings.correctDomain(tx, s, revision, domain))) throw new Fault('conflict')
+        // The domain trigger has invalidated this request's access stamp.
+        return Settings.parse({ ...current, domain, revision: revision + 1 })
+      }
+      if (!tracking || !(await settings.saveTracking(tx, s, tracking, revision)))
+        throw new Fault('conflict')
+      return settings.options(tx, s)
+    }
     const attempt = async () => {
       const current = await settings.preferences(tx, s)
       if (!current.canManage) throw new Fault('forbidden')

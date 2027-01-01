@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { normalize } from '@crawlfoundry/contracts/keywords'
 import type { Baseline, Period, RankingFilter } from '@crawlfoundry/contracts/rankings'
 import type { Scope } from './access.ts'
+import { knownMetrics } from './supplied-metrics.ts'
 
 // Queries of the rankings read model (rankings_read.sql, rankings_model.sql).
 // Row security limits every table to the website of the request and its
@@ -23,8 +24,8 @@ export function span(period: Period) {
 
 // Day sums exist per device, market, language, place and topic. Other filters read points.
 export function segmentOnly(filter: RankingFilter) {
-  const { ids, list, tag, tracked, search } = filter
-  return [ids, list, tag, tracked, search].every((value) => value === undefined)
+  const { ids, list, tag, tracked, search, intent } = filter
+  return [ids, list, tag, tracked, search, intent].every((value) => value === undefined)
 }
 
 export function keywordWhere(s: Scope, filter: RankingFilter) {
@@ -37,6 +38,9 @@ export function keywordWhere(s: Scope, filter: RankingFilter) {
   if (filter.list) parts.push(sql`${filter.list}=ANY(k.lists)`)
   if (filter.tag) parts.push(sql`${filter.tag}=ANY(k.tags)`)
   if (filter.topic) parts.push(sql`k.topic=${filter.topic}`)
+  if (filter.intent)
+    parts.push(sql`k.id IN (SELECT m.keyword_id FROM (${knownMetrics(s, sql`NULL::uuid[]`)}) m
+      WHERE m.value->>'intent'=${filter.intent})`)
   if (filter.tracked !== undefined) parts.push(sql`k.tracked=${filter.tracked}`)
   if (filter.search) parts.push(sql`strpos(k.normalized,${normalize(filter.search)})>0`)
   return sql.join(parts, sql` AND `)
@@ -140,6 +144,9 @@ export const doubtCte = (s: Scope, to: number) => sql`doubt AS MATERIALIZED (
     FROM data.rank_doubt d WHERE d.workspace_id=${s.site} AND d.state IN ('shallow','checking','open')
       AND d.observed_at<${(to + 1) * 86400000}
     ORDER BY d.keyword_id,(d.state='shallow'),d.observed_at DESC)`
+export const joinDoubt = sql`LEFT JOIN doubt d ON d.keyword_id=c.keyword_id
+  AND c.pos IS NOT NULL AND d.observed_at>c.observed_at`
+export const undecided = sql`coalesce(d.state IN ('checking','open'),false)`
 // A confirmed loss is compared with the position that was lost. Points stored
 // before losses were held back can lie in between without a position.
 export const lostCte = (s: Scope) => sql`lost AS MATERIALIZED (

@@ -1,9 +1,9 @@
 import { z } from 'zod'
+import { SourceInput, SourceText } from '@crawlfoundry/contracts/agent/knowledge'
 import { PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
 import {
   AnalysisInput,
   AnalysisLookup,
-  AnalysisStatus,
   Statement,
   StatementFilter,
   ProposedStatements,
@@ -20,6 +20,7 @@ import type {
 } from '@crawlfoundry/contracts/agent/knowledge'
 import {
   AddDocuments,
+  AnalysisStatus,
   Briefing,
   BriefingInput,
   ChangeDocument,
@@ -46,6 +47,7 @@ import {
   exportNotes,
   importNote,
   knowledgeProfile,
+  readSource,
   readNote,
   readNotes,
   saveNotes,
@@ -155,8 +157,8 @@ const profile = capability({
   right: 'read',
   title: { de: 'Firmenprofil lesen', en: 'Read the company profile' },
   text: {
-    de: 'Bestätigtes Firmenprofil und geprüfte Ziele.',
-    en: 'Confirmed company profile and reviewed goals.',
+    de: 'Bestätigtes Firmenprofil mit Wortwahl und geprüften Zielen.',
+    en: 'Confirmed company profile with word choices and reviewed goals.',
   },
   input: nothing,
   output: Profile,
@@ -245,8 +247,8 @@ const add = capability({
   additive: true,
   title: { de: 'Einträge anlegen', en: 'Add entries' },
   text: {
-    de: 'Legt bis zu 25 Einträge an, alle oder keinen.',
-    en: 'Adds up to 25 entries, all or none.',
+    de: 'Legt bis zu 25 Einträge an, alle oder keinen. Du kannst sie erst lesen, wenn eine Person sie in der App bestätigt hat.',
+    en: 'Adds up to 25 entries, all or none. Programs can read them once a person confirms them in the app.',
   },
   input: AddDocuments,
   output: SavedDocuments,
@@ -324,6 +326,28 @@ async function take(
     await importNote(db, actor, site.id, source, { ...(title && { title }), ...metaOf(meta) }),
   )
 }
+const readOnly = capability({
+  id: 'knowledge.read_source',
+  right: 'write',
+  outward: true,
+  additive: true,
+  title: { de: 'Text vor der Übernahme lesen', en: 'Read text before importing' },
+  text: {
+    de: 'Lies eine öffentliche Seite oder eine Datei. Dabei wird nichts gespeichert.',
+    en: 'Extract text from a public URL or a file without saving it.',
+  },
+  input: z.strictObject({ documentSource: SourceInput }),
+  output: SourceText,
+  rest: { method: 'POST', path: '/documents/read-source' },
+  untrusted: ['title', 'content', 'origin'],
+  example: {
+    documentSource: { name: 'versand.txt', base64: 'RGVyIFZlcnNhbmQgZGF1ZXJ0IHp3ZWkgVGFnZS4=' },
+  },
+  async run({ db, actor, site }, { documentSource: from }) {
+    const source = 'url' in from ? from : { name: from.name, bytes: Buffer.from(from.base64, 'base64') }
+    return { data: await readSource(db, actor, site.id, source) }
+  },
+})
 const importPage = capability({
   id: 'knowledge.import',
   right: 'write',
@@ -578,8 +602,18 @@ const analysis = capability({
   untrusted: ['run.unreadable.path', 'completed.unreadable.path'],
   rest: { method: 'GET', path: '/knowledge/analysis' },
   example: {},
-  async run({ db, actor, site }, input) {
-    return { data: await analysisStatus(db, actor, site.id, input), link }
+  async run({ db, actor, site, as }, input) {
+    const data = await analysisStatus(db, actor, site.id, input)
+    if (as('knowledge', 'buy')) return { data, link }
+    const { run, completed } = data
+    const hidden = { maximumCents: null, chargedCents: null }
+    return {
+      data: {
+        run: run && { ...run, ...hidden },
+        completed: completed && { ...completed, ...hidden },
+      },
+      link,
+    }
   },
 })
 const preview = capability({
@@ -587,13 +621,13 @@ const preview = capability({
   right: 'buy',
   title: { de: 'Website auswerten lassen', en: 'Preview website analysis' },
   text: {
-    de: 'Zeigt den Höchstpreis für bis zu 100 Seiten und je Seitengruppe. Mit groups wählst du Gruppen. Erst purchases_confirm startet die Auswertung. Eine Person prüft die Vorschläge.',
-    en: 'Shows the maximum for up to 100 pages and per page group. groups selects some of them. Only purchases_confirm starts analysis. A person reviews the suggestions.',
+    de: 'Zeigt den Höchstpreis für 10 bis 500 Seiten und je Seitengruppe. Ohne Auswahl sind es bis zu 100 Seiten. Mit groups wählst du Gruppen. Erst purchases_confirm startet die Auswertung. Eine Person prüft die Vorschläge.',
+    en: 'Shows the maximum for 10 to 500 pages and per page group. The default is 100 pages. groups selects some of them. Only purchases_confirm starts analysis. A person reviews the suggestions.',
   },
   input: AnalysisInput,
   output: PurchasePreview,
   rest: { method: 'POST', path: '/knowledge/analysis/preview' },
-  example: { language: 'de' },
+  example: { language: 'de', pages: 100 },
   run: (call, input) => previewed(call, 'knowledge.analysis', input),
 })
 
@@ -618,14 +652,24 @@ export const documentTools = [
         de:
           'add legt Einträge an, change ändert einen, bulk mehrere, import übernimmt eine Webseite.' +
           waits.de +
-          ' propose schlägt Aussagen vor, profile ein Firmenprofil mit Quellen. Für eine kurze Entscheidung oder Regel genügt project_remember. Dateien nimmt nur die REST-Schnittstelle an, POST /documents/import/file. Text aus einer Datei kannst du mit add senden.',
+          ' propose schlägt Aussagen vor, profile ein Firmenprofil mit Quellen. Für eine kurze Entscheidung oder Regel genügt project_remember. Für Dateien nimm knowledge_site_write mit import_file.',
         en:
           'add stores entries, change edits one, bulk several, import takes over a web page.' +
           waits.en +
-          ' propose suggests statements, profile suggests a profile with sources. For a short decision or rule project_remember is enough. Files are taken by the REST API only, POST /documents/import/file. Text you read from a file goes through add.',
+          ' propose suggests statements, profile suggests a profile with sources. For a short decision or rule project_remember is enough. For files use knowledge_site_write with import_file.',
       },
     },
-    { action: { add, change, bulk, import: importPage, profile: createProfile, propose } },
+    {
+      action: {
+        add,
+        change,
+        bulk,
+        read_source: readOnly,
+        import: importPage,
+        profile: createProfile,
+        propose,
+      },
+    },
   ),
 ]
 export const documentCapabilities = [changeProfile, importFile, remove, restore, file, wholeText]

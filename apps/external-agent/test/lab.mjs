@@ -14,7 +14,7 @@ const state = {
   codes: {},
   key: null,
   old: null,
-  subscription: false,
+  subscription: true,
   beats: [],
   calls: [],
   ends: [],

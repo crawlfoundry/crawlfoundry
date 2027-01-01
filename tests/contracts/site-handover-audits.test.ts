@@ -34,6 +34,16 @@ await test('audits of uploaded pages move without their jobs and only once', asy
     stays: ['documents', 'tasks', 'purchased'],
   })
   assert.equal(scope.stays.length, 3)
+  for (const table of [
+    'data.answer_lab',
+    'data.answer_lab_text',
+    'data.answer_lab_check',
+    'jobs.answer_lab',
+    'jobs.answer_lab_part',
+  ]) {
+    const found = await probe.pg.query(`SELECT FROM ${table} WHERE workspace_id=$1`, [site])
+    assert.equal(found.rowCount, 0, table)
+  }
   const receiver = await featureClient(t, 'other')
   const current = receiver.data.sites.find((s) => s.workspaceId === site)
   assert.ok(current?.receivedAudits)

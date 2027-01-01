@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { z } from 'zod'
-import { cursorPages, exportService, exportSource } from '@crawlfoundry/core'
+import { comparisonId, comparisonRows } from '../capabilities/content.ts'
+import { cursorPages, exportService, exportSource, exportSources } from '@crawlfoundry/core'
 import { expireExports } from '@crawlfoundry/core/worker'
 import { setup } from '../setup.ts'
 
@@ -71,6 +72,37 @@ async function text(body: AsyncIterable<Uint8Array>) {
   return Buffer.concat(chunks).toString('utf8')
 }
 
+await test('comparison files protect formulas, tenant scope and revoked sources', async () => {
+  await using t = await setup()
+  const { a, b, owner } = t.fixture
+  await comparisonRows({ admin: t.admin, owner, site: a })
+  const service = exportService(t.app, exportSources(t.app))
+  const request = { kind: 'content.comparison', format: 'json', filter: { id: comparisonId } } as const
+  const created = await service.create(owner, a, request)
+  const exported = await text((await service.open(owner, a, created.id)).body)
+  assert.partialDeepStrictEqual(JSON.parse(exported), [
+    {
+      phrase: '=SUM(A1)',
+      chargedCents: null,
+      entries: { amount: '30 Euro' },
+      result: { topics: [{ cells: [{ quote: { text: '25 Euro' } }] }] },
+    },
+  ])
+  assert.doesNotMatch(exported, /buyer_hash|private-buyer|orderId|requestHash|stamp/)
+  const csv = await service.create(owner, a, { ...request, format: 'csv' })
+  assert.ok((await text((await service.open(owner, a, csv.id)).body)).includes('"\'=SUM(A1)"'))
+  await assert.rejects(service.open(owner, b, created.id), code('not_found'))
+  await assert.rejects(service.create(owner, b, request), code('not_found'))
+  await t.admin.query(
+    `INSERT INTO jobs.content_comparison_part(workspace_id,organization_id,comparison_id,
+      operation_id,request,input_hash,actor,kind,source_id,state)
+     SELECT workspace_id,organization_id,id,gen_random_uuid(),request,'hash',actor,'serp',
+       gen_random_uuid(),'stored' FROM data.content_comparison WHERE id=$1`,
+    [comparisonId],
+  )
+  await assert.rejects(service.create(owner, a, request), code('not_found'))
+})
+
 await test('a list becomes a CSV, JSON or Excel file and opens only for whoever asked', async () => {
   await using t = await setup()
   const svc = exportService(t.app, sources)
@@ -104,6 +136,61 @@ await test('a list becomes a CSV, JSON or Excel file and opens only for whoever 
     code: 'invalid_request',
     details: { fields: [{ path: 'filter.from', issue: 'invalid_type' }] },
   })
+})
+
+await test('team files recheck roles and websites even after the download has opened', async () => {
+  await using t = await setup()
+  const { org, editor, owner, a } = t.fixture
+  const service = exportService(
+    t.app,
+    [
+      'team.spending',
+      'team.activity',
+      'automation.runs',
+      'reports.list',
+      'backlinks.check',
+      'ai_visibility.check',
+    ].map((kind) =>
+      exportSource({
+        kind,
+        level: 'organization',
+        filter: z.strictObject({}),
+        open: () => ({ columns, pages: [rows] }),
+      }),
+    ),
+  ).organization
+  const assign = async (role: 'admin' | 'member', targets: string[], billing: boolean) => {
+    const scope = targets.length ? 'site' : 'all'
+    const level = role === 'admin' ? 'manage' : 'read'
+    await t.admin.query('SELECT app.assign_member($1,$2,$3)', [
+      org,
+      editor.subject,
+      JSON.stringify({ role, level, scope, targets, billing }),
+    ])
+  }
+  await assign('admin', [], true)
+  const activity = await service.create(editor, org, { kind: 'team.activity' })
+  const download = await service.open(editor, org, activity.id)
+  await assert.rejects(service.open(owner, org, activity.id), code('not_found'))
+  await assign('member', [], true)
+  await assert.rejects(text(download.body), code('not_found'))
+  await assert.rejects(service.open(editor, org, activity.id), code('not_found'))
+  const files = []
+  for (const kind of ['automation.runs', 'reports.list', 'backlinks.check', 'ai_visibility.check']) {
+    const { id } = await service.create(editor, org, { kind })
+    files.push({ id, download: await service.open(editor, org, id) })
+  }
+  const both = await service.create(editor, org, { kind: 'team.spending' })
+  await assign('member', [a], true)
+  await assert.rejects(service.open(editor, org, both.id), code('not_found'))
+  for (const file of files) {
+    await assert.rejects(text(file.download.body), code('not_found'))
+    await assert.rejects(service.open(editor, org, file.id), code('not_found'))
+  }
+  const one = await service.create(editor, org, { kind: 'team.spending' })
+  assert.ok(await text((await service.open(editor, org, one.id)).body))
+  await assign('member', [a], false)
+  await assert.rejects(service.open(editor, org, one.id), code('not_found'))
 })
 
 await test('a file of a connection opens for it and its person, not for another connection', async () => {

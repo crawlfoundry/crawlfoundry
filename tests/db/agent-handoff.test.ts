@@ -121,7 +121,8 @@ for (const host of ['own_computer', 'own_server'] as const) {
         const input = { revision, briefVersion, proposalId: proposal.proposalId }
         const proof = await lab.api(path + '/review', input)
         assert.equal(proof.status, 200)
-        return { ...input, target: 'result', ...TaskReview.parse(await proof.json()) }
+        const { key, expiresAt } = TaskReview.parse(await proof.json())
+        return { ...input, target: 'result', key, expiresAt }
       }
       const stale = await review()
       const prior = await request()

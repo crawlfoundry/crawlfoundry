@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono'
 import type { ApplyGlobalResponse } from 'hono/client'
 import { validator } from 'hono/validator'
+import { z } from 'zod'
 import { WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
 import {
   BriefFact,
@@ -8,26 +9,39 @@ import {
   BriefId,
   BriefRequest,
   BriefsQuery,
+  CheckAddress,
+  CheckText,
   ContentBrief,
   ContentBriefs,
+  ContentCheck,
+  ContentComparison,
   ContentDecided,
   ContentDecision,
-  LinkSuggestions,
   LinksQuery,
+  LinkSuggestions,
   Opportunities,
   OpportunityInput,
   PageClicks,
   PageClicksInput,
+  PageComparison,
   PageScore,
   ScoreInput,
   StepTask,
 } from '@crawlfoundry/contracts/agent/content'
-import { BriefOnly, WritingPlan } from '@crawlfoundry/contracts/agent/content-api'
+import {
+  BriefOnly,
+  CareTasksInput,
+  TasksOpened,
+  WritingPlan,
+} from '@crawlfoundry/contracts/agent/content-api'
 import { TaskCreated } from '@crawlfoundry/contracts/task-work'
 import { TrashEntry } from '@crawlfoundry/contracts/trash'
 import {
   addBriefFact,
   briefTask,
+  careTasks,
+  checkAddress,
+  checkText,
   contentOpportunities,
   contentScore,
   createBrief,
@@ -42,11 +56,12 @@ import {
   writingPlan,
   type WebsiteSources,
 } from '@crawlfoundry/core'
-import { z } from 'zod'
+import { knowledge } from '../seo-knowledge.ts'
 import type { Services } from '../services.ts'
 import { input, respond, sessionOnly, type FailureStatus } from '../transport.ts'
 
 const Deleted = z.strictObject({ items: z.array(TrashEntry) })
+const PageInput = CheckAddress.pick({ url: true, keyword: true })
 
 export function contentRoutes({ db, actor }: Services, sources: WebsiteSources) {
   const person = sessionOnly(actor)
@@ -58,6 +73,59 @@ export function contentRoutes({ db, actor }: Services, sources: WebsiteSources) 
   )
   return new Hono()
     .basePath('/api/v1/workspaces/:workspaceId/content')
+    .post(
+      '/checks',
+      validator('json', (raw) => input(CheckAddress, raw)),
+      async (c) => {
+        const { paragraphs, ...check } = await checkAddress(
+          db,
+          await person(c.req.raw),
+          site(c),
+          c.req.valid('json'),
+          knowledge.rulesForChecks,
+        )
+        void paragraphs
+        return respond(c, ContentCheck, check, 200)
+      },
+    )
+    .post(
+      '/page-tasks',
+      validator('json', (raw) => input(CareTasksInput, raw)),
+      async (c) => {
+        const writer = await person(c.req.raw)
+        const tasks = await careTasks(db, { reader: writer, writer }, site(c), c.req.valid('json').pages)
+        return respond(c, TasksOpened, { tasks }, 200)
+      },
+    )
+    .post(
+      '/check-text',
+      validator('json', (raw) => input(CheckText, raw)),
+      async (c) => {
+        const reader = await person(c.req.raw)
+        const result = await checkText(
+          db,
+          reader,
+          site(c),
+          c.req.valid('json'),
+          knowledge.rulesForChecks,
+        )
+        return respond(c, ContentComparison, result, 200)
+      },
+    )
+    .post(
+      '/check-address',
+      validator('json', (raw) => input(PageInput, raw)),
+      async (c) => {
+        const { paragraphs, ...check } = await checkAddress(
+          db,
+          await person(c.req.raw),
+          site(c),
+          c.req.valid('json'),
+          knowledge.rulesForChecks,
+        )
+        return respond(c, PageComparison, { check, page: { ...check.address, paragraphs } }, 200)
+      },
+    )
     .post(
       '/opportunities',
       validator('json', (raw) => input(OpportunityInput, raw)),

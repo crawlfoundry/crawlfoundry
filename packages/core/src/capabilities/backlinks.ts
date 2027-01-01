@@ -1,9 +1,11 @@
+import { marketImports } from './market-import.ts'
 import type { z } from 'zod'
 import {
   CheckExportInput,
   DomainsInput,
   LinkChangesInput,
   LinkExportInput,
+  SecondFileInput,
   LinkPackages,
   sample,
   SingleLinksInput,
@@ -66,14 +68,18 @@ import {
   unlinkedQuery,
   type Asked,
 } from './link-views.ts'
-import { exported, fileOf, lastList, own, type FileWay } from './market.ts'
+import { exported, fileOf, lastList, own, written, type FileWay } from './market.ts'
 import { lostTasks } from './link-tasks.ts'
-import { backlinkPreview, teamCheckPreview } from './market-purchases.ts'
+import { backlinkPreview, teamCheckPreview, linkTerms } from './market-purchases.ts'
 import { purchaseService, area, capability, tool, type Call } from './registry.ts'
 import { secondLinks } from './second-source.ts'
 
 // ---------------------------------------------------------------- files
 const files = {
+  second_source: fileOf(SecondFileInput, (call, { domain = own(call), ...rest }) => ({
+    domain,
+    ...rest,
+  })),
   domains: fileOf(DomainsInput, tableFile('domains')),
   links: fileOf(SingleLinksInput.omit({ referrer: true, anchor: true }), tableFile('links')),
   anchors: fileOf(TableInput, tableFile('anchors')),
@@ -103,8 +109,11 @@ const file = capability({
   output: FileReady,
   rest: { method: 'GET', path: '/backlinks/export' },
   example: { type: 'domains', format: 'csv', domain },
-  run: (call, { type, ...given }) =>
-    exported(call, 'backlinks.' + type, files[type], given, group, given.domain ?? own(call)),
+  async run(call, { type, ...given }) {
+    const kind = 'backlinks.' + type
+    if (type === 'second_source') return { data: await written(call, kind, files[type], given) }
+    return exported(call, kind, files[type], given, group, given.domain ?? own(call))
+  },
 })
 // Files of a connection belong to a website, so this one has no twin at the organization.
 const checkFile = capability({
@@ -145,6 +154,7 @@ const packages = capability({
   rest: { method: 'GET', path: '/backlinks/packages' },
   example: {},
   async run(call, { domain = own(call) }) {
+    const payer = call.as('backlinks', 'buy')
     const states = await purchaseService(call.purchases).backlinkPackages(
       call.actor,
       call.site.id,
@@ -155,9 +165,11 @@ const packages = capability({
         domain,
         packages: states.map((item) => ({
           ...{ id: item.id, day: item.date, state: listState(item.state), running: item.running },
-          ...{ maximumCents: item.maximumCents, unavailable: item.unavailable },
-          parts: item.parts.map(({ date: day, module, state, failure, ...part }) => ({
+          unavailable: item.unavailable,
+          maximumCents: payer ? item.maximumCents : null,
+          parts: item.parts.map(({ date: day, module, state, failure, maximumCents, ...part }) => ({
             ...{ ...part, day, part: partOf[module], state: listState(state) },
+            maximumCents: payer ? maximumCents : null,
             failure: failure && { reason: failure.reason, at: instant(failure.at) },
           })),
         })),
@@ -184,6 +196,7 @@ export const backlinks = area(
           view: {
             summary,
             packages,
+            check_terms: linkTerms,
             history,
             composition,
             fetches,
@@ -256,6 +269,7 @@ export const backlinks = area(
       ...[flagOne, file, removeList, restoreList, removeImport, restoreImport, checkFile],
       ...[removeCheck.site, restoreCheck.site, teamCheckPreview],
       ...[checkList, checkEntry, checkedRows, cancel, removeCheck, restoreCheck].map(({ team }) => team),
+      ...marketImports('backlinks'),
     ],
     through: lastList(group),
   },

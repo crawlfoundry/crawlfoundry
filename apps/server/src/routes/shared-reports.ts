@@ -5,6 +5,10 @@ import { WorkspaceId, OrganizationId, type Problem } from '@crawlfoundry/contrac
 import { DocumentId } from '@crawlfoundry/contracts/documents'
 import {
   ReportPreview,
+  AnswerQuery,
+  ReportAnswers,
+  ReportReply,
+  ReplyState,
   ReportSchedule,
   ScheduleCommand,
   ReleaseState,
@@ -28,6 +32,22 @@ export function sharedReportRoutes({ db, actor }: Services) {
   const manage = new Hono()
     .basePath('/api/v1/workspaces/:workspaceId/report-release')
     .use('*', authenticated)
+    .post(
+      '/answers',
+      validator('json', (raw) => input(AnswerQuery, raw)),
+      async (c) =>
+        respond(
+          c,
+          ReportAnswers,
+          await sharedReports.answers(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json').ids,
+          ),
+          200,
+        ),
+    )
     .get('/:id/preview', async (c) =>
       respond(
         c,
@@ -117,6 +137,23 @@ export function sharedReportRoutes({ db, actor }: Services) {
             await actor(c.req.raw),
             input(OrganizationId, c.req.param('organizationId')),
             c.req.valid('json').page,
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/:key/reply',
+      validator('json', (raw) => input(ReportReply, raw)),
+      async (c) =>
+        respond(
+          c,
+          ReplyState,
+          await sharedReports.reply(
+            db,
+            await actor(c.req.raw),
+            input(OrganizationId, c.req.param('organizationId')),
+            input(SharedReportKey, c.req.param('key')),
+            c.req.valid('json'),
           ),
           200,
         ),

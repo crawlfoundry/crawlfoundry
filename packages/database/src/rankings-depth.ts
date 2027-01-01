@@ -4,6 +4,8 @@ import { Result } from '@crawlfoundry/contracts/keywords'
 import { RankingSort, type GroupBy, type Relation } from '@crawlfoundry/contracts/rankings'
 import type { Scope } from './access.ts'
 import type { Tx } from './connection.ts'
+import { featureNames, fixedHosts, hitNames, hostMap } from './ranking-hosts.ts'
+import { roomy } from './keyword-library.ts'
 import { facetWhere, orderBy, ownSql, rowsSql, span, type RowsInput } from './rankings.ts'
 
 // Data depth of the rankings read model (docs/rankings-read.md, "Data
@@ -303,22 +305,26 @@ export async function overlap(
   s: Scope,
   q: Omit<RowsInput, 'sort'> & { sort: keyof typeof overlapOrder; page: number; pageSize: number },
 ) {
+  await roomy(tx)
+  const observed = sql`${hitNames(s, sql`cur`)} UNION ${featureNames(s, sql`cur`)}`
   const result = await tx.execute(sql`WITH ${selected(s, q)}, ${current(s)},
-      hits AS MATERIALIZED (SELECT c.id,h.host,min(h.organic) AS best,min(c.pos) AS own
+      ${hostMap(s, observed, fixedHosts(s), true)},
+      hits AS MATERIALIZED (SELECT c.id,m.host,min(h.organic) AS best,min(c.pos) AS own
         FROM cur c JOIN data.rank_hit h ON h.workspace_id=${s.site} AND h.keyword_id=c.id AND h.day=c.day
           AND h.profile=c.profile
-        WHERE h.organic IS NOT NULL AND NOT ${ownSql(s, sql`h.host`)} GROUP BY c.id,h.host),
+        JOIN mapped m ON m.actual=h.host AND NOT m.mine
+        WHERE h.organic IS NOT NULL GROUP BY c.id,m.host),
       organic AS (SELECT host,count(*) FILTER (WHERE own IS NOT NULL) AS shared,
         count(*) FILTER (WHERE own IS NOT NULL AND best<own) AS ahead,
         count(*) FILTER (WHERE own IS NOT NULL AND best>own) AS behind,
         count(*) FILTER (WHERE own IS NULL) AS only,count(*) FILTER (WHERE best<=3) AS top3,
         count(*) FILTER (WHERE best<=10) AS top10,round(avg(best),1) AS average_position
         FROM hits GROUP BY host),
-      features AS (SELECT f.host,count(DISTINCT c.id) FILTER (WHERE f.feature='ai') AS ai,
+      features AS (SELECT m.host,count(DISTINCT c.id) FILTER (WHERE f.feature='ai') AS ai,
         count(DISTINCT c.id) FILTER (WHERE f.feature='snippet') AS snippet
         FROM cur c JOIN data.rank_feature_hit f ON f.workspace_id=${s.site} AND f.keyword_id=c.id AND f.day=c.day
           AND f.profile=c.profile
-        WHERE NOT ${ownSql(s, sql`f.host`)} GROUP BY f.host),
+        JOIN mapped m ON m.actual=f.host AND NOT m.mine GROUP BY m.host),
       known AS (SELECT EXISTS(SELECT FROM cur WHERE serp IS NOT NULL) AS stored),
       merged AS MATERIALIZED (SELECT coalesce(o.host,f.host) AS host,
         EXISTS(SELECT FROM data.competitor x WHERE x.workspace_id=${s.site} AND x.state='confirmed'
@@ -348,18 +354,32 @@ export async function competitorGrid(
 ) {
   // The relation compares the own position with the best fixed competitor of
   // the newest result list. Keywords without a stored list have none.
+  await roomy(tx)
   const result = await tx.execute(sql`WITH ${selected(s, q, true)},
-      fixed AS MATERIALIZED (SELECT host FROM data.competitor WHERE workspace_id=${s.site} AND state='confirmed' ORDER BY host LIMIT 10),
+      fixed AS MATERIALIZED (${fixedHosts(s)}),
+      ${hostMap(s, hitNames(s, sql`sel`), sql`SELECT host FROM fixed`)},
+      best AS MATERIALIZED (
+        SELECT r.id,m.host,min(h.organic) AS pos FROM sel r
+        JOIN data.rank_hit h ON h.workspace_id=${s.site} AND h.keyword_id=r.id
+          AND h.day=r.day AND h.profile=r.profile AND h.organic IS NOT NULL
+        JOIN mapped m ON m.actual=h.host GROUP BY r.id,m.host
+      ), positions AS (
+        SELECT id,min(pos) AS best FROM best GROUP BY id
+      ),
       rel AS MATERIALIZED (SELECT r.*,coalesce(p.results,0) AS results,c.best,
+        reading.keyword_id IS NOT NULL AS unclear,
         CASE WHEN r.observed_at IS NULL OR coalesce(p.results,0)=0 THEN NULL
           WHEN r.pos IS NOT NULL AND c.best IS NOT NULL THEN CASE WHEN r.pos<c.best THEN 'ahead' ELSE 'behind' END
+          WHEN reading.keyword_id IS NOT NULL THEN NULL
           WHEN c.best IS NOT NULL THEN 'onlyThem' WHEN r.pos IS NOT NULL THEN 'onlyUs' END AS relation,
         CASE WHEN r.observed_at IS NOT NULL AND coalesce(p.results,0)>0 AND (r.pos IS NOT NULL OR c.best IS NOT NULL)
+          AND (r.pos IS NOT NULL AND c.best IS NOT NULL OR reading.keyword_id IS NULL)
           THEN coalesce(r.pos,r.depth+1)-coalesce(c.best,r.depth+1) END AS gap
         FROM sel r LEFT JOIN data.rank_point p ON ${pointOf(s, 'r')}
-        LEFT JOIN LATERAL (SELECT min(h.organic) AS best FROM data.rank_hit h
-          WHERE h.workspace_id=${s.site} AND h.keyword_id=r.id AND h.day=r.day AND h.profile=r.profile
-            AND h.organic IS NOT NULL AND h.host=ANY(ARRAY(SELECT host FROM fixed))) c ON r.observed_at IS NOT NULL),
+        LEFT JOIN data.keyword_reading reading ON reading.workspace_id=${s.site} AND reading.keyword_id=r.id
+          AND reading.profile=r.profile AND reading.observed_at=r.observed_at AND reading.kind='serp'
+          AND reading.value ? 'unknown'
+        LEFT JOIN positions c ON c.id=r.id AND r.observed_at IS NOT NULL),
       matched AS MATERIALIZED (SELECT * FROM rel r ${
         q.relation === 'shared'
           ? sql`WHERE r.relation IN ('ahead','behind')`
@@ -370,18 +390,20 @@ export async function competitorGrid(
       page AS MATERIALIZED (SELECT r.*,row_number() OVER (ORDER BY ${
         q.gap ? sql.raw(q.gap === 'behind' ? 'r.gap DESC NULLS LAST,' : 'r.gap ASC NULLS LAST,') : sql``
       }${orderBy(q.sort, q.desc)}) AS ord FROM matched r
-        ORDER BY ord ${paged(q.page, q.pageSize)})
+        ORDER BY ord ${paged(q.page, q.pageSize)}),
+      -- Build the per-host objects only for the requested page.
+      cells AS (
+        SELECT b.id,jsonb_object_agg(b.host,b.pos) AS hosts
+        FROM best b JOIN page x ON x.id=b.id WHERE x.observed_at IS NOT NULL GROUP BY b.id
+      )
     SELECT (SELECT count(*) FROM matched) AS total,
       (SELECT coalesce(jsonb_agg(host ORDER BY host),'[]') FROM fixed) AS hosts,
       (SELECT coalesce(jsonb_object_agg(relation,cnt),'{}') FROM (SELECT relation,count(*) AS cnt FROM rel
         WHERE relation IS NOT NULL GROUP BY relation) x) AS relations,
       (SELECT coalesce(jsonb_agg(jsonb_build_object('id',x.id,'phrase',x.phrase,'pos',x.pos,'depth',x.depth,
           'volume',x.volume,'relation',x.relation,'gap',x.gap,'measured',x.observed_at IS NOT NULL,'results',x.results,
-          'hosts',(SELECT coalesce(jsonb_object_agg(h.host,h.best),'{}') FROM (
-            SELECT h.host,min(h.organic) AS best FROM data.rank_hit h
-            WHERE h.workspace_id=${s.site} AND h.keyword_id=x.id AND h.day=x.day AND h.profile=x.profile
-              AND h.organic IS NOT NULL AND h.host=ANY(ARRAY(SELECT host FROM fixed)) GROUP BY h.host) h))
-        ORDER BY x.ord),'[]') FROM page x) AS rows`)
+          'unclear',x.unclear,'hosts',coalesce(c.hosts,'{}'))
+        ORDER BY x.ord),'[]') FROM page x LEFT JOIN cells c ON c.id=x.id) AS rows`)
   return z
     .object({
       total: n,
@@ -397,6 +419,7 @@ export async function competitorGrid(
           relation: z.enum(['ahead', 'behind', 'onlyThem', 'onlyUs']).nullable(),
           gap: int.nullable(),
           measured: z.boolean(),
+          unclear: z.boolean(),
           results: n,
           hosts: z.record(z.string(), n),
         }),
@@ -407,12 +430,15 @@ export async function competitorGrid(
 
 // Who appears in AI overview, featured snippet and local pack of a point:
 // own, a fixed competitor, another host, or unknown (seen without a source).
-const featureOwners = (s: Scope, from = 'cur') => sql`fo AS MATERIALIZED (
-    SELECT c.id,f.feature,bool_or(${ownSql(s, sql`f.host`)}) AS own,
-      bool_or(f.host IN (SELECT host FROM data.competitor WHERE workspace_id=${s.site} AND state='confirmed')) AS competitor,
-      (array_agg(f.host ORDER BY f.host))[1:20] AS hosts
+const featureOwners = (s: Scope, from = 'cur') => sql`
+  ${hostMap(s, featureNames(s, sql.raw(from)), fixedHosts(s), true)},
+  fo AS MATERIALIZED (
+    SELECT c.id,f.feature,bool_or(m.mine) AS own,
+      bool_or(NOT m.mine AND m.host IN (${fixedHosts(s)})) AS competitor,
+      (array_agg(DISTINCT f.host ORDER BY f.host))[1:20] AS hosts
     FROM ${sql.raw(from)} c JOIN data.rank_feature_hit f ON f.workspace_id=${s.site} AND f.keyword_id=c.id
-      AND f.day=c.day AND f.profile=c.profile GROUP BY c.id,f.feature)`
+      AND f.day=c.day AND f.profile=c.profile
+    JOIN mapped m ON m.actual=f.host GROUP BY c.id,f.feature)`
 // The three features with a stored state and their bit in data.rank_serp_names().
 export const legacy = [
   ['ai', 'ai_overview', 0],
@@ -475,9 +501,9 @@ export async function serpOverview(tx: Tx, s: Scope, q: RowsInput) {
             WHEN g.host IN (SELECT host FROM data.competitor WHERE workspace_id=${s.site} AND state='confirmed') THEN 'competitor'
             ELSE 'other' END AS owner,
           row_number() OVER (PARTITION BY g.feature ORDER BY g.cnt DESC,g.host) AS rn
-        FROM (SELECT f.feature,f.host,count(DISTINCT c.id) AS cnt FROM cur c JOIN data.rank_feature_hit f
+        FROM (SELECT f.feature,m.host,count(DISTINCT c.id) AS cnt FROM cur c JOIN data.rank_feature_hit f
           ON f.workspace_id=${s.site} AND f.keyword_id=c.id AND f.day=c.day AND f.profile=c.profile
-          GROUP BY f.feature,f.host) g) t WHERE t.rn<=10) AS hosts`)
+          JOIN mapped m ON m.actual=f.host GROUP BY f.feature,m.host) g) t WHERE t.rn<=10) AS hosts`)
   const Feature = z.object({ keywords: n, known: n, own: n, competitor: n, other: n, unknown: n })
   return z
     .object({
@@ -604,6 +630,7 @@ export async function orderKeywords(tx: Tx, s: Scope, order: string) {
           position: int.nullable(),
           depth: int.nullable(),
           measuredAt: int.nullable(),
+          unknown: z.literal(true).optional(),
           unconfirmed: z.literal(true).optional(),
         }),
       ),

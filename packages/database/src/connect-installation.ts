@@ -125,11 +125,18 @@ export const findAnswer = (db: Database, ref: string) =>
   db.entry(async (tx) =>
     AnswerPart.nullable().parse(await value(tx, sql`billing.connect_answer_find(${ref}::uuid)`)),
   )
-export const saveText = (db: Database, ref: string, answer: string | string[] | null) =>
+export const saveText = (
+  db: Database,
+  ref: string,
+  answer: string | string[] | null,
+  reason?: 'model_price',
+) =>
   system(db, async (tx) => {
     const saved = await value(
       tx,
-      sql`jobs.save_connect_text(${ref}::uuid,${answer === null ? null : JSON.stringify(answer)}::jsonb)`,
+      reason && answer === null
+        ? sql`jobs.save_connect_price_refusal(${ref}::uuid)`
+        : sql`jobs.save_connect_text(${ref}::uuid,${answer === null ? null : JSON.stringify(answer)}::jsonb)`,
     )
     return z.enum(['ready', 'failed']).nullable().parse(saved)
   })
@@ -152,6 +159,7 @@ const Due = z.array(
     id: z.uuid(),
     link: z.uuid(),
     text: z.enum(['brief', 'review', 'saved']).optional(),
+    savedQuestion: z.literal(true).optional(),
   }),
 )
 export const due = (db: Database) =>

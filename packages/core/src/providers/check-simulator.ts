@@ -311,7 +311,7 @@ function answers(path: string, body: Body): { usd: string; result: Body } {
     const total = 20 + (seed(target.keyword) % 180)
     const size = Math.min(Number(body.limit), total)
     const items = Array.from({ length: size }, (_, index) => ({
-      platform: index % 2 ? 'chat_gpt' : 'google',
+      platform: body.platform ?? (index % 2 ? 'chat_gpt' : 'google'),
       question: `${text.question[index % 5]!} ${target.keyword}${index < 5 ? '' : ' ' + String(index)}`,
       answer: said(target.keyword, body),
       sources: [0, 1, 2].map((step) => source((seed(target.keyword) + index * 2 + step) % 24)),
@@ -376,6 +376,15 @@ export function simulateChecks(): Transport {
   }
   return (request) => {
     const path = request.url.startsWith(apiRoot) ? request.url.slice(apiRoot.length) : ''
+    if (path === 'ai_optimization/llm_mentions/locations_and_languages')
+      return Promise.resolve(
+        reply(path, {}, '0', [
+          {
+            location_code: 2276,
+            languages: [{ language_code: 'de', platforms: ['google', 'chat_gpt'] }],
+          },
+        ]),
+      )
     if (path === 'appendix/user_data') return Promise.resolve(reply(path, {}, '0', [account()]))
     if (request.method !== 'POST' || !request.body) return Promise.reject(new ProviderError('invalid'))
     // Nothing is ever lost here, so no receipt has to be found.

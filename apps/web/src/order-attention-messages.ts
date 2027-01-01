@@ -79,10 +79,27 @@ export const attentionMessages = {
   oaRunning: ['Läuft', 'Running'],
   oaConfirm: ['Für höchstens {amount} abrufen', 'Fetch for at most {amount}'],
   oaConfirmMeasure: ['Für höchstens {amount} messen', 'Measure for at most {amount}'],
-  oaAgain: [
-    'Bisher wurden {amount} berechnet. Der neue Abruf kostet zusätzlich.',
-    '{amount} has been charged so far. The new fetch costs extra.',
+  omReportsThere: [
+    '{done} von {total} {total, plural, one {Bericht} other {Berichten}} {done, plural, one {ist} other {sind}} da',
+    '{done} of {total} {total, plural, one {report} other {reports}} {done, plural, one {is} other {are}} here',
   ],
+  omKeywordsThere: [
+    '{done} von {total} {total, plural, one {Keyword} other {Keywords}} {done, plural, one {ist} other {sind}} da',
+    '{done} of {total} {total, plural, one {keyword} other {keywords}} {done, plural, one {is} other {are}} here',
+  ],
+  omMissing: [
+    '{count, plural, one {# fehlt} other {# fehlen}}',
+    '{count, plural, one {# missing} other {# missing}}',
+  ],
+  omRunning: [
+    '{count, plural, one {# läuft} other {# laufen}}',
+    '{count, plural, one {# running} other {# running}}',
+  ],
+  omBefore: ['Bisher berechnet', 'Charged so far'],
+  omNext: ['Neuer Versuch, höchstens', 'New attempt, at most'],
+  omNextFree: ['Neuer Versuch', 'New attempt'],
+  omNothing: ['Nichts', 'Nothing'],
+  omExtra: ['Kommt dazu', 'On top'],
   oaUnavailable: [
     'Im Moment lässt sich hier nichts abrufen. Der Datenanbieter ist nicht eingerichtet oder nicht freigegeben.',
     'Nothing can be fetched here right now. The data supplier is not set up or not enabled.',

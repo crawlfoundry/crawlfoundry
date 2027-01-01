@@ -37,7 +37,11 @@ Changes compare with the state when the period began. A keyword first measured l
 
 All of these views count watched keywords only. A single measurement of another keyword changes none of the figures. `filter` with `tracked: false` reads the others.
 
+Use `band=unranked` for all measured keywords without a hit. `notFound` selects those checked to position 100 and `beyond` selects shorter checks.
+
 `compared` holds visibility and average position before and now for the same keywords, and says how many those are. A keyword that joined later therefore never looks like a gain. `averageOf` is the number of keywords with a place behind an average position. Keywords that were searched and not found are counted in `notFound`, and a competitor without a stored result list is `null`.
+
+In `rankings_get`, use `view: serp_features` for the result types. Choose `view: serp_keywords` and `type` for the underlying keywords. Use `changed` to narrow the results.
 
 ## Measure now
 
@@ -60,25 +64,33 @@ A running paid schedule measures whatever is watched. That is why every answer o
 
 Priority, lists and topics can also move keywords into a schedule that filters by them. If that takes a run beyond its limit, the run is skipped, costs nothing and shows up in the history of the schedule.
 
+## Longer histories and Google updates
+
+Use `from` and `to` for up to 732 days including both dates. For the app’s **24 months**, use the dates shown in [Rankings](periods.md). The `period` field has no `24m` option. This also applies to the history export. For large files, narrow the selection or choose weeks or months. A file can hold up to 100 MiB. Top 10 evidence still covers 400 days.
+
+REST and MCP include `googleUpdates` in `timeline`, `competitor_timeline` and keyword `history`. `googleUpdateCoverage.from` gives the start of the list and `asOf` its last review date. The list is updated with releases and may have gaps. Each overlapping entry includes its name, source, start and end. An ongoing update has `to: null`. An estimated end has `approximateEnd: true`. Overlap alone cannot explain a change.
+
 ## Missing data
 
 A day without a measurement stays empty and is never a loss. `missing` names every gap with its reason. `not_shared` means that the agreement with the data supplier does not cover programs. In the app you still see these positions.
 
+Use `rankings_site_read` with `view: results`, `measurements`, `measurement` or `export`. To stop a measurement, use `rankings_site_run`. Requests already sent still count. To delete an imported reading or a view, use `rankings_site_delete` with `action: reading_delete` or `view_delete`. To restore one, use `rankings_site_write` with `action: reading_restore` or `view_restore`.
+
 ## REST paths
 
-All paths are below `/api/v1/sites/{siteId}/rankings`.
+The table uses `/api/v1/sites/{siteId}/rankings` as its base. Use the full path shown for purchase confirmation.
 
-| Path                                                                                       | Content                                                              |
-| ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
-| `GET /summary`, `/timeline`, `/movers`, `/groups`, `/cannibalization`                      | State, course, winners and losers, groups, competing pages           |
-| `GET` and `POST /keywords`, `GET`, `PATCH` and `DELETE /keywords/{keywordId}`              | Find, watch, read, change and stop watching                          |
-| `POST /keywords/bulk`                                                                      | Change many                                                          |
-| `GET /keywords/{keywordId}/history`, `/keywords/{keywordId}/serp`                          | Course, stored result page of a day                                  |
-| `GET /diagnosis`, `/suggestions`, `/heatmap`, `/scatter`                                   | Causes of a loss, ideas, positions side by side and by search volume |
-| `GET /competitors`, `/competitors/timeline`, `/competitors/overlap`, `/competitors/matrix` | Other websites in the same results                                   |
-| `GET /serp-features`, `/serp-features/keywords`                                            | Elements of the result pages                                         |
-| `POST /readings`, `DELETE /readings/{keywordId}` and `POST …/restore`                      | Import an older measurement, trash and back                          |
-| `GET` and `POST /views`, `PATCH` and `DELETE /views/{viewId}` and `POST …/restore`         | Saved views                                                          |
-| `GET /measurements`, `/measurements/{runId}`, `POST …/cancel`                              | Runs with progress and cost                                          |
-| `POST /measurements/preview`                                                               | Price of a measurement now, then `POST /purchases` confirms          |
-| `GET /export`                                                                              | A selection as a file                                                |
+| Path                                                                                       | Content                                                                           |
+| ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| `GET /summary`, `/timeline`, `/movers`, `/groups`, `/cannibalization`                      | State, course, winners and losers, groups, competing pages                        |
+| `GET` and `POST /keywords`, `GET`, `PATCH` and `DELETE /keywords/{keywordId}`              | Find, watch, read, change and stop watching                                       |
+| `POST /keywords/bulk`                                                                      | Change many                                                                       |
+| `GET /keywords/{keywordId}/history`, `/keywords/{keywordId}/serp`                          | Course, stored result page of a day                                               |
+| `GET /diagnosis`, `/suggestions`, `/heatmap`, `/scatter`                                   | Causes of a loss, ideas, positions side by side and by search volume              |
+| `GET /competitors`, `/competitors/timeline`, `/competitors/overlap`, `/competitors/matrix` | Other websites in the same results                                                |
+| `GET /serp-features`, `/serp-features/keywords`                                            | Elements of the result pages                                                      |
+| `POST /readings`, `DELETE /readings/{keywordId}` and `POST …/restore`                      | Import an older measurement, trash and back                                       |
+| `GET` and `POST /views`, `PATCH` and `DELETE /views/{viewId}` and `POST …/restore`         | Saved views                                                                       |
+| `GET /measurements`, `/measurements/{runId}`, `POST …/cancel`                              | Runs with progress and cost                                                       |
+| `POST /measurements/preview`                                                               | Price of a measurement now, then `POST /api/v1/sites/{siteId}/purchases` confirms |
+| `GET /export`                                                                              | A selection as a file                                                             |

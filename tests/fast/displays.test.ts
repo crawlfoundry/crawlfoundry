@@ -70,6 +70,9 @@ await test('a display is one small page that loads and connects to nothing', asy
   )
   for (const { name, html } of built) {
     assert.ok(Buffer.byteLength(html) <= displayLimit, name)
+    if (['local', 'ai'].includes(name)) assert.ok(Buffer.byteLength(html) <= 55_000, name)
+    if (['keywords', 'audit', 'rankings'].includes(name))
+      assert.ok(Buffer.byteLength(html) <= 54_000, name)
     const [, policy = ''] = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html) ?? []
     const [, style = ''] = /<style>([\s\S]*?)<\/style>/.exec(html) ?? []
     const [, script = ''] = /<script>([\s\S]*?)<\/script>/.exec(html) ?? []
@@ -219,10 +222,12 @@ await test('names of purchased data and of parts of a result page are complete',
   const items = new Set<string>(soldItems)
   const parts = [...Object.values(soldParts).flatMap(({ all }) => [...all]), ...CheckPart.options]
   for (const part of parts) assert.ok(items.has(part), part)
-  const sources = globSync('*.ts', { cwd: new URL('../../../packages/core/src/purchases/', web) })
-  for (const file of sources) {
-    const source = readFileSync(new URL(`../../../packages/core/src/purchases/${file}`, web), 'utf8')
-    for (const [, item = ''] of source.matchAll(/\bitem: '(\w+)'(?! \+)/g))
+  const core = new URL('../../../packages/core/src/', web)
+  assert.equal(kindLabel('content.comparison'), 'vaSold_content_comparison')
+  const own = ['answer-lab-orders.ts', 'competitor-study-text.ts', 'comparison-text-price.ts']
+  for (const file of [...globSync('purchases/*.ts', { cwd: core }), ...own]) {
+    const source = readFileSync(new URL(file, core), 'utf8')
+    for (const [, item = ''] of source.matchAll(/\bitem: (?:[^'\n]*\? )?'(\w+)'(?! \+)/g))
       assert.ok(items.has(item), `${file} ${item}`)
   }
   const serp = readFileSync(new URL('displays/serp.ts', web), 'utf8')

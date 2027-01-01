@@ -1,3 +1,4 @@
+import { ClickPrice } from './order-money.tsx'
 import { useState, type ReactNode } from 'react'
 import { Badge, Button, Dialog, Panel } from '@crawlfoundry/ui'
 import {
@@ -12,7 +13,7 @@ import { displayDate, usePage } from './context.ts'
 import { CutAddress } from './cut-address.tsx'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { SearchResults } from './keyword-detail-results.tsx'
-import { currency, readingLabel } from './keyword-library-data.ts'
+import { readingLabel } from './keyword-library-data.ts'
 import { MarketInfo, positionText } from './keyword-library-view.tsx'
 
 // Saved search results behind a measured position, used by the keyword detail
@@ -41,7 +42,7 @@ function RankUrl({ url, rank }: { url: string; rank: number }) {
   )
 }
 
-function Evidence({ point }: { point: Position }) {
+function Evidence({ point, uncertain }: { point: Position; uncertain: boolean }) {
   const { t } = usePage()
   return (
     <>
@@ -51,6 +52,8 @@ function Evidence({ point }: { point: Position }) {
         <div className="rn-url">
           <Badge>{t('ovRank', { number: point.organic })}</Badge> <CutAddress />
         </div>
+      ) : uncertain ? (
+        t('srpUnknown')
       ) : (
         t('kwNoHit', { n: point.depth })
       )}
@@ -107,33 +110,35 @@ function SavedPanel({ row, point, open, close }: Observation & { open: boolean; 
   if (!open) return null
   return (
     <Dialog title={t('rnSavedResults')} closeLabel={t('close')} close={close}>
-      <ResultPanel query={query}>
-        {(data) => (
-          <div className="stack rn-results">
-            <div className="stack compact">
-              <strong>
-                <bdi>{row.phrase}</bdi>
-              </strong>
-              <MarketInfo row={row} />
-              <Evidence point={data.position} />
-              <div className="sub">
-                {t('rfContext')} · {row.topic ?? '–'}
+      <div className="rn-results">
+        <ResultPanel query={query}>
+          {(data) => (
+            <div className="stack">
+              <div className="stack compact rn-facts">
+                <strong>
+                  <bdi>{row.phrase}</bdi>
+                </strong>
+                <MarketInfo row={row} />
+                <Evidence point={data.position} uncertain={!!data.results.value.unknown} />
+                <div className="sub">
+                  {t('rfContext')} · {row.topic ?? '–'}
+                </div>
+                <div className="sub">
+                  {row.metrics && (
+                    <>
+                      {t('rfMetrics', { date: displayDate(row.metrics.observedAt, locale) })} ·{' '}
+                      {t(readingLabel(row.metrics.source))} ·{' '}
+                    </>
+                  )}
+                  {t('kwVolume')} · {row.metrics?.value.volume?.toLocaleString(locale) ?? '–'} ·{' '}
+                  {t('kwCpc')} · <ClickPrice price={row.metrics?.value.cpc} />
+                </div>
               </div>
-              <div className="sub">
-                {row.metrics && (
-                  <>
-                    {t('rfMetrics', { date: displayDate(row.metrics.observedAt, locale) })} ·{' '}
-                    {t(readingLabel(row.metrics.source))} ·{' '}
-                  </>
-                )}
-                {t('kwVolume')} · {row.metrics?.value.volume?.toLocaleString(locale) ?? '–'} ·{' '}
-                {t('kwCpc')} · {currency(row.metrics?.value.cpc, locale)}
-              </div>
+              <SearchResults data={data} />
             </div>
-            <SearchResults data={data} />
-          </div>
-        )}
-      </ResultPanel>
+          )}
+        </ResultPanel>
+      </div>
     </Dialog>
   )
 }

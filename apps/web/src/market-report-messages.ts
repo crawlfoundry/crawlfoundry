@@ -19,4 +19,4 @@ export const marketReportMessages = {
   mrtClear: ['Suche löschen', 'Clear search'],
 } as const
 
-export type TableLabel = keyof typeof marketReportMessages
+export type TableLabel = Extract<keyof typeof marketReportMessages, `mrtSearch${string}`>

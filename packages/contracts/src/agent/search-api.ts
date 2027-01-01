@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { SearchRowBand, SearchRowBandCounts, SearchRowFocus } from '../analytics.ts'
 import { ExportFormat } from '../exports.ts'
+import { GoogleUpdate, GoogleUpdateCoverage } from '../google-updates.ts'
 import { PropertyReach } from '../google.ts'
 import {
   IndexAge,
@@ -11,7 +12,7 @@ import {
   IndexStatusFilter,
   IndexWatch,
 } from '../index-monitor.ts'
-import { SearchDaily } from '../monitoring.ts'
+import { SearchAiPage, SearchAiSummary, SearchDaily } from '../monitoring.ts'
 import { SourceFailure } from '../sources.ts'
 import {
   comparedInput,
@@ -70,6 +71,7 @@ export const SearchSummaryInput = z.strictObject({
   ...intervalInput,
 })
 export const SearchSummary = z.strictObject({
+  searchAi: SearchAiSummary.optional(),
   figures: Figures.nullable(),
   before: Figures.nullable(),
   // Percent for clicks and impressions, points for the CTR, places gained for the position.
@@ -81,6 +83,8 @@ export const SearchSummary = z.strictObject({
   known: total,
   knownBefore: total.optional().describe('Known days in an incomplete comparison period.'),
   // null: no interval was asked for.
+  googleUpdates: z.array(GoogleUpdate).optional(),
+  googleUpdateCoverage: GoogleUpdateCoverage.optional(),
   series: z.array(Point).nullable(),
   seriesBefore: z.array(Point).nullable(),
 })
@@ -112,7 +116,7 @@ export const Queries = z.strictObject({
   ...about,
 })
 export const Pages = z.strictObject({
-  items: z.array(z.strictObject({ page: text, ...rest })),
+  items: z.array(z.strictObject({ page: text, ...rest, searchAi: SearchAiPage.optional() })),
   ...about,
 })
 export const QueryPagesInput = z.strictObject({

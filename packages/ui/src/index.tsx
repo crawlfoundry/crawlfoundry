@@ -1,9 +1,19 @@
-import { createContext, useContext, useLayoutEffect, useRef, type ReactNode, useId } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
+import { createPortal } from 'react-dom'
 import { Button, Icon, type SymbolName, type Tone } from './primitives.tsx'
-export { Button, Icon, type SymbolName, type Tone } from './primitives.tsx'
+export { Button, Icon, useReviewed, type SymbolName, type Tone } from './primitives.tsx'
 export { DataTable, Table, type Column } from './data-table.tsx'
-export { Dialog } from './dialog.tsx'
-export { StepDialog, StepTrail, type DialogStep } from './step-dialog.tsx'
+export { Dialog, DialogFrame } from './dialog.tsx'
+export { StepDialog, StepForm, StepTrail, type DialogStep } from './step-dialog.tsx'
 export {
   GuideCopy,
   GuideDialog,
@@ -49,10 +59,13 @@ export {
 } from './guide-sketch.tsx'
 export { SharedWordsProvider, type SharedWords } from './words.ts'
 export { Layers } from './layers.tsx'
+export { BareArea, BareInput } from './bare-field.tsx'
 export { Switch } from './switch.tsx'
 export { HintLayer } from './hint-layer.tsx'
 export { SourcedValue, spokenTip, TipLines, type TipRow, type ValueTip } from './supplier-tooltip.tsx'
 export { ActionMenu, type MenuAction } from './action-menu.tsx'
+export { HeldText, ToolButton, type ToolAnswer } from './tool-button.tsx'
+export { menuPopover } from './menu-popover.ts'
 export { MoveChart, PickBar, PickList, PickTiles, RoundBar, type Pick } from './index-parts.tsx'
 
 export function Brand({ home, href }: { home?: () => void; href?: string }) {
@@ -138,10 +151,12 @@ const HeadPeriod = createContext<ReactNode>(null)
 export function PagePeriod({ period, children }: { period: ReactNode; children: ReactNode }) {
   return <HeadPeriod.Provider value={period}>{children}</HeadPeriod.Provider>
 }
-// A small tool of the whole area, right before its own actions.
-const HeadTool = createContext<ReactNode>(null)
-export function PageTool({ tool, children }: { tool: ReactNode; children: ReactNode }) {
-  return <HeadTool.Provider value={tool}>{children}</HeadTool.Provider>
+// The last icon of the whole area (its trash), right before the main button. `own`: it is the
+// trash of the open page, so it also stands on a page below the area.
+type AreaTool = { tool: ReactNode; own?: boolean }
+const HeadTool = createContext<AreaTool>({ tool: null })
+export function PageTool({ children, ...value }: AreaTool & { children: ReactNode }) {
+  return <HeadTool.Provider value={value}>{children}</HeadTool.Provider>
 }
 // A control only some tabs of an area need. The others keep its place free, so title,
 // tabs and the remaining buttons stand still from tab to tab.
@@ -152,30 +167,58 @@ export function HeadRoom({ on, children }: { on: boolean; children: ReactNode })
     </span>
   )
 }
-// The one page head of every area: a 48 px row with title, optional tabs,
-// a context slot (run or period choice), actions with the primary one last and
-// a status slot drawn on the row's bottom line. Pages only fill the slots.
+// A failure of a button in the head that needs a decision. It stands below the row as the
+// first thing of the content, never between the buttons.
+const HeadNotes = createContext<HTMLElement | null | undefined>(undefined)
+export function HeadNote({ children }: { children: ReactNode }) {
+  const place = useContext(HeadNotes)
+  // The same button outside of a head keeps its failure beside it.
+  return place === undefined ? children : place && createPortal(children, place)
+}
+// The one page head of every area. The title goes into the path of the top bar (PageTrail), so
+// nothing above the content moves it. Below stands one row: on the left what changes the view
+// (tabs, else a filter, a state or the period), on the right the tools. Their order is the same
+// everywhere: what the figures belong to (device, run, place), the period with its comparison,
+// the icons, the trash and last the one main button, the only one with words. A page without
+// any of these has no row. A status slot is drawn on the bottom line. Pages only fill the slots.
 export function PageHeader<T extends string>({
   title,
-  lead,
+  trail = [],
   tabs,
+  filters,
+  period,
   context,
   actions,
+  main,
   status,
 }: {
   title: ReactNode
-  lead?: ReactNode
+  // The places between the area and this page, such as the list a report comes from.
+  trail?: Crumb[]
   tabs?: HeaderTabs<T> | undefined
+  // What changes the view of a page without tabs, or the state of its one object.
+  filters?: ReactNode
+  // A page with its own steps. Elsewhere the shell brings the period (PagePeriod).
+  period?: ReactNode
   context?: ReactNode
+  // Icons (ToolButton). What only some tabs have stands first (HeadRoom), so its free place
+  // is never a gap.
   actions?: ReactNode
+  main?: ReactNode
   status?: ReactNode
 }) {
   const area = useContext(AreaTabs)
   const shown = tabs ?? (area?.tabs as HeaderTabs<T> | undefined)
-  const period = useContext(HeadPeriod)
-  const tool = useContext(HeadTool)
+  const shared = useContext(HeadPeriod)
+  const { tool, own } = useContext(HeadTool)
+  const words = useSharedWords()
+  // A page below a tab of the area has a name of its own.
+  const name = tabs || trail.length ? title : (area?.title ?? title)
+  const named = useNamed(name, trail)
   const ref = useRef<HTMLDivElement>(null)
   const measure = useRef<HTMLSpanElement>(null)
+  const [notes, setNotes] = useState<HTMLElement | null>(null)
+  const [open, setOpen] = useState(false)
   useLayoutEffect(() => {
     const bar = ref.current
     const ruler = measure.current
@@ -188,6 +231,7 @@ export function PageHeader<T extends string>({
     const size = new ResizeObserver(() => {
       if (bar.clientWidth === width) return
       width = bar.clientWidth
+      setOpen(false)
       refit()
     })
     const content = new MutationObserver(refit)
@@ -201,23 +245,80 @@ export function PageHeader<T extends string>({
       document.fonts.removeEventListener('loadingdone', refit)
     }
   }, [])
+  useEffect(() => {
+    const bar = ref.current
+    if (!open || !bar) return
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !bar.contains(event.target)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', outside)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      // What changed in the meantime counts from now on.
+      requestAnimationFrame(() => fitHead(bar))
+    }
+  }, [open])
+  const span = period || shared
+  // Without tabs the row starts with whatever else changes the view, so it has no gap there.
+  const lead = shown ? undefined : filters || span || context
+  // The page of one object has its own way to delete it. A second trash beside it would be the
+  // one of the whole area.
+  const bin = shown || own || !trail.length ? tool : null
   return (
     <header className="page-head">
-      <div className="page-bar" ref={ref} data-fit="full">
-        <span className="page-measure" ref={measure} aria-hidden="true" />
-        {lead && <div className="page-lead">{lead}</div>}
-        <h1 tabIndex={-1}>{tabs ? title : (area?.title ?? title)}</h1>
-        {shown && <MoreTabs {...shown} />}
-        {(context || period || tool || actions) && (
-          <div className="page-actions">
-            {context}
-            {period}
-            {tool}
-            {actions}
+      {!named && <h1 tabIndex={-1}>{name}</h1>}
+      <HeadNotes.Provider value={notes}>
+        <div
+          className="page-bar"
+          ref={ref}
+          data-fit="row"
+          onKeyDown={(event) => {
+            if (event.key !== 'Escape' || !open) return
+            setOpen(false)
+            ref.current?.querySelector<HTMLElement>('.page-more')?.focus()
+          }}
+        >
+          <span className="page-measure" ref={measure} aria-hidden="true" />
+          {shown && <MoreTabs {...shown} />}
+          {lead && <div className="page-left">{lead}</div>}
+          <div
+            className="page-actions"
+            data-open={open}
+            onClick={(event) => {
+              const target = event.target instanceof Element ? event.target : undefined
+              // A tool that answers in its button stays in sight until it has.
+              if (
+                target?.closest('[data-over] .btn, .btn[data-over]') &&
+                !target.closest('[data-answers]')
+              )
+                setOpen(false)
+            }}
+          >
+            <span className="head-part" data-part="values">
+              {lead !== context && context}
+              {shown && filters}
+              {lead !== span && span}
+            </span>
+            <span className="head-part" data-part="tools">
+              {actions}
+              {bin}
+            </span>
+            <Button
+              className="page-more icon-only"
+              icon="more"
+              aria-label={words?.tools}
+              title={words?.tools}
+              aria-expanded={open}
+              onClick={() => setOpen(!open)}
+            />
+            <span className="head-part" data-part="main">
+              {main}
+            </span>
           </div>
-        )}
-        {status && <div className="page-status">{status}</div>}
-      </div>
+          {status && <div className="page-status">{status}</div>}
+        </div>
+      </HeadNotes.Provider>
+      <div className="page-notes" ref={setNotes} />
     </header>
   )
 }
@@ -480,8 +581,13 @@ export function Field({
   optional = false,
   disabled = false,
   entry = false,
+  hiddenLabel = type === 'search',
+  invalid = false,
 }: {
   label: string
+  // The words around the field already name it.
+  hiddenLabel?: boolean
+  invalid?: boolean
   // Looks like a search but takes something new, such as the name of a list.
   entry?: boolean
   placeholder?: string
@@ -503,11 +609,12 @@ export function Field({
 )) {
   return (
     <label className={'field ' + type}>
-      <span className={type === 'search' ? 'sr' : undefined}>{label}</span>
+      <span className={hiddenLabel ? 'sr' : undefined}>{label}</span>
       {type === 'search' && <Icon name="search" />}
       <input
         type={type}
         data-entry={entry ? '' : undefined}
+        aria-invalid={invalid || undefined}
         disabled={disabled}
         name={name}
         autoComplete={autoComplete}
@@ -715,8 +822,19 @@ export function Segments<T extends string>({
 }: {
   label: string
   value: T
-  // With an icon the label may fold away in a tight toolbar (.segment-label).
-  options: { value: T; label: string; icon?: SymbolName; count?: string | undefined }[]
+  // With an icon the label may fold away in a tight toolbar (.segment-label). A short form stands
+  // for a long label, which stays the name and the tooltip.
+  options: {
+    value: T
+    label: string
+    short?: string | undefined
+    icon?: SymbolName
+    count?: string | undefined
+    // What the choice means, for a short label.
+    title?: string | undefined
+    // It keeps its place, though there is nothing to choose now.
+    blocked?: boolean
+  }[]
   change: (value: T) => void
 }) {
   return (
@@ -726,12 +844,19 @@ export function Segments<T extends string>({
           key={option.value}
           variant="ghost"
           icon={option.icon}
-          title={option.icon ? option.label : undefined}
+          title={option.title ?? (option.icon ? option.label : undefined)}
           aria-pressed={option.value === value}
           active={option.value === value}
+          disabled={option.blocked}
           onClick={() => change(option.value)}
         >
-          {option.icon ? <span className="segment-label">{option.label}</span> : option.label}
+          {option.icon ? (
+            <span className="segment-label">{option.label}</span>
+          ) : option.short === undefined ? (
+            option.label
+          ) : (
+            <ShortName name={option.label} short={option.short} />
+          )}
           {option.count !== undefined && <b className="segment-count">{option.count}</b>}
         </Button>
       ))}
@@ -800,13 +925,19 @@ export {
 } from './monitor-report.tsx'
 export { SuggestField, type Suggestion } from './suggest-field.tsx'
 export { PeriodPicker, type PeriodOption } from './period-picker.tsx'
+export type { Compare, CompareOption } from './compare-menu.tsx'
 export { FlowChart, flowLayout, type FlowLink, type FlowSource, type FlowTarget } from './flow-chart.tsx'
 import { MoreTabs } from './more-tabs.tsx'
+import { ShortName } from './tool-parts.tsx'
 import { fitHead } from './head-fit.ts'
+import { useNamed, type Crumb } from './trail.tsx'
+import { useSharedWords } from './words.ts'
+export { PageName, PageTrail, Titled, type Crumb } from './trail.tsx'
 export { Pager, type PagerText } from './pager.tsx'
+export { MailCount, MailSender, MailTable } from './mail-table.tsx'
 export { LaneChart, type ChartLane, type LaneBlock } from './lane-chart.tsx'
 export { CheckMenu, Popover } from './popover.tsx'
-export { usePageFit } from './page-fit.ts'
+export { pageEnd, pageScroller, usePageFit } from './page-fit.ts'
 export { UrlLink, urlPath } from './url-link.tsx'
 export {
   TableFilters,
@@ -820,12 +951,15 @@ export {
 } from './table-filters.tsx'
 export { StackChart, type StackColumn } from './stack-chart.tsx'
 export { SelectionBar, type SelectionAction } from './selection-bar.tsx'
+export { BillTable, type BillColumn, type BillRow } from './bill-table.tsx'
 export { BarValue, ShareList, ShareStack, type ShareRow } from './share-list.tsx'
+export { RowButton } from './row-button.tsx'
 export { Bars, ChartFrame, Meter, Part, Pinned, Placed, Share, ToneStack } from './tone-parts.tsx'
 export {
   BrandFrame,
   ChipInput,
   ColorField,
+  EntryLine,
   FillBar,
   ReadonlyField,
   type BrandVars,
@@ -847,7 +981,7 @@ export {
   type ScoreBand,
 } from './content-parts.tsx'
 export { RatingCourse, Stars, WordBars, type RatingPoint, type WordBar } from './rating-parts.tsx'
-export { Dot, Bar, Tap, ShareSplit, TwoSides } from './tool-parts.tsx'
+export { Dot, Bar, ShortName, Tap, ShareSplit, TwoSides } from './tool-parts.tsx'
 export { Spark, PlaceGrid, Course, StepBars } from './tool-charts.tsx'
 export {
   CardEmpty,
@@ -855,6 +989,7 @@ export {
   GhostChart,
   GhostGrid,
   GhostKpis,
+  GhostKanban,
   GhostList,
   GhostMap,
   GhostRing,

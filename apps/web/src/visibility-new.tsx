@@ -1,18 +1,30 @@
+import { questionIssue } from './input-issues.ts'
 import { useRef, useState } from 'react'
-import { Button, Dialog, Field, Loading, Segments, Select, StepDialog, TextArea } from '@crawlfoundry/ui'
+import {
+  useReviewed,
+  Button,
+  Dialog,
+  Field,
+  Loading,
+  Segments,
+  Select,
+  StepDialog,
+  TextArea,
+} from '@crawlfoundry/ui'
 import { DocumentId, Prompt } from '@crawlfoundry/contracts/documents'
-import { promptLimit } from '@crawlfoundry/contracts/visibility'
+import { appProviders, appSpeaks, promptLimit } from '@crawlfoundry/contracts/visibility'
 import type { VisibilitySchedulePage } from '@crawlfoundry/contracts/visibility-schedule'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
-import { useCommand, useSiteQuery } from './feature-state.tsx'
+import { useSiteQuery } from './feature-state.tsx'
 import { marketNames } from './keyword-dialogs.tsx'
+import { byReason } from './left-out.tsx'
+import { useWatchCommand, WatchedWindow, type Watched } from './question-watch.tsx'
 import { useSiteOptions } from './site-options.ts'
-import { AssistantList, useAssistants, type Assistants } from './visibility-assistants.tsx'
+import { AssistantList, nameShort, useAssistants, type Assistants } from './visibility-assistants.tsx'
 import { BuyButton, measureOrder, PriceLabel, useBuy, type Order } from './visibility-buy.tsx'
 import type { Campaign } from './visibility-data.ts'
 import { useDefaults, useSchedulePage } from './visibility-measured.ts'
-import { nameOf } from './visibility-parts.tsx'
 import './visibility-area.css'
 import './visibility-work.css'
 
@@ -72,8 +84,18 @@ export function useDrafts(text: string, audience: Campaign | undefined) {
         draft: { ...audience, brand: audience.brand.trim(), text: line, tracked: true },
       }))
     : []
+  const issue = questionIssue(text)
   const valid = drafts.every(({ draft }) => Prompt.safeParse({ kind: 'prompt', ...draft }).success)
-  return { lines, drafts, valid: valid && lines.length > 0 }
+  return { lines, drafts, issue, valid: !issue && !!audience && valid && lines.length > 0 }
+}
+
+// A new language can rule out an app before the first question has been saved.
+function forAudience(page: VisibilitySchedulePage, audience?: Campaign) {
+  if (!audience) return page
+  const locked = appProviders.filter(
+    (app) => page.locked.includes(app) || !appSpeaks(app, audience.language),
+  )
+  return { ...page, locked }
 }
 
 // Until something is typed the price is that of one question.
@@ -96,10 +118,20 @@ export function useDraftOrder(
 }
 
 export function useSaveQuestions(done: (first: DocumentId) => void) {
-  const { client } = usePage()
-  const command = useCommand('visibility-save')
+  const { client, t } = usePage()
+  const [report, show] = useState<Watched & { first?: DocumentId }>()
+  const command = useWatchCommand('visibility-save', true)
   return {
     ...command,
+    report: report && (
+      <WatchedWindow
+        {...report}
+        close={() => {
+          show(undefined)
+          if (report.first) done(report.first)
+        }}
+      />
+    ),
     save: (drafts: ReturnType<typeof useDrafts>['drafts']) =>
       command.run(
         () =>
@@ -107,9 +139,27 @@ export function useSaveQuestions(done: (first: DocumentId) => void) {
             action: 'add',
             questions: drafts.map(({ prompt, draft }) => ({ id: prompt, ...draft })),
           }),
-        ({ done: stored, same, refused }) => {
+        ({ done: stored, same, refused, watched, limit, schedules }) => {
           const first = stored[0] ?? same[0] ?? refused[0]?.twin
-          if (first) done(first)
+          if (!refused.length) {
+            if (first) done(first)
+            return
+          }
+          // Adding questions can leave out duplicates or hit the last free place.
+          const left = byReason(
+            refused.map(({ id, reason }) => ({
+              name: drafts.find(({ prompt }) => prompt === id)?.draft.text ?? '',
+              reason: reason === 'limit' ? t('kfStayLimit', { limit }) : t('tcDuplicate'),
+            })),
+          )
+          show({
+            count: stored.length + same.length,
+            watched,
+            limit,
+            schedules,
+            left,
+            ...(first && { first }),
+          })
         },
       ),
   }
@@ -175,12 +225,14 @@ export function NewQuestions({
   const room = promptLimit - page.questions.length
   const many = drafts.lines.length
   const first = drafts.drafts[0]?.prompt
-  const buying = useDraftOrder(page, assistants, drafts, audience.value, t('kvAskExample'), () => {
+  const available = forAudience(page, audience.value)
+  const buying = useDraftOrder(available, assistants, drafts, audience.value, t('kvAskExample'), () => {
     if (first) done(first, true)
   })
   const saving = useSaveQuestions((id) => done(id, false))
   const busy = buying.pending || saving.pending
   const measure = now && buys
+  if (saving.report) return saving.report
   return (
     <StepDialog
       title={t('kvNew')}
@@ -203,16 +255,18 @@ export function NewQuestions({
                 rows={6}
                 maxLength={60_000}
                 required
-                invalid={many > room}
+                invalid={!!drafts.issue || many > room}
                 describedBy="kv-ask-note"
                 change={write}
               />
-              <p id="kv-ask-note" className={many > room ? 'kv-bad' : 'sub'}>
-                {many > room
-                  ? t('kvAskRoom', { count: room, limit: promptLimit })
-                  : many > 1
-                    ? t('kvAskCount', { count: many })
-                    : t('kvAskLines')}
+              <p id="kv-ask-note" className={drafts.issue || many > room ? 'kv-bad' : 'sub'}>
+                {drafts.issue
+                  ? t(drafts.issue.label, { line: drafts.issue.line })
+                  : many > room
+                    ? t('kvAskRoom', { count: room, limit: promptLimit })
+                    : many > 1
+                      ? t('kvAskCount', { count: many })
+                      : t('kvAskLines')}
               </p>
               {audience.failed ? (
                 <LoadProblem query={audience.failed} />
@@ -241,7 +295,7 @@ export function NewQuestions({
                 />
               )}
               <div className="kv-who" data-off={!measure} inert={!measure}>
-                <AssistantList page={page} assistants={assistants} />
+                <AssistantList page={available} assistants={assistants} questions={Math.max(1, many)} />
               </div>
               <p className="sub kv-cost">
                 {measure ? (
@@ -257,6 +311,7 @@ export function NewQuestions({
                   t('kvSaveNote')
                 )}
               </p>
+              {measure && buying.price.isError && <LoadProblem query={buying.price} />}
               {buying.inline ?? saving.problem}
               {measure && buying.refusal && <p className="kv-bad">{buying.refusal}</p>}
             </>
@@ -273,6 +328,7 @@ export function NewQuestions({
                 </>
               ),
               icon: 'refresh',
+              price: buying.cents,
               ready: drafts.valid && buying.ready,
               run: buying.buy,
             }
@@ -330,10 +386,12 @@ export function Composer({
   const audience = useAudience()
   const drafts = useDrafts(text, audience.value)
   const again = () => write('')
-  const buying = useDraftOrder(page, assistants, drafts, audience.value, t('kvAskExample'), again)
+  const available = forAudience(page, audience.value)
+  const buying = useDraftOrder(available, assistants, drafts, audience.value, t('kvAskExample'), again)
   const saving = useSaveQuestions(again)
   const buys = page.canBuy && page.offers.length > 0
-  const usable = page.offers.filter((offer) => !page.locked.some((app) => app === offer.provider))
+  const reviewed = useReviewed(buys && buying.ready && drafts.valid ? buying.cents : undefined)
+  const usable = page.offers.filter((offer) => !available.locked.some((app) => app === offer.provider))
   const shown = [
     ...usable.filter((offer) => assistants.chosen.includes(offer.provider)),
     ...usable.filter((offer) => !assistants.chosen.includes(offer.provider)),
@@ -347,7 +405,7 @@ export function Composer({
         event.preventDefault()
         if (!drafts.valid) return
         if (!buys) saving.save(drafts.drafts)
-        else if (buying.ready) buying.buy()
+        else if (reviewed && buying.ready) buying.buy()
       }}
     >
       <TextArea
@@ -355,9 +413,15 @@ export function Composer({
         placeholder={t('kvAskPlaceholder')}
         value={text}
         rows={3}
+        invalid={!!drafts.issue}
         maxLength={60_000}
         change={write}
       />
+      {drafts.issue && (
+        <p role="alert" className="kv-bad">
+          {t(drafts.issue.label, { line: drafts.issue.line })}
+        </p>
+      )}
       {value && (
         <p className="kv-composer-for">
           <span>
@@ -415,10 +479,8 @@ export function Composer({
       {audience.failed && <LoadProblem query={audience.failed} />}
       {assistants.problem}
       {saving.problem}
+      {saving.report}
       {buying.trouble}
     </form>
   )
 }
-
-const nameShort = (provider: Parameters<typeof nameOf>[0]) =>
-  nameOf(provider).replace(/^Google (?=AI )/, '')

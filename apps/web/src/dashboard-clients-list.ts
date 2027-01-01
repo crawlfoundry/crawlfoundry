@@ -23,6 +23,8 @@ export function useClientList(only: string | undefined, { t, rows, search, term,
   // A search finds websites and clients, a filter means one website.
   const hits = clients && term ? clientHits({ t, rows, views, clientOf }, term) : []
   const several = groupsOf(rows).length > 1
+  const owner = (row: Website) =>
+    [clientName(row), several ? row.organization : undefined].filter(Boolean).join(' · ')
   return {
     // The only organization in view. Its crawls stand below the plain list.
     single: pending || grouped || views.length !== 1 ? undefined : views[0],
@@ -35,10 +37,8 @@ export function useClientList(only: string | undefined, { t, rows, search, term,
       if (!clients) return organizationBlocks(visible)
       return [{ id: 'all', rows: [...hits, ...visible] }]
     },
+    owner,
     // The client and the organization, wherever no head above names them.
-    note: (row: Website) =>
-      grouped || !clients
-        ? ''
-        : [clientName(row), several ? row.organization : undefined].filter(Boolean).join(' · '),
+    note: (row: Website) => (grouped || !clients ? '' : owner(row)),
   }
 }

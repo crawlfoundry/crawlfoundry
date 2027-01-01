@@ -4,58 +4,24 @@ import '@crawlfoundry/ui/setup-scenes.css'
 import '@crawlfoundry/ui/setup-pictures.css'
 import { createContext, useContext, useState, type ReactNode } from 'react'
 import type { SetupProgress } from '@crawlfoundry/contracts/session'
-import { Notice, Panel, Segments } from '@crawlfoundry/ui'
+import { Notice, Panel } from '@crawlfoundry/ui'
 import { SetupFrame, type PictureApp } from '@crawlfoundry/ui/setup'
-import { api, errorLabel } from './api.ts'
-import { useSessionPage, type Shell } from './context.ts'
+import { errorLabel } from './api.ts'
+import { Languages, useAppearance } from './appearance.tsx'
+import { useSessionPage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
-import type { Label, Locale } from './messages.ts'
+import type { Label } from './messages.ts'
 import { pictureWords } from './setup-picture-words.ts'
 import { left, nextPage, pageBefore, pausedAt, wayOf, wayParts } from './setup-progress.ts'
 import type { SetupData } from './setup-state.ts'
 import type { Wish } from './setup-supply.ts'
 import type { SetupPage } from './setup-words.ts'
 
-export function Languages({
-  t,
-  locale,
-  pick,
-}: Pick<Shell, 't' | 'locale'> & { pick: (locale: Locale) => void }) {
-  return (
-    <Segments
-      label={t('fsLanguage')}
-      value={locale}
-      options={[
-        { value: 'de', label: 'Deutsch' },
-        { value: 'en', label: 'English' },
-      ]}
-      change={(next) => {
-        if (next !== locale) pick(next)
-      }}
-    />
-  )
-}
 // The choice belongs to the account. The page switches at once and stays as it is.
 export function AccountLanguages() {
-  const { t, locale, dark, data, feed, toggleLocale } = useSessionPage()
-  return (
-    <Languages
-      t={t}
-      locale={locale}
-      pick={(next) => {
-        toggleLocale()
-        api
-          .changeAccount(data.identity.session, {
-            action: 'appearance',
-            appearance: { locale: next, theme: dark ? 'dark' : 'light' },
-            expected: data.appearance?.version ?? null,
-          })
-          .then(feed.refresh)
-          // This browser keeps the choice, the account follows with the next one.
-          .catch(() => undefined)
-      }}
-    />
-  )
+  const { t, locale } = useSessionPage()
+  const { choose } = useAppearance()
+  return <Languages t={t} locale={locale} pick={(next) => choose({ locale: next })} />
 }
 
 export type SetupFlow = {

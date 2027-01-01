@@ -6,7 +6,13 @@ import { test } from 'node:test'
 import { setTimeout } from 'node:timers/promises'
 import { PackageId, type WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { EventList } from '@crawlfoundry/contracts/agent/updates'
-import type { Claimed, Reported, TaskBrief, TaskList } from '@crawlfoundry/contracts/agent/actions'
+import type {
+  Claimed,
+  Reported,
+  Submitted,
+  TaskBrief,
+  TaskList,
+} from '@crawlfoundry/contracts/agent/actions'
 import { ProposalId } from '@crawlfoundry/contracts/agents'
 import { finishTask } from '@crawlfoundry/core/task-work'
 import { addInstruction, approveTask, reviewTask } from '@crawlfoundry/core/tasks'
@@ -48,8 +54,13 @@ async function approve(
     briefVersion: brief.briefVersion,
     revision: rows[0]?.revision ?? 0,
   }
-  const review = await reviewTask(t.app, await person(t, site), site, task, seen)
-  await approveTask(t.app, await person(t, site), site, task, { target: 'result', ...seen, ...review })
+  const { key, expiresAt } = await reviewTask(t.app, await person(t, site), site, task, seen)
+  await approveTask(t.app, await person(t, site), site, task, {
+    target: 'result',
+    ...seen,
+    key,
+    expiresAt,
+  })
 }
 
 await test('a program works on a task and a person decides', async (suite) => {
@@ -83,6 +94,17 @@ await test('a program works on a task and a person decides', async (suite) => {
     assert.ok(items[0])
     task = PackageId.parse(items[0].id)
     number = items[0].number
+    const refused = await server.call(me, 'actions_work', {
+      site,
+      action: 'question',
+      taskId: String(number),
+      question: 'Welche Anrede gilt?',
+    })
+    assert.partialDeepStrictEqual(refused.body, {
+      error: 'conflict',
+      reason: 'claim_required',
+      retry: 'no',
+    })
     const held = await ask<z.infer<typeof Claimed>>('actions_work', {
       action: 'claim',
       taskId: `#${number}`,
@@ -123,7 +145,7 @@ await test('a program works on a task and a person decides', async (suite) => {
 
   const brief = () => ask<z.infer<typeof TaskBrief>>('actions_get', { taskId: String(number) })
   const hand = async (kind: string, more: object) =>
-    ask('actions_work', {
+    ask<z.infer<typeof Submitted>>('actions_work', {
       action: 'submit',
       taskId: String(number),
       kind,
@@ -132,8 +154,17 @@ await test('a program works on a task and a person decides', async (suite) => {
     })
   await suite.test('a result that comes back is improved and approved by a person only', async () => {
     assert.ok(task)
-    const first = { summary: 'Titel gekürzt.', steps: ['Titel ersetzen'], key: randomUUID() }
-    await hand('instruction', first)
+    const first = {
+      summary: 'Titel gekürzt.',
+      steps: ['Titel ersetzen'],
+      pages: [{ url: page, after: 'Schuhe für 15 Euro' }],
+      key: randomUUID(),
+    }
+    const { content } = await hand('instruction', first)
+    assert.equal(content.state, 'unchecked')
+    assert.equal(content.reason, 'no_right')
+    assert.deepEqual(content.conflicts, [])
+    assert.equal(content.unproven[0]?.page, page)
     const { result, briefVersion } = await brief()
     // A lost answer may be sent again and counts once.
     await ask('actions_work', {
@@ -159,6 +190,16 @@ await test('a program works on a task and a person decides', async (suite) => {
     }
     const seen = { proposalId: ProposalId.parse(result.id), briefVersion, revision: 1 }
     await assert.rejects(reviewTask(t.app, itself, site, task, seen), { code: 'forbidden' })
+    await assert.rejects(
+      approveTask(t.app, itself, site, task, {
+        target: 'result',
+        ...seen,
+        key: randomUUID(),
+        expiresAt: Date.now() + 1000,
+        override: true,
+      }),
+      { code: 'forbidden' },
+    )
     await assert.rejects(finishTask(t.app, itself, site, task, true), { code: 'forbidden' })
     const { rows } = await t.admin.query<{ state: string }>(
       'SELECT state FROM data.change_proposal WHERE package_id=$1',
@@ -241,6 +282,49 @@ await test('limits of a program that works on tasks', async (suite) => {
     assert.equal((await find())?.status, 'removed')
     assert.equal((await server.rest(rest, 'POST', `${path}/restore`, {})).status, 200)
     assert.equal((await find())?.status, 'free')
+  })
+  await suite.test('finding feedback uses write on both transports, scoped to one website', async () => {
+    const [item] = (await ask<z.infer<typeof TaskList>>('actions_list', { search: 'Aufgabe 2' })).items
+    assert.ok(item)
+    const rights = { sites: ['read'], actions: ['read', 'write'] } as const
+    const writer = await server.connect('mcp', {
+      rights: { sites: [...rights.sites], actions: [...rights.actions] },
+    })
+    const api = await server.connect('api', {
+      rights: { sites: [...rights.sites], actions: [...rights.actions] },
+    })
+    const taskId = String(item.number)
+    const args = { action: 'update', taskId, wrongFinding: 'The page already has a title.' }
+    const path = `/api/v1/sites/${site}/tasks/${taskId}`
+    assert.equal((await server.call(eyes, 'actions_save', args)).status, 403)
+    assert.equal((await server.call(writer, 'actions_save', { ...args, site: b })).status, 404)
+    assert.equal((await server.call(writer, 'actions_save', args)).status, 200)
+    assert.equal((await server.rest(api, 'POST', path + '/restore', {})).status, 200)
+    assert.equal(
+      (await server.rest(api, 'PATCH', path, { wrongFinding: args.wrongFinding })).status,
+      200,
+    )
+    assert.equal((await server.call(writer, 'actions_save', { action: 'restore', taskId })).status, 200)
+  })
+  await suite.test('review reads and writes have the same limits over MCP and REST', async () => {
+    const api = await server.connect('api', { rights: { sites: ['read'], actions: ['read'] } })
+    const choice = { kind: 'reject', ref: 'a'.repeat(64), reason: 'later' }
+    const path = `/api/v1/sites/${site}/suggestions`
+    for (const [view, part] of [
+      ['review', ''],
+      ['count', '/count'],
+      ['archive', '/archive'],
+    ] as const) {
+      assert.equal((await server.call(eyes, 'actions_list', { view })).status, 200)
+      assert.equal((await server.rest(api, 'GET', path + part)).status, 200)
+    }
+    assert.equal((await server.call(eyes, 'actions_save', { action: 'decide', choice })).status, 403)
+    assert.equal((await server.rest(api, 'POST', path + '/decision', { choice })).status, 403)
+    assert.equal(
+      (await server.call(me, 'actions_save', { action: 'decide', choice, site: b })).status,
+      404,
+    )
+    assert.equal((await server.call(me, 'actions_save', { action: 'decide', choice })).status, 200)
   })
   await suite.test('the end of a connection frees its tasks', async () => {
     const held = await ask<z.infer<typeof Claimed>>('actions_work', { action: 'claim' })

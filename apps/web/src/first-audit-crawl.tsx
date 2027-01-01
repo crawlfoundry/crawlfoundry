@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { AuditSummary, SiteCrawl } from '@crawlfoundry/contracts/audit'
+import type { SiteCrawl } from '@crawlfoundry/contracts/audit'
 import { crawlConsent, exportPageLimit } from '@crawlfoundry/contracts/audit'
 import { areaPath } from './crawl-area.ts'
 import type { AuditId } from '@crawlfoundry/contracts/access'
@@ -8,17 +8,18 @@ import {
   Button,
   Check,
   ChoiceCard,
-  Dialog,
   Field,
+  HeldText,
   Icon,
   Notice,
   Select,
   SiteMark,
+  StepDialog,
+  type DialogStep,
 } from '@crawlfoundry/ui'
 import { underway, usePage } from './context.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { Start, usePublicStart, useStartDialog, type useStartState } from './start.tsx'
-import { AuditExport } from './audit-export.tsx'
 import { RunCounter, runEnd } from './audit-crawl.tsx'
 import { grade, gradeTone, useAuditStats } from './audit-statistics-data.tsx'
 import { runHealth } from '@crawlfoundry/contracts/audit-stats'
@@ -28,26 +29,13 @@ import { LoadProblem } from './evidence.tsx'
 
 type State = ReturnType<typeof useStartState>
 
-// Header actions of the Site Audit: export, displayed run, then the new crawl or its progress.
+// The main button of the Site Audit: the new crawl or the progress of the running one.
 // `start`: false while the empty state below carries the start button.
-export function AuditActions({
-  state,
-  result,
-  start = true,
-}: {
-  state: State
-  result: AuditSummary | null
-  start?: boolean
-}) {
+export function AuditMain({ state, start }: { state: State; start: boolean }) {
   const { site } = usePage()
   const running = site.operations.find((job) => underway(job.status))
-  return (
-    <>
-      <RunPicker shown={result?.auditId} />
-      {result && <AuditExport key={result.auditId} result={result} />}
-      {running ? <RunCounter job={running} /> : start ? <AuditStart state={state} /> : null}
-    </>
-  )
+  if (running) return <RunCounter job={running} />
+  return start && site.canStart && <AuditStart state={state} />
 }
 
 // The start of a crawl: a dialog with every source for offline sites. With an icon label it is
@@ -60,7 +48,7 @@ export function AuditStart({ state, icon }: { state: State; icon?: string }) {
 // Every completed run known to the overview, newest first. Closed it shows
 // only the run number and the Health Score of the shown run, the open list
 // names date, time, pages and status.
-function RunPicker({ shown }: { shown: AuditId | undefined }) {
+export function RunPicker({ shown }: { shown: AuditId | undefined }) {
   const { site, t, locale, openSite } = usePage()
   const series = useAuditStats({ part: 'series' }, !!shown)
   const runs = site.operations.filter((job) => job.status === 'completed' && job.auditId)
@@ -79,7 +67,7 @@ function RunPicker({ shown }: { shown: AuditId | undefined }) {
         when.format(job.createdAt),
         pages === undefined ? null : t('crRunPages', { count: pages }),
         // The end of the run tells runs of different size apart.
-        point?.extent ? runEnd(point.extent, t, locale).text : t(job.status),
+        point?.extent ? runEnd(point.extent, t, locale, point.coverage).text : t(job.status),
       ]
         .filter(Boolean)
         .join(' · '),
@@ -95,7 +83,10 @@ function RunPicker({ shown }: { shown: AuditId | undefined }) {
       face={
         <span className="run-face" aria-hidden="true">
           {current ? t('crRunNumber', { number: current.number }) : t('crRunOlder')}
-          {health !== null && <span className={'run-score ' + gradeTone[grade(health)]}>{health}</span>}
+          {/* Its place is there before the score is, so the head stands still. */}
+          <span className={'run-score' + (health === null ? '' : ' ' + gradeTone[grade(health)])}>
+            <HeldText room={['100']}>{health ?? (series.loading ? undefined : '–')}</HeldText>
+          </span>
           <Icon name="expand" />
         </span>
       }
@@ -227,6 +218,132 @@ function NewCrawl({ state, icon }: { state: State; icon?: string | undefined }) 
     )
   }
 
+  const problems = (
+    <>
+      {status.data?.online === false && <Notice tone="amber" icon="offline" title={t('crOffline')} />}
+      {status.isError && (
+        <LoadProblem
+          error={status.error}
+          retry={() => {
+            status.refetch().catch(() => undefined)
+          }}
+        />
+      )}
+    </>
+  )
+  // What stands above the button that starts: the price and why it does not start yet.
+  const last = (
+    <>
+      {!upload && problems}
+      {notice}
+      {!upload && site.crawlCentsPer1000Pages != null && <p className="sub">{price}</p>}
+    </>
+  )
+  const exported = <FileSelection limit={exportPageLimit} disabled={busy} change={changeFiles} />
+  function areaFields() {
+    return (
+      <>
+        {areas.length > 0 && (
+          <div className="fa-areas" role="group" aria-label={t('crAreas')}>
+            {areas.map(({ path, pages }) => (
+              <Check
+                key={path}
+                label={path}
+                note={t('crRunPages', { count: pages })}
+                checked={picked.includes(path)}
+                disabled={busy}
+                change={(on) =>
+                  edit(() => setPicked(on ? [...picked, path] : picked.filter((row) => row !== path)))
+                }
+              />
+            ))}
+          </div>
+        )}
+        <Field
+          type="text"
+          label={t(areas.length ? 'crOtherArea' : 'crArea')}
+          value={other}
+          placeholder="/blog"
+          maxLength={2048}
+          disabled={busy}
+          change={(next) => edit(() => setOther(next))}
+        />
+        {own === null && <Notice tone="red" alert title={t('crAreaInvalid')} />}
+      </>
+    )
+  }
+  const buildSteps = (): DialogStep[] => [
+    {
+      id: 'extent',
+      label: t('evStepChoice'),
+      content: (
+        <div className="stack fa-confirm">
+          {crawlTarget()}
+          {status.isSuccess && !origin ? (
+            <>
+              <Notice tone="amber" title={t('crNoSite')} />
+              {exported}
+            </>
+          ) : (
+            <fieldset className="fa-extent">
+              <legend className="sr">{t('crExtent')}</legend>
+              <ChoiceCard
+                name="crawl-extent"
+                icon="globe"
+                title={t('crWhole')}
+                description={
+                  defaults
+                    ? t('crWholeHint', { limit: defaults.pageLimit.toLocaleString(locale) })
+                    : t(status.isError ? 'crWholePlain' : 'loading')
+                }
+                checked={whole}
+                change={() => choose('whole')}
+              />
+              <ChoiceCard
+                name="crawl-extent"
+                icon="folder"
+                title={t('crPart')}
+                description={t('crPartHint')}
+                checked={extent === 'part'}
+                change={() => choose('part')}
+              />
+              <ChoiceCard
+                name="crawl-extent"
+                icon="document"
+                title={t('crFiles')}
+                description={t('crFilesHint', { limit: exportPageLimit })}
+                checked={extent === 'files'}
+                change={() => choose('files')}
+              />
+            </fieldset>
+          )}
+          {whole && !upload && (
+            <Check
+              label={t('crSubdomains', { domain: site.domain.replace(/^www\./, '') })}
+              checked={subdomains}
+              change={(next) => edit(() => setSubdomains(next))}
+            />
+          )}
+          {(whole || (status.isSuccess && !origin)) && last}
+        </div>
+      ),
+    },
+    // A part of the website and an export have something to choose.
+    ...(whole || (status.isSuccess && !origin)
+      ? []
+      : [
+          {
+            id: 'part',
+            label: t(upload ? 'exportFiles' : 'crArea'),
+            content: (
+              <div className="stack fa-confirm">
+                {upload ? exported : areaFields()}
+                {last}
+              </div>
+            ),
+          },
+        ]),
+  ]
   return (
     <>
       <Button
@@ -241,119 +358,14 @@ function NewCrawl({ state, icon }: { state: State; icon?: string | undefined }) 
       </Button>
       {!icon && publicAction}
       {key && (
-        <Dialog title={t('crNew')} close={close} closeLabel={t('close')}>
-          <div className="stack fa-confirm">
-            {crawlTarget()}
-            {status.isSuccess && !origin ? (
-              <Notice tone="amber" title={t('crNoSite')} />
-            ) : (
-              <fieldset className="fa-extent" disabled={busy}>
-                <legend className="sr">{t('crExtent')}</legend>
-                <ChoiceCard
-                  name="crawl-extent"
-                  icon="globe"
-                  title={t('crWhole')}
-                  description={
-                    defaults
-                      ? t('crWholeHint', { limit: defaults.pageLimit.toLocaleString(locale) })
-                      : t(status.isError ? 'crWholePlain' : 'loading')
-                  }
-                  checked={whole}
-                  change={() => choose('whole')}
-                />
-                <ChoiceCard
-                  name="crawl-extent"
-                  icon="folder"
-                  title={t('crPart')}
-                  description={t('crPartHint')}
-                  checked={extent === 'part'}
-                  change={() => choose('part')}
-                />
-                <ChoiceCard
-                  name="crawl-extent"
-                  icon="document"
-                  title={t('crFiles')}
-                  description={t('crFilesHint', { limit: exportPageLimit })}
-                  checked={extent === 'files'}
-                  change={() => choose('files')}
-                />
-              </fieldset>
-            )}
-            {upload ? (
-              <FileSelection limit={exportPageLimit} disabled={busy} change={changeFiles} />
-            ) : (
-              <>
-                {whole ? (
-                  <Check
-                    label={t('crSubdomains', { domain: site.domain.replace(/^www\./, '') })}
-                    checked={subdomains}
-                    disabled={busy}
-                    change={(next) => edit(() => setSubdomains(next))}
-                  />
-                ) : (
-                  <>
-                    {areas.length > 0 && (
-                      <div className="fa-areas" role="group" aria-label={t('crAreas')}>
-                        {areas.map(({ path, pages }) => (
-                          <Check
-                            key={path}
-                            label={path}
-                            note={t('crRunPages', { count: pages })}
-                            checked={picked.includes(path)}
-                            disabled={busy}
-                            change={(on) =>
-                              edit(() =>
-                                setPicked(on ? [...picked, path] : picked.filter((row) => row !== path)),
-                              )
-                            }
-                          />
-                        ))}
-                      </div>
-                    )}
-                    <Field
-                      type="text"
-                      label={t(areas.length ? 'crOtherArea' : 'crArea')}
-                      value={other}
-                      placeholder="/blog"
-                      maxLength={2048}
-                      disabled={busy}
-                      change={(next) => edit(() => setOther(next))}
-                    />
-                    {own === null && <Notice tone="red" alert title={t('crAreaInvalid')} />}
-                  </>
-                )}
-                {status.data?.online === false && (
-                  <Notice tone="amber" icon="offline" title={t('crOffline')} />
-                )}
-                {status.isError && (
-                  <LoadProblem
-                    error={status.error}
-                    retry={() => {
-                      status.refetch().catch(() => undefined)
-                    }}
-                  />
-                )}
-              </>
-            )}
-            {notice}
-            <div className="fa-foot">
-              {!upload && <p className="sub">{price}</p>}
-              <div className="actions end">
-                <Button disabled={busy} onClick={close}>
-                  {t('cancel')}
-                </Button>
-                <Button
-                  disabled={busy || !ready}
-                  icon={busy ? 'loading' : 'play'}
-                  variant="primary"
-                  onClick={submit}
-                >
-                  {t(retry ? 'retry' : 'crStart')}
-                </Button>
-              </div>
-            </div>
-          </div>
-        </Dialog>
+        <StepDialog
+          title={t('crNew')}
+          closeLabel={t('close')}
+          close={close}
+          busy={busy}
+          steps={buildSteps()}
+          finish={{ label: t(retry ? 'retry' : 'crStart'), icon: 'play', ready, run: submit }}
+        />
       )}
     </>
   )

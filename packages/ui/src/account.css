@@ -53,6 +53,7 @@
 }
 @media (max-width: 1030px) {
   .account-panel :is(input, button) {
-    scroll-margin-block: calc(var(--header) + 12px) calc(90px + env(safe-area-inset-bottom));
+    scroll-margin-block: calc(var(--header) - var(--clear, 0px) + 12px)
+      calc(90px + env(safe-area-inset-bottom));
   }
 }

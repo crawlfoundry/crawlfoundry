@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { Revision, WorkspaceId } from './access.ts'
 import { MarketSelection, MarketPlan, RequestedSelection } from './market-library.ts'
+import { Payer } from './order-money.ts'
 import { MarketOrder, MarketPricing } from './market-orders.ts'
 import { DecimalAmount } from './order-money.ts'
 
@@ -46,6 +47,7 @@ export const MarketSeries = target.extend({
   canResume: z.boolean(),
   host: MarketPlan.shape.host,
   simulated: z.boolean(),
+  payer: Payer.optional(),
   rows: MarketPlan.shape.rows,
   priceVersion: MarketPlan.shape.priceVersion,
   maximumCents: MarketPlan.shape.maximumCents,

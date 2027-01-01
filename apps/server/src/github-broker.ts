@@ -164,6 +164,8 @@ async function remote(
       })
       return true
     }
+    case 'detect':
+      return forge.detectProject?.(c, signal) ?? null
     case 'version':
       return forge.readVersion(c)
     case 'list':
@@ -365,6 +367,7 @@ async function storeBroker(
           return check(store, command.check, active, send)
         case 'verify':
           throw new Fault('forbidden')
+        case 'detect':
         case 'version':
         case 'list':
         case 'files':
@@ -444,7 +447,7 @@ export async function githubBroker(
         )
           throw new Fault('forbidden')
         lookup(command.connection)
-        if (readOnly && !['verify', 'version', 'list', 'files'].includes(command.op))
+        if (readOnly && !['verify', 'version', 'list', 'files', 'detect'].includes(command.op))
           throw new Fault('forbidden')
         const app = { appId, botId, clientId, clientSecret }
         return remote(command, { origin, app, key, stateKey, quarantine }, send, authorize, signal)
@@ -483,7 +486,14 @@ async function serve(socket: Socket, broker: Broker, profileId: string) {
     await setImmediate()
     wire.active()
     const result = hello ? broker.profile : await broker.perform(command, authorize, wire.signal)
-    wire.send({ result: results[command.op].parse(result) })
+    if (command.op === 'inspect' && !command.versions) {
+      // Older readers reject unknown fields.
+      const legacy: Partial<z.infer<typeof results.inspect>> = results.inspect.parse(result)
+      delete legacy.before
+      delete legacy.files
+      delete legacy.mergePolicy
+      wire.send({ result: legacy })
+    } else wire.send({ result: results[command.op].parse(result) })
   } catch (error) {
     if (!wire.signal.aborted && socket.writable)
       wire.send({

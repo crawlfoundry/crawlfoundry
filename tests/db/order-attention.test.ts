@@ -8,6 +8,7 @@ import {
   buyMarket,
   cancelAudit,
   dashboard,
+  dashboardStates,
   ordersAttention,
   ordersPage,
   quoteMarket,
@@ -87,6 +88,24 @@ await test('missing reports are grouped by cause, listed once and gone as soon a
     // The list below keeps every order and names the stored reason.
     const list = await ordersPage(t.app, owner, { view: await viewOf(t, owner) })
     assert.equal(list.counts.failed, 5)
+    const { states } = await dashboardStates(t.app, owner, {
+      view: await viewOf(t, owner),
+      workspaceId: a,
+    })
+    assert.equal(
+      states.filter((s) => s.state === 'failed').reduce((n, s) => n + s.count, 0),
+      4,
+    )
+    for (const { service, state, count } of states) {
+      const shown = await ordersPage(t.app, owner, {
+        view: await viewOf(t, owner),
+        workspaceId: a,
+        service,
+        state,
+      })
+      assert.equal(shown.total, count)
+      assert.ok(shown.rows.every((row) => row.operationId !== arrived))
+    }
     const reasons = list.rows.flatMap((item) =>
       item.detail.channel === 'market' && item.status === 'failed' ? [item.detail.failure] : [],
     )

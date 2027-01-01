@@ -1,0 +1,368 @@
+/* The keyword comparison (competitors-words.tsx). The details cover the right half of the
+   table, whose columns keep their width, so opening a row moves nothing. The room keeps the
+   height of ten rows, so neither a filter nor another kind moves the foot. */
+.kv-tools.cg-tools {
+  container: cg-tools / inline-size;
+  & > .select {
+    flex: none;
+    width: 134px;
+    min-width: 0;
+  }
+  & > .field {
+    flex: 1 1 120px;
+    max-width: 260px;
+    min-width: 110px;
+    margin-right: auto;
+  }
+  & > .field input {
+    text-overflow: ellipsis;
+  }
+  /* Numbers of any length stand in the same place. */
+  & .segment-count {
+    min-width: 3.6ch;
+    text-align: right;
+  }
+  & :is(.table-filters, .table-filter-row, .table-filter-end) {
+    display: contents;
+  }
+  & .table-quick:empty {
+    display: none;
+  }
+  /* Room for the number of active conditions. */
+  & .btn:has(.table-filter-label) {
+    min-width: 112px;
+  }
+}
+.cg-wide .segment {
+  flex-wrap: nowrap;
+}
+/* Without room for one line the search begins the second, with the filters at its end. */
+@container cg-tools (max-width: 1080px) {
+  .kv-tools.cg-tools > .field {
+    flex-basis: 260px;
+  }
+}
+.cg-phone {
+  display: none;
+}
+.cg-room {
+  display: grid;
+  grid-template-columns: minmax(0, 53.5fr) minmax(0, 46.5fr);
+  align-items: start;
+  min-height: 627px;
+}
+.cg-list {
+  grid-area: 1 / 1 / 2 / -1;
+  transition: opacity 0.12s;
+  &.old {
+    opacity: 0.55;
+  }
+  & table {
+    width: 100%;
+    table-layout: fixed;
+  }
+  & th {
+    height: 46px;
+    white-space: nowrap;
+  }
+  & td {
+    height: 58px;
+  }
+  & .number {
+    text-align: right;
+  }
+  & .ln-open {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* Left half: the keyword takes what the others leave. */
+  & .col-select {
+    width: 44px;
+    padding-right: 0;
+  }
+  & .col-select + .col-phrase {
+    padding-left: 4px;
+  }
+  & .col-volume {
+    width: 104px;
+  }
+  & .col-own {
+    width: 62px;
+  }
+  & :is(.col-position, .col-best) {
+    width: 92px;
+  }
+  /* Right half: together exactly the part the details cover. */
+  & .col-difficulty {
+    width: 13%;
+  }
+  & .col-intent {
+    width: 11.5%;
+  }
+  & .col-rivals {
+    width: 11.5%;
+  }
+  & .col-traffic {
+    width: 10.5%;
+  }
+  & table:not(:has(.col-rivals)) :is(.col-difficulty, .col-intent) {
+    width: 23.25%;
+  }
+  & table:has(.col-distance) {
+    & .col-distance {
+      width: 14.5%;
+    }
+    & .col-rivals {
+      width: 32%;
+    }
+  }
+}
+/* Only you, from the tracked keywords, has nothing for the right half. */
+.cg-list table:not(:has(.col-rivals, .col-difficulty)) .col-position {
+  width: calc(46.5% + 92px);
+}
+/* What the details cover is neither read nor reached with the keyboard. */
+.cg.open .cg-list :is(.col-difficulty, .col-intent, .col-rivals, .col-traffic, .col-distance) {
+  visibility: hidden;
+}
+.cg-side {
+  position: relative;
+  z-index: 1;
+  grid-area: 1 / 2 / 2 / 3;
+  align-self: stretch;
+  min-width: 0;
+  background: var(--surface);
+  border-left: 1px solid var(--line);
+  & > .kv-detail {
+    position: sticky;
+    top: calc(var(--header, 64px) - var(--clear, 0px) + 1px);
+    display: flex;
+    flex-direction: column;
+    max-height: 627px;
+    border-left: 0;
+    & > :not(.cg-ranks) {
+      flex: none;
+    }
+  }
+}
+.cg-facts {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  & dt {
+    color: var(--sub);
+    font-size: 13px;
+  }
+  & dd {
+    margin: 3px 0 0;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+}
+.kv-part.cg-next {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  & p {
+    margin: 2px 0 0;
+    color: var(--sub);
+    font-size: 13px;
+  }
+}
+/* With ten competitors only this list scrolls. */
+.cg-ranks {
+  flex: 0 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border-top: 1px solid var(--line);
+  & li {
+    display: grid;
+    grid-template-columns: 42px minmax(0, 1fr) 34px;
+    align-items: center;
+    gap: 10px;
+    min-height: 52px;
+    padding: 0 var(--pad);
+  }
+  & li + li {
+    border-top: 1px solid var(--line);
+  }
+  & li.own {
+    background: color-mix(in srgb, var(--teal) 9%, transparent);
+  }
+  & li > span:first-child {
+    justify-self: center;
+  }
+  & small {
+    display: block;
+    color: var(--sub);
+    font-size: 13px;
+  }
+}
+.cg-marks {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  & > span {
+    display: inline-flex;
+  }
+  & .off {
+    opacity: 0.22;
+    filter: grayscale(1);
+  }
+  & small {
+    color: var(--sub);
+  }
+}
+.cg .kd-intent::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 7px;
+  border-radius: 2px;
+  background: var(--viz-info);
+}
+.cg .kd-intent.commercial::before {
+  background: var(--viz-warn);
+}
+.cg .kd-intent.transactional::before {
+  background: var(--viz-domain-2);
+}
+.cg .kd-intent.navigational::before {
+  background: var(--viz-domain-7);
+}
+.cg-front {
+  display: grid;
+  grid-area: 1 / 1 / 2 / -1;
+  align-self: stretch;
+  & > :is(.empty-state, .panel) {
+    align-self: stretch;
+    min-height: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+}
+.cg-none {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  align-self: start;
+  gap: 14px;
+  padding: 34px var(--pad);
+  & > svg {
+    width: 22px;
+    height: 22px;
+    color: var(--sub);
+  }
+  & p {
+    margin: 2px 0 0;
+    color: var(--sub);
+  }
+}
+/* The stand of the lists always has its line, the pages theirs. */
+.cg-foot {
+  border-top: 1px solid var(--line);
+}
+.cg-stand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  margin: 0;
+  padding: 0 var(--pad);
+  color: var(--sub);
+  font-size: 13px;
+  & > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  & > :is(svg, .btn) {
+    flex: none;
+  }
+}
+.cg-pages {
+  min-height: 60px;
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 1023px) {
+  /* The details take the place of the list and lead back to it. */
+  .cg.open :is(.cg-list, .cg-foot) {
+    display: none;
+  }
+  .cg.open .cg-side {
+    grid-area: 1 / 1 / 2 / -1;
+    border-left: 0;
+    & > .kv-detail {
+      position: static;
+      max-height: none;
+    }
+  }
+}
+@media (max-width: 690px) {
+  .cg-wide {
+    display: none;
+  }
+  .cg-phone {
+    display: block;
+    flex: 1 1 140px;
+    min-width: 0;
+    & .select {
+      width: 100%;
+    }
+  }
+  .kv-tools.cg-tools {
+    & > .select {
+      flex: 1 1 140px;
+    }
+    /* Search, filter and file share a line, with or without active conditions. */
+    & > .field {
+      flex: 1 1 120px;
+      max-width: none;
+    }
+  }
+  .cg-list {
+    & .col-select {
+      width: 38px;
+    }
+    & .col-volume {
+      width: 82px;
+    }
+    & .col-own {
+      width: 54px;
+    }
+    & :is(.col-position, .col-best),
+    & table:not(:has(.col-rivals, .col-difficulty)) .col-position {
+      width: 74px;
+    }
+  }
+  .cg-facts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kv-part.cg-next {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cg-stand {
+    height: 60px;
+    & > span {
+      white-space: normal;
+    }
+  }
+  .cg-none {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+}

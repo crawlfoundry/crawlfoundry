@@ -186,7 +186,7 @@ export const taskSteps = data
       }).onDelete('cascade'),
       check(
         'task_step_bound',
-        sql`${t.seq} between 1 and 200 and ${t.kind} in ('created','decided','worked','handedBack','checked','waitingForUser','planned','instructed','woken','removed','fallback','claimed','noted','asked','answered','submitted','withdrawn','linked','restored') and length(${t.summary}) between 1 and 500 and length(${t.result})<=300 and ${t.briefVersion}>=0 and ${t.costCents}>=0 and ${actorRef(t.actor)} and (${t.toActor} is null or ${actorRef(t.toActor)}) and ${t.provider} in ('crawlfoundry','anthropic','openai','google') and length(${t.model}) between 1 and 100 and (${t.replyTo} is null or (${t.kind}='answered' and ${t.replyTo}<${t.seq})) and (${t.options} is null or (${t.kind}='asked' and jsonb_typeof(${t.options})='array' and jsonb_array_length(${t.options}) between 2 and 6))`,
+        sql`(${t.seq} between 1 and 200 or (${t.seq}=201 and ${t.kind}='answered' and ${t.actor} like 'user:%' and ${t.replyTo} is not null) or (${t.seq}>200 and ${t.kind}='decided' and ${t.actor} like 'user:%' and ${t.summary}='Content override' and ${t.result} is not null and ${t.result} ~ '^[0-9a-f-]{36}:[0-9a-f]{64}$')) and ${t.kind} in ('created','decided','worked','handedBack','checked','waitingForUser','planned','instructed','woken','removed','fallback','claimed','noted','asked','answered','submitted','withdrawn','linked','restored') and length(${t.summary}) between 1 and 500 and length(${t.result})<=300 and ${t.briefVersion}>=0 and ${t.costCents}>=0 and ${actorRef(t.actor)} and (${t.toActor} is null or ${actorRef(t.toActor)}) and ${t.provider} in ('crawlfoundry','anthropic','openai','google') and length(${t.model}) between 1 and 100 and (${t.replyTo} is null or (${t.kind}='answered' and ${t.replyTo}<${t.seq})) and (${t.options} is null or (${t.kind}='asked' and jsonb_typeof(${t.options})='array' and jsonb_array_length(${t.options}) between 2 and 6))`,
       ),
     ],
   )
@@ -362,6 +362,23 @@ export const taskWakes = jobs
     ],
   )
   .enableRLS()
+export const agentSales = billing
+  .table(
+    'agent_sale',
+    {
+      wakeId: uuid('wake_id')
+        .primaryKey()
+        .references(() => taskWakes.id, { onDelete: 'cascade' }),
+      terms: jsonb().notNull(),
+    },
+    (t) => [
+      check(
+        'agent_sale_terms',
+        sql`jsonb_typeof(${t.terms})='object' and octet_length(${t.terms}::text)<=8192`,
+      ),
+    ],
+  )
+  .enableRLS()
 export const workDismissals = data
   .table(
     'work_dismissal',
@@ -377,10 +394,14 @@ export const workDismissals = data
       until: millis('until'),
       source: text().notNull(),
       sourceNotifiedAt: millis('source_notified_at'),
+      findingKey: text('finding_key'),
       revokedAt: millis('revoked_at'),
     },
     (t) => [
       primaryKey({ columns: [t.workspaceId, t.fingerprint] }),
+      index('dismissed_finding')
+        .on(t.workspaceId, t.findingKey)
+        .where(sql`${t.findingKey} is not null and ${t.revokedAt} is null`),
       index('work_dismissal_due')
         .on(t.until)
         .where(sql`${t.code}='not_now' and ${t.revokedAt} is null`),
@@ -426,7 +447,7 @@ export const changeProposals = data
         .where(sql`${t.state} in ('ready','approved')`),
       check(
         'change_proposal_bound',
-        sql`${t.source} in ('instruction','research','artifact','pull_request','implemented') and ${t.state} in ('ready','approved','superseded','withdrawn') and jsonb_typeof(${t.instruction})='object' and octet_length(${t.instruction}::text)<=32768 and length(${t.summary})<=4000 and (${t.approvedBy} is null)=(${t.approvedAt} is null) and (${t.state}<>'approved' or ${t.approvedAt} is not null) and (${t.state}='superseded')=(${t.supersededBy} is not null) and ${t.briefVersion}>0 and ${actorRef(t.actor)}`,
+        sql`${t.source} in ('instruction','research','artifact','pull_request','implemented') and ${t.state} in ('ready','approved','returned','superseded','withdrawn') and jsonb_typeof(${t.instruction})='object' and octet_length(${t.instruction}::text)<=32768 and length(${t.summary})<=4000 and (${t.approvedBy} is null)=(${t.approvedAt} is null) and (${t.state}<>'approved' or ${t.approvedAt} is not null) and (${t.state}='superseded')=(${t.supersededBy} is not null) and ${t.briefVersion}>0 and ${actorRef(t.actor)}`,
       ),
       check('change_proposal_grant', grantBound(t.grantId, t.grantClient, t.grantKind)),
     ],
@@ -560,6 +581,7 @@ export const agentModelCatalogs = app
   .table(
     'agent_model_catalog',
     {
+      priceCheckAt: millis('price_check_at'),
       id: boolean().primaryKey().default(true),
       fetchedAt: millis('fetched_at').notNull(),
       value: jsonb().notNull(),

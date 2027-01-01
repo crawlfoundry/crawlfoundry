@@ -1,9 +1,9 @@
-// node tools/test.mjs [fast|contracts|db|release|browser|file ...] [--parallel=n] [--upgrade] [--web]
+// node tools/test.mjs [fast|contracts|db|release|browser|file ...] [--parallel=n] [--part=i/n] [--upgrade] [--web]
 // A few long-lived processes run all files, each against its own copy of the shared test
 // database. A file that fails there runs again on its own, and only that result counts.
 // --parallel is the number of processors to keep busy. Without it, one in ten stays free, so
 // no test runs into a time limit, and free memory limits them as well. --web builds the web
-// app first.
+// app first. --part takes every n-th file, so several computers can share the work.
 import { fork, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { globSync } from 'node:fs'
@@ -19,13 +19,22 @@ const groups = ['fast', 'contracts', 'db', 'release', 'browser']
 const units = ['apps/external-agent/test/computer.test.mjs', 'packages/knowledge/test/*.test.ts']
 const args = process.argv.slice(2)
 const flag = args.find((arg) => arg.startsWith('--parallel='))
-const wanted = args.filter((arg) => arg !== flag && arg !== '--upgrade' && arg !== '--web')
+const share = args.find((arg) => arg.startsWith('--part='))
+const [part, parts] = (share ?? '--part=1/1').slice(7).split('/').map(Number)
+const wanted = args.filter(
+  (arg) => arg !== flag && arg !== share && arg !== '--upgrade' && arg !== '--web',
+)
 // Each test database then starts as a restored copy of the previous schema.
 if (args.includes('--upgrade')) process.env.CF_TEST_UPGRADE = '1'
 let parallel = flag ? Number(flag.split('=')[1]) : Math.max(1, Math.round(availableParallelism() * 0.9))
-if (!Number.isInteger(parallel) || parallel < 1 || wanted.some((arg) => arg.startsWith('--')))
+if (
+  !Number.isInteger(parallel) ||
+  parallel < 1 ||
+  !(part >= 1 && part <= parts) ||
+  wanted.some((arg) => arg.startsWith('--'))
+)
   throw new Error(
-    'Usage: node tools/test.mjs [fast|contracts|db|release|browser|file ...] [--parallel=n] [--upgrade] [--web]',
+    'Usage: node tools/test.mjs [fast|contracts|db|release|browser|file ...] [--parallel=n] [--part=i/n] [--upgrade] [--web]',
   )
 const files = [
   ...new Set(
@@ -37,7 +46,10 @@ const files = [
         : [arg],
     ),
   ),
-].map((file) => file.replaceAll('\\', '/'))
+]
+  .map((file) => file.replaceAll('\\', '/'))
+  .sort()
+  .filter((_, index) => index % parts === part - 1)
 if (!files.length) throw new Error('No tests found')
 
 const staging = join('.agent-work', 'staging', 'tests')

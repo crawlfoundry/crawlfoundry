@@ -556,7 +556,7 @@
   font-variant-numeric: tabular-nums;
 }
 .mv-bar-track {
-  flex: 0 0 clamp(40px, 7vw, 96px);
+  flex: 0 0 clamp(40px, 7 * var(--page-vw), 96px);
   height: 6px;
   border-radius: 3px;
   background: var(--inset);
@@ -737,7 +737,7 @@ div.gi-check > .feature-row {
   max-width: 0;
 }
 .gd-card .mv-bar-track {
-  flex-basis: clamp(44px, 6vw, 96px);
+  flex-basis: clamp(44px, 6 * var(--page-vw), 96px);
 }
 .gd-card .stack-chart svg {
   height: 120px;
@@ -779,7 +779,7 @@ div.gi-check > .feature-row {
     grid-column: 1 / -1;
   }
 }
-@media (min-width: 82rem) {
+@container page (min-width: 1297px) {
   .mv-grid.mv-shares {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
   }
@@ -793,7 +793,7 @@ div.gi-check > .feature-row {
   width: 42%;
 }
 /* Entries and exits give way first when the page table gets narrow. */
-@media (max-width: 82rem) {
+@container page (max-width: 1297px) {
   .mv-pages :is(th, td):nth-child(5),
   .mv-pages :is(th, td):nth-child(6) {
     display: none;
@@ -860,7 +860,7 @@ div.gi-check > .feature-row {
   grid-template-columns: minmax(0, 1fr);
 }
 .mv-table .mv-bar-track {
-  flex: 0 0 clamp(48px, 6vw, 96px);
+  flex: 0 0 clamp(48px, 6 * var(--page-vw), 96px);
 }
 /* Numbers of any length leave the bars of a table above each other. */
 .mv-table .mv-bar > :last-child {

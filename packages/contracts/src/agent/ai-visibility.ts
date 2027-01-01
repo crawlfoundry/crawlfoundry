@@ -1,16 +1,19 @@
 import { z } from 'zod'
-import { AiEngine, StoredAnswer } from '../ai-tools.ts'
+import { AiEngine, questionFilters, QuestionFinding, StoredAnswer } from '../ai-tools.ts'
 import { DocumentId } from '../document-id.ts'
-import { plainText, shortText } from '../documents.ts'
+import { Answer, plainText, shortText } from '../documents.ts'
 import { AiCheck, CheckNumber, CheckPlace, CheckState } from '../domain-checks.ts'
 import { ExportFormat } from '../exports.ts'
-import { MarketDomain } from '../market-domain.ts'
-import { Market, PublicPage } from '../keywords.ts'
+import { KeywordId, KeywordLink, Market, PublicPage } from '../keywords.ts'
 import { Revision } from '../access.ts'
 import { RunState } from '../runs.ts'
 import { DecimalAmount } from '../order-money.ts'
 import {
   AnswerOrigin,
+  Exploration,
+  ExplorationOrder,
+  explorerEngineLimit,
+  LiveVisibilityProvider,
   NewQuestion,
   promptLimit,
   runProviderLimit,
@@ -19,7 +22,7 @@ import {
   VisibilityTerms,
 } from '../visibility.ts'
 import { CitationKind, CitationOwner } from '../visibility-citations.ts'
-import { TopicStake } from '../visibility-results.ts'
+import { FedSchedules, TopicStake } from '../visibility-results.ts'
 import { VisibilityGap } from '../visibility-schedule.ts'
 import {
   Day,
@@ -46,6 +49,7 @@ export const sample = {
   spare: 'a0000000-0000-4000-8000-00000000c304',
   deleted: 'a0000000-0000-4000-8000-00000000c305',
   answer: 'a0000000-0000-4000-8000-00000000c311',
+  exploration: 'a0000000-0000-4000-8000-00000000c314',
   spareAnswer: 'a0000000-0000-4000-8000-00000000c312',
   deletedAnswer: 'a0000000-0000-4000-8000-00000000c313',
   competitor: 'a0000000-0000-4000-8000-00000000c321',
@@ -60,6 +64,7 @@ export const sample = {
   runningCheck: 9302,
   spareCheck: 9303,
   deletedCheck: 9304,
+  topicCheck: 9305,
 } as const
 
 const text = z.string()
@@ -389,6 +394,7 @@ export const Prompts = z.strictObject({
 })
 export const PromptInput = z.strictObject({ promptId, ...periodInput })
 export const PromptDetail = z.strictObject({
+  keyword: KeywordLink.optional(),
   ...saved,
   // The newest answer of every assistant in the period.
   assistants: z.array(
@@ -447,21 +453,33 @@ const costs = {
   watched: count,
   // At most this many can be watched.
   limit: count,
-  // The running paid schedules. Empty: watching costs nothing by itself.
-  schedules: z.array(
-    z.strictObject({
-      name: text,
-      // The questions its next run asks every assistant.
-      questions: count,
-      // The most one run costs, never above the confirmed limit.
-      perRunCents: z.strictObject({ before: count, after: count }),
-      limitCents: z.int().nullable(),
-      payer: Payer,
-    }),
-  ),
+  schedules: FedSchedules,
 }
 export const WatchedPrompts = z.strictObject(costs)
 export type WatchedPrompts = z.infer<typeof WatchedPrompts>
+export const FromKeywords = z.strictObject({
+  keywordIds: z
+    .array(KeywordId)
+    .min(1)
+    .max(promptLimit)
+    .describe('Keyword IDs from keywords_list with filter.question=true.'),
+  brand: wording.brand,
+  topic: Topic.optional().describe('Topic for new questions.'),
+})
+export type FromKeywords = z.infer<typeof FromKeywords>
+export const KeywordsWatched = WatchedPrompts.extend({
+  done: z.array(DocumentId).max(promptLimit),
+  same: z.array(DocumentId).max(promptLimit),
+  refused: z
+    .array(
+      z.strictObject({
+        keywordId: KeywordId,
+        reason: z.enum(['missing', 'not_question', 'duplicate', 'limit']),
+      }),
+    )
+    .max(promptLimit),
+})
+export type KeywordsWatched = z.infer<typeof KeywordsWatched>
 export const PromptSaved = z.strictObject({
   prompt: z.strictObject(saved),
   // False when the same question was there before.
@@ -559,6 +577,30 @@ export const AnswerDetail = z.strictObject({
   sources: z.array(text),
   followUps: z.array(text),
 })
+export const ExplorationId = z.strictObject({ explorationId: DocumentId })
+export const ExplorationStatus = ExplorationId.extend({ state: Exploration.shape.state })
+export const ExplorationInput = ExplorationId.extend({
+  provider: LiveVisibilityProvider,
+  textFrom: AnswerInput.shape.textFrom,
+  linksFrom: z.int().min(0).max(50).optional().describe('Read citations and sources from this offset.'),
+})
+export const ExplorationAnswer = ExplorationId.extend({
+  provider: LiveVisibilityProvider,
+  model: text,
+  question: text,
+  askedAt: Instant,
+  text: text.nullable(),
+  textFrom: count,
+  characters: count,
+  textNext: count.nullable(),
+  citationCount: count,
+  sourceCount: count,
+  citations: z.array(text),
+  sources: z.array(text),
+  linksFrom: count,
+  linksNext: count.nullable(),
+  state: z.enum(['running', ...Exploration.shape.results.element.shape.state.options]),
+})
 export const ExplorationsInput = z.strictObject({
   search: searchTerm(200).optional().describe('Part of the question or the brand.'),
 })
@@ -567,6 +609,7 @@ export const Explorations = z.strictObject({
     z.strictObject({
       ...{ id: Id, question: text, brand: text, market: text, language: text, askedAt: Instant },
       promptId: Id.nullable(),
+      running: z.literal(true).optional(),
       results: z.array(
         z.strictObject({
           ...{ provider: VisibilityProvider, label: text, model: text },
@@ -585,7 +628,7 @@ export const Explorations = z.strictObject({
 export const SaveAnswer = z.strictObject({
   promptId,
   model: shortText(100).describe('Which assistant answered, such as "ChatGPT" or "Gemini 2.5 Pro".'),
-  text: plainText(48000).describe('The full answer.'),
+  text: Answer.shape.response.describe('Enter the full answer with visible text.'),
   seenAt: GivenInstant.optional().describe('When it was read. Now if left out.'),
   rank: z.int().min(1).max(1000).optional().describe('Place of the brand among the names.'),
   citations: z.array(PublicPage).max(50).optional().describe('Pages the answer links to.'),
@@ -721,7 +764,7 @@ export const AiFile = z.strictObject({
 // ------------------------------------------------------------ checks
 
 export const CheckTool = z.enum(['mentions', 'brand', 'prompt'])
-const websiteId = Id.optional().describe('Only checks of this website. All others if left out.')
+const websiteId = Id.optional().describe('Only checks of this website. All visible checks if omitted.')
 export const ChecksInput = z.strictObject({
   kind: CheckTool.optional().describe(
     'mentions: stored AI answers about a topic. brand: what AI says about a brand. prompt: one question to several assistants.',
@@ -741,7 +784,26 @@ const started = {
   about: text,
 }
 export const Checks = z.strictObject({ items: z.array(z.strictObject(started)) })
+export const CheckQuestions = z.strictObject({
+  skipped: count.optional(),
+  items: z.array(
+    z.strictObject({
+      question: StoredAnswer.shape.question,
+      ...QuestionFinding.shape,
+      platform: StoredAnswer.shape.engine,
+      volume: StoredAnswer.shape.volume,
+      volumeKind: z.enum(['google_searches', 'ai_estimate']),
+      answerTruncated: StoredAnswer.shape.answerTruncated,
+      sourcesTruncated: StoredAnswer.shape.sourcesTruncated,
+      aiRequests: StoredAnswer.shape.aiRequests,
+      aiRequestsReason: StoredAnswer.shape.aiRequestsReason,
+      cited: z.boolean().nullable(),
+      sources: z.array(text),
+    }),
+  ),
+})
 export const CheckInput = z.strictObject({ check })
+export const CheckQuestionsInput = CheckInput.extend(questionFilters)
 const Sources = z.array(z.strictObject({ domain: text, answers: count }))
 export const CheckResult = z.strictObject({
   ...started,
@@ -788,7 +850,13 @@ export const CheckResult = z.strictObject({
       gaps: z.array(
         z.strictObject({
           question: text,
+          ...QuestionFinding.shape,
           volume: count.nullable(),
+          volumeKind: z.enum(['google_searches', 'ai_estimate']),
+          answerTruncated: StoredAnswer.shape.answerTruncated,
+          sourcesTruncated: StoredAnswer.shape.sourcesTruncated,
+          aiRequests: StoredAnswer.shape.aiRequests,
+          aiRequestsReason: StoredAnswer.shape.aiRequestsReason,
           sources: z.array(text),
           months: StoredAnswer.shape.months.optional(),
           monthKeys: StoredAnswer.shape.monthKeys,
@@ -835,7 +903,7 @@ export const CheckResult = z.strictObject({
     })
     .nullable(),
 })
-export const CheckFile = z.strictObject({ check, format: ExportFormat.optional() })
+export const CheckFile = CheckQuestionsInput.extend({ format: ExportFormat.optional() })
 export const CheckStopped = z.strictObject({
   check: count,
   stopped: z.boolean().describe('false: it had ended before.'),
@@ -876,6 +944,27 @@ export const QuestionsPreview = z.strictObject({
   ),
 })
 export type QuestionsPreview = z.infer<typeof QuestionsPreview>
+export const TopicPreview = z.strictObject({
+  topic: AiCheck.options[0].shape.topic,
+  research: AiCheck.options[0].shape.research,
+  engine: AiCheck.options[0].shape.engine,
+  rows: AiCheck.options[0].shape.rows,
+  market: chosen.market,
+  language: chosen.language,
+  fresh,
+})
+export const ExplorationPreview = ExplorationOrder.pick({
+  text: true,
+  market: true,
+  language: true,
+  brand: true,
+}).extend({
+  providers: z
+    .array(LiveVisibilityProvider.exclude(['google_ai_mode', 'google_ai_overview']))
+    .min(1)
+    .max(explorerEngineLimit),
+})
+
 export const CheckPreview = z.strictObject({
   question: AiCheck.options[2].shape.question.describe('As a person would ask it, no saved question.'),
   assistants: z.array(AiEngine).min(1).max(AiEngine.options.length).describe('Who is asked.'),
@@ -909,9 +998,15 @@ export const QuestionsOrder = z.strictObject({
   drafts,
   runs: z.array(QuestionRun).min(1).max(promptLimit),
 })
-// One question to several assistants, read for the domain of the website.
+// A tool can target any domain. The connection's website owns the purchase.
+export const ToolPreview = z.strictObject({
+  target: AiCheck.describe('mentions for a topic, brand for four questions, prompt for one.'),
+  market: chosen.market,
+  language: chosen.language,
+  fresh,
+})
 export const CheckWish = z.strictObject({
-  check: AiCheck.options[2].extend({ domain: MarketDomain }),
+  check: AiCheck,
   place: CheckPlace,
   fresh: z.boolean(),
 })

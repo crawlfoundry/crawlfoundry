@@ -9,7 +9,6 @@ import { decimal, units } from '../amount.ts'
 import { domainCheckService } from '../domain-checks.ts'
 import { Fault } from '../fault.ts'
 import { organizationReach } from '../organizations.ts'
-import { perRow } from './market.ts'
 import { usualPayer } from './payer.ts'
 import { purchaseSource, shortPrice, type PurchaseCall, type PurchaseDeps } from './source.ts'
 
@@ -54,7 +53,7 @@ const complete = (error: unknown) => {
 }
 // Too little balance, or a limit that no approval lifts.
 const shortOf = ({ quote, payer }: Extract<CheckOffer, { state: 'offer' }>) =>
-  quote.affordable ? null : payer === 'wallet' ? ('balance' as const) : ('limit' as const)
+  quote.affordable ? null : payer !== 'operator' ? ('balance' as const) : ('limit' as const)
 
 export const domainCheck = (deps: PurchaseDeps) => {
   const accounts = deps.checkAccounts ?? (() => undefined)
@@ -77,21 +76,23 @@ export const domainCheck = (deps: PurchaseDeps) => {
         })
         .catch(complete)
       const held = (days: string[]) => ({ count: modules.length, times: days.map(Date.parse) })
-      if (!found?.units) return { ...nothing, payer, reused: held(found ? [found.offer.day] : []) }
+      if (!found?.units) {
+        const days = found?.offer.state === 'current' ? [found.offer.day] : []
+        return { ...nothing, payer, reused: held(days) }
+      }
       const { offer, units: priced } = found
-      const { quote, cents, lines } = offer
+      const { quote, cents } = offer
       if (quote.blocked) throw new Fault('not_configured')
-      const own = offer.payer === 'operator' && payer === 'supplier'
+      const own = offer.payer !== 'wallet' && payer === 'supplier'
       return {
         ...nothing,
         payer: own ? 'supplier' : 'wallet',
         eurPerUsd: priced.eurPerUsd,
-        items: lines.map(({ id, rows, cents }) => {
-          const [base, row] = priced.parts.find((part) => part.id === id)?.lines ?? []
+        items: priced.parts.map(({ id, rows, cents, lines: [base, row], unitEur }) => {
           return {
             item: itemOf(id),
             quantity: rows,
-            unitPrice: own ? shortPrice(row?.unitPrice ?? '0') : perRow(cents, rows),
+            unitPrice: shortPrice(own ? (row?.unitPrice ?? '0') : unitEur),
             fee: own && base ? shortPrice(decimal(units(base.unitPrice) * BigInt(base.quantity))) : null,
             cents,
           }
@@ -99,7 +100,7 @@ export const domainCheck = (deps: PurchaseDeps) => {
         reused: { count: offer.free.length, times: offer.free.map(({ day }) => Date.parse(day)) },
         maximumCents: cents,
         supplierUsd: own ? priced.externalUsd : null,
-        availableCents: own ? null : quote.availableCents,
+        availableCents: offer.payer === 'operator' && own ? null : quote.availableCents,
         blocked: shortOf(offer),
         expiresAt: quote.expiresAt,
         quotes: [{ source: 'market', id: quote.id }],

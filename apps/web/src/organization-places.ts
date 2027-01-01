@@ -3,7 +3,14 @@ import type { Route, Search } from './context.ts'
 import type { Translate } from './messages.ts'
 
 type Place = { route: Route; search: Search }
-const sources = { besucher: 'b', google: 'g', agenten: 'a', ki: undefined, ziele: undefined } as const
+const sources = {
+  besucher: 'b',
+  google: 'g',
+  agenten: 'a',
+  ki: undefined,
+  ziele: undefined,
+  budget: undefined,
+} as const
 
 // Websites and clients of an organization used to be two tabs of their own. The
 // dashboard lists them now and every client has a page. The former addresses

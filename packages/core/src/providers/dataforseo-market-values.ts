@@ -24,7 +24,7 @@ const desktop = z.literal('desktop').optional()
 const date = utc.transform((time) => new Date(time).toISOString().slice(0, 10))
 const answerPage = z.object({
   target: z.string(),
-  total_count: z.int().nonnegative(),
+  total_count: z.int().nonnegative().nullish(),
   items_count: z.int().nonnegative(),
   items: z.array(z.unknown()).max(1000).nullable(),
   offset: z.int().nonnegative().optional(),
@@ -292,6 +292,8 @@ function opened(selection: MarketSelection, result: unknown, day: string, limit:
   const { domain, from, to, page: pageNumber } = parsed
   const data = answerPage.parse(result)
   const items = data.items ?? []
+  // Empty snapshots require a confirmed zero. A page of hits cannot prove a total.
+  const total = data.total_count ?? (items.length ? undefined : 0)
   if (
     pageNumber !== 1 ||
     day < from ||
@@ -303,20 +305,23 @@ function opened(selection: MarketSelection, result: unknown, day: string, limit:
     items.length !== data.items_count ||
     items.length > limit ||
     (data.offset ?? offset) !== offset ||
-    (items.length > 0 && offset + items.length > data.total_count)
+    (total !== undefined && items.length > 0 && offset + items.length > total)
   )
     throw new Error('Invalid market result')
-  return { ...parsed, data, items }
+  return { ...parsed, data: { ...data, total }, items }
 }
+
+// Even without an index size, count withheld rows before deciding what may be kept.
+export type LinkCounts = Pick<BacklinkRows, 'received' | 'valid'> & { index: number | undefined }
 
 // One unpublishable source address, such as a spam page with an odd path, leaves out
 // that link and never the paid page. A page without a single readable link fails.
 function readLinks<T>(
   items: readonly unknown[],
-  data: z.infer<typeof answerPage>,
+  data: { total: number | undefined; items_count: number },
   read: (item: unknown) => T,
   lost: boolean,
-  onLinks?: (rows: BacklinkRows) => void,
+  onLinks?: (rows: LinkCounts) => void,
 ) {
   const links = items.flatMap((item) => {
     try {
@@ -326,8 +331,8 @@ function readLinks<T>(
     }
   })
   // The billable page includes rejected links, even if none can be published.
-  if (items.length || data.total_count === 0)
-    onLinks?.({ index: data.total_count, received: data.items_count, valid: links.length })
+  if (items.length || data.total === 0)
+    onLinks?.({ index: data.total, received: data.items_count, valid: links.length })
   if (items.length > 0 && links.length === 0) {
     // A row with the known shape was refused by our rules, not by a new format.
     const known = (item: unknown) => {
@@ -362,7 +367,7 @@ export function readTargetLinks(
   limit: number,
   target: MarketTarget,
   mode: MarketPlan['mode'],
-  onLinks: (rows: BacklinkRows) => void,
+  onLinks: (rows: LinkCounts) => void,
 ) {
   const { domain, data, items } = opened(selection, result, day, limit)
   if ((globalLinks.parse(result).mode ?? mode) !== mode) throw new Error('Invalid link mode')
@@ -377,7 +382,7 @@ export function readMarketValues(
   day: string,
   limit: number,
   channel: 'organic' | 'paid' = 'organic',
-  onLinks?: (rows: BacklinkRows) => void,
+  onLinks?: (rows: LinkCounts) => void,
   // The row a link list continues from, and whether it holds lost links.
   {
     offset = 0,
@@ -397,7 +402,7 @@ export function readMarketValues(
       market,
       date: day,
       origin: 'snapshot',
-      total,
+      ...(total !== undefined && { total }),
       kind,
       source: channel === 'paid' ? reportSource.paid : 'Ranked keywords',
       depth: 100,
@@ -406,7 +411,7 @@ export function readMarketValues(
     })
   }
   const { data, items } = opened(selection, result, day, limit, offset)
-  const snapshot = { domain, market, date: day, origin: 'snapshot', total: data.total_count }
+  const snapshot = { domain, market, date: day, origin: 'snapshot' }
   if (channel === 'paid') throw new Error('Invalid paid scope')
   const mode = linkScope === 'one_per_domain' ? linkScope : 'as_is'
   if ((globalLinks.parse(result).mode ?? mode) !== mode) throw new Error('Invalid link mode')
@@ -415,6 +420,7 @@ export function readMarketValues(
   // The selected market binds the order. The link index itself is global.
   return MarketLinks.parse({
     ...snapshot,
+    ...(data.total !== undefined && { total: data.total }),
     kind,
     source: 'Backlinks · global',
     ...(lost && { lostOnly: true }),
@@ -445,7 +451,7 @@ function readRankings(
     scope.language_code !== market.language
   )
     throw new Error('Invalid ranking scope')
-  let partial = items.length < data.total_count
+  let partial = data.total === undefined || items.length < data.total
   let outside = 0
   const rows = items.map((item): DomainKeyword | null => {
     const { keyword_data: keyword, ranked_serp_element: ranking } = ranked.parse(item)
@@ -496,5 +502,5 @@ function readRankings(
   })
   const published = rows.filter((row) => row !== null)
   if (rows.length && !published.length && !outside) throw new WithheldRows('No publishable rankings')
-  return { rows: published, partial, total: data.total_count }
+  return { rows: published, partial, total: data.total }
 }

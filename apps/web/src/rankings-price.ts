@@ -1,3 +1,4 @@
+import { keywordIssue } from '@crawlfoundry/contracts/keywords'
 import { hashKey } from '@tanstack/react-query'
 import type { Site } from '@crawlfoundry/contracts/access'
 import { rankDepths, type KeywordQuote, type QuoteLine } from '@crawlfoundry/contracts/keyword-orders'
@@ -9,12 +10,45 @@ import type {
   RankingRow,
 } from '@crawlfoundry/contracts/rankings'
 import type { Label, Locale } from './messages.ts'
-import { cost, usdCeiling } from './order-money-data.ts'
+import { cost, supplierAmount } from './order-money-data.ts'
 
 export type Depth = MeasurePrice['depth']
 export const depths = rankDepths
-export type Versions = ReadonlyMap<string, RankingRow['version']>
-export type Preview = { key: readonly unknown[]; data: MeasurePrice; byCount: boolean }
+
+// Differences of totals preserve the rounding and minimum charge of the tariff. `two` is the
+// price of twice as many keywords, as a second device needs.
+export function trackingExtras(one: MeasurePrice, two: MeasurePrice, depth: Depth, both: boolean) {
+  const cents = (price: MeasurePrice, at: Depth) => {
+    const row = price.steps?.find((step) => step.depth === at)
+    return row?.operatorCents ?? row?.maximumCents
+  }
+  if (
+    one.workspaceId !== two.workspaceId ||
+    one.channel !== two.channel ||
+    one.simulated !== two.simulated ||
+    two.keywords !== 2 * one.keywords
+  )
+    return
+  const base = cents(both ? two : one, 10)
+  const first = cents(one, depth)
+  const second = cents(two, depth)
+  if (base === undefined || first === undefined || second === undefined) return
+  return { depthCents: (both ? second : first) - base, secondDeviceCents: second - first }
+}
+export type Versions = ReadonlyMap<string, RankingRow['version']> & {
+  operators?: ReadonlySet<string>
+}
+export function versionsFor(rows: readonly Pick<RankingRow, 'id' | 'version' | 'phrase'>[]): Versions {
+  const versions = new Map(rows.map((row) => [row.id, row.version]))
+  const operators = new Set(rows.filter((row) => keywordIssue(row.phrase, 'tracking')).map((r) => r.id))
+  return Object.assign(versions, { operators })
+}
+export type Preview = {
+  key: readonly unknown[]
+  data: MeasurePrice
+  byCount: boolean
+  candidates?: MeasurePriceRequest['candidates']
+}
 export type Operator = MeasureQuotes['operatorCost']
 
 // A count is priced before new rows have IDs. For saved rows keep the entire
@@ -29,6 +63,18 @@ export function priceKey(
   const revisions =
     selection && 'ids' in selection ? selection.ids.map((id) => versions?.get(id)) : undefined
   return [...scope, 'measure-price', site.organizationId, site.revision, request, revisions]
+}
+
+// The same request at the same website, whatever has changed there since.
+export function samePrice(
+  scope: readonly unknown[],
+  before: readonly unknown[],
+  now: readonly unknown[],
+) {
+  const apart = ({ length }: readonly unknown[], key: readonly unknown[]) =>
+    // The revision of the website and those of the keywords.
+    hashKey(key.filter((_, at) => at !== length + 2 && at !== length + 4))
+  return apart(scope, before) === apart(scope, now)
 }
 
 function operatorTotal(quotes: KeywordQuote[]): Operator {
@@ -164,11 +210,12 @@ export function offerPrice(
   linked: boolean,
   locale: Locale,
   t: (key: Label, values?: Record<string, string | number>) => string,
+  rate?: string,
 ) {
   if (!offer.operatorCost) return cost(offer.maximumCents, locale)
   if (offer.operatorCost.cents === null && linked) return '–'
   if (offer.operatorCost.cents === null)
-    return t('rkAbout', { price: usdCeiling(offer.operatorCost.usd, locale) })
+    return t('rkAbout', { price: supplierAmount(offer.operatorCost.usd, locale, rate, true) })
   // Bought at Crawl Foundry the reservation is the binding maximum, not an estimate.
   return priceText({ cents: offer.operatorCost.cents, about: !linked }, locale, t)
 }

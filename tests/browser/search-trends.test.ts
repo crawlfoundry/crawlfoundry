@@ -8,6 +8,7 @@ import { storeTrend } from '../trend-rows.ts'
 import { pictures } from './browser.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { evaluationOrders, places } from './evaluation-orders.ts'
+import { switchLanguage } from './language.ts'
 import { product } from './product.ts'
 
 const shots = '.agent-work/staging/search-trends/'
@@ -157,7 +158,7 @@ await test('search trends: table, schedule, details, purchase and layout', async
   await looks('phrase')
   await dialog.getByRole('button', { name: 'In die Keyword-Datenbank übernehmen' }).click()
   await page.waitForURL((url) => url.pathname.includes('/keywords/k/'))
-  await main.getByRole('heading', { name: 'rosen schneiden' }).first().waitFor()
+  await page.getByRole('heading', { name: 'rosen schneiden', level: 1 }).waitFor()
   // From now on the phrase leads there directly.
   await page.goBack()
   await main.getByRole('link', { name: 'rosen schneiden', exact: true }).click()
@@ -217,7 +218,7 @@ await test('search trends: table, schedule, details, purchase and layout', async
   // The same page in English.
   shop.finish()
   await page.goto(site.origin + '/account')
-  await main.getByRole('button', { name: 'English', exact: true }).click()
+  await switchLanguage(page, 'EN')
   await page.goto(base + '/trends?as=schedule')
   await main.getByText('Season', { exact: true }).first().waitFor()
   await looks('englisch-zeitplan')

@@ -1,3 +1,4 @@
+import { marketImports } from './market-import.ts'
 import type { z } from 'zod'
 import {
   ChangesInput,
@@ -39,6 +40,8 @@ import {
   historyQuery,
   list,
   market,
+  modules,
+  recent,
   opportunities,
   overview,
   rankings,
@@ -193,13 +196,20 @@ export const domains = area(
           name: 'domains_compare',
           title: { de: 'Domains vergleichen', en: 'Compare domains' },
           text: {
-            de: 'figures vergleicht bis zu 20 Domains nebeneinander, saved listet, zu welchen Domains Daten gespeichert sind. checks und check: Prüfungen von bis zu 1.000 Domains und Seiten mit wenigen Kennzahlen. checked: alle geprüften Domains einmal mit ihren neuesten Kennzahlen. candidates: bekannte Domains, die sich prüfen lassen. Kostenlos.',
-            en: 'figures: up to 20 domains side by side. saved: the domains that have saved data. checks: stored bulk checks of up to 1,000 domains and pages, check: one of them by its number, to sort and filter. checked: every checked domain once with its newest figures and lists. candidates: known domains worth a check, by source. Free. New bulk checks start with domains_preview, action check. For the confirmed competitors of the website use competitors_get.',
+            de: 'recent zeigt deine letzten Domains. modules zeigt den Datenstand. figures vergleicht bis zu 20 Domains nebeneinander, saved listet, zu welchen Domains Daten gespeichert sind. checks und check: Prüfungen von bis zu 1.000 Domains und Seiten mit wenigen Kennzahlen. checked: alle geprüften Domains einmal mit ihren neuesten Kennzahlen. candidates: bekannte Domains, die sich prüfen lassen. Kostenlos.',
+            en: 'recent lists your last domains. modules shows their saved parts. figures compares up to 20 domains side by side. saved: the domains that have saved data. checks: stored bulk checks of up to 1,000 domains and pages, check: one of them by its number, to sort and filter. checked: every checked domain once with its newest figures and lists. candidates: known domains worth a check, by source. Free. New bulk checks start with domains_preview, action check. For the confirmed competitors of the website use competitors_get.',
           },
         },
         {
           view: {
-            ...{ figures: compare, saved: list, checks: checks.list, check: checks.view },
+            ...{
+              figures: compare,
+              saved: list,
+              recent,
+              modules,
+              checks: checks.list,
+              check: checks.view,
+            },
             ...{ checked: checks.checked, candidates: checks.candidates },
           },
         },
@@ -217,7 +227,7 @@ export const domains = area(
       ),
       domainPreview,
     ],
-    rest: [file, remove, restore, ...checks.trashAndFiles],
+    rest: [file, remove, restore, ...checks.trashAndFiles, ...marketImports('domains')],
     through: lastList(words),
   },
 )

@@ -5,7 +5,6 @@ import {
   orderable,
   SetModelRules,
   SetModelSelection,
-  type AgentModelCatalog,
   type PlatformCatalog,
   type ReadPlatformCatalog,
 } from '@crawlfoundry/contracts/agent-model-catalog'
@@ -30,8 +29,6 @@ import {
   type ModelDesk,
   type ModelSale,
 } from './agent-model-catalog.ts'
-import { refreshCatalog, type CatalogStore } from './agent-model-catalog-source.ts'
-import type { Transport } from './providers/provider-http.ts'
 
 // Reads and changes the model selection of an organization and the rules of the
 // operator. Signed-in sessions only. SQL checks the role again on every call.
@@ -248,13 +245,4 @@ export async function setModelRules(db: Database, actor: Principal, hub: Hub, ra
   })
 }
 
-export function catalogStore(db: Pick<Database, 'process'>): CatalogStore {
-  return {
-    state: () => db.process((tx) => agentModels.state(tx)),
-    save: (catalog: AgentModelCatalog, expected) =>
-      db.process((tx) => agentModels.save(tx, catalog, expected)),
-  }
-}
-// Call it as often as you like. It asks the public list at most once a day.
-export const refreshModels = (db: Pick<Database, 'process'>, send: Transport, now = Date.now()) =>
-  refreshCatalog({ store: catalogStore(db), send, now })
+export { catalogStore, refreshModels, priceRefresh } from './agent-model-refresh.ts'

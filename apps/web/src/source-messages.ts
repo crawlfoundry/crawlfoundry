@@ -15,7 +15,6 @@ export const sourceMessages = {
     'Die Adresse 127.0.0.1 ist nur auf diesem Rechner erreichbar. Für öffentliche Websites braucht die Installation eine öffentliche HTTPS-Adresse.',
     'The address 127.0.0.1 is reachable only from this computer. Public sites require a public HTTPS installation.',
   ],
-  scDomain: ['Website · {domain}', 'Website · {domain}'],
   scSnippet: ['Tracking-Skript', 'Tracking script'],
   scShow: ['Snippet anzeigen', 'Show snippet'],
   scInsert: [
@@ -103,23 +102,12 @@ export const sourceMessages = {
     'Check the address and the completed fields.',
   ],
   scWaiting: ['Es liegen noch keine Messwerte vor.', 'No measurements are available yet.'],
-  scLight: ['Erste Besucher', 'First visitors'],
-  scLightHint: [
-    'Für einen verlässlichen Trend fehlen noch Besuche oder Messtage. Prüfe zunächst, welche Seiten geöffnet werden.',
-    'There are too few visits or days to infer a reliable trend. Start by checking which pages are being viewed.',
-  ],
   scAll: ['Ganze Website', 'Entire site'],
   scInteraction: ['Scrolltiefe und Klicks', 'Scroll depth and clicks'],
   scScroll: ['Lesetiefe', 'Reading depth'],
-  scEvent: ['Seitenaufrufe · {count, number}', 'Page views · {count, number}'],
   scLinks: ['Häufigste Klickziele', 'Most clicked links'],
-  scRage: ['Wiederholte Klicks', 'Repeated clicks'],
   scDead: ['Klicks ohne erkennbares Ziel', 'Clicks with no obvious target'],
   scMap: ['Klicks nach Seitenbereich', 'Clicks by page area'],
-  scCell: [
-    'Zeile {row}, Spalte {column} · {count, number} Klicks',
-    'Row {row}, column {column} · {count, number} clicks',
-  ],
   scNoEvents: [
     'Bislang wurden keine Interaktionen gemessen.',
     'No interactions have been recorded yet.',

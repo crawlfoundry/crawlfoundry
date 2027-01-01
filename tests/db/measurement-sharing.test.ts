@@ -10,7 +10,7 @@ import { moduleCommand } from '../../packages/core/src/modules.ts'
 import { recordAgreement } from '../../packages/database/src/purchase-channel.ts'
 import { agentServer, type Channel, type Reply } from '../agent.ts'
 import { areaFixture } from '../area-fixture.ts'
-import { aiCheck, bought } from '../capabilities/ai-visibility.ts'
+import { aiCheck, bought, earlierAnswer } from '../capabilities/ai-visibility.ts'
 import { areaRun, search } from '../capabilities/local.ts'
 import { exampleRates } from '../keyword-orders.ts'
 import { setup } from '../setup.ts'
@@ -204,6 +204,89 @@ for (const channel of ['api', 'mcp'] satisfies Channel[]) {
       )
     await aiCheck(prepared, { number: 1, simulated: false })
     await aiCheck(prepared, { number: 2, simulated: false, mentions: true })
+    const pending = randomUUID()
+    await t.admin.query(
+      `INSERT INTO data.visibility_exploration
+       (id,workspace_id,organization_id,customer_id,actor,request,prompt_text,brand,market,language,
+        providers,maximum_cents,state,results,created_at)
+       VALUES ($1,$2,$3,$4,'test',gen_random_uuid(),'Rosen?','Garten','DE','de','[]',0,'running',$5,$6)`,
+      [
+        pending,
+        site,
+        org,
+        prepared.customer,
+        JSON.stringify([
+          {
+            ...{ provider: 'local', label: 'Local', model: 'local', state: 'failed', response: null },
+            ...{ citations: [], sources: [], followUps: [], brands: [], mentioned: false, cited: false },
+            ...{ maximumCents: 0, chargedCents: null, actualUsd: null },
+          },
+        ]),
+        Date.now(),
+      ],
+    )
+    const earlier = async () =>
+      data(await ask('/ai/explorations', 'ai_answers', { view: 'explorations' }))
+    const detail = (explorationId: string, provider = 'local', textFrom = 0, linksFrom = 0) =>
+      ask(
+        `/ai/explorations/${explorationId}/${provider}?textFrom=${textFrom}&linksFrom=${linksFrom}`,
+        'ai_answers',
+        { view: 'exploration', explorationId, provider, textFrom, linksFrom },
+      )
+    const unrelated = randomUUID()
+    await earlierAnswer({ ...prepared, customer: t.fixture.customerC }, unrelated, 'Other customer')
+    assert.deepEqual(refused(await detail(unrelated)), [404, 'not_found'])
+    const waiting = await earlier()
+    assert.doesNotMatch(JSON.stringify(waiting), /Other customer/)
+    assert.partialDeepStrictEqual(waiting, { items: [{ id: pending, running: true }] })
+    assert.doesNotMatch(JSON.stringify(waiting), /failed/)
+    assert.partialDeepStrictEqual(data(await detail(pending)), { state: 'running', text: null })
+    await t.admin.query("UPDATE data.visibility_exploration SET state='failed' WHERE id=$1", [pending])
+    assert.partialDeepStrictEqual(await earlier(), {
+      items: [{ id: pending, results: [{ state: 'failed' }] }],
+    })
+    const id = randomUUID()
+    const text = 'a'.repeat(5999) + '🌹' + 'b'.repeat(990)
+    const links = Array.from({ length: 18 }, (_, i) => 'https://garten.example/' + String(i))
+    await earlierAnswer(prepared, id, text, links)
+    const first = data(await detail(id))
+    const cut = channel === 'mcp' ? 5999 : text.length
+    const limit = channel === 'mcp' ? 15 : links.length
+    assert.partialDeepStrictEqual(first, {
+      state: 'completed',
+      text: text.slice(0, cut),
+      characters: text.length,
+      citations: links.slice(0, limit),
+      sources: links.slice(1, limit + 1),
+      textNext: channel === 'mcp' ? cut : null,
+      linksNext: channel === 'mcp' ? limit : null,
+    })
+    assert.doesNotMatch(JSON.stringify(first), /Cents|Usd|Withheld|hidden.example/)
+    if (channel === 'mcp') {
+      assert.partialDeepStrictEqual(data(await detail(id, 'local', cut)), {
+        text: text.slice(cut),
+        citations: first.citations,
+        sources: first.sources,
+        textNext: null,
+        linksNext: limit,
+      })
+      assert.partialDeepStrictEqual(data(await detail(id, 'local', 0, limit)), {
+        text: first.text,
+        citations: links.slice(limit),
+        sources: links.slice(limit + 1),
+        textNext: cut,
+        linksNext: null,
+      })
+    }
+    assert.partialDeepStrictEqual(data(await detail(id, 'local', 5999, 15)), {
+      text: text.slice(5999),
+      citations: links.slice(15),
+      sources: links.slice(16),
+      textNext: null,
+      linksNext: null,
+    })
+    assert.deepEqual(refused(await detail(id, 'openai')), [404, 'not_found'])
+    assert.deepEqual(refused(await detail(id, 'google_ai_mode')), withheld)
     const answer = (id: string) =>
       ask(`/ai/answers/${id}`, 'ai_answers', { view: 'answer', answerId: id })
     // Answers of the assistants themselves need no agreement.
@@ -245,6 +328,14 @@ for (const channel of ['api', 'mcp'] satisfies Channel[]) {
     const summary = await ask('/ai/summary', 'ai_visibility_get', { view: 'summary' })
     assert.deepEqual(reasons(summary), ['not_shared'])
 
+    const questions = () =>
+      ask(
+        '/ai-checks/2/questions',
+        'ai_checks_get',
+        { view: 'questions', check: 2 },
+        `organizations/${org}`,
+      )
+    assert.deepEqual(refused(await questions()), withheld)
     const mentions = () =>
       ask('/ai-checks/2', 'ai_checks_get', { view: 'check', check: 2 }, `organizations/${org}`)
     assert.deepEqual(refused(await mentions()), withheld)
@@ -254,7 +345,16 @@ for (const channel of ['api', 'mcp'] satisfies Channel[]) {
     await agree(other, 'visibility', 'a'.repeat(64))
     assert.deepEqual(refused(await check()), withheld)
     await agree(channel, 'visibility', 'a'.repeat(64))
-    assert.match(JSON.stringify(data(await check())), /Gärtnerei Beispiel/)
+    const result = data(await check())
+    assert.match(JSON.stringify(result), /Gärtnerei Beispiel/)
+    assert.partialDeepStrictEqual(result, {
+      prompt: {
+        assistants: [
+          { assistant: 'chatgpt', answered: true, cited: true },
+          { assistant: 'aiOverview', answered: false, cited: null },
+        ],
+      },
+    })
     // The website approval cannot cover an order for the customer alone.
     assert.deepEqual(refused(await mentions()), withheld)
     await recordAgreement(
@@ -272,11 +372,15 @@ for (const channel of ['api', 'mcp'] satisfies Channel[]) {
       },
       digest('mentions'),
     )
+    assert.partialDeepStrictEqual(data(await questions()), {
+      items: [{ question: 'Welche Rosen?', platform: 'google', volume: 35, cited: false }],
+    })
     assert.partialDeepStrictEqual(data(await mentions()), {
       mentions: { gaps: [{ months: [10, 35], monthKeys: ['2026-01', '2026-03'] }] },
     })
     await agree(channel, 'visibility', foreign)
     assert.match(JSON.stringify(data(await answer(mode!))), /Antwort von google_ai_mode/)
+    assert.deepEqual(refused(await detail(id, 'google_ai_mode')), withheld)
     assert.deepEqual(await open(), [only(direct, mode, supplied), []])
   })
 }

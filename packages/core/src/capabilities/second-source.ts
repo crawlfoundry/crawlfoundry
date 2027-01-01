@@ -151,7 +151,10 @@ export const secondLinks = capability({
     const list = <T, R>(
       name: Exclude<keyof typeof linkFields, 'summary'>,
       found:
-        | (Pick<NonNullable<typeof data.history>, 'observedAt' | 'total' | 'skipped' | 'nextCursor'> & {
+        | (Pick<
+            NonNullable<typeof data.history>,
+            'observedAt' | 'total' | 'skipped' | 'nextCursor' | 'listId'
+          > & {
             rows: T[]
           })
         | null,
@@ -159,6 +162,7 @@ export const secondLinks = capability({
     ) =>
       found && (!part || part === name)
         ? {
+            listId: found.listId,
             measuredAt: instant(found.observedAt),
             total: found.total,
             skipped: found.skipped,
@@ -196,7 +200,12 @@ export const secondLinks = capability({
       },
       ...(shown.some(Boolean) && known),
       asOf: latest(shown),
-      missing: lacking(connected, missing, withheld, linkFields),
+      missing: lacking(
+        connected || (call.actor.kind === 'chat' && withheld.length > 0),
+        missing,
+        withheld,
+        linkFields,
+      ),
       link: addresses.sitePaths.backlinks,
     }
   },

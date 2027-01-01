@@ -12,6 +12,8 @@ You can stop at any time. What has been checked stays stored, and next time the 
 
 Google, Bing, GitHub and email delivery have the same windows. For Google and Bing, Crawl Foundry checks at once that the client ID and secret match. Then you sign in once yourself. This trial proves the access, and only then the window says that it is open to all websites.
 
+For [website chat](chat.md#enable-chat), the operator can connect a local model or use OpenRouter. The organization chooses the models and sets spending limits. Chat is off by default.
+
 ### Check setup progress
 
 The setup overview uses saved results. Opening it makes no provider request and costs nothing. If a provider does not disclose your balance for free, that step is skipped once the key works. A key limit alone says nothing about your account balance. SEO data needs a positive daily and monthly limit. AI answers need a positive monthly limit and at least one selected model with a usable price. Chrome loading times only need a working key.

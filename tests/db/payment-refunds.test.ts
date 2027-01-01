@@ -547,6 +547,55 @@ await test('payment refunds', async (s) => {
 
 // The whole way through the adapter: Polar refuses for an hour, takes the refund the
 // second time, returns it weeks later, and the customer asks once more.
+await test('one Polar update can cancel a booked refund and replace it in full', async () => {
+  await using t = await setup()
+  await using x = await preparePayments(t)
+  const sim = polarSimulator()
+  const providers = sim.providers()
+  const key = randomBytes(32)
+  const service = paymentService(t.app, { origin: 'https://app.example', key, providers })
+  const accountId = randomUUID()
+  const saved = await service.save(x.other, {
+    id: accountId,
+    provider: 'polar',
+    mode: 'test',
+    version: 0,
+    enable: true,
+    key: sim.key,
+    hookSecret: sim.hookSecret,
+    product: sim.product,
+  })
+  const account = saved.board.accounts[0] ?? assert.fail()
+  await service.command(x.other, { action: 'enable', id: accountId, version: account.version })
+  const before = Number((await x.state()).balanceCents)
+  const made = await service.start(await x.signed(x.owner), x.org, {
+    requestId: randomUUID(),
+    accountId,
+    netCents: 1000,
+    grossCents: null,
+    business: true,
+    locale: 'de',
+  })
+  assert.ok(made.ok)
+  const session = made.url.split('/').at(-1)!
+  const order = sim.pay(session)
+  const update = async () => {
+    const data = { id: order, checkout_id: session }
+    const { headers, body } = sim.message(sim.hookSecret, 'order.updated', data)
+    await service.receive(account.hook, new Headers(headers), body)
+    await runPayments(x.worker, key, providers)
+  }
+  const first = sim.refund(order, 600)
+  await update()
+  assert.equal((await x.state()).balanceCents, before + 400)
+  sim.refundTo(first, 'failed')
+  sim.refund(order, 1000)
+  await update()
+  await update()
+  assert.equal((await x.state()).balanceCents, before)
+  assert.equal((await service.board(x.other)).reviews.length, 0)
+})
+
 await test('a refund survives a provider that refuses and a bank that sends it back', async () => {
   await using t = await setup({}, { own: true })
   await using x = await preparePayments(t)

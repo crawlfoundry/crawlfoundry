@@ -1,3 +1,4 @@
+import type { Compact } from '../display/compact.ts'
 import { bars, lines } from '../display/charts.ts'
 import { h, type Child } from '../display/dom.ts'
 import {
@@ -9,6 +10,7 @@ import {
   figures,
   known,
   meter,
+  movement,
   none,
   notice,
   plainCard,
@@ -81,15 +83,10 @@ const words = {
   speed: ['Seiten je Minute', 'Pages per minute'],
   failedPages: ['Nicht erreicht', 'Not reached'],
   refresh: ['Aktualisieren', 'Refresh'],
-  showResult: ['Ergebnis zeigen', 'Show the result'],
   compared: ['Zwei Audits im Vergleich', 'Two audits compared'],
   between: ['{before} gegen {after}', '{before} against {after}'],
   value: ['Kennzahl', 'Figure'],
   values: ['Kennzahlen', 'Figures'],
-  common: [
-    'Auf den {count, number} Seiten, die beide Audits geprüft haben:',
-    'On the {count, number} pages both audits checked:',
-  ],
   fixed: ['Behoben', 'Fixed'],
   new: ['Neu', 'New'],
   same: ['Unverändert', 'Unchanged'],
@@ -220,8 +217,6 @@ const about = (view: V, { site }: Answer, run: Run) => [
   runName(view, run),
   !run.complete && view.t('partial'),
 ]
-const grown = ({ f }: V, value: number | null) =>
-  value ? toned(value < 0 ? 'good' : 'bad', value > 0 ? '▲ ' : '▼ ', f.number(Math.abs(value))) : null
 // A finding with the button that leads to its pages.
 const named = (
   view: V,
@@ -266,7 +261,7 @@ function findingList(view: V, go: Go, run: Run, list: Finding[]) {
             { class: 'sub' },
             t('onPages', { count: finding.pages }),
             ' ',
-            grown(view, finding.change),
+            movement(view, finding.change, 'less'),
             finding.since && ' · ' + t('since', { date: f.day(finding.since) }),
           ),
           finding.fix && speaks(view) && h('p', { class: 'plain' }, finding.fix),
@@ -355,7 +350,7 @@ function summary(view: V, answer: Answer<Summary>, go: Go): Paint {
                       null,
                       t('onPages', { count: finding.pages }),
                       ' ',
-                      grown(view, finding.change),
+                      movement(view, finding.change, 'less'),
                     ),
                   ),
                 ),
@@ -462,7 +457,7 @@ function runs(view: V, first: Answer<{ items: RunRow[] }>, go: Go): Paint {
               count('warnings', 'warn'),
             ],
             rows,
-            { label: t('runs'), id: ({ id }) => id },
+            { label: t('runs') },
           )
         : notice(t('noRuns')),
     )
@@ -485,7 +480,7 @@ function progress(view: V, answer: Answer<Progress>, go: Go): Paint {
           can(tool) &&
             (auditId
               ? button(
-                  t('showResult'),
+                  t('recheckShow'),
                   () => go(tool, { view: 'summary', auditId, language: locale }, 'swap'),
                   { kind: 'primary' },
                 )
@@ -558,11 +553,12 @@ function findings(view: V, first: Answer<{ run: Run; items: Finding[] }>, go: Go
                 key: 'change',
                 title: t('changed'),
                 number: true,
-                cell: (row) => (row.change === null ? none(view) : (grown(view, row.change) ?? '0')),
+                cell: (row) =>
+                  row.change === null ? none(view) : (movement(view, row.change, 'less') ?? '0'),
               },
             ],
             rows,
-            { label: t('findings'), id: ({ rule }) => rule },
+            { label: t('findings') },
           )
         : notice(t('noFindings'), 'good'),
     )
@@ -723,7 +719,7 @@ function comparedMetrics(view: V, answer: Answer<Metrics>, go: Go): Paint {
         },
       ],
       rows.filter(({ metric, before: from, after: to }) => metric in metrics && (from ?? to) !== null),
-      { label: t('compared'), id: ({ metric }) => metric },
+      { label: t('compared') },
     ),
   )
 }
@@ -768,7 +764,7 @@ function comparedRules(view: V, first: Answer<Compared & { items: RuleChange[] }
           },
         ],
         rows,
-        { label: t('whatFindings'), id: ({ rule }) => rule },
+        { label: t('whatFindings') },
       ),
     ]
   }
@@ -817,7 +813,7 @@ function comparedPages(view: V, first: Answer<Compared & { items: ChangedPage[] 
                 },
               ],
               list.rows,
-              { label: t('whatPages'), id: ({ id }) => id },
+              { label: t('whatPages') },
             ),
           )
         : notice(t('nothingChanged')),
@@ -827,7 +823,7 @@ function comparedPages(view: V, first: Answer<Compared & { items: ChangedPage[] 
 }
 
 // The technical state of a website: score, what to fix first, one finding and two audits.
-export default display({
+export default /* @__PURE__ */ display({
   shows: [audit, 'audit_findings'],
   calls: ['audit_findings', taskTool, ...recheckTools],
   words,
@@ -851,3 +847,25 @@ export default display({
       return () => plainCard(view, answer)
     }),
 })
+
+export const compact: Compact = (answer, { t, f }) => {
+  const data = typed<Summary | Trends | { items: (Finding | RunRow)[] }>(answer).data
+  const title = t('audit')
+  if ('findings' in data)
+    return {
+      title,
+      label: t('finding'),
+      metric: t('count'),
+      rows: (['errors', 'warnings', 'notices'] as const).map((key) => [t(key), data.findings[key]]),
+    }
+  if ('points' in data) {
+    const trend = data.points.map((p) => [f.day(p.at), p.values.errors] as const)
+    return { title, label: t('day'), metric: t('errors'), trend, rows: trend.slice(-5).reverse() }
+  }
+  return {
+    title,
+    label: t('finding'),
+    metric: t('pages'),
+    rows: (data.items ?? []).map((row) => ['title' in row ? row.title : f.day(row.at), row.pages]),
+  }
+}

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { BudgetUsage, DecimalAmount as usd } from './order-money.ts'
+import { Payer, PurchaseLimit, BudgetUsage, DecimalAmount as usd } from './order-money.ts'
 import { DocumentId, SnapshotInfo } from './documents.ts'
 import { MarketReport, reportFits } from './market-reports.ts'
 
@@ -20,6 +20,7 @@ const key = {
 }
 const context = {
   kind: z.enum(['domainSnapshot', 'marketLinks']),
+  payer: Payer.optional(),
   domain: SnapshotInfo.shape.domain,
   simulated: z.boolean(),
 }
@@ -41,6 +42,8 @@ export const MarketQuote = z
     pricing: MarketPricing.optional(),
     matchesPreview: z.boolean().optional(),
     availableCents: z.int().nonnegative(),
+    blocked: z.literal('limit').nullable().optional(),
+    limit: PurchaseLimit.nullable().optional(),
     documentId: DocumentId.nullable(),
     pending: z.boolean(),
     globalLinks: z.literal(true).optional(),

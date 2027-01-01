@@ -69,6 +69,8 @@ export function PageTechnical({
   const number = (value: number | undefined | null, unit = '') =>
     value == null ? none : value.toLocaleString(locale) + unit
   const yesNo = (value: boolean | undefined) => (value === undefined ? none : t(value ? 'yes' : 'no'))
+  const counter = (key: 'scripts' | 'stylesheets') =>
+    (tech?.clipped?.includes(key) ? '≥' : '') + number(tech?.[key])
   const target = tech?.canonicalPath
   // Response time, size and headers exist only for runs whose crawler recorded them.
   const performance: Row[] = [
@@ -84,16 +86,40 @@ export function PageTechnical({
             rate(tech.bytes, 'html_large'),
           ] as Row,
         ]),
-    [t('auWords'), number(f.content?.words), rate(f.content?.words, 'content_thin')],
-    [t('auScripts'), number(tech?.scripts), tech ? 'tracked' : 'missing'],
-    [t('auStylesheets'), number(tech?.stylesheets), tech ? 'tracked' : 'missing'],
+    [
+      t(f.content?.uncertainWords ? 'auWordsUncertain' : 'auWords'),
+      number(f.content?.words),
+      f.content?.uncertainWords ? 'tracked' : rate(f.content?.words, 'content_thin'),
+    ],
+    [t('auScripts'), counter('scripts'), tech ? 'tracked' : 'missing'],
+    [t('auStylesheets'), counter('stylesheets'), tech ? 'tracked' : 'missing'],
   ]
   const http: Row[] = [
     [
       t('httpShort'),
-      page.status ?? none,
-      page.status === null ? 'missing' : page.status >= 300 ? 'review' : 'ok',
+      page.status === 204 ? t('auEmptyResponse') : (page.status ?? none),
+      page.status === null ? 'missing' : page.status === 200 ? 'ok' : 'review',
     ],
+    ...(f.soft404 ? [[t('auPossibleMissing'), '200', 'review'] as Row] : []),
+    ...(f.failedRedirects
+      ? [
+          [
+            t('auFailedRedirect'),
+            f.failedRedirects.examples
+              .map(
+                ({ path, hops, status, listed }) =>
+                  (listed ? 'Sitemap · ' : '') +
+                  path +
+                  ' · ' +
+                  t('auProofHops', { count: hops }) +
+                  ' → ' +
+                  status,
+              )
+              .join(', ') || none,
+            'review',
+          ] as Row,
+        ]
+      : []),
     ...(f.renderFailure
       ? [[t('renderFallbackSource'), t(`auRender_${f.renderFailure}`), 'review'] as Row]
       : []),
@@ -112,23 +138,50 @@ export function PageTechnical({
       ? []
       : headers.map((name, bit): Row => {
           const present = ((tech.headers ?? 0) & (1 << bit)) !== 0
-          return [name, t(present ? 'axPresent' : 'auMissing'), present ? 'ok' : 'missing']
+          if (!present && ((bit === 0 && tech.response?.hsts) || (bit === 3 && tech.response?.frame)))
+            return [name, t('auInactive'), 'review']
+          const label = bit === 3 && tech.response?.frameAncestors ? 'frame-ancestors' : name
+          return [label, t(present ? 'axPresent' : 'auMissing'), present ? 'ok' : 'missing']
         })),
   ]
+  function canonicalMark(): Mark {
+    if (!tech) return 'missing'
+    if (issue('canonical_missing', 'canonical_multiple', 'canonical_target')) return 'review'
+    if (tech.canonicalProblem === 'invalid') return 'review'
+    if (tech.canonical === 'self' || f.relations?.canonical === 'ok') return 'ok'
+    return tech.canonical === 'none' ? 'missing' : 'tracked'
+  }
   function indexingRows(): Row[] {
+    const sources = tech?.robots
+    const rows: Row[] = []
+    if (sources) {
+      for (const bot of ['robots', 'googlebot', 'bingbot'] as const) {
+        const labels = []
+        for (const key of ['noindex', 'nofollow'] as const) {
+          const applies = (s: typeof sources.meta) => s?.[key] || (bot !== 'robots' && s?.[bot]?.[key])
+          if (applies(sources.meta)) labels.push('Meta · ' + key)
+          if (applies(sources.header)) labels.push('X-Robots-Tag · ' + key)
+        }
+        if (labels.length) rows.push([bot, labels.join(', '), 'review'])
+      }
+    }
     return [
-      ['noindex', yesNo(f.noindex), f.noindex ? 'review' : 'ok'],
-      ['nofollow', yesNo(tech?.nofollow), tech ? (tech.nofollow ? 'review' : 'ok') : 'missing'],
+      ...(rows.length
+        ? rows
+        : [
+            ['noindex', yesNo(f.noindex), f.noindex ? 'review' : 'ok'] as Row,
+            [
+              'nofollow',
+              yesNo(tech?.nofollow),
+              tech ? (tech.nofollow ? 'review' : 'ok') : 'missing',
+            ] as Row,
+          ]),
       [
         t('auCanonicalStatus'),
-        tech ? t(`auCanonical_${tech.canonical}`) : none,
         tech
-          ? issue('canonical_missing', 'canonical_multiple', 'canonical_target')
-            ? 'review'
-            : tech.canonical === 'none'
-              ? 'missing'
-              : 'ok'
-          : 'missing',
+          ? t(`auCanonical_${f.relations?.canonicalChain ?? tech.canonicalProblem ?? tech.canonical}`)
+          : none,
+        canonicalMark(),
       ],
       ...(target
         ? [
@@ -144,21 +197,43 @@ export function PageTechnical({
               >
                 <bdi>{target}</bdi>
               </Button>,
-              f.relations?.canonical && f.relations.canonical !== 'ok' ? 'review' : 'tracked',
+              canonicalMark(),
             ] as Row,
           ]
         : []),
       ...(f.sitemap ? [['Sitemap', t(`auSitemap_${f.sitemap}`), 'tracked'] as Row] : []),
-      [t('auViewport'), yesNo(tech?.viewport), tech ? (tech.viewport ? 'ok' : 'missing') : 'missing'],
+      ...(f.listing?.otherScheme
+        ? [[t('auMapScheme'), number(f.listing.otherScheme), 'tracked'] as Row]
+        : []),
+      ...(f.listing?.unknownPolicy
+        ? [[t('auMapPolicy'), number(f.listing.unknownPolicy), 'tracked'] as Row]
+        : []),
+      ...(f.listing?.transport
+        ? [[t('auMapTransport'), number(f.listing.transport), 'tracked'] as Row]
+        : []),
+      [
+        t('auViewport'),
+        tech?.viewportWidth
+          ? t(tech.viewportWidth === 'missing' ? 'auNoWidth' : 'auBadWidth')
+          : yesNo(tech?.viewport),
+        tech?.viewportWidth ? 'tracked' : tech?.viewport ? rate(true, 'viewport_fixed') : 'missing',
+      ],
       // Older rule sets did not look for a meta refresh.
       ...(tech && version && version >= 4
-        ? [[t('auRefresh'), yesNo(!!tech.refresh), tech.refresh ? 'review' : 'ok'] as Row]
+        ? [
+            [
+              t('auRefresh'),
+              tech.invalidRefresh && !tech.refresh ? t('auBadRefresh') : yesNo(!!tech.refresh),
+              tech.refresh ? 'review' : tech.invalidRefresh ? 'tracked' : 'ok',
+            ] as Row,
+          ]
         : []),
     ]
   }
   const markup = f.structured
   function securityRows(): Row[] {
     return [
+      ...(tech?.clickLinks ? [[t('auClickOnly'), number(tech.clickLinks), 'review'] as Row] : []),
       [t('auBlocks'), number(markup?.blocks), markup ? (markup.blocks ? 'ok' : 'missing') : 'missing'],
       ...(markup?.types.length ? [[t('auTypes'), markup.types.join(', '), 'tracked'] as Row] : []),
       ...(markup
@@ -182,6 +257,9 @@ export function PageTechnical({
           ? 'missing'
           : rate(f.title, 'title_long', 'title_short', 'title_duplicate', 'title_multiple'),
       ],
+      ...(tech?.misplacedTitles
+        ? [[t('auOutsideTitle'), number(tech.misplacedTitles), 'review'] as Row]
+        : []),
       [t('auTitleChars'), number(tech?.titleChars), tech ? 'tracked' : 'missing'],
       [
         t('auMeta'),
@@ -190,6 +268,9 @@ export function PageTechnical({
           ? 'missing'
           : rate(f.description, 'description_long', 'description_short', 'description_duplicate'),
       ],
+      ...(tech?.misplacedDescriptions
+        ? [[t('auOutsideDescription'), number(tech.misplacedDescriptions), 'review'] as Row]
+        : []),
       [t('auMetaChars'), number(tech?.descriptionChars), tech ? 'tracked' : 'missing'],
       [
         'H1',
@@ -198,8 +279,10 @@ export function PageTechnical({
       ],
       [
         t('auLanguage'),
-        tech?.lang ?? (f.language ? none : t('auMissing')),
-        tech?.lang ? 'ok' : 'missing',
+        tech?.invalidLanguage
+          ? t('auInvalidLanguage')
+          : (tech?.lang ?? (f.language ? none : t('auMissing'))),
+        tech?.invalidLanguage ? 'review' : tech?.lang ? 'ok' : 'missing',
       ],
       [
         'hreflang',
@@ -215,6 +298,7 @@ export function PageTechnical({
   return (
     <>
       <PagePerformance auditId={auditId} urlId={page.urlId} />
+      {f.relations?.content && !f.content?.main && <p className="sub">{t('auWithoutMain')}</p>}
       <RenderComparison facts={f} />
       <DeviceComparison auditId={auditId} urlId={page.urlId} facts={f} />
       <div className="ax-tech-grid">

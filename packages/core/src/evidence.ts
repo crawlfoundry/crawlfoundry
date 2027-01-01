@@ -1,6 +1,6 @@
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { AuditInput } from '@crawlfoundry/contracts/audit'
-import { comparableClicks } from '@crawlfoundry/contracts/content-signals'
+import { lossEvidence } from '@crawlfoundry/contracts/content-signals'
 import {
   ActionList,
   ActionPackage,
@@ -22,7 +22,8 @@ import {
   DataWorkList,
   DataWorkPackage,
 } from '@crawlfoundry/contracts/evidence'
-import type { z } from 'zod'
+import { TaskSuggestion } from '@crawlfoundry/contracts/task-work'
+import { z } from 'zod'
 import {
   auditQueries,
   evidence,
@@ -34,8 +35,13 @@ import {
 } from '@crawlfoundry/database'
 import { Fault, workspaceQuery, workspaceCommand } from './access.ts'
 import { findingWords } from './finding-words.ts'
-import { suggestionWords, taskSuggestions } from './suggestion-words.ts'
-import { partOf } from './person-or-grant.ts'
+import { previewOf, suggestionWords } from './suggestion-words.ts'
+import { isDeepStrictEqual } from 'node:util'
+import { recommendations } from './action-evidence.ts'
+import { localeOf } from './market-access.ts'
+import { keywordView } from './keyword-orders.ts'
+import { moduleCommand, moduleQuery } from './modules.ts'
+
 import { selected } from './selected-work.ts'
 
 export function getAuditDetails(db: Database, actor: Principal, target: AuditInput) {
@@ -77,7 +83,8 @@ export function workTeam(db: Database, actor: Principal, workspace: WorkspaceId)
 export async function openSearchWork(tx: Tx, s: Scope, command: CreateSearchWork) {
   const id = selected(await evidence.createSearch(tx, s, command))
   const coverage = await evidence.searchCoverage(tx, s, command)
-  if (!coverage || !comparableClicks(coverage)) throw new Fault('conflict')
+  if (!coverage || !lossEvidence(coverage, command.selection.group, command.selection.index))
+    throw new Fault('conflict')
   return id
 }
 export function createSearchWork(
@@ -106,20 +113,42 @@ export async function createDataWork(
   workspace: WorkspaceId,
   input: z.input<typeof CreateDataWork>,
 ) {
-  CreateDataWork.parse(input)
+  const { refs } = CreateDataWork.parse(input)
   if (actor.kind !== 'session') throw new Fault('forbidden')
   const site = WorkspaceId.parse(workspace)
-  // Without the Action Center there is nobody to read the words.
-  const found = await partOf(actor, (as) => taskSuggestions(db, as, site))
+  const view = keywordView(db)
+  if (!refs)
+    return moduleQuery('agents', view, actor, site, DataWorkList, async (tx, s) => {
+      if (!s.writable) throw new Fault('forbidden')
+      const language = await localeOf(tx, s)
+      const suggestions = (await recommendations(tx, s)).map((item) => previewOf(item, language))
+      return { ...(await evidence.dataWork(tx, s)), created: 0, suggestions }
+    })
+  const chosen = await moduleQuery(
+    'agents',
+    view,
+    actor,
+    site,
+    z.array(TaskSuggestion),
+    async (tx, s) => {
+      if (!s.writable) throw new Fault('forbidden')
+      return (await recommendations(tx, s)).filter((item) => refs.includes(item.ref))
+    },
+  )
+  if (chosen.length !== refs.length) throw new Fault('conflict')
   const words: { ref: string; body: taskWork.TaskWords }[] = []
-  for (const item of Array.isArray(found) ? found : [])
+  for (const item of chosen)
     words.push({
       ref: item.ref,
-      body: await suggestionWords(db, actor, { rankings: actor, search: actor }, site, item),
+      body: await suggestionWords(view, actor, { rankings: actor, search: actor }, site, item),
     })
-  return workspaceCommand(db, actor, site, async (tx, s) => {
-    const created = await evidence.deriveData(tx, s)
-    for (const { ref, body } of words) await taskWork.describe(tx, s, { ref }, body)
+  return moduleCommand('agents', view, actor, site, async (tx, s) => {
+    const current = (await recommendations(tx, s)).filter((item) => refs.includes(item.ref))
+    if (!isDeepStrictEqual(current, chosen)) throw new Fault('conflict')
+    const created = await evidence.deriveData(tx, s, refs)
+    if (created !== refs.length) throw new Fault('conflict')
+    for (const { ref, body } of words)
+      if (!(await taskWork.describe(tx, s, { ref }, body))) throw new Fault('conflict')
     return DataWorkList.parse({ ...(await evidence.dataWork(tx, s)), created })
   })
 }
@@ -132,7 +161,7 @@ export function changeDataWork(
   const { workspaceId, packageId } = PackageTarget.parse(target)
   const command = ChangeDataWork.parse(input)
   if (actor.kind !== 'session') throw new Fault('forbidden')
-  return workspaceCommand(db, actor, workspaceId, async (tx, s) => {
+  return workspaceCommand(keywordView(db), actor, workspaceId, async (tx, s) => {
     const id = selected(await evidence.changeData(tx, s, packageId, command))
     const task = (await evidence.dataWork(tx, s, id)).packages[0]
     if (!task) throw new Fault('not_found')

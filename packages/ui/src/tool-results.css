@@ -465,6 +465,65 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* Names of models take the width they need on one line. Where that is too wide, the table and the
+   switch scroll sideways inside their card. */
+.tp-table.long {
+  position: relative;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.tp-table.long :is(th, td):not(:first-child) {
+  width: auto;
+  padding-inline: 6px;
+}
+.tp-table.long th button {
+  max-width: none;
+}
+.tp-table.long tr > :last-child {
+  padding-inline-end: 6px;
+}
+.tl-row .tl-tools {
+  min-width: 0;
+  max-width: 100%;
+}
+.tl-row .tl-tools .segment:has(.sr) {
+  position: relative;
+  flex-wrap: nowrap;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tl-row .tl-tools .segment:has(.sr) .btn {
+  position: relative;
+  flex: none;
+  white-space: nowrap;
+}
+/* The answers share one place, as high as the longest of them. A long one scrolls where the table
+   beside it ends. */
+.tp-answers {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+}
+.tp-answer {
+  display: flex;
+  grid-area: 1 / 1;
+  flex-direction: column;
+  visibility: hidden;
+}
+.tp-answer.on {
+  visibility: visible;
+}
+.tp-answer > .tl-scroll {
+  flex: none;
+  max-height: 200px;
+}
+.tp-answers.mid .tl-scroll {
+  max-height: 300px;
+}
+.tp-answers.high .tl-scroll {
+  max-height: 420px;
+}
 .tp-table th .on {
   box-shadow: inset 0 -2px var(--fg);
   color: var(--fg);
@@ -816,7 +875,7 @@
 :root[data-theme='dark'] .tp-place.p3 {
   color: var(--fg);
 }
-@media (max-width: 1180px) {
+@container page (max-width: 1165px) {
   .tl-row,
   .tl-row.wide-left,
   .tl-row.left,

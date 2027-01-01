@@ -76,6 +76,7 @@ export function templateFromReport(
         theme: theme ?? defaults.theme,
         depth: depth ?? defaults.depth,
         layout: layout ?? defaults.layout,
+        compare: typeof report.compare === 'string' ? report.compare : defaults.compare,
         ...(chapters.length && { chapters }),
       },
       ...(intro && { intro }),

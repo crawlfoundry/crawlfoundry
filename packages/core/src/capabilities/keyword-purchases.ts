@@ -3,13 +3,17 @@ import { sample } from '@crawlfoundry/contracts/agent/keywords'
 import { localVolumeLimit } from '@crawlfoundry/contracts/local-volume'
 import { PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
 import { Fault, keywordIds, keywordSearches, savedPhrases } from '../index.ts'
+import { previewDefaults } from '../purchases/keywords.ts'
 import { wrong } from './execute.ts'
 import { chosen } from './keyword-filter.ts'
 import { homeOf } from './measuring.ts'
 import { previewed } from './purchases.ts'
 import { capability, tool, type Call } from './registry.ts'
 
-type Choice = Pick<KeywordDataPreview, 'keywordIds' | 'filter' | 'phrases' | 'market' | 'language'>
+type Choice = Pick<
+  KeywordDataPreview,
+  'keywordIds' | 'filter' | 'phrases' | 'market' | 'language' | 'device' | 'location'
+>
 // The keywords a preview is about. Phrases nobody saved yet come with add.
 async function selected(call: Call, { keywordIds: named, filter, phrases, ...asked }: Choice) {
   const { db, actor, site } = call
@@ -19,7 +23,7 @@ async function selected(call: Call, { keywordIds: named, filter, phrases, ...ask
   if (!first) throw wrong('keywordIds', 'required')
   if (second) throw wrong(second[0], 'unrecognized_keys')
   if (!phrases) {
-    const [stray] = Object.entries(asked).filter(([, value]) => value)
+    const [stray] = Object.entries(asked).filter(([, value]) => value !== undefined)
     if (stray) throw wrong(stray[0], 'unrecognized_keys')
     const ids = named ?? (await keywordIds(db, actor, site.id, chosen(filter)))
     if (!ids.length) throw new Fault('not_found')
@@ -32,8 +36,17 @@ async function selected(call: Call, { keywordIds: named, filter, phrases, ...ask
   const { ids, missing } = await savedPhrases(db, actor, site.id, { market, language, phrases })
   // Saving keywords takes the right to change them, also when a purchase does it.
   if (missing.length && !call.as('keywords', 'write')) throw new Fault('forbidden')
-  const add = missing.length ? { market, language, phrases: missing.sort() } : undefined
-  return { ids: ids.sort(), search: { market, language }, add }
+  const defaults = missing.length ? await previewDefaults(db, actor, site.id) : undefined
+  const add = defaults
+    ? {
+        market,
+        language,
+        phrases: missing.sort(),
+        device: asked.device ?? defaults.device,
+        location: asked.location === undefined ? defaults.place : asked.location,
+      }
+    : undefined
+  return { ids: ids.sort(), search: { market, language }, add, defaults }
 }
 
 const preview = capability({
@@ -54,7 +67,7 @@ const preview = capability({
     if (depth && data !== 'positions') throw wrong('depth', 'unrecognized_keys')
     if (!place !== (data !== 'local_volume'))
       throw wrong('place', place ? 'unrecognized_keys' : 'required')
-    const { ids, search: named, add } = await selected(call, choice)
+    const { ids, search: named, add, defaults } = await selected(call, choice)
     if (data === 'local_volume' && named)
       return previewed(call, 'keywords.local_volume', {
         ...{ ...named, place, fresh, source: { kind: 'phrases', phrases: choice.phrases } },
@@ -74,7 +87,10 @@ const preview = capability({
     }
     return previewed(call, 'keywords.data', {
       data,
-      depth: data === 'positions' ? (depth ?? 10) : null,
+      depth:
+        data === 'positions'
+          ? (depth ?? (defaults ?? (await previewDefaults(call.db, call.actor, call.site.id))).depth)
+          : null,
       fresh,
       ids,
       ...(add && { add }),

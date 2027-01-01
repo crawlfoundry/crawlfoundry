@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent } from 'react'
-import type { SpendingReport } from '@crawlfoundry/contracts/spending-report'
+import type { SpendingReport, SpendSum } from '@crawlfoundry/contracts/spending-report'
 import { Button, Placed, Share, SiteMark } from '@crawlfoundry/ui'
 import {
   axis,
@@ -14,7 +14,7 @@ import {
   type Unit,
 } from './funds-data.ts'
 import type { Locale, Translate } from './messages.ts'
-import { euro } from './order-money.tsx'
+import { euro, SupplierAmount, unitPrice } from './order-money.tsx'
 
 type Props = {
   report: SpendingReport
@@ -57,13 +57,17 @@ export function SpendingChart({ report, parts, unit, title, chosen, day, choose,
     const next = event.currentTarget.parentElement?.children[target]
     if (next instanceof HTMLElement) next.focus()
   }
+  const tipAmount = (item: SpendSum) => {
+    const text = show(item, unit, locale, report.eurPerUsd)
+    return unit === 'usd' && report.eurPerUsd ? text + ' · ' + unitPrice(item.usd, locale) : text
+  }
   function describe(item: SpendingReport['days'][number]) {
     const { list, further } = on(item.date)
     return [
       dayText(item.date, locale, 'weekday'),
-      ...(unit === 'jobs' ? [] : [show(item, unit, locale)]),
+      ...(unit === 'jobs' ? [] : [tipAmount(item)]),
       count(item.jobs),
-      ...list.slice(0, named).map(({ part, sum }) => part.name + ' ' + show(sum, unit, locale)),
+      ...list.slice(0, named).map(({ part, sum }) => part.name + ' ' + tipAmount(sum)),
       ...(further ? [t('fundsFurther', { count: further })] : []),
     ].join(', ')
   }
@@ -71,7 +75,7 @@ export function SpendingChart({ report, parts, unit, title, chosen, day, choose,
     <div className="fd-chart" data-chosen={picked >= 0 || undefined}>
       <div className="fd-scale" aria-hidden="true">
         {marks.map((value) => {
-          const label = mark(value, unit, locale)
+          const label = mark(value, unit, locale, report.eurPerUsd)
           return (
             <span key={value}>
               {label.text}
@@ -132,7 +136,7 @@ export function SpendingChart({ report, parts, unit, title, chosen, day, choose,
             <strong>{dayText(shown.date, locale, 'weekday')}</strong>
             {unit !== 'jobs' && shown.jobs > 0 && (
               <span>
-                {t('fundsSpending')} <b>{show(shown, unit, locale)}</b>
+                {t('fundsSpending')} <b>{tipAmount(shown)}</b>
               </span>
             )}
             {on(shown.date)
@@ -141,7 +145,7 @@ export function SpendingChart({ report, parts, unit, title, chosen, day, choose,
                 <span key={part.id}>
                   <i className={'fd-dot fd-tone-' + part.tone} />
                   <span className="truncate">{part.name}</span>
-                  <b>{show(sum, unit, locale)}</b>
+                  <b>{tipAmount(sum)}</b>
                 </span>
               ))}
             {on(shown.date).further > 0 && (
@@ -250,6 +254,7 @@ const visible = 6
 
 // One list of the breakdown. A row filters the bars and the jobs.
 export function Breakdown({
+  report,
   title,
   parts,
   total,
@@ -258,7 +263,7 @@ export function Breakdown({
   chosen,
   choose,
   locale,
-}: Pick<Props, 'parts' | 'unit' | 'chosen' | 'locale'> & {
+}: Pick<Props, 'report' | 'parts' | 'unit' | 'chosen' | 'locale'> & {
   title: string
   total: number
   active: boolean
@@ -283,7 +288,13 @@ export function Breakdown({
                 <i className={'fd-dot fd-tone-' + part.tone} />
               )}
               <span className="truncate">{part.name}</span>
-              <strong>{show(part, unit, locale)}</strong>
+              <strong>
+                {unit === 'usd' ? (
+                  <SupplierAmount value={part.usd} rate={report.eurPerUsd} workspaceId={null} />
+                ) : (
+                  show(part, unit, locale)
+                )}
+              </strong>
               <span className="fd-share">{share(value, total, locale)}</span>
               <span className="fd-track" aria-hidden="true">
                 <Share

@@ -1,5 +1,8 @@
+import { useReviewed } from '@crawlfoundry/ui'
+import { amountOf } from './order-money-data.ts'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
+import { CheckoutId } from '@crawlfoundry/contracts/checkout'
 import {
   packages,
   TopUpCents,
@@ -21,9 +24,10 @@ import {
   Radio,
   Segments,
   type Column,
-  type SymbolName,
 } from '@crawlfoundry/ui'
 import { errorLabel } from './api.ts'
+import { connectStart } from './connect-return.tsx'
+import { CreditBreakdown, TopUpPlan } from './credit-breakdown.tsx'
 import { displayDate } from './context.ts'
 import { useInvoices } from './customer-invoice-api.ts'
 import { blockText, InvoiceDetailsForm } from './customer-invoice-details.tsx'
@@ -31,38 +35,23 @@ import type { Label } from './messages.ts'
 import type { OrganizationPage } from './organization-context.ts'
 import { euro, parseEurCents } from './order-money.tsx'
 import { pagerText } from './overview-pager.ts'
-import { paymentApi } from './payments-api.ts'
+import { returnPage } from './return-page.ts'
+import { openDocument, sourceNames, usePayments, type TopUpPage } from './top-up-data.ts'
+import { TopUpResult } from './top-up-result.tsx'
 import './customer-invoice.css'
 import './top-up.css'
 
-// Also inside a purchase of a website, which knows the organization but not its whole view.
-type TopUpPage = Omit<OrganizationPage, 'view' | 'change'> & {
-  view: Pick<OrganizationPage['view'], 'organization'>
+export function BalanceDetails(page: OrganizationPage) {
+  const { query } = usePayments(page)
+  return query.data ? <CreditBreakdown {...page} payments={query.data} /> : null
 }
 
-export const sourceNames = { polar: 'Polar', stripe: 'Stripe' } as const
+export { sourceNames }
 
-function usePayments({ data, generation, view }: TopUpPage, page = 1) {
-  const { organization: o } = view
-  const scope = [generation, o.organizationId, o.accessRevision]
-  const api = paymentApi(data.identity.session, o)
-  const cache = useQueryClient()
-  const query = useQuery({
-    queryKey: ['payments', ...scope, page],
-    queryFn: ({ signal }) => api.page(page, signal),
-    enabled: o.level !== 'customer' && o.billing,
-    retry: false,
-    gcTime: 0,
-    refetchInterval: 15000,
-  })
-  // Every figure that a purchase or refund can move.
-  const refresh = () =>
-    Promise.all(
-      ['payments', 'balance', 'spending', 'available', 'connect-welcome'].map((key) =>
-        cache.invalidateQueries({ queryKey: [key, ...scope] }),
-      ),
-    )
-  return { api, query, refresh, scope }
+// Where the window leads back to: the last page of this tab, or the installation it was opened from.
+function startFrom(page: TopUpPage) {
+  const returnPath = returnPage(page.path)
+  return returnPath ? { returnPath } : connectStart(page)
 }
 
 // Without a provider and without a purchase the page stays as it is.
@@ -70,21 +59,57 @@ export function TopUpButton({
   variant = 'plain',
   balance,
   total,
+  renew,
+  inPlace,
+  children,
   ...page
-}: TopUpPage & { variant?: 'primary' | 'plain'; balance?: number | null; total?: number | undefined }) {
+}: TopUpPage & {
+  variant?: 'primary' | 'plain'
+  balance?: number | null
+  total?: number | undefined
+  renew?: () => unknown
+  inPlace?: { open: boolean; back: () => void }
+  children?: ReactNode
+}) {
   const { t, go, path, search } = page
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState<'window' | 'page' | undefined>(inPlace?.open ? 'page' : undefined)
+  const [checkout, setCheckout] = useState<string>()
+  const [again, setAgain] = useState(false)
   const { query } = usePayments(page)
-  const returned = search.payment
+  const returned = !!search.payment
   const close = () => {
-    setOpen(false)
-    if (returned) go(path, { ...search, payment: undefined }, true)
+    if (checkout && renew) Promise.resolve().then(renew).catch(page.feed.fail)
+    setCheckout(undefined)
+    setOpen(undefined)
+    setAgain(false)
+    inPlace?.back()
+    if (returned) go(path, { ...search, payment: undefined, checkout: undefined, left: undefined }, true)
   }
   const view = query.data
   const offered = !!view?.accounts.length
   // Before the first purchase the funds report can omit an unopened wallet.
   const current = balance === null && offered ? view?.availableCents : balance
-  if (current == null && !offered && !returned) return null
+  if (current == null && !offered && !returned) return children ?? null
+  const inside = open === 'page'
+  // The simulated page names the purchase beside the word that it was left.
+  const named = search.payment === 'cancelled' ? search.checkout : search.payment
+  const id = CheckoutId.safeParse(checkout ?? named).data
+  const result = !!checkout || returned
+  const order = view && (
+    <Order
+      {...page}
+      payments={view}
+      totalBalance={total}
+      resume={
+        inside
+          ? (next) => {
+              setCheckout(next)
+              setAgain(false)
+            }
+          : undefined
+      }
+    />
+  )
   return (
     <>
       {total !== undefined && current != null && total !== current && (
@@ -98,30 +123,43 @@ export function TopUpButton({
         </span>
       )}
       {offered && (
-        <Button variant={variant} icon="plus" onClick={() => setOpen(true)}>
+        <Button
+          className="pay-open"
+          variant={variant}
+          icon="plus"
+          onClick={(event) => setOpen(event.currentTarget.closest('dialog') ? 'page' : 'window')}
+        >
           {t('payTopUp')}
         </Button>
       )}
-      {(open || returned) && (
+      {(open || result) && (
         <Dialog
-          title={t(returned && !open ? 'payPurchase' : 'payTopUp')}
+          title={t(result ? 'payPurchase' : 'payTopUp')}
+          settled={result}
           close={close}
           closeLabel={t('close')}
         >
-          {open && view ? (
-            <Order {...page} payments={view} totalBalance={total} />
-          ) : returned === 'cancelled' ? (
-            <Outcome icon="info" title={t('payLeft')} text={t('payLeftText')}>
-              {offered && (
-                <Button variant="primary" onClick={() => setOpen(true)}>
-                  {t('payAgain')}
-                </Button>
+          {result ? (
+            <>
+              <TopUpResult
+                key={id}
+                {...page}
+                id={id}
+                left={!checkout && (search.payment === 'cancelled' || !!search.left)}
+                inside={inside}
+                again={offered ? () => setAgain(true) : undefined}
+                close={close}
+              />
+              {/* A page of the same window, the result stays below it. */}
+              {again && (
+                <Dialog title={t('payTopUp')} close={() => setAgain(false)} closeLabel={t('close')}>
+                  {order}
+                </Dialog>
               )}
-              <Button onClick={close}>{t('close')}</Button>
-            </Outcome>
-          ) : returned ? (
-            <Returned key={returned} {...page} id={returned} close={close} />
-          ) : null}
+            </>
+          ) : (
+            order
+          )}
         </Dialog>
       )}
     </>
@@ -150,7 +188,7 @@ function useTopUpChoice(payments: PaymentView) {
   const [business, setBusiness] = useState(false)
   const account = accounts.find((a) => a.id === accountId) ?? accounts[0]
   const flexible = !!account && hostedPolar(account)
-  const netCents = /^[1-9]\d{0,2}$/.test(amount) ? Number(amount) * 100 : 0
+  const netCents = /^[1-9]\d{0,2}$/.test(amount) ? (amountOf(amount) ?? 0) : 0
   const preset = packages.some((c) => c === netCents)
   const valid = flexible ? TopUpCents.safeParse(netCents).success : preset
   const forCompany = flexible ? !privateBuyer && business : confirmed || business
@@ -177,90 +215,30 @@ function useTopUpChoice(payments: PaymentView) {
     business,
     setBusiness,
     forCompany,
+    selected: valid && account?.mode === 'live' ? netCents : 0,
     askCompany: !privateBuyer && (flexible || !confirmed),
     previouslyConfirmed: !flexible && confirmed,
   }
 }
 
-function Order({
+function AmountOptions({
+  choice,
   payments,
-  totalBalance,
-  ...page
-}: TopUpPage & { payments: PaymentView; totalBalance: number | undefined }) {
-  const { t, locale } = page
-  const { api, query } = usePayments(page)
-  const { quoteBlock, privateBuyer, availableCents, debtCents } = payments
-  const choice = useTopUpChoice(payments)
-  const { accounts, account, flexible, own, quote, amount, setAmount, netCents, valid, forCompany } =
-    choice
-  const [busy, setBusy] = useState(false)
-  const [warning, setWarning] = useState<Label>()
-  const [editing, setEditing] = useState(false)
-  // Repeating the same order after a lost answer must not open a second purchase.
-  const order = useRef({ key: '', requestId: '' })
-  // The browser may bring this page back as it was left.
-  useEffect(() => {
-    const shown = (event: PageTransitionEvent) => event.persisted && setBusy(false)
-    window.addEventListener('pageshow', shown)
-    return () => window.removeEventListener('pageshow', shown)
-  }, [])
-  const sold = accounts.some((a) => a.seller === 'operator')
-  const invoices = useInvoices(page, 1, (privateBuyer && !accounts.length) || sold).query
-  const profile = invoices.data?.profile
-  const details = (close?: () => void) =>
-    profile === undefined ? (
-      <LoadedDetails page={page} query={invoices} />
-    ) : (
-      <InvoiceDetailsForm
-        {...page}
-        profile={profile}
-        submit="ciSaveContinue"
-        {...(close && { close })}
-        saved={() => {
-          setEditing(false)
-          return Promise.resolve(undefined)
-        }}
-      />
-    )
-  if (privateBuyer && !accounts.length)
-    return (
-      <div className="stack">
-        <Notice icon="info" title={t('payPrivate')} description={t('payPrivateText')} />
-        {details()}
-      </div>
-    )
-  if (!account) return <Outcome icon="info" title={t('payBlockUnavailable')} />
-  const provider = sourceNames[account.provider]
+  busy,
+  clear,
+  t,
+  locale,
+}: Pick<TopUpPage, 't' | 'locale'> & {
+  choice: ReturnType<typeof useTopUpChoice>
+  payments: PaymentView
+  busy: boolean
+  clear: () => void
+}) {
+  const { accounts, account, flexible, amount, setAmount, netCents } = choice
+  if (!account) return null
   const euros = (cents: number) => euro(cents, locale)
-  async function pay() {
-    if (!account || !choice.ready || busy) return
-    setBusy(true)
-    setWarning(undefined)
-    const key = [account.id, netCents, quote?.grossCents, forCompany].join('/')
-    if (order.current.key !== key) order.current = { key, requestId: crypto.randomUUID() }
-    try {
-      const started = await api.start({
-        requestId: order.current.requestId,
-        accountId: account.id,
-        netCents,
-        grossCents: quote?.grossCents ?? null,
-        business: forCompany,
-        locale,
-      })
-      if (started.ok) return window.location.assign(started.url)
-      order.current.key = ''
-      setWarning(blocks[started.reason])
-      if (started.reason === 'price_changed') await query.refetch()
-    } catch (error) {
-      setWarning(errorLabel(error))
-    }
-    setBusy(false)
-  }
-  const merchant = accounts.find((a) => a.seller !== 'operator')
-  // Without details there is no price yet, so they are asked for right here.
-  const asking = own && (editing || quoteBlock?.blocked === 'profile')
   return (
-    <div className="stack">
+    <>
       <fieldset className={flexible ? 'pay-packages pay-flexible' : 'pay-packages'} disabled={busy}>
         <legend>{t('payHowMuch')}</legend>
         {(flexible ? [500, ...packages] : packages).map((cents) => (
@@ -283,6 +261,13 @@ function Order({
           disabled={busy}
         />
       )}
+      <TopUpPlan
+        payments={payments}
+        t={t}
+        locale={locale}
+        selected={choice.selected}
+        trial={account.mode === 'test'}
+      />
       {accounts.length > 1 && (
         <Segments
           label={t('payWith')}
@@ -290,13 +275,143 @@ function Order({
           change={(id) => {
             if (busy) return
             choice.select(id)
-            setWarning(undefined)
+            clear()
           }}
           options={accounts.map((a) => ({
             value: a.id,
             label: sourceNames[a.provider] + (a.mode === 'test' ? ' · ' + t('payTest') : ''),
           }))}
         />
+      )}
+    </>
+  )
+}
+
+function needsInvoiceDetails(own: boolean, editing: boolean, block: PaymentView['quoteBlock']) {
+  return own && (editing || block?.blocked === 'profile')
+}
+
+function Order({
+  payments,
+  totalBalance,
+  resume,
+  ...page
+}: TopUpPage & {
+  payments: PaymentView
+  totalBalance: number | undefined
+  resume: ((id: string) => void) | undefined
+}) {
+  const { t, locale } = page
+  const { api, query } = usePayments(page)
+  const { quoteBlock, privateBuyer, availableCents, debtCents } = payments
+  const choice = useTopUpChoice(payments)
+  const { accounts, account, flexible, own, quote, netCents, valid, forCompany } = choice
+  const [busy, setBusy] = useState(false)
+  const [warning, setWarning] = useState<Label>()
+  const [editing, setEditing] = useState(false)
+  const [reviewing, review] = useState(false)
+  // Repeating the same order after a lost answer must not open a second purchase.
+  const order = useRef({ key: '', requestId: '' })
+  // The browser may bring this page back as it was left.
+  useEffect(() => {
+    const shown = (event: PageTransitionEvent) => event.persisted && setBusy(false)
+    window.addEventListener('pageshow', shown)
+    return () => window.removeEventListener('pageshow', shown)
+  }, [])
+  const sold = accounts.some((a) => a.seller === 'operator')
+  const invoices = useInvoices(page, 1, (privateBuyer && !accounts.length) || sold).query
+  const profile = invoices.data?.profile
+  const asking = needsInvoiceDetails(own, editing, quoteBlock)
+  const seen = useReviewed(reviewing && !asking && choice.ready ? netCents : undefined)
+  const details = (close?: () => void) =>
+    profile === undefined ? (
+      <LoadedDetails page={page} query={invoices} />
+    ) : (
+      <InvoiceDetailsForm
+        {...page}
+        profile={profile}
+        submit="ciSaveContinue"
+        {...(close && { close })}
+        saved={() => {
+          setEditing(false)
+          return Promise.resolve(undefined)
+        }}
+      />
+    )
+  if (privateBuyer && !accounts.length)
+    return (
+      <div className="stack">
+        <Notice icon="info" title={t('payPrivate')} description={t('payPrivateText')} />
+        {details()}
+      </div>
+    )
+  if (!account) return <Outcome title={t('payBlockUnavailable')} />
+  const provider = sourceNames[account.provider]
+  const euros = (cents: number) => euro(cents, locale)
+  async function pay() {
+    if (!account || !choice.ready || busy) return
+    // Keep the draft in this tab. The same checkout and receipt checks apply.
+    const tab = resume && window.open('', '_blank')
+    if (resume && !tab) return setWarning('payAllowTab')
+    if (tab) tab.opener = null
+    setBusy(true)
+    setWarning(undefined)
+    const key = [account.id, netCents, quote?.grossCents, forCompany].join('/')
+    if (order.current.key !== key) order.current = { key, requestId: crypto.randomUUID() }
+    try {
+      const started = await api.start({
+        requestId: order.current.requestId,
+        accountId: account.id,
+        netCents,
+        grossCents: quote?.grossCents ?? null,
+        business: forCompany,
+        locale,
+        ...startFrom(page),
+      })
+      if (started.ok) {
+        if (!tab || !resume) return window.location.assign(started.url)
+        tab.location.replace(started.url)
+        return resume(started.id)
+      }
+      order.current.key = ''
+      setWarning(blocks[started.reason])
+      if (started.reason === 'price_changed') await query.refetch()
+    } catch (error) {
+      setWarning(errorLabel(error))
+    }
+    tab?.close()
+    setBusy(false)
+  }
+  const merchant = accounts.find((a) => a.seller !== 'operator')
+  // Without details there is no price yet, so they are asked for right here.
+  const amounts = (
+    <AmountOptions
+      choice={choice}
+      payments={payments}
+      busy={busy}
+      clear={() => setWarning(undefined)}
+      t={t}
+      locale={locale}
+    />
+  )
+  if (!reviewing)
+    return (
+      <div className="stack pay-page">
+        {amounts}
+        {!valid && <Notice alert title={t('payCustomRange')} />}
+        <div className="actions end">
+          <Button variant="primary" disabled={!valid} onClick={() => review(true)}>
+            {t('payReviewOrder')}
+          </Button>
+        </div>
+      </div>
+    )
+  return (
+    <div className="stack pay-page">
+      {!editing && (
+        <Button variant="link" disabled={busy} onClick={() => review(false)}>
+          {t('payChangeOrder')}
+        </Button>
       )}
       {asking ? (
         details(quoteBlock?.blocked === 'profile' ? undefined : () => setEditing(false))
@@ -305,7 +420,7 @@ function Order({
           className="stack"
           onSubmit={(event) => {
             event.preventDefault()
-            pay().catch(page.feed.fail)
+            if (seen) pay().catch(page.feed.fail)
           }}
         >
           <dl className="pay-sum">
@@ -369,12 +484,19 @@ function Order({
           )}
           {warning && <Notice alert title={t(warning)} />}
           <div className="pay-go">
-            <Button type="submit" variant="primary" icon="external" disabled={busy || !choice.ready}>
+            <Button
+              review={netCents}
+              type="submit"
+              variant="primary"
+              icon="external"
+              disabled={busy || !choice.ready}
+            >
               {t('payContinue', { provider })}
             </Button>
             <p className="sub">
               {choice.previouslyConfirmed && t('payConfirmed') + ' '}
               {t(own ? 'paySellerOwn' : 'paySeller', { provider })}
+              {resume && ' ' + t('payNewTab')}
             </p>
           </div>
         </form>
@@ -409,106 +531,14 @@ function LoadedDetails({
   )
 }
 
-function Outcome({
-  icon,
-  tone = 'neutral',
-  title,
-  text,
-  children,
-}: {
-  icon: SymbolName
-  tone?: 'neutral' | 'info' | 'good' | 'warn'
-  title: string
-  text?: string
-  children?: ReactNode
-}) {
+function Outcome({ title }: { title: string }) {
   return (
     <div className="pay-outcome" role="status">
-      <span className={'pay-mark ' + tone}>
-        <Icon name={icon} />
+      <span className="pay-mark">
+        <Icon name="info" />
       </span>
       <strong>{title}</strong>
-      {text && <p className="sub">{text}</p>}
-      {children && <div className="actions">{children}</div>}
     </div>
-  )
-}
-
-// The address only names the purchase. Whether it is paid comes from the server,
-// which asks the provider.
-function Returned({ id, close, ...page }: TopUpPage & { id: string; close: () => void }) {
-  const { t, locale } = page
-  const { api, query, refresh, scope } = usePayments(page)
-  const [since] = useState(() => Date.now())
-  const status = useQuery({
-    queryKey: ['payment', ...scope, id],
-    queryFn: ({ signal }) => api.check(id, signal),
-    retry: false,
-    gcTime: 0,
-    refetchInterval: ({ state }) =>
-      state.data && state.data.state !== 'checking' ? false : Date.now() - since < 60000 ? 3000 : 15000,
-  })
-  const state = status.data?.state
-  const { fail } = page.feed
-  const renew = useRef(refresh)
-  useEffect(() => {
-    renew.current = refresh
-  })
-  useEffect(() => {
-    if (state === 'paid') renew.current().catch(fail)
-  }, [state, fail])
-  const done = (variant: 'primary' | 'plain', label: Label) => (
-    <Button variant={variant} onClick={close}>
-      {t(label)}
-    </Button>
-  )
-  if (status.isError && !status.data)
-    return (
-      <Outcome icon="clock" title={t('payUnread')} text={t('payUnreadText')}>
-        {done('plain', 'close')}
-      </Outcome>
-    )
-  const { data } = status
-  const provider = data && data.provider !== 'bank' ? sourceNames[data.provider] : t('payProvider')
-  if (data?.state === 'paid') {
-    const amount = euro(data.netCents, locale)
-    const available = query.data && !query.isFetching ? query.data.availableCents : undefined
-    return data.usable ? (
-      <Outcome
-        icon="done"
-        tone="good"
-        title={t('payDone', { amount })}
-        {...(available !== undefined && {
-          text: t('payDoneText', { amount: euro(available, locale) }),
-        })}
-      >
-        {done('primary', 'payFinish')}
-      </Outcome>
-    ) : (
-      <Outcome icon="done" tone="good" title={t('payTestDone', { amount })} text={t('payTestDoneText')}>
-        {done('primary', 'payFinish')}
-      </Outcome>
-    )
-  }
-  if (data?.state === 'review')
-    return (
-      <Outcome icon="clock" tone="warn" title={t('payReview')} text={t('payReviewText')}>
-        {done('plain', 'close')}
-      </Outcome>
-    )
-  return status.dataUpdatedAt - since > 45000 ? (
-    <Outcome icon="clock" tone="info" title={t('payLong')} text={t('payLongText', { provider })}>
-      {done('plain', 'close')}
-    </Outcome>
-  ) : (
-    <Outcome
-      icon="loading"
-      tone="info"
-      title={t('payChecking')}
-      text={t('payCheckingText', { provider })}
-    >
-      {done('plain', 'close')}
-    </Outcome>
   )
 }
 
@@ -550,30 +580,6 @@ function useDisputed(page: OrganizationPage, view?: PaymentView) {
     refetchInterval: 60000,
   })
   return shown ?? (search ? other.data : undefined)
-}
-
-// The provider that sold the balance keeps the invoice. The tab opens with the
-// click, otherwise the browser would block it. A returned label says why not.
-export async function openDocument(
-  api: ReturnType<typeof paymentApi>,
-  id: PurchaseItem['id'],
-): Promise<Label | undefined> {
-  const tab = window.open('', '_blank')
-  if (tab) tab.opener = null
-  let warning: Label
-  try {
-    const found = await api.document(id)
-    if (found.state === 'ready') {
-      if (tab) tab.location.replace(found.url)
-      else window.location.assign(found.url)
-      return undefined
-    }
-    warning = found.state === 'pending' ? 'payInvoicePending' : 'payInvoiceNone'
-  } catch (error) {
-    warning = errorLabel(error)
-  }
-  tab?.close()
-  return warning
 }
 
 export function Purchases(page: OrganizationPage) {

@@ -244,8 +244,9 @@ await test('a second location is set up with one command and reports its own sta
   await panel('Datensicherung').getByText('Alles gesichert', { exact: true }).waitFor()
   await looks('system-copy')
   await page.goto(site.origin + '/admin')
-  await main.getByText('Die Kopie am zweiten Ort ist fehlgeschlagen', { exact: true }).waitFor()
-  assert.equal(await main.locator('.ad-problems > li').count(), 1)
+  const todo = main.getByRole('region', { name: 'Zu tun' })
+  await todo.getByRole('button', { name: /^Die Kopie am zweiten Ort ist fehlgeschlagen/ }).waitFor()
+  assert.equal(await todo.locator('.ob-row').count(), 1)
 
   // Switched off: the page says so once and shows the command that brings it back.
   await backup({ mode: 'off' })

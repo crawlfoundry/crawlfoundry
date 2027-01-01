@@ -28,7 +28,12 @@ export async function across<T>(
     const refused = error instanceof Fault || error instanceof StorageError
     if (refused && error.code === 'forbidden') return 'no_right'
     // A run identifies itself with the capability and area together.
-    if (refused && actor.kind === 'own_agent' && area !== actor.area && error.code === 'unauthorized')
+    if (
+      refused &&
+      (actor.kind === 'own_agent' || actor.kind === 'chat') &&
+      area !== actor.area &&
+      error.code === 'unauthorized'
+    )
       return 'no_right'
     throw error
   }

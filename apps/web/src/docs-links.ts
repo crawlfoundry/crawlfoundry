@@ -31,6 +31,18 @@ export const docsPages = {
     en: 'public-https.md#test-static-files-without-the-internet',
     de: 'de/public-https.md#statische-dateien-ohne-internet-prüfen',
   },
+  localChat: {
+    en: 'chat.md#local-model-with-ollama',
+    de: 'de/chat.md#lokales-modell-mit-ollama',
+  },
+  localModel: {
+    en: 'visibility.md#api-and-local-model',
+    de: 'de/visibility.md#api-und-lokales-modell',
+  },
+  invoices: {
+    en: 'invoice-check.md#run-the-check',
+    de: 'de/invoice-check.md#prüfung-ausführen',
+  },
   sales: {
     en: 'connect.md#open-sales',
     de: 'de/connect.md#offene-verkäufe',

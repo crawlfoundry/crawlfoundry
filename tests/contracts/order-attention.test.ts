@@ -52,6 +52,7 @@ await test('a keyword without a ranking is offered again until a result arrives'
   assert.partialDeepStrictEqual(group, { cause: 'rankings', open: 1, running: 0, reports: [] })
   const missing = group?.rankings[0]
   assert.deepEqual(missing?.phrases, ['hecke schneiden'])
+  assert.equal(missing.ordered, 2)
   assert.partialDeepStrictEqual(missing.request, { ...measure, targets: [{ id: targets[1]?.id }] })
 
   // Readers and strangers learn nothing, other sites and callers are refused.

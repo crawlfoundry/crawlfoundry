@@ -9,6 +9,7 @@ import { usePage } from './context.ts'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
 import { issueText, KeyFile } from './index-now-connection.tsx'
 import { shortDay } from './index-monitor-text.tsx'
+import { Paged } from './paged.tsx'
 
 export const unreported = ({ report }: ChangedPage) => !report || report.state === 'failed'
 
@@ -65,19 +66,23 @@ export function ReportDialog({
         ) : (
           <>
             {!data.host && <KeyFile ping={data} />}
-            <ul className="cw-pages">
-              {[...pages].map(([path, liveAt]) => (
-                <li key={path}>
-                  <Check
-                    label={path}
-                    checked={!left.includes(path)}
-                    disabled={pending}
-                    change={(on) => leave(on ? left.filter((one) => one !== path) : [...left, path])}
-                  />
-                  <span className="sub">{t('acLiveSince', { date: shortDay(liveAt, locale) })}</span>
-                </li>
-              ))}
-            </ul>
+            <Paged items={[...pages]} most={7}>
+              {(shown) => (
+                <ul className="cw-pages">
+                  {shown.map(([path, liveAt]) => (
+                    <li key={path} title={path}>
+                      <Check
+                        label={path}
+                        checked={!left.includes(path)}
+                        disabled={pending}
+                        change={(on) => leave(on ? left.filter((one) => one !== path) : [...left, path])}
+                      />
+                      <span className="sub">{t('acLiveSince', { date: shortDay(liveAt, locale) })}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Paged>
             {refused && (
               <Notice
                 alert
@@ -149,30 +154,34 @@ export function ChangeDialog({
             check: mayCheck && open.length ? () => google.check(open) : undefined,
           }}
         />
-        <ul className="cw-pages">
-          {change.pages.map((page) => {
-            const { path } = page
-            return (
-              <li key={path}>
-                <strong title={path}>
-                  <PagePath path={path} />
-                </strong>
-                <span className="sub">{state(page)}</span>
-                <PageAtGoogle page={page} busy={google.busy.includes(path)} connected={connected} />
-                {mayCheck && (
-                  <Button
-                    icon="refresh"
-                    disabled={google.pending || !page.checkable}
-                    aria-label={t('cwCheckPage', { page: path })}
-                    onClick={() => google.check([path])}
-                  >
-                    {t('cwCheckLong')}
-                  </Button>
-                )}
-              </li>
-            )
-          })}
-        </ul>
+        <Paged items={change.pages} most={6}>
+          {(shown) => (
+            <ul className="cw-pages">
+              {shown.map((page) => {
+                const { path } = page
+                return (
+                  <li key={path}>
+                    <strong title={path}>
+                      <PagePath path={path} />
+                    </strong>
+                    <span className="sub">{state(page)}</span>
+                    <PageAtGoogle page={page} busy={google.busy.includes(path)} connected={connected} />
+                    {mayCheck && (
+                      <Button
+                        icon="refresh"
+                        disabled={google.pending || !page.checkable}
+                        aria-label={t('cwCheckPage', { page: path })}
+                        onClick={() => google.check([path])}
+                      >
+                        {t('cwCheckLong')}
+                      </Button>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </Paged>
         {google.problem}
         <div className="feature-row split">
           <Button

@@ -31,6 +31,7 @@ import {
   positionSeries,
   recent,
   recentCtes,
+  resultReadings,
   roomy,
   rulesClause,
   staleBefore,
@@ -422,15 +423,15 @@ export async function figures(tx: Tx, s: Scope, id: KeywordId) {
 export async function days(tx: Tx, s: Scope, id: KeywordId) {
   const { rows } =
     await tx.execute(sql`SELECT to_char(to_timestamp(d*86400) AT TIME ZONE 'UTC','YYYY-MM-DD') AS day,bool_or(page) AS page
-    FROM (SELECT observed_at/86400000 AS d,true AS page FROM data.keyword_reading
-        WHERE workspace_id=${s.site} AND keyword_id=${id} AND kind='serp'
+    FROM (SELECT observed_at/86400000 AS d,true AS page FROM ${resultReadings(s)} r
+        WHERE keyword_id=${id}
       UNION ALL SELECT observed_at/86400000,false FROM data.keyword_positions(${s.site},ARRAY[${id}]::uuid[],NULL,NULL,NULL)) x
     GROUP BY d ORDER BY d DESC LIMIT 400`)
   return z.array(z.object({ day: z.string(), page: z.boolean() })).parse(rows)
 }
 export async function page(tx: Tx, s: Scope, id: KeywordId, from?: number) {
-  const { rows } = await tx.execute(sql`SELECT observed_at AS at,source,value FROM data.keyword_reading
-    WHERE workspace_id=${s.site} AND keyword_id=${id} AND kind='serp'
+  const { rows } = await tx.execute(sql`SELECT observed_at AS at,source,value FROM ${resultReadings(s)} r
+    WHERE keyword_id=${id}
       ${from === undefined ? sql`` : sql`AND observed_at>=${from} AND observed_at<${from + 86400000}`}
     ORDER BY ${newest} LIMIT 1`)
   return z.object({ at: number, source: z.string(), value: z.unknown() }).optional().parse(rows[0])

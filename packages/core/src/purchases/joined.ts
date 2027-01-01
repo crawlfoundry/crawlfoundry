@@ -11,9 +11,13 @@ export function joined(db: Database, tx: Tx, queue: Database['queue']): Database
   return {
     ...db,
     read: (actor, run) =>
-      actor.kind === 'own_agent' ? Promise.reject(new Fault('forbidden')) : run(tx),
+      actor.kind === 'own_agent' || actor.kind === 'chat'
+        ? Promise.reject(new Fault('forbidden'))
+        : run(tx),
     write: (actor, run) =>
-      actor.kind === 'own_agent' ? Promise.reject(new Fault('forbidden')) : run(tx, queue),
+      actor.kind === 'own_agent' || actor.kind === 'chat'
+        ? Promise.reject(new Fault('forbidden'))
+        : run(tx, queue),
     entry: outside,
     process: outside,
   }

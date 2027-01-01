@@ -21,19 +21,21 @@ const acceptance = evidence.pick({
 })
 const read = (file: string): unknown => JSON.parse(readFileSync(file, 'utf8'))
 
+export function signingPredecessor({ predecessors }: Pick<z.infer<typeof Release>, 'predecessors'>) {
+  const [previous] = predecessors
+  if (predecessors.length !== 1 || !previous?.webCompatible || previous.publication)
+    throw new Error('Build with exactly one eligible predecessor before starting the lab')
+  return previous
+}
+
 export function signingFiles(
   identity: z.infer<typeof build>,
   manifest: Pick<z.infer<typeof Release>, 'images' | 'predecessors'>,
   checks: unknown,
   result: Awaited<ReturnType<typeof measurements>>,
 ) {
-  const [previous] = manifest.predecessors
-  if (
-    !previous?.webCompatible ||
-    manifest.predecessors.length !== 1 ||
-    result.suite !== 'release' ||
-    result.build !== buildId(identity)
-  )
+  const previous = signingPredecessor(manifest)
+  if (result.suite !== 'release' || result.build !== buildId(identity))
     throw new Error('Review the predecessor and the measured build')
   const record = evidence.parse({
     ...identity,
@@ -66,6 +68,7 @@ export async function prepareRequest(
   checks?: string,
 ) {
   const manifest = Release.parse(read('dist/images/release.json'))
+  signingPredecessor(manifest)
   const identity = build.parse({
     ...expected,
     images: read(images),

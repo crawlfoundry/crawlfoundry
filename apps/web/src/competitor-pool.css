@@ -1,0 +1,194 @@
+/* The competitors of a website: ten places and beside them suggestions and hidden domains. */
+.cp-pool.panel {
+  padding: 0;
+  min-width: 0;
+}
+.cp-pool > .panel-title {
+  padding: 14px var(--pad) 10px;
+}
+.cp-pool .win-query {
+  border-top: 1px solid var(--line);
+}
+dialog.cp-window {
+  width: 900px;
+}
+.cp-add {
+  padding-right: 12px;
+}
+.cp-add input {
+  min-width: 120px;
+}
+.cp-add .btn {
+  flex: none;
+}
+.cp-answer {
+  flex: 0 1 auto;
+  font-size: 0.96rem;
+  text-align: right;
+}
+.cp-answer.warn {
+  color: var(--viz-warn-text);
+}
+.cp-places {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  height: 444px;
+}
+.cp-places > section {
+  display: grid;
+  grid-template-rows: 52px minmax(0, 1fr);
+  min-width: 0;
+}
+.cp-places > section + section {
+  border-left: 1px solid var(--line);
+}
+.cp-places header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 var(--pad);
+}
+/* The word stands above the shares, left of the buttons. */
+.cp-places header > small {
+  margin-right: 88px;
+}
+.cp-places header .segment {
+  flex-wrap: nowrap;
+  margin-left: -4px;
+}
+.cp-places .pager {
+  padding: 0;
+  border: 0;
+  font-size: 0.93rem;
+}
+.cp-places header .pager {
+  margin-right: -8px;
+}
+.cp-places .pager-at {
+  white-space: nowrap;
+}
+.cp-places header .pager-range {
+  display: none;
+}
+.cp-places > section > .panel {
+  align-self: start;
+  margin: 0 var(--pad);
+  box-shadow: none;
+}
+.cp-slots {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: 38px;
+  align-content: start;
+  margin: 0;
+  padding: 0 8px 0 10px;
+  list-style: none;
+}
+.cp-slots li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 0 0 8px;
+  border-radius: 8px;
+}
+.cp-slots li:not(.cp-free):hover {
+  background: var(--hover);
+}
+.cp-slots .site-mark {
+  flex: none;
+  width: 26px;
+  height: 26px;
+}
+.cp-host {
+  flex: 1;
+  min-width: 0;
+}
+.cp-name {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  min-height: 30px;
+  padding: 2px 8px;
+}
+.cp-share {
+  position: relative;
+  flex: none;
+  width: 62px;
+  font-size: 0.96rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.cp-part {
+  position: absolute;
+  right: 0;
+  bottom: -4px;
+  height: 2px;
+  max-width: 100%;
+  border-radius: 1px;
+  background: var(--teal);
+  opacity: 0.7;
+}
+.cp-share b {
+  font-weight: 500;
+}
+.cp-acts {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+}
+.cp-acts .btn {
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  color: var(--sub);
+}
+.cp-acts .btn:hover {
+  color: var(--fg);
+}
+.cp-free {
+  font-size: 0.96rem;
+}
+.cp-free > i {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 1px dashed color-mix(in srgb, var(--sub) 55%, transparent);
+  border-radius: 7px;
+}
+.cp-dot {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+}
+.cp-dot + .win-bone {
+  width: 160px;
+}
+li:nth-child(even) > .cp-dot + .win-bone {
+  width: 124px;
+}
+[data-narrow] > .cp-places {
+  grid-template-columns: minmax(0, 1fr);
+}
+[data-narrow] > .cp-places > section {
+  grid-template-rows: 52px minmax(0, 1fr) auto;
+}
+[data-narrow] .cp-places .pager {
+  height: 40px;
+  padding: 0 var(--pad);
+}
+/* The pager takes its room from the rows, so the list stays as high as without one. */
+[data-narrow] .cp-places > section:has(> .pager) .cp-slots {
+  grid-auto-rows: 34px;
+}
+@media (max-width: 699px) {
+  .cp-add {
+    gap: 8px;
+  }
+  .cp-answer {
+    max-width: 38%;
+    font-size: 0.89rem;
+    line-height: 1.2;
+  }
+}

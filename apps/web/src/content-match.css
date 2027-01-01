@@ -1,0 +1,351 @@
+/* A text beside the knowledge (content-match.tsx). Both columns fill the window and scroll on
+   their own, so a click on one side always shows the place on the other. */
+.cm {
+  padding: 0;
+  overflow: clip;
+}
+.cm-both {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(380px, 1fr);
+  height: max(500px, calc(100dvh - var(--header) - 118px));
+}
+.cm-left,
+.cm-right {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.cm-right {
+  border-inline-start: 1px solid var(--line);
+  background: var(--inset);
+}
+.cm-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  min-height: 58px;
+  padding: 9px var(--pad);
+  border-bottom: 1px solid var(--line);
+}
+.cm-head > strong {
+  flex: none;
+  font-weight: 600;
+}
+.cm-head > a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 14px;
+}
+.cm-head > a > bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cm-head > a > svg {
+  flex: none;
+}
+.cm-head > .btn,
+.cm-head > .cm-tools {
+  margin-inline-start: auto;
+}
+.cm-head > .segment {
+  display: grid;
+  flex: 1;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  max-width: 340px;
+  margin-inline-start: auto;
+}
+.cm-tools {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+.cm-left > .field {
+  display: grid;
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0;
+  min-height: 120px;
+}
+.cm-left > .field textarea {
+  height: 100%;
+  max-height: none;
+  padding: 16px var(--pad);
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  font-size: 15px;
+  line-height: 1.65;
+  resize: none;
+  outline-offset: -3px;
+}
+.cm-said {
+  flex: none;
+  padding: 6px var(--pad);
+  border-top: 1px solid var(--line);
+}
+.cm-left > .kx-recent {
+  flex: none;
+}
+.cm-text,
+.cm-scroll,
+.cm-hits {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.cm-text {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  padding: 18px var(--pad);
+  font-size: 15px;
+  line-height: 1.65;
+  outline-offset: -3px;
+}
+.cm-text > div {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+}
+.cm-text p {
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.cm-text small {
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 25px;
+  font-variant-numeric: tabular-nums;
+}
+.cm-text mark {
+  padding: 2px 3px;
+  border-radius: 4px;
+  background: var(--viz-warn-soft);
+  color: var(--viz-warn-text);
+  cursor: pointer;
+  box-decoration-break: clone;
+}
+.cm-text mark[data-kind='word'] {
+  background: var(--viz-info-soft);
+  color: var(--viz-info-text);
+}
+.cm-text mark[data-on] {
+  outline: 2px solid currentColor;
+}
+.cm-hits {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cm-hits > li {
+  display: grid;
+  gap: 10px;
+  padding: 14px var(--pad);
+  border-bottom: 1px solid var(--line);
+}
+.cm-hits > li[data-on] {
+  background: var(--surface);
+  box-shadow: inset 3px 0 0 var(--teal);
+}
+.cm-hit {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  font-size: 14.5px;
+}
+.cm-hit small {
+  color: var(--sub);
+  font-size: 13px;
+}
+.cm-kind {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 580;
+}
+.cm-kind > svg {
+  flex: none;
+  color: var(--sub);
+}
+.cm-kind > small {
+  margin-inline-start: auto;
+  font-weight: 400;
+}
+.cm-pair {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 14px;
+  overflow-wrap: anywhere;
+}
+.cm-pair > span {
+  color: var(--sub);
+  font-size: 13.5px;
+  line-height: 22px;
+}
+.cm-pair > b {
+  font-weight: 560;
+  line-height: 22px;
+}
+.cm-pair em {
+  font-style: normal;
+}
+.cm-pair em,
+.cm-pair > b[data-kind='brand'] {
+  color: var(--viz-warn-text);
+}
+.cm-pair > b[data-kind='word'] {
+  color: var(--viz-info-text);
+}
+.cm-do {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cm-do > .icon-only {
+  margin-inline-start: auto;
+}
+.cm-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px var(--pad);
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.cm-foot > .btn {
+  flex: none;
+}
+.cm-what,
+.cm-wait {
+  display: grid;
+  flex: 1;
+  align-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 24px var(--pad);
+  text-align: center;
+}
+.cm-wait {
+  align-content: start;
+  justify-items: stretch;
+}
+.cm-what > svg {
+  width: 28px;
+  height: 28px;
+  color: var(--teal);
+}
+.cm-what h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.cm-what p {
+  max-width: 38ch;
+  margin: 0;
+}
+.cm-what ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: start;
+}
+.cm-what li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14.5px;
+}
+.cm-what li > svg {
+  flex: none;
+  color: var(--sub);
+}
+.cm-structure {
+  display: grid;
+  gap: 16px;
+  padding: 16px var(--pad);
+}
+.cm-structure .ct-checks {
+  grid-template-columns: minmax(0, 1fr);
+}
+.cm-structure .ct-measures {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.cm-places {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.cm-places > .tl-tap {
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.cm-places > button:hover {
+  border-color: var(--teal);
+  color: var(--teal);
+}
+
+@media (max-width: 900px) {
+  .cm-both {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+  }
+  .cm-right {
+    border-inline-start: 0;
+    border-top: 1px solid var(--line);
+  }
+  .cm-left > .field textarea {
+    min-height: 220px;
+  }
+  .cm-text,
+  .cm-scroll,
+  .cm-hits {
+    overflow: visible;
+  }
+  .cm-head:has(> .segment) {
+    flex-wrap: wrap;
+  }
+  .cm-head > strong:has(+ .btn) {
+    flex: 1;
+  }
+  /* Room for three lines, so nothing moves when a page or a text is recognized. */
+  .cm-said > .kx-said {
+    min-height: 70px;
+  }
+  .cm-do {
+    gap: 4px;
+  }
+  .cm-do > .btn:not(.icon-only) {
+    padding-inline: 11px;
+  }
+  .cm-head > .segment {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+  .cm-foot {
+    flex-wrap: wrap;
+  }
+}

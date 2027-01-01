@@ -1,7 +1,10 @@
 import { z } from 'zod'
+import { hasOperator } from './search-operators.ts'
+import { visibleIssue, visibleText } from './whitespace.ts'
 import { WorkspaceId, OrganizationId } from './access.ts'
+import { SerpType } from './rank-features-schema.ts'
 import { PlaceCode } from './market-places.ts'
-import { Preferences } from './settings.ts'
+import { Preferences, unbroken } from './settings.ts'
 import { DataSupplier } from './supplier-names.ts'
 
 export const KeywordId = z.uuid().toLowerCase().brand<'Keyword'>()
@@ -14,13 +17,37 @@ export const label = (n: number) =>
     .max(n)
     .regex(/^[^\p{Cc}\p{Cs}]+$/u)
 export const Phrase = label(180)
-  .transform((v) => v.replace(/\s+/gu, ' '))
-  .refine((v) => normalize(v).length <= 512)
+  .overwrite((v) => v.replace(/\s+/gu, ' '))
+  .refine((v) => normalize(v).length <= 512, { when: unbroken })
 // For new input only: one code point per umlaut, as search engines expect. Stored
 // text is never changed, the tags of open orders are made of it. NFKC would change "m²".
 export const NewPhrase = Phrase.overwrite((v) => v.normalize('NFC'))
 export const normalize = (text: string) =>
   text.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase()
+// A literal "+" would otherwise be decoded as a space.
+export function encodePhrase(raw: string) {
+  return raw.normalize('NFC').replaceAll('%', '%25').replaceAll('+', '%2B')
+}
+
+export function keywordIssue(phrase: string, kind: 'metrics' | 'tracking' | 'serp') {
+  if (kind !== 'metrics') return hasOperator(normalize(phrase)) ? 'operator' : undefined
+  if (Array.from(encodePhrase(phrase)).length > 80) return 'length'
+  if (phrase.split(' ').length > 10) return 'words'
+  return undefined
+}
+
+export function eligibleKeywords<T extends { phrase: string }>(
+  rows: readonly T[],
+  kind: 'metrics' | 'tracking' | 'serp',
+) {
+  const skipped = { length: 0, words: 0, operator: 0 }
+  const eligible = rows.filter(({ phrase }) => {
+    const issue = keywordIssue(phrase, kind)
+    if (issue) skipped[issue]++
+    return !issue
+  })
+  return { eligible, skipped }
+}
 export const Description = label(64)
 // What a person or an agent noted about a keyword. Line breaks stay.
 export const KeywordNote = z
@@ -129,11 +156,32 @@ export const Origin = z.enum([
   'audit',
   'domains',
   'ideas',
+  'ai_answers',
 ])
 export type Origin = z.infer<typeof Origin>
 export const ImportOrigin = Origin.exclude(['ideas'])
 export type ImportOrigin = z.infer<typeof ImportOrigin>
-export const KeywordInput = z.strictObject({ phrase: NewPhrase, topic: Description.nullable() })
+export const importFields = {
+  source: ImportOrigin,
+  list: ListName.refine(visibleText, visibleIssue).nullable(),
+  tracked: z.boolean(),
+  // Existing keywords keep their stage.
+  status: KeywordStatus.optional(),
+  // Added to every imported keyword, new or existing.
+  tags: z
+    .array(TagName.refine(visibleText, visibleIssue))
+    .max(tagLimit)
+    .refine((v) => new Set(v).size === v.length)
+    .optional(),
+  maximumCents: z.literal(0),
+  // Leaves out entries that cannot be saved and names them. Otherwise one such
+  // entry refuses the whole request.
+  skipRefused: z.literal(true).optional(),
+}
+export const KeywordInput = z.strictObject({
+  phrase: NewPhrase.refine(visibleText, visibleIssue),
+  topic: Description.refine(visibleText, visibleIssue).nullable(),
+})
 export const Criterion = z.enum([
   'phrase',
   'volume',
@@ -173,6 +221,7 @@ export const MatrixAxis = z.enum(['intent', 'position', 'status'])
 export type MatrixAxis = z.infer<typeof MatrixAxis>
 export const ClickCurrency = z.enum(['EUR', 'USD', 'GBP', 'CHF', 'CAD', 'AUD'])
 export const ListCondition = z.union([
+  z.strictObject({ field: z.literal('question'), operator: z.enum(['yes', 'no']) }),
   z.strictObject({
     field: z.literal('phrase'),
     operator: z.enum(['contains', 'not_contains', 'equals']),
@@ -289,6 +338,8 @@ export const rangeFields = [
   'potential',
   'momentum',
   'competition',
+  // Estimated requests to ChatGPT per month. Never mixed with searches.
+  'aiRequests',
   // Search volume of the chosen town. Only together with a place.
   'local',
 ] as const
@@ -307,6 +358,7 @@ export const rangeSteps: Record<RangeField, readonly number[]> = {
   potential: demandSteps,
   momentum: [-100, -50, -40, -30, -20, -15, -10, -5, 0, 1, 6, 11, 16, 21, 31, 41, 51, 100],
   competition: percentSteps,
+  aiRequests: demandSteps,
   local: demandSteps,
 }
 // Estimated clicks per month on position 1: this share of the volume, in percent.
@@ -315,6 +367,7 @@ const distinct = (v: readonly unknown[]) => new Set(v).size === v.length
 const price = z.int().min(0).max(100000000)
 const change = z.int().min(-100).max(1000000)
 export const FilterFields = z.strictObject({
+  question: z.boolean().optional(),
   // Only the figures of this supplier, for sorting, sums and exports alike. Absent: the leading
   // one with its gaps filled by the other.
   supplier: DataSupplier.optional(),
@@ -356,12 +409,15 @@ export const FilterFields = z.strictObject({
     .refine(distinct)
     .optional(),
   positionBand: PositionBand.optional(),
+  serp: z.strictObject({ type: SerpType, present: z.boolean() }).optional(),
   market: Market.shape.market.optional(),
   device: Device.optional(),
   language: Market.shape.language.optional(),
   tracked: z.boolean().optional(),
   status: KeywordStatus.optional(),
   tag: TagName.optional(),
+  aiRequestsMin: count.optional(),
+  aiRequestsMax: count.optional(),
   volumeMin: count.optional(),
   volumeMax: count.optional(),
   difficultyMin: percent.optional(),
@@ -436,6 +492,8 @@ export const BulkFilter = FilterFields.omit({
   size: true,
 }).superRefine(checkFilter)
 export type BulkFilter = z.infer<typeof BulkFilter>
+// Watches the selected keywords on this device too, with their place, topic, tags and lists.
+export const WatchOn = z.strictObject({ type: z.literal('watchOn'), device: Device })
 // How the keywords of a filter spread over one figure: one count per step.
 export const KeywordSpreadQuery = z
   .strictObject({ filter: BulkFilter, field: z.enum(rangeFields) })

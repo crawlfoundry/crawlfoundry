@@ -9,11 +9,13 @@ import {
   NoInput,
   sample,
   Starts,
+  StartsInput,
   Towns,
   TownsInput,
 } from '@crawlfoundry/contracts/agent/research'
 import { metricDetails } from '@crawlfoundry/contracts/keywords'
-import { addresses, researchOf, researchStarts, storedFigures } from '../index.ts'
+import { QuestionSourceQuery, QuestionSources } from '@crawlfoundry/contracts/connect-link'
+import { addresses, Fault, researchOf, researchStarts, storedFigures } from '../index.ts'
 import { townsNamed } from '../market-places.ts'
 import { area, capability, connecting, tool, type Call } from './registry.ts'
 import { researchPreview } from './research-purchases.ts'
@@ -89,15 +91,19 @@ const starts = capability({
   right: 'read',
   title: { de: 'Startpunkte aus der eigenen Suche', en: 'Starting points from own searches' },
   text: {
-    de: 'Suchanfragen, die schon Klicks bringen oder knapp hinter der ersten Seite stehen. Gute Begriffe für research_start.',
-    en: 'Queries that already bring clicks or stand just behind the first page. Good seeds for research_start.',
+    de: 'Suchanfragen, die schon Klicks bringen oder knapp hinter der ersten Seite stehen. Mit market und language nur Suchanfragen auf Platz 4 bis 20, deren Rankings dort noch nicht beobachtet werden. Gute Begriffe für research_start.',
+    en: 'Queries that already bring clicks or stand just behind the first page. With market and language only queries on places 4 to 20 whose rankings are not tracked there yet. Good seeds for research_start.',
   },
-  input: NoInput,
+  input: StartsInput,
   output: Starts,
   rest: { method: 'GET', path: '/research/starts' },
   untrusted: ['items.phrase', 'items.page'],
   example: {},
-  async run({ db, actor, as, site }) {
+  async run({ db, actor, as, site }, { market, language }) {
+    if (!market !== !language)
+      throw new Fault('invalid_request', {
+        fields: [{ path: market ? 'language' : 'market', issue: 'required' }],
+      })
     // These rows belong to Search Console, so its right decides too.
     if (!as('search_console', 'read'))
       return {
@@ -105,7 +111,7 @@ const starts = capability({
         missing: [{ fields: ['items'], reason: 'no_right' }],
         link,
       }
-    const found = await researchStarts(db, actor, site.id)
+    const found = await researchStarts(db, actor, site.id, market && language && { market, language })
     return {
       data: { from: found.period?.from ?? null, to: found.period?.to ?? null, items: found.rows },
       asOf: found.asOf,
@@ -143,6 +149,25 @@ const competitors = capability({
     }
   },
 })
+const questionSources = capability({
+  id: 'research.question_sources',
+  right: 'read',
+  outward: true,
+  title: { de: 'Fragen über Connect', en: 'Questions through Connect' },
+  text: {
+    de: 'Prüft kostenlos, ob du Google-Fragen mit Suchen findest. Mit ai siehst du auch die Länder und Sprachen für KI-Fragen.',
+    en: 'Checks Google questions with searches for free. Set ai to include countries and languages for AI questions.',
+  },
+  input: QuestionSourceQuery,
+  output: QuestionSources,
+  rest: { method: 'GET', path: '/research/question-sources' },
+  example: {},
+  async run({ db, actor, site, as }, { ai }) {
+    const visibility = ai ? as('ai_visibility', 'read') : undefined
+    if (ai && !visibility) throw new Fault('forbidden')
+    return { data: await researchOf(db).questionSources(actor, site.id, visibility), link }
+  },
+})
 const models = capability({
   id: 'research.models',
   right: 'read',
@@ -153,9 +178,11 @@ const models = capability({
   },
   input: NoInput,
   output: Models,
+  untrusted: ['items.name', 'items.model'],
   rest: { method: 'GET', path: '/research/models' },
   example: {},
-  async run({ db, actor, site }) {
+  async run({ db, actor, site, as }) {
+    const payer = as('research', 'buy')
     const found = await researchOf(db).models(actor, site.id)
     return {
       data: {
@@ -163,7 +190,7 @@ const models = capability({
           name: label,
           model,
           searches: queryOrigin,
-          maximumCents,
+          maximumCents: payer ? maximumCents : null,
         })),
       },
       ...(!found.models.length && {
@@ -273,11 +300,21 @@ export const research = area(
           name: 'research_ideas',
           title: { de: 'Ideen für Keywords', en: 'Ideas for keywords' },
           text: {
-            de: 'Schnelle Ideen, bevor eine Recherche beginnt. ideas: Vorschläge der Suchmaschine zu einem Begriff. questions: Fragen dazu. starts: eigene Suchanfragen mit Potenzial. competitors: bekannte Wettbewerber. models: KI-Modelle, deren Suchen sich abfragen lassen. towns: Städte mit ihrer Kennung place für lokales Suchvolumen. Kostenlos, speichert nichts. Mehr findet research_start. Orte für Suchergebnisse findet local_businesses mit places.',
-            en: 'Quick ideas before a research starts. ideas: suggestions of the search engine for a phrase. questions: questions about it. starts: own queries with potential. competitors: known rivals. models: AI models whose searches can be asked. towns: towns with their code place for local search volume. Free, stores nothing. research_start finds far more. For search result locations use local_businesses with places.',
+            de: 'Schnelle Ideen, bevor eine Recherche beginnt. ideas: Vorschläge der Suchmaschine zu einem Begriff. questions: Fragen dazu. question_sources: verfügbare Fragenfilter über Connect. starts: eigene Suchanfragen mit Potenzial, mit market und language nur noch nicht beobachtete. competitors: bekannte Wettbewerber. models: KI-Modelle, deren Suchen sich abfragen lassen. towns: Städte mit ihrer Kennung place für lokales Suchvolumen. Kostenlos, speichert nichts. Mehr findet research_start. Orte für Suchergebnisse findet local_businesses mit places.',
+            en: 'Quick ideas before a research starts. ideas: suggestions of the search engine for a phrase. questions: questions about it. question_sources: available question filters through Connect. starts: own queries with potential, with market and language only those not tracked yet. competitors: known rivals. models: AI models whose searches can be asked. towns: towns with their code place for local search volume. Free, stores nothing. research_start finds far more. For search result locations use local_businesses with places.',
           },
         },
-        { view: { ideas: suggestions, questions, starts, competitors, models, towns } },
+        {
+          view: {
+            ideas: suggestions,
+            questions,
+            question_sources: questionSources,
+            starts,
+            competitors,
+            models,
+            towns,
+          },
+        },
       ),
       tool(
         {
@@ -348,6 +385,7 @@ export const research = area(
             changes: serps.changes,
             history: serps.history,
             course: serps.course,
+            course_export: serps.exportCourse,
             competitors: serps.competitors,
             pages: serps.pages,
             lookups: lookups.list,

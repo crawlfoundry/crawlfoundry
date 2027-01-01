@@ -26,11 +26,11 @@ import type { OrganizationPage } from './organization-context.ts'
 import { euro } from './order-money.tsx'
 import { pagerText } from './overview-pager.ts'
 import { paymentApi } from './payments-api.ts'
-import { openDocument, sourceNames, TopUpButton } from './top-up.tsx'
+import { TopUpButton } from './top-up.tsx'
+import { openDocument, sourceNames } from './top-up-data.ts'
 import './customer-invoice.css'
 
 const pageSize = 8
-const narrow = '(max-width: 1100px)'
 const kinds = {
   invoice: 'ciKindInvoice',
   correction: 'ciKindCorrection',
@@ -66,13 +66,12 @@ function Documents({
 }: OrganizationPage & { invoices: InvoiceView; number: number; turn: (page: number) => void }) {
   const { t, locale, data, view } = page
   const { items, total } = invoices
-  const [chosen, setChosen] = useState<Invoice>()
-  const [large, setLarge] = useState(false)
+  const [chosen, setChosen] = useState<Invoice['id']>()
+  const [large, setLarge] = useState<Invoice['id']>()
   const [editing, setEditing] = useState(false)
   const [warning, setWarning] = useState<Label>()
   const documents = items.filter(own)
-  // The page may know the chosen document better by now, for example that it is written.
-  const shown = documents.find((item) => item.id === chosen?.id) ?? chosen ?? documents[0]
+  const shown = documents.find((item) => item.id === chosen) ?? documents[0]
   const details = <Details {...page} invoices={invoices} edit={() => setEditing(true)} />
   const dialog = editing && (
     <EditDetails
@@ -114,8 +113,10 @@ function Documents({
               onClick={() => {
                 setWarning(undefined)
                 if (own(item)) {
-                  setChosen(item)
-                  if (window.matchMedia(narrow).matches) setLarge(true)
+                  setChosen(item.id)
+                  // Without room beside the list the invoice opens as a window.
+                  if (document.querySelector('.ci-preview')?.getClientRects().length === 0)
+                    setLarge(item.id)
                 } else
                   openDocument(api, CheckoutId.parse(item.id)).then(setWarning).catch(page.feed.fail)
               }}
@@ -143,7 +144,10 @@ function Documents({
           pageSize={pageSize}
           sizes={[pageSize]}
           total={total}
-          change={({ page: next }) => turn(next)}
+          change={({ page: next }) => {
+            setChosen(undefined)
+            turn(next)
+          }}
           text={pagerText(t, locale)}
         />
       )}
@@ -162,7 +166,7 @@ function Documents({
             title={shown.number}
             tools={
               <Actions key={shown.id} {...page} item={shown}>
-                <Button aria-haspopup="dialog" onClick={() => setLarge(true)}>
+                <Button aria-haspopup="dialog" onClick={() => setLarge(shown.id)}>
                   {t('ciLarge')}
                 </Button>
               </Actions>
@@ -178,18 +182,36 @@ function Documents({
         </>
       )}
       {dialog}
-      {large && shown && (
-        <Dialog
-          dismissible
-          title={shown.number}
-          close={() => setLarge(false)}
-          closeLabel={t('close')}
-          actions={<Actions {...page} item={shown} />}
-        >
-          <Sheet {...page} item={shown} large />
-        </Dialog>
+      {shown && large === shown.id && (
+        <InvoiceDialog key={large} {...page} item={shown} close={() => setLarge(undefined)} />
       )}
     </>
+  )
+}
+
+function InvoiceDialog({
+  item,
+  close,
+  ...page
+}: OrganizationPage & { item: Invoice; close: () => void }) {
+  const [reply, setReply] = useState<Label>()
+  const { t } = page
+  return (
+    <Dialog
+      dismissible
+      title={item.number}
+      close={close}
+      closeLabel={t('close')}
+      actions={<Actions {...page} item={item} report={setReply} />}
+    >
+      {reply && (
+        <div className="ci-reply" role="status">
+          <span>{t(reply)}</span>
+          <Button onClick={() => setReply(undefined)}>{t('gotIt')}</Button>
+        </div>
+      )}
+      <Sheet {...page} item={item} large />
+    </Dialog>
   )
 }
 
@@ -208,20 +230,22 @@ function useFile(page: OrganizationPage, item: Invoice) {
 function Actions({
   item,
   children,
+  report,
   ...page
-}: OrganizationPage & { item: Invoice; children?: ReactNode }) {
+}: OrganizationPage & { item: Invoice; children?: ReactNode; report?: (label: Label) => void }) {
   const { t, feed } = page
   const { api } = useInvoices(page, 1, false)
   const file = useFile(page, item)
   const [answer, setAnswer] = useState<Label>()
   const [busy, setBusy] = useState(false)
+  const answerWith = report ?? setAnswer
   async function resend() {
     setBusy(true)
     try {
       const { result } = await api.command({ action: 'resend', id: item.id })
-      setAnswer(result === 'ok' ? 'ciResent' : 'ciResendWait')
+      answerWith(result === 'ok' ? 'ciResent' : 'ciResendWait')
     } catch (error) {
-      setAnswer(errorLabel(error))
+      answerWith(errorLabel(error))
     }
     setBusy(false)
   }

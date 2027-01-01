@@ -13,24 +13,30 @@ await test('session-bound audit projections retain evidence, template edges and 
 
   const menu =
     '<nav><a href="/news/">News</a><a href="/news/" rel="sponsored nofollow">Related</a></nav>'
-  const base = '<html lang="de"><meta name="description" content="Description"><h1>Test</h1>'
+  // Titles, preferred addresses and robots rules only count in the page head.
+  const document = (head: string, body: string) =>
+    '<html lang="de"><meta name="description" content="Description">' + head + '<h1>Test</h1>' + body
   const html = new Map([
     [
       '/',
-      base +
-        '<meta name="viewport" content="width=device-width"><link rel="canonical" href="/"><img alt="" width="2" height="3">' +
-        '<title>Start</title><script type="application/ld+json">{"@graph":[{"@type":"WebSite","name":"private-value"},{"@type":"Organization"}]}</script>' +
-        menu +
-        '<main><p>Unveröffentlichter Prüfbericht für morgen.</p></main><footer><a href="/old/">Archive</a></footer>',
+      document(
+        '<meta name="viewport" content="width=device-width"><link rel="canonical" href="/">' +
+          '<title>Start</title>',
+        '<img alt="" width="2" height="3"><script type="application/ld+json">{"@graph":[{"@type":"WebSite","name":"private-value"},{"@type":"Organization"}]}</script>' +
+          menu +
+          '<main><p>Unveröffentlichter Prüfbericht für morgen.</p></main><footer><a href="/old/">Archive</a></footer>',
+      ),
     ],
     [
       '/news/',
-      base +
-        '<link rel="canonical" href="/archive/"><title>News</title><script type="application/ld+json">{bad}</script>' +
-        menu +
-        '<a href="/missing/">Broken</a>'.repeat(2),
+      document(
+        '<link rel="canonical" href="/archive/"><title>News</title>',
+        '<script type="application/ld+json">{bad}</script>' +
+          menu +
+          '<a href="/missing/">Broken</a>'.repeat(2),
+      ),
     ],
-    ['/old/', base + '<a href="/news/">private@example.test</a>'],
+    ['/old/', document('', '<a href="/news/">private@example.test</a>')],
   ])
   const adapter = samples(undefined, ({ path }) =>
     Promise.resolve(
@@ -257,8 +263,10 @@ await test('session-bound audit projections retain evidence, template edges and 
       const page = await body('part=page&focus=' + news.urlId)
       assert.ok(page.part === 'page')
       // The page view adds the link counts of the page (facts.links), the list leaves them out.
-      const { links: pageLinks, ...pageFacts } = page.page.facts ?? {}
+      // The stored click depth proves that the depth rule was measured.
+      const { links: pageLinks, depth, ...pageFacts } = page.page.facts ?? {}
       assert.ok(pageLinks)
+      assert.equal(depth, 1)
       assert.deepEqual({ ...page.page, facts: pageFacts }, news)
       const legacyPage = AuditInsights.parse({ ...page, route: undefined, prior: undefined })
       assert.ok(legacyPage.part === 'page' && legacyPage.route === null && !legacyPage.prior.length)
@@ -682,17 +690,21 @@ await test('session-bound audit projections retain evidence, template edges and 
     async () => {
       html.set(
         '/',
-        base +
+        document(
+          '',
           '<nav><a href="/news/"></a></nav>' +
-          '<a href="/news/" rel="ugc">private@example.test</a>' +
-          '<a href="/news/" aria-label="private-value"></a>' +
-          '<a href="/news/"><img alt="Shop"></a>' +
-          '<a href="/news/">  </a>',
+            '<a href="/news/" rel="ugc">private@example.test</a>' +
+            '<a href="/news/" aria-label="private-value"></a>' +
+            '<a href="/news/"><img alt="Shop"></a>' +
+            '<a href="/news/">  </a>',
+        ),
       )
       html.set(
         '/news/',
-        base +
-          '<meta name="robots" content="noindex"><link rel="canonical" href="https://elsewhere.example/event"><a href="/news/">News</a>',
+        document(
+          '<meta name="robots" content="noindex"><link rel="canonical" href="https://elsewhere.example/event">',
+          '<a href="/news/">News</a>',
+        ),
       )
       const latest = await run()
       const baseUrl = path(a, latest)
@@ -767,7 +779,10 @@ await test('session-bound audit projections retain evidence, template edges and 
     async () => {
       html.set(
         '/',
-        base + '<a href="/missing/">Gone</a><a href="/old/">Moved</a><a href="/failing/">Down</a>',
+        document(
+          '',
+          '<a href="/missing/">Gone</a><a href="/old/">Moved</a><a href="/failing/">Down</a>',
+        ),
       )
       const mixed = await run()
       const baseUrl = path(a, mixed)

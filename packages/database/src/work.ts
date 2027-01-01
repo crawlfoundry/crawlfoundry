@@ -126,8 +126,6 @@ async function inspect(tx: Tx, lease: Lease) {
     allowed &&
     (!(input.render || input.sitemap || input.scope || input.assets) ||
       (job.publicApprovalId !== null && job.approvalId === null)) &&
-    // Resource status runs only for a free, owner-confirmed single public run.
-    (!input.assets || job.price === 0) &&
     // Subdomains belong only to a free, owner-confirmed public HTML crawl of links.
     (!job.subdomains ||
       (job.publicApprovalId !== null &&
@@ -203,6 +201,24 @@ export async function stop(
     sql`SELECT jobs.finish(${lease.id},${lease.generation},${status},${reason},${now},${receipt},${actual})`,
   )
 }
+// Encode bounded slices instead of holding a second report-sized JS string.
+// PostgreSQL still receives a single document in the publishing transaction.
+function reportBytes({ pages, links, ...header }: CrawlData) {
+  const parts = [Buffer.from(JSON.stringify(header).slice(0, -1))]
+  function append(name: string, rows: readonly unknown[]) {
+    parts.push(Buffer.from(',"' + name + '":['))
+    for (let i = 0; i < rows.length; i += 512) {
+      const body = JSON.stringify(rows.slice(i, i + 512)).slice(1, -1)
+      parts.push(Buffer.from(i ? ',' + body : body))
+    }
+    parts.push(Buffer.from(']'))
+  }
+  append('pages', pages)
+  append('links', links)
+  parts.push(Buffer.from('}'))
+  return Buffer.concat(parts)
+}
+
 // Keeps the single checkpoint of a confirmed free public HTML audit. Any other
 // job, effect, generation or lost authorization stores nothing and returns false.
 export async function saveProgress(db: Database, lease: Lease, effectId: string, details: CrawlData) {
@@ -210,7 +226,7 @@ export async function saveProgress(db: Database, lease: Lease, effectId: string,
   if (!report.success || !z.uuid().safeParse(effectId).success) return false
   return db.process(async (tx) => {
     const saved = await tx.execute(
-      sql`SELECT jobs.save_progress(${lease.id},${lease.generation},${effectId},${JSON.stringify(report.data)}::jsonb) AS saved`,
+      sql`SELECT jobs.save_progress(${lease.id},${lease.generation},${effectId},convert_from(${reportBytes(report.data)}::bytea,'UTF8')::jsonb) AS saved`,
     )
     return saved.rows[0]?.saved === true
   })
@@ -269,6 +285,14 @@ export async function resumeCrawl(tx: Tx, lease: Lease, effectId: string) {
   )
   return result.rows[0]?.resumed === true
 }
+// Fetch the next journal window only after consuming the previous one.
+export async function readCrawlBatch(tx: Tx, lease: Lease, effectId: string, start: number) {
+  if (!z.uuid().safeParse(effectId).success || !Number.isInteger(start)) return []
+  const stored = await tx.execute(
+    sql`SELECT entry FROM jobs.crawl_batch(${lease.id},${lease.generation},${effectId},${start}) AS batch(entry)`,
+  )
+  return stored.rows.map(({ entry }) => z.record(z.string(), z.unknown()).parse(entry))
+}
 // The recorded entries of the same open effect in fetch order, for any bound generation.
 export async function readCrawl(tx: Tx, lease: Lease, effectId: string) {
   if (!z.uuid().safeParse(effectId).success) return []
@@ -283,8 +307,8 @@ export async function readCrawl(tx: Tx, lease: Lease, effectId: string) {
 export type CrawlLog = {
   mode: 'links' | 'sitemap' | 'list'
   stop: 'limit' | 'time' | 'throttled' | 'unreachable' | 'skipped' | null
-  paused: number
-  throttled: number
+  paused: number | null
+  throttled: number | null
   blocked: number
   blockedPaths: string[]
   // Pages that failed after their retries, with up to 50 examples (crawl_leniency.sql).
@@ -335,6 +359,11 @@ export async function fillLinkMetrics(db: Database, derive: DeriveLinks, size = 
   }
   return stored
 }
+export async function previousResponse(tx: Tx, lease: Lease, paths: string[]) {
+  const result = await tx.execute(sql`SELECT path,ms FROM jobs.previous_response(
+    ${lease.id},${lease.generation},${sql.param(paths)}::text[])`)
+  return new Map(result.rows.map((r) => [z.string().parse(r.path), z.int().parse(r.ms)]))
+}
 export async function publish(
   tx: Tx,
   lease: Lease,
@@ -382,7 +411,9 @@ export async function publish(
     interrupted,
   })
   if (details) {
-    await tx.execute(sql`SELECT data.store_pages(${lease.id},${JSON.stringify(details)}::jsonb)`)
+    await tx.execute(
+      sql`SELECT data.store_pages(${lease.id},convert_from(${reportBytes(details)}::bytea,'UTF8')::jsonb)`,
+    )
     // Metrics are derived data. A failure leaves the run to the backfill.
     if (links)
       await tx

@@ -8,6 +8,7 @@ import {
 } from '@crawlfoundry/contracts/backlinks'
 import { Button, Check, Dialog, Icon, Loading, Notice, StepDialog } from '@crawlfoundry/ui'
 import type { z } from 'zod'
+import { payerText } from './balance-wording.ts'
 import { usePage } from './context.ts'
 import { MarketLink } from './provider-link.tsx'
 import { isLimit, LimitNotice } from './backlinks-limit.tsx'
@@ -15,7 +16,7 @@ import { longDay, shortDay, useBacklinks, type BacklinkTarget } from './backlink
 import { useCommand } from './feature-state.tsx'
 import { useProfileApi } from './domain-profile-api.ts'
 import { useExpired } from './evidence.tsx'
-import { euro, usdCeiling } from './order-money.tsx'
+import { euro } from './order-money.tsx'
 import { PurchasePreview } from './purchase-preview.tsx'
 import { usePurchasePreference } from './purchase-preference.ts'
 import { soldItems } from './sold-names.ts'
@@ -112,10 +113,9 @@ function CostView({
           amount: amount(cents),
         }))}
         reused={reused.map((label) => ({ label }))}
-        payer={t(own ? 'ppOwnAccess' : value.payer === 'connect' ? 'koConnectedPayer' : 'ppBalanceOf', {
-          name: site.organization,
-        })}
+        payer={payerText(t, value.payer, site.organization)}
         available={value.availableCents ?? (own ? value.budgetCents : null)}
+        limit={value.limit}
         supplier={own && value.supplierUsd ? { maximumUsd: value.supplierUsd } : undefined}
         expiresAt={value.expiresAt}
         blocked={short || limit}
@@ -141,8 +141,15 @@ function CostView({
           }
         />
       )}
-      {limit && (
-        <OwnLimit needed={value.maximumCents} available={value.budgetCents} refused>
+      {!short && (
+        <OwnLimit
+          needed={value.maximumCents}
+          available={value.budgetCents}
+          refused={limit}
+          fits={!limit}
+          limit={value.limit && { ...value.limit, unjudged: true }}
+          raised={again}
+        >
           <Notice tone="amber" title={t('lnLimit')} />
         </OwnLimit>
       )}
@@ -150,9 +157,6 @@ function CostView({
     </div>
   )
 }
-
-const priceText = (own: boolean, value: Offer, locale: 'de' | 'en') =>
-  own && value.supplierUsd ? usdCeiling(value.supplierUsd, locale) : euro(value.maximumCents, locale)
 
 // ---------------------------------------------------------------- packages
 
@@ -348,9 +352,10 @@ export function FetchDialog({
         label: nothing
           ? t('lnDone')
           : value
-            ? t('lnFetchFor', { price: priceText(value.payer === 'supplier', value, locale) })
+            ? t('lnFetchFor', { price: euro(value.maximumCents, locale) })
             : t('lnFetch'),
         icon: nothing ? 'done' : 'refresh',
+        price: value?.maximumCents,
         ready: nothing || (!!value && state.ready && prices.canBuy),
         run: () => (nothing ? state.accept(target.domain) : value && state.buy(value)),
       }}
@@ -429,14 +434,13 @@ export function useReferrerFetch(target: BacklinkTarget, done: () => void) {
               {t('cancel')}
             </Button>
             <Button
-              variant="primary"
+              review={value?.maximumCents}
+              variant={value?.state === 'limit_reached' ? 'plain' : 'primary'}
               icon={busy ? 'loading' : 'refresh'}
               disabled={busy || !state.ready || !value}
               onClick={() => value && state.buy(value)}
             >
-              {value
-                ? t('lnFetchFor', { price: priceText(value.payer === 'supplier', value, locale) })
-                : t('lnFetch')}
+              {value ? t('lnFetchFor', { price: euro(value.maximumCents, locale) }) : t('lnFetch')}
             </Button>
           </div>
         </div>

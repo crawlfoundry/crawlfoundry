@@ -86,7 +86,7 @@
 }
 .bh-pages-header,
 .bh-focus {
-  scroll-margin-block: calc(var(--header) + 32px);
+  scroll-margin-block: calc(var(--header) - var(--clear, 0px) + 32px);
   outline-offset: 3px;
   overflow-wrap: anywhere;
 }

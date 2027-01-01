@@ -6,6 +6,7 @@ import { processAudit } from '@crawlfoundry/core/worker'
 import { samples } from '@crawlfoundry/worker/sample'
 import { publicSite } from '../public-https.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 await test('The operator can verify the exact file and audit a site without a Google account', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
@@ -36,7 +37,7 @@ await test('The operator can verify the exact file and audit a site without a Go
     .getByRole('table', { name: 'Crawl-Verlauf' })
     .getByText('Öffentliche Website über HTTPS', { exact: true })
     .waitFor()
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await click('Audit site over HTTPS')
   await dialog.getByText(/Only a match with the current approval/).waitFor()
   assert.ok(!(await dialog.getByRole('checkbox', { name: /I own this site/ }).isChecked()))

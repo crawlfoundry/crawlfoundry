@@ -1,5 +1,13 @@
 // What the details of an order for local search volume and the notice above a table say about its end.
 import type { Order } from '@crawlfoundry/contracts/orders'
+import type { LocalVolumeOrder } from '@crawlfoundry/contracts/local-volume'
+
+// The newest order can push an older delivery out of the list.
+type Delivery = Pick<LocalVolumeOrder, 'id' | 'delivered'>
+export function newDelivery(before: readonly Delivery[], orders: readonly Delivery[]) {
+  const known = new Set(before.filter((order) => order.delivered > 0).map((order) => order.id))
+  return orders.some((order) => order.delivered > 0 && !known.has(order.id))
+}
 
 type Detail = Extract<Order, { kind: 'localVolume' }>['detail']
 export function volumeHint(

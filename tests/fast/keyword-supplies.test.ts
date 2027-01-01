@@ -7,6 +7,9 @@ import {
   keywordMetricSupplies,
   seRankingSource,
 } from '../../packages/core/src/providers/keyword-supplies.ts'
+import { readDomain } from '../../packages/core/src/providers/domain-supplies.ts'
+import { readIdeas } from '../../packages/core/src/providers/keyword-idea-supplies.ts'
+import { readLinks } from '../../packages/core/src/providers/link-supplies.ts'
 import { prepareKeywordData } from '../../packages/core/src/providers/keyword-data.ts'
 import { exampleRates } from '../keyword-orders.ts'
 import { metrics } from '../keyword-supplier.ts'
@@ -29,6 +32,26 @@ await test('the first supplier stays what it was behind the interface', async ()
   assert.deepEqual(dataforseo.recover(request, raw), prepareKeywordData(request).recover(raw))
   assert.equal(dataforseo.read(request, batch)?.[0]?.metrics?.volume, 40)
   assert.equal(dataforseo.poll, null)
+})
+
+await test('SE Ranking distinguishes explicit null lists from a broken envelope', () => {
+  const links = { domain: 'shop.example', part: 'anchors', day: '2026-01-01', limit: 5 } as const
+  const ideas = { product: 'relatedKeywords', keyword: 'Rose', limit: 5 } as const
+  assert.deepEqual(readDomain('keywords', answered(null)), { value: [], skipped: 0 })
+  const hit = { keyword: 'Rose', position: 1, volume: null }
+  const domain = readDomain('keywords', answered([hit]))
+  assert.ok(Array.isArray(domain?.value) && domain.value.length === 1)
+  assert.deepEqual(readLinks(links, answered({ anchors: null })), { rows: [], skipped: 0 })
+  const anchors = [{ anchor: 'Rose', backlinks: 1 }]
+  assert.deepEqual(readLinks(links, answered({ total_count: null, anchors }))?.rows, anchors)
+  assert.deepEqual(readIdeas(ideas, answered({ keywords: null })), { ideas: [], unreadable: 0 })
+  const keywords = [{ keyword: 'Rose', volume: 5 }]
+  assert.equal(readIdeas(ideas, answered({ total_count: null, keywords }))?.ideas.length, 1)
+  for (const invalid of [{}, { error: 1 }]) {
+    assert.equal(readLinks(links, answered(invalid)), null)
+    assert.equal(readIdeas(ideas, answered(invalid)), null)
+    assert.equal(readDomain('keywords', answered(invalid)), null)
+  }
 })
 
 await test('the second supplier: credits, the balance as receipt and strict reading', async () => {
@@ -64,6 +87,9 @@ await test('the second supplier: credits, the balance as receipt and strict read
   assert.equal(read[0].metrics.cpc, null)
   assert.equal(read[0].metrics.intent, 'commercial')
   assert.deepEqual(read[0].metrics.additionalIntents, ['local'])
+  const absent = { is_data_found: false, keyword: 'hochbeet', volume: null }
+  assert.equal(seranking.read(request, answered([absent]))?.[0]?.state, 'empty')
+  assert.equal(seranking.read(request, answered([]))?.[0]?.state, 'failed')
   const row = { is_data_found: true, keyword: 'hochbeet', volume: 0 }
   assert.equal(seranking.read(request, answered([row]))?.[0]?.metrics?.volume, 0)
   const figures = (intents?: unknown) =>

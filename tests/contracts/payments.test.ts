@@ -157,7 +157,8 @@ await test('a simulated purchase runs from the order to the balance, with and wi
       ),
     )
   const requestId = randomUUID()
-  const made = await order(2000, { requestId, business: false })
+  const returnPath = '/o/studio-nord/funds'
+  const made = await order(2000, { requestId, business: false, returnPath })
   assert.ok(made.ok)
   const after = PaymentSetups.parse(await ok(await operator('/setup')))
   assert.partialDeepStrictEqual(after.find((s) => s.accountId === id)?.steps[0], {
@@ -165,12 +166,28 @@ await test('a simulated purchase runs from the order to the balance, with and wi
     reason: null,
   })
   assert.deepEqual(await order(2000, { requestId }), { ok: false, reason: 'conflict' })
-  const again = await order(2000, { requestId, business: false })
+  const again = await order(2000, { requestId, business: false, returnPath: '/jobs' })
   assert.ok(again.ok)
   assert.equal(again.url, made.url)
   const session = made.url.split('/').at(-1)!
-  const check = async (purchase: string) =>
-    PaymentStatus.parse(await ok(await owner.call(`payments/${purchase}/check`, {})))
+  const check = async (purchase: string, body: object = {}) =>
+    PaymentStatus.parse(await ok(await owner.call(`payments/${purchase}/check`, body)))
+  const cancelled = new URL(String(sim.checkout(session)?.return_url))
+  assert.equal(cancelled.searchParams.get('checkout'), made.id)
+  assert.equal(cancelled.pathname, returnPath)
+  await expectProblem(await owner.call(`payments/${randomUUID()}/check`, {}), 404)
+  const pending = await check(made.id, { claimCelebration: true })
+  assert.partialDeepStrictEqual(pending, {
+    state: 'checking',
+    returnPath,
+    before: null,
+    after: null,
+    paidCents: null,
+    creditedCents: 0,
+    celebrate: false,
+  })
+  for (const field of ['notCharged', 'accountId', 'paymentId', 'session', 'beneficiary'])
+    assert.ok(!(field in pending))
   // Coming back without paying changes nothing.
   assert.equal((await check(made.id)).state, 'checking')
   await delay(300)
@@ -187,6 +204,15 @@ await test('a simulated purchase runs from the order to the balance, with and wi
     ).usable,
     true,
   )
+  const receipt = await check(made.id, { claimCelebration: true })
+  assert.partialDeepStrictEqual(receipt, {
+    paidCents: 2380,
+    creditedCents: 2000,
+    bonusCents: 0,
+    before: { availableCents: start.availableCents },
+    after: { availableCents: start.availableCents + 2000 },
+    celebrate: false,
+  })
   const bought = await view()
   assert.equal(bought.availableCents, start.availableCents + 2000)
   assert.deepEqual([bought.items[0]?.grossCents, bought.items[0]?.refundableCents], [2380, 2000])
@@ -245,6 +271,13 @@ await test('a simulated purchase runs from the order to the balance, with and wi
     v.items.some((i) => i.id === made.id && i.refundedNetCents === 500 && i.pendingCents === 0),
   )
   assert.equal(back.availableCents, start.availableCents + 6500)
+  assert.partialDeepStrictEqual(await check(made.id), {
+    before: receipt.before,
+    after: receipt.after,
+    refundedGrossCents: 595,
+    refundedNetCents: 500,
+    celebrate: false,
+  })
   // Nothing of the other tool arrived, nothing waits for a person.
   assert.equal(PaymentBoard.parse(await ok(await operator())).reviews.length, 0)
 

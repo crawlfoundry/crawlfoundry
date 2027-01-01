@@ -80,8 +80,9 @@ export async function callTool(
 ) {
   const invoke = () => runToolCall(ctx, offered, call, max)
   const saves = offered.find((t) => t.name === call.name)?.effect === 'platform'
-  // The offline check writes nothing and may take long.
-  if (!store.atomicTool || !saves || call.name === 'sandbox_python') return invoke()
+  // The app owns the file transaction. Never hold a worker connection during GitHub reads.
+  if (!store.atomicTool || !saves || call.name === 'sandbox_python' || call.name === 'propose_change')
+    return invoke()
   const before = [...ctx.tasks].map(
     ([id, state]) => [id, { ...state, steps: [...state.steps] }] as const,
   )

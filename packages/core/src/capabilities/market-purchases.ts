@@ -1,4 +1,4 @@
-import type { z } from 'zod'
+import { z } from 'zod'
 import { sample as linkSample } from '@crawlfoundry/contracts/agent/backlinks'
 import { sample as rivalSample } from '@crawlfoundry/contracts/agent/competitors'
 import { sample as domainSample } from '@crawlfoundry/contracts/agent/domains'
@@ -19,7 +19,12 @@ import {
 } from '@crawlfoundry/contracts/agent/market-data'
 import { PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import { CheckModule, checkRowLimit, CheckScope } from '@crawlfoundry/contracts/domain-checks'
+import {
+  CheckModule,
+  checkRowLimit,
+  CheckScope,
+  CheckTerms,
+} from '@crawlfoundry/contracts/domain-checks'
 import { belongsTo } from '@crawlfoundry/contracts/market-snapshots'
 import { Fault } from '../index.ts'
 import { backlinkService } from '../backlinks.ts'
@@ -135,8 +140,9 @@ const backlinks = capability({
 async function checkOffer(
   call: Call<Exclude<Reach, 'connection'>>,
   site: WorkspaceId,
-  { domain, check, parts, rows = 1000, fresh = false }: z.output<typeof DomainCheckPreview>,
+  { domain, check, parts, rows, modules: exact, fresh = false }: z.output<typeof DomainCheckPreview>,
 ) {
+  if (exact && (parts || rows !== undefined)) throw wrong('modules', 'custom')
   const known = check === undefined ? undefined : await linkCheck(call, check)
   const target = known?.domain ?? domain
   if (!target) throw wrong('domain', 'required')
@@ -144,12 +150,14 @@ async function checkOffer(
   const modules = parts?.map((part) => partNames[part]) ?? known?.wanted.map(({ module }) => module)
   const order: DomainCheckOrder = {
     domain: target,
-    modules: CheckScope.shape.modules.parse(
-      [...new Set(modules ?? usualCheckParts.map((part) => partNames[part]))].map((module) => ({
-        module,
-        rows: Math.min(rows, checkRowLimit(CheckModule.parse(module))),
-      })),
-    ),
+    modules:
+      exact ??
+      CheckScope.shape.modules.parse(
+        [...new Set(modules ?? usualCheckParts.map((part) => partNames[part]))].map((module) => ({
+          module,
+          rows: Math.min(rows ?? 1000, checkRowLimit(CheckModule.parse(module))),
+        })),
+      ),
     check: check ?? null,
     fresh,
   }
@@ -158,6 +166,57 @@ async function checkOffer(
     data: await purchaseService(purchases).preview({ actor, site }, 'backlinks.domain_check', order),
   }
 }
+const terms = {
+  right: 'read',
+  output: CheckTerms,
+  idempotent: true,
+  additive: true,
+} as const
+export const linkTerms = capability({
+  ...terms,
+  id: 'backlinks.check_terms',
+  title: { de: 'Preise der Linkprüfung', en: 'Backlink check rates' },
+  text: {
+    de: 'Sieh nach, wer zahlt und was die einzelnen Listen kosten. Kauft nichts.',
+    en: 'Payer and unit rates. Use backlinks_preview for a binding preview. Buys nothing.',
+  },
+  input: z.strictObject({}),
+  rest: { method: 'GET', path: '/domain-checks/rates/current' },
+  untrusted: ['prices'],
+  example: {},
+  async run({ purchases, actor, connection, site }) {
+    const data = await purchaseService(purchases).checkTerms(
+      actor,
+      connection.organizationId,
+      'links',
+      site.id,
+    )
+    return { data }
+  },
+})
+export const aiTerms = capability({
+  ...terms,
+  id: 'ai_visibility.check_terms',
+  title: { de: 'Preise der KI-Prüfungen', en: 'AI check rates' },
+  text: {
+    de: 'Sieh nach, wer zahlt und was die einzelnen Antworten kosten. Kauft nichts.',
+    en: 'Payer and unit rates. Use ai_preview for a binding preview. Buys nothing.',
+  },
+  input: z.strictObject({ checkKind: z.enum(['prompt', 'brand', 'mentions']) }),
+  rest: { method: 'GET', path: '/ai/tools/terms' },
+  untrusted: ['prices'],
+  example: { checkKind: 'brand' },
+  async run({ purchases, actor, connection, site }, { checkKind: kind }) {
+    const data = await purchaseService(purchases).checkTerms(
+      actor,
+      connection.organizationId,
+      kind,
+      site.id,
+    )
+    return { data }
+  },
+})
+
 const checkPrice = {
   right: 'buy',
   title: { de: 'Preis für die Prüfung einer Domain', en: 'Price of the check of a domain' },

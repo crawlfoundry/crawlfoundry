@@ -16,6 +16,8 @@ const HistoryCursor = z
   .regex(/^[1-9][0-9]{0,14}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
 
 export const crawlLogPageSize = 100
+// Rows the app shows and loads at a time.
+export const crawlLogRows = 20
 export const crawlTimelinePoints = 120
 export const crawlRecentLimit = 20
 export const crawlHistoryPageSize = 500
@@ -30,6 +32,11 @@ export const CrawlLogQuery = z.discriminatedUnion('part', [
     auditId: AuditId,
     order: z.enum(['asc', 'desc']).optional(),
     cursor: LogCursor.optional(),
+    // Rows per answer, crawlLogPageSize without it.
+    size: z
+      .string()
+      .regex(/^(?:[1-9][0-9]?|100)$/)
+      .optional(),
   }),
   z.strictObject({ part: z.literal('timeline'), auditId: AuditId }),
   z.strictObject({ part: z.literal('live'), operationId: OperationId }),
@@ -68,8 +75,8 @@ export type CrawlLogPage = z.infer<typeof CrawlLogPage>
 export const CrawlSummary = z.strictObject({
   mode: z.enum(['links', 'sitemap', 'list']),
   stop: z.enum(['limit', 'time', 'throttled', 'unreachable', 'skipped']).nullable(),
-  paused: duration,
-  throttled: amount,
+  paused: duration.nullable(),
+  throttled: amount.nullable(),
   blocked: amount,
   blockedPaths: z.array(z.string().min(1).max(600)).max(4),
   sitemapUnchecked: amount.nullable(),

@@ -99,12 +99,12 @@ export type Profile = {
   >
   rivals?: string[]
   emptyPages?: boolean
+  noVolume?: boolean
   brand?: string
 }
 
 export function profileDocs(p: Profile, now = Date.now()) {
   const r = random(p.seed)
-  const today = iso(now)
   const day = (age: number) => iso(now - age * dayMs)
   const docs: {
     kind: 'domainSnapshot' | 'domainReport' | 'linkReport'
@@ -158,14 +158,14 @@ export function profileDocs(p: Profile, now = Date.now()) {
         },
       ],
       stats: {
-        volume,
+        volume: p.noVolume ? 0 : volume,
         difficulty: Math.round(r() * 90),
         competition: Math.round(r() * 100),
         cpc: { minor: Math.round(20 + r() * 300), currency: 'EUR' as const },
         intent: intents[Math.floor(r() * intents.length)]!,
         trend: [],
       },
-      traffic: Math.round(volume * ctr),
+      traffic: p.noVolume ? 0 : Math.round(volume * ctr),
       branded,
       serpTypes: types,
       serpLinks: { links: 120, domains: 40, rank: Math.round(220 + r() * 220) },
@@ -401,7 +401,7 @@ export function profileDocs(p: Profile, now = Date.now()) {
       rows: Array.from({ length: 18 }, (_, i) => {
         const g = 0.6 + (0.4 * i) / 17
         return {
-          date: monthEnd(18 - i, today),
+          date: monthEnd(18 - i, day(p.ages.linkHistory!)),
           links: Math.round(2400 * p.scale * g),
           domains: Math.round(210 * p.scale * g),
           rank: Math.round((180 + 240 * p.scale) * (0.8 + 0.2 * g)),

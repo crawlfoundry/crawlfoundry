@@ -50,6 +50,7 @@ import {
   placeText,
 } from './search-trends-data.ts'
 import { TrendWindow } from './search-trends-window.tsx'
+import { filterPages } from './paged.tsx'
 
 const kinds = ['research.trends'] as const
 const usual = 'urgency' as const
@@ -331,6 +332,7 @@ function Trends({
   return (
     <>
       <TableFilters
+        pages={filterPages}
         compact
         lead={
           (data.counts.all > 25 || query.text) && (

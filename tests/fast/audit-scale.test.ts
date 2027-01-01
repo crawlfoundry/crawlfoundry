@@ -9,7 +9,8 @@ import {
   auditRunBudget,
   renderPageLimit,
 } from '@crawlfoundry/contracts/audit'
-import { CrawlData } from '@crawlfoundry/contracts/evidence'
+import { CrawlData, runLinkLimit } from '@crawlfoundry/contracts/evidence'
+import { linkRows } from '../../packages/core/src/crawl-evidence.ts'
 import {
   CrawlScope,
   FetchJob,
@@ -22,6 +23,22 @@ import {
 } from '@crawlfoundry/contracts/fetch'
 import { collect, type JournalEntry } from '@crawlfoundry/core/worker'
 import { publicHttpsGateway } from '@crawlfoundry/worker/gateway'
+
+await test('1,000 links on every page share the run budget from page 251 through 5,000', () => {
+  const add = linkRows(5000)
+  const link = { path: '/', placement: 'navigation' as const, flags: 0, anchor: 'Home' }
+  const links = Array.from({ length: 1000 }, () => link)
+  const rows = Array.from({ length: 250 }, (_, i) => add(i, links))
+  assert.equal(rows[0]?.links.length, 1000)
+  rows.push(add(250, links))
+  assert.equal(
+    rows.reduce((sum, row) => sum + row.links.length, 0),
+    runLinkLimit,
+  )
+  for (let i = 251; i < 5000; i++) rows.push(add(i, links))
+  assert.ok(rows.every((row) => row.links.length === 50))
+  assert.equal(links.length, 1000)
+})
 
 const origin = 'https://garten.auditfixture'
 const approval = { approvalId: randomUUID(), version: 1, origin, confirmed: true } as const
@@ -110,6 +127,19 @@ await test('the page limit caps the queue and the run, and every path is fetched
   assert.equal(new Set(requested).size, requested.length)
   assert.ok(requested.length <= 300)
   assert.ok(CrawlData.safeParse(result.details).success)
+  const checkpoint = CrawlData.parse(result.details)
+  assert.equal(checkpoint.pages[0], result.details.pages[0])
+  assert.equal(checkpoint.links, result.details.links)
+  assert.ok(Object.isFrozen(checkpoint.pages[0]?.facts))
+  assert.ok(Object.isFrozen(checkpoint.links[0]?.occurrences[0]))
+  const altered = structuredClone(checkpoint)
+  const page = altered.pages[0]
+  assert.ok(page?.facts)
+  page.facts.titles = -1
+  assert.equal(CrawlData.safeParse(altered).success, false)
+  const [first] = checkpoint.links
+  assert.ok(first)
+  assert.equal(CrawlData.safeParse({ ...checkpoint, links: [first, first] }).success, false)
 })
 
 await test('calendar traps, repeated segments and deep paths are bounded', async () => {
@@ -176,10 +206,92 @@ await test('a continued run replays its journal and fetches no recorded path aga
   const whole = await collect(origin, randomUUID(), 120, fresh.fetch, AbortSignal.timeout(20_000))
   assert.ok(resumed.ok && whole.ok)
   assert.deepEqual(resumed.details, whole.details)
+  const offsets: number[] = []
+  const replay = await collect(
+    origin,
+    run,
+    120,
+    () => assert.fail('refetched'),
+    new AbortController().signal,
+    {
+      journal: {
+        replay: journal.slice(0, 32),
+        read: (seq) => {
+          offsets.push(seq)
+          return Promise.resolve(journal.slice(seq, seq + 32))
+        },
+        record: () => assert.fail('rewrote the prefix'),
+      },
+    },
+  )
+  assert.ok(replay.ok)
+  assert.deepEqual(offsets.slice(0, 3), [32, 64, 96])
+  assert.deepEqual(replay.details, whole.details)
   assert.equal(resumed.coverage, whole.coverage)
   const last = journal.at(-1)
   assert.ok(last && 'checked' in last)
   assert.equal(last.checked, first.requested.length + second.requested.length - repeated.length)
+})
+
+await test('links beyond the queue budget still distinguish content and repeated navigation', async () => {
+  const urls = ['/a', '/b', '/c', '/d', '/bad']
+  const extras = Array.from({ length: 12 }, (_, i) => '<a href="/more-' + i + '">More</a>').join('')
+  const link = '<a href="/bad" rel="nofollow">Bad</a>'
+  const fetch: FetchPage = ({ path }) =>
+    Promise.resolve({
+      ok: true,
+      path,
+      status: path === '/bad' ? 404 : 200,
+      redirects: 0,
+      html: extras + '<nav>' + link + '</nav>' + (path === '/a' ? link : ''),
+    })
+  const run = await collect(origin, randomUUID(), urls.length, fetch, new AbortController().signal, {
+    mode: 'list',
+    urls,
+  })
+  assert.ok(run.ok)
+  const { pages, links } = run.details
+  assert.equal(pages[0]?.facts?.links?.nofollow, 2)
+  assert.equal(pages[0]?.facts?.links?.broken, 1)
+  assert.deepEqual(pages[1]?.facts?.links?.repeated, [
+    { path: '/bad', pages: 3, states: ['nofollow', 'broken'] },
+  ])
+  assert.equal(pages[2]?.facts?.links?.broken, undefined)
+  assert.equal(links.length, 5)
+  assert.equal(CrawlData.safeParse({ ...run.details, pages: pages.slice(0, -1) }).success, false)
+  const copy = structuredClone(run.details)
+  const occurrence = copy.links[0]?.occurrences[0]
+  assert.ok(occurrence)
+  occurrence.flags = 8
+  assert.equal(CrawlData.safeParse(copy).success, false)
+})
+
+await test('a cancelled replay stops between journal batches before another request', async () => {
+  const stop = new AbortController()
+  const entries: JournalEntry[] = []
+  await collect(origin, randomUUID(), 30, site(35).fetch, stop.signal, {
+    journal: {
+      replay: [],
+      record: (seq, entry) => {
+        entries[seq] = structuredClone(entry)
+        return Promise.resolve(true)
+      },
+    },
+  })
+  await assert.rejects(
+    collect(origin, randomUUID(), 30, () => assert.fail('refetched'), stop.signal, {
+      journal: {
+        replay: entries.slice(0, 1),
+        read: (seq) => {
+          assert.equal(seq, 1)
+          stop.abort()
+          return Promise.resolve(entries.slice(seq))
+        },
+        record: () => assert.fail('rewrote the prefix'),
+      },
+    }),
+    { name: 'AbortError' },
+  )
 })
 
 await test('a run ends as partial at its stop time instead of failing', async () => {

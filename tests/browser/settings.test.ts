@@ -7,6 +7,7 @@ import { launch } from './browser.ts'
 import { verifyLayout, accessibility } from './checks.ts'
 import { readHeaders } from '../client.ts'
 import { featureClient, ok } from '../features.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 await test('settings save individual sections, drive the audit dialog and revoke a single read key without persisting it in the browser', async () => {
   await using t = await local({ web: true, worker: false })
@@ -135,8 +136,8 @@ await test('settings save individual sections, drive the audit dialog and revoke
     assert.equal((await read(t.fixture.apiKey)).status(), 200)
     await button('Website · Zugriff').click()
     await navigate('Profil')
-    await click('English')
-    await click('Dark theme')
+    await switchLanguage(page, 'EN')
+    await switchTheme(page, 'dark')
     await verifyLayout(page, 'Account EN mobile')
     assert.deepEqual(errors, [])
   } finally {

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Button, Notice } from '@crawlfoundry/ui'
 import {
   dashboardStart,
@@ -12,6 +12,8 @@ import type {
   SourceFeature,
   Connection,
 } from '@crawlfoundry/contracts/sources'
+import { comparedReport } from './compared-report.ts'
+import type { Against } from './comparison.ts'
 import { displayDate, usePage } from './context.ts'
 import { selectedSpan, showsOverviewPeriod } from './period.ts'
 import { useSiteQuery } from './feature-state.tsx'
@@ -25,6 +27,15 @@ import { needsFetch, olderData, partialReport } from './window-report-data.ts'
 // One automatic fetch per stored state and session. The server bounds the rest:
 // a fresh period answers from its store, a running one refuses a second lease.
 const attempted = new Set<string>()
+
+// The figures of a period stay while another comparison of the same period loads.
+export const periodKey = (request: PeriodRequest | undefined) => [
+  'measurement-period',
+  request && {
+    ...request,
+    part: JSON.stringify([request.feature, request.key, request.span, request.selection]),
+  },
+]
 
 export function useStoredPeriod(
   request: PeriodRequest | undefined,
@@ -44,7 +55,7 @@ export function useStoredPeriod(
   const [error, setError] = useState<unknown>()
   const [issue, setIssue] = useState<SourceFailure>()
   const saved = useSiteQuery(
-    ['measurement-period', request],
+    periodKey(request),
     (signal) => (request ? client.sourcePeriod(request, signal) : Promise.resolve(null)),
     !!request,
   )
@@ -61,6 +72,7 @@ export function useStoredPeriod(
     request?.feature,
     request?.key,
     request?.span,
+    request?.compare,
     request?.selection?.snapshotAt,
     request?.selection?.saved?.at,
     request?.selection?.group,
@@ -186,6 +198,7 @@ export function useWindowReport(
   // Load a missing or outdated period without asking and show what is there meanwhile.
   auto = false,
   sourceStale = false,
+  against: Against = 'previous',
 ) {
   const { search, t, path, site } = usePage()
   const span = selectedSpan(search.zeit) ?? 30
@@ -199,21 +212,53 @@ export function useWindowReport(
       !nativeOnly && !!period && Date.parse(period.from) !== dashboardStart(Date.parse(period.to), span)
     )
   }
-  const request =
-    alternate && periods && !periods.previousAccount
-      ? { feature, key: periods.key, span, refresh: false }
-      : undefined
-  const local = request ? localPeriod(native, span) : undefined
+  const year = against === 'year'
+  const { request, longest } = requests()
+  function requests(): { request?: PeriodRequest; longest?: PeriodRequest } {
+    if (!periods || periods.previousAccount || !(alternate || year)) return {}
+    const own = { feature, key: periods.key, span, refresh: false }
+    return year
+      ? { request: { ...own, compare: 'year' }, longest: { ...own, span: 480 } }
+      : { request: own }
+  }
+  const local = request && alternate ? localPeriod(native, span) : undefined
   const partial = auto && alternate && native ? partialReport(native, span) : undefined
-  const { current, controls, loading, old } = useStoredPeriod(
+  const stored = useStoredPeriod(
     request,
     !!periods?.canRefresh,
     !!local,
     auto ? period?.to : undefined,
     { stale: sourceStale, to: period?.to },
   )
-  const series = current?.series ?? (current || auto ? local : undefined)
-  const report = !alternate ? native : series ? seriesReport(series) : partial
+  // The year before lies in the longest period. It loads itself once and lends its days.
+  const long = useStoredPeriod(
+    longest,
+    // One load at a time, a source answers no second one meanwhile.
+    !!periods?.canRefresh && !stored.loading,
+    false,
+    period?.to,
+  )
+  const { current, loading, old, controls, series } = chosen()
+  function chosen() {
+    const controls = stored.controls ?? long.controls
+    // The source's own report stays on screen, whatever is stored for the comparison.
+    if (!alternate) return { loading: false, old: false, controls }
+    const { current, loading, old } = stored
+    return {
+      current,
+      loading,
+      old,
+      controls,
+      series: current?.series ?? (current || auto ? local : undefined),
+    }
+  }
+  const shown = !alternate ? native : series ? seriesReport(series) : partial
+  const before = stored.current?.comparison
+  const days = long.current?.series
+  const report = useMemo(
+    () => shown && comparedReport(shown, against, before, days),
+    [alternate ? series : native, partial?.current, against, before, days],
+  )
   return {
     report,
     loading,
@@ -253,6 +298,7 @@ export function useSourceWindow(
   source: Connection | null | undefined,
   canRefresh: boolean,
   auto = false,
+  against: Against = 'previous',
 ) {
   const page = usePage()
   const { site } = page
@@ -266,9 +312,13 @@ export function useSourceWindow(
     periods,
     auto,
     !!indicator?.stale,
+    against,
   )
   return {
     ...window,
-    source: source && window.alternate ? { ...source, snapshot: window.report ?? null } : source,
+    source:
+      source && (window.alternate || against !== 'previous')
+        ? { ...source, snapshot: window.report ?? null }
+        : source,
   }
 }

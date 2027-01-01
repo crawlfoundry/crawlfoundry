@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { Button, Icon } from './primitives.tsx'
 
 // The conditions of a table filter: their shape, their words and their inputs.
@@ -11,6 +11,7 @@ export type FilterField =
       id: string
       label: string
       kind: 'range'
+      only?: 'from' | 'to'
       min?: number
       max?: number
       unit?: string
@@ -47,6 +48,15 @@ export type FilterValue =
   | { kind: 'range'; from: number | null; to: number | null; missing?: boolean }
   | { kind: 'choice'; values: string[] }
 export type FilterValues = Record<string, FilterValue>
+// The window never scrolls: the caller shows what does not fit on further pages.
+// steady: always "most" of them, the conditions around the list give way instead.
+export type FilterPages = <T>(part: {
+  items: readonly T[]
+  most: number
+  of?: string
+  steady?: boolean
+  show: (shown: readonly T[]) => ReactNode
+}) => ReactNode
 export type TableFilterText = {
   label: string
   quick: string
@@ -185,6 +195,7 @@ function readNumber(raw: string) {
 export function RangeField({ field, value, set, text }: Part<'range'>) {
   const none = { kind: 'range' as const, from: null, to: null, missing: false }
   const current = value?.kind === 'range' ? value : none
+  const ends = field.only ? [field.only] : (['from', 'to'] as const)
   return (
     <fieldset className="table-filter-field range">
       <legend>{field.label}</legend>
@@ -217,7 +228,7 @@ export function RangeField({ field, value, set, text }: Part<'range'>) {
         </span>
       )}
       <span className="table-filter-inline">
-        {(['from', 'to'] as const).map((end) => (
+        {ends.map((end) => (
           <label key={end} className={'field text' + (field.unit ? ' unit' : '')}>
             <span className="sub">{text[end]}</span>
             <input
@@ -276,10 +287,11 @@ function SingleField({ field, value, set }: Omit<Part<'choice'>, 'text'>) {
   )
 }
 
-export function ChoiceField(part: Part<'choice'>) {
+type Many = Part<'choice'> & { pages: FilterPages; steady?: boolean }
+export function ChoiceField(part: Many) {
   return part.field.single ? <SingleField {...part} /> : <ManyField {...part} />
 }
-function ManyField({ field, value, set, text }: Part<'choice'>) {
+function ManyField({ field, value, set, text, pages, steady = false }: Many) {
   const [find, setFind] = useState('')
   const chosen = value?.kind === 'choice' ? value.values : []
   const wanted = find.trim().toLowerCase()
@@ -303,37 +315,45 @@ function ManyField({ field, value, set, text }: Part<'choice'>) {
           />
         </label>
       )}
-      <span className={'table-filter-choices' + (field.chips ? ' chips' : '')}>
-        {options.map((option) => (
-          <label
-            key={option.value}
-            className={
-              (field.chips ? 'table-choice-chip' : 'check-control table-choice') +
-              (option.look ? ' ' + option.look : '')
-            }
-          >
-            <input
-              type="checkbox"
-              checked={chosen.includes(option.value)}
-              onChange={(e) => {
-                const on = e.currentTarget.checked
-                set({
-                  kind: 'choice',
-                  values: on
-                    ? field.multiple === false
-                      ? [option.value]
-                      : [...chosen, option.value]
-                    : chosen.filter((v) => v !== option.value),
-                })
-              }}
-            />
-            <span>{option.label}</span>
-            {option.count !== undefined && (
-              <b className="table-choice-count">{text.format(option.count)}</b>
-            )}
-          </label>
-        ))}
-      </span>
+      {pages({
+        items: options,
+        most: field.chips ? 12 : steady ? 6 : 8,
+        of: wanted,
+        steady,
+        show: (shown) => (
+          <span className={'table-filter-choices' + (field.chips ? ' chips' : '')}>
+            {shown.map((option) => (
+              <label
+                key={option.value}
+                className={
+                  (field.chips ? 'table-choice-chip' : 'check-control table-choice') +
+                  (option.look ? ' ' + option.look : '')
+                }
+              >
+                <input
+                  type="checkbox"
+                  checked={chosen.includes(option.value)}
+                  onChange={(e) => {
+                    const on = e.currentTarget.checked
+                    set({
+                      kind: 'choice',
+                      values: on
+                        ? field.multiple === false
+                          ? [option.value]
+                          : [...chosen, option.value]
+                        : chosen.filter((v) => v !== option.value),
+                    })
+                  }}
+                />
+                <span>{option.label}</span>
+                {option.count !== undefined && (
+                  <b className="table-choice-count">{text.format(option.count)}</b>
+                )}
+              </label>
+            ))}
+          </span>
+        ),
+      })}
     </fieldset>
   )
 }

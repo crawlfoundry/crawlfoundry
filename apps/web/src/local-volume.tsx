@@ -8,18 +8,19 @@ import type {
 } from '@crawlfoundry/contracts/local-volume'
 import type { Place } from '@crawlfoundry/contracts/market-places'
 import { errorLabel, RequestError } from './api.ts'
+import { seesRest } from './budget-parts.tsx'
+import { payerText } from './balance-wording.ts'
 import { usePage } from './context.ts'
 import { useExpired } from './evidence.tsx'
 import { useCommand } from './feature-state.tsx'
 import { marketNames } from './keyword-dialogs.tsx'
 import { volumeHint } from './local-volume-hint.ts'
 import { useLocalQuote, type LocalSource } from './local-volume-query.ts'
-import { euro, usd } from './order-money.tsx'
+import { euro, Price, supplierAmount } from './order-money.tsx'
 import { PlaceField } from './place-field.tsx'
 import { placeName } from './place-names.ts'
 import { PurchasePreview } from './purchase-preview.tsx'
-import { OwnLimit } from './team-spending-request.tsx'
-import { TopUpButton } from './top-up.tsx'
+import { PriceShort } from './price-short.tsx'
 import { SupplierLink } from './provider-link.tsx'
 
 // A town belongs to one country and language.
@@ -43,7 +44,7 @@ function TownFields({
   const { t, locale } = usePage()
   const languages = new Intl.DisplayNames(locale, { type: 'language' })
   return (
-    <>
+    <div className="stack compact lv-town">
       {!locked && (
         <div className="actions">
           <Select
@@ -70,7 +71,7 @@ function TownFields({
         value={town.place}
         change={(place) => change({ ...town, place })}
       />
-    </>
+    </div>
   )
 }
 
@@ -135,49 +136,47 @@ export function PlaceDialog({
 // What will not be part of the order, named before the purchase.
 function Left({ quote }: { quote: LocalVolumeQuote }) {
   const { t } = usePage()
+  const names =
+    quote.refusedPhrases.join(', ') + (quote.refused > quote.refusedPhrases.length ? ' …' : '')
   return (
-    <>
+    <div className="lv-left">
       {quote.rest > 0 && <p className="sub">{t('lvRest', { count: quote.rest })}</p>}
       {quote.waiting > 0 && <p className="sub">{t('lvWaiting', { count: quote.waiting })}</p>}
       {quote.refused > 0 && (
-        <p className="sub">
-          {t('lvRefused', {
-            count: quote.refused,
-            names:
-              quote.refusedPhrases.join(', ') +
-              (quote.refused > quote.refusedPhrases.length ? ' …' : ''),
-          })}
+        <p className="sub" title={names}>
+          {t('lvRefused', { count: quote.refused, names })}
         </p>
       )}
       {quote.other > 0 && <p className="sub">{t('lvOther', { count: quote.other })}</p>}
-    </>
+    </div>
   )
 }
 
 type Offered = LocalVolumeQuote & { offer: NonNullable<LocalVolumeQuote['offer']> }
 
 // Why the purchase cannot be confirmed right now, in place of a dead button without a word.
-function Stopped({ quote, close }: { quote: Offered; close: () => void }) {
-  const page = usePage()
-  const { t, locale, site, data } = page
+function Stopped({
+  quote,
+  available,
+  renew,
+  close,
+}: {
+  quote: Offered
+  available: number | null
+  renew: () => void
+  close: () => void
+}) {
+  const { t, locale } = usePage()
   const { offer } = quote
   const place = placeName(quote.place, locale)
   if (offer.busy) return <Notice tone="amber" icon="clock" title={t('lvOneAtATime', { place })} />
-  if (!offer.short) return null
-  const payer = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
-  const rest = euro(offer.availableCents, locale)
   return (
-    <OwnLimit needed={offer.maximumCents} available={offer.availableCents} close={close}>
-      <Notice
-        tone="amber"
-        icon="wallet"
-        title={t(offer.short === 'balance' ? 'lvNoBalance' : 'lvNoLimit', { rest })}
-        action={
-          offer.short === 'balance' &&
-          payer && <TopUpButton {...page} view={{ organization: payer }} variant="primary" />
-        }
-      />
-    </OwnLimit>
+    <PriceShort
+      offer={{ ...offer, blocked: offer.short }}
+      available={available}
+      raised={renew}
+      close={close}
+    />
   )
 }
 
@@ -206,6 +205,9 @@ function Offer({
   const payer = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
   const date = (at: number) => new Date(at).toLocaleDateString(locale)
   const own = offer.payer === 'operator' ? offer.pricing : null
+  // An older Connect service does not say whether the rest is hidden.
+  const hidden = offer.limit === undefined ? !seesRest(payer) : offer.limit?.remainingCents === null
+  const available = hidden ? null : offer.availableCents
   return (
     <>
       <PurchasePreview
@@ -221,10 +223,9 @@ function Offer({
             ? { label: t('lvStored', { count: quote.stored, date: date(quote.storedSince) }) }
             : undefined
         }
-        payer={
-          offer.payer === 'operator' ? t('ppOwnAccess') : t('ppBalanceOf', { name: payer?.name ?? '' })
-        }
-        available={offer.availableCents}
+        payer={payerText(t, offer.payer, payer?.name ?? '', offer.simulated)}
+        available={available}
+        limit={{ remainingCents: available }}
         supplier={
           own
             ? {
@@ -235,6 +236,7 @@ function Offer({
         }
         expiresAt={offer.expiresAt}
         blocked={blocked}
+        left={quote.rest + quote.waiting + quote.refused + quote.other > 0 && <Left quote={quote} />}
         note={
           offer.simulated
             ? t('lvPlayed')
@@ -242,8 +244,7 @@ function Offer({
               t('lvBilled') + (offer.payer === 'operator' ? ' ' + t('lvLost') : '')
         }
       />
-      <Left quote={quote} />
-      <Stopped quote={quote} close={close} />
+      <Stopped quote={quote} available={available} renew={renew} close={close} />
       {command.problemIn(close)}
       <div className="actions end">
         <Button onClick={close}>{t('cancel')}</Button>
@@ -260,7 +261,8 @@ function Offer({
           </Button>
         ) : (
           <Button
-            variant="primary"
+            review={offer.id}
+            variant={blocked ? 'plain' : 'primary'}
             icon="place"
             disabled={blocked || command.pending}
             onClick={() =>
@@ -376,7 +378,7 @@ const reasons = {
 
 // The newest order of the shown town, while it is unclear or ended without all of its values.
 export function LocalVolumeNotice({ order }: { order: LocalVolumeOrder }) {
-  const { t, locale } = usePage()
+  const { t, locale, site } = usePage()
   const place = placeName(order.place, locale)
   const reference = t('fvReference', { id: order.id.slice(0, 8) })
   // The same words as the details of the order. Once the search has ended, only they tell.
@@ -405,25 +407,33 @@ export function LocalVolumeNotice({ order }: { order: LocalVolumeOrder }) {
     const price =
       order.actualUsd === null
         ? order.chargedCents !== null && euro(order.chargedCents, locale)
-        : usd(order.actualUsd, locale)
+        : supplierAmount(order.actualUsd, locale, site.eurPerUsd, false, order.chargedCents)
     return (
       <Notice
         icon="info"
         title={t('lvPartly', { count: gaps, place })}
-        description={[
-          [
-            order.withoutValue > 0 && t('lvPartlyNone', { count: order.withoutValue }),
-            order.onlySimilar > 0 && t('lvPartlySimilar', { count: order.onlySimilar }),
-            order.undelivered > 0 && t('lvPartlyMissing', { count: order.undelivered }),
-          ]
-            .filter(Boolean)
-            .join(', ') + '.',
-          price && t('lvPartlyPrice', { price }),
-          order.undelivered > 0 && t('lvPartlyOpen'),
-          reference,
-        ]
-          .filter(Boolean)
-          .join(' ')}
+        description={
+          <Price
+            invoice={
+              order.actualUsd ? { usd: order.actualUsd, charged: true, rate: site.eurPerUsd } : undefined
+            }
+          >
+            {[
+              [
+                order.withoutValue > 0 && t('lvPartlyNone', { count: order.withoutValue }),
+                order.onlySimilar > 0 && t('lvPartlySimilar', { count: order.onlySimilar }),
+                order.undelivered > 0 && t('lvPartlyMissing', { count: order.undelivered }),
+              ]
+                .filter(Boolean)
+                .join(', ') + '.',
+              price && t('lvPartlyPrice', { price }),
+              order.undelivered > 0 && t('lvPartlyOpen'),
+              reference,
+            ]
+              .filter(Boolean)
+              .join(' ')}
+          </Price>
+        }
       />
     )
   }

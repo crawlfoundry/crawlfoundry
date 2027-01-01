@@ -1,8 +1,11 @@
+import { AiPayer } from './ai-payer.ts'
 import { AgentStartReason } from './agent-start-reasons.ts'
 import { z } from 'zod'
+import { visibleIssue, visibleText } from './whitespace.ts'
 import { OrganizationId, PackageId, Revision, Site, WorkspaceId } from './access.ts'
 import { ClientName, ReaderKey } from './settings.ts'
 import { RepositoryCheck } from './repository-selection.ts'
+import { SearchAiValue } from './search-ai.ts'
 import { Day, SearchRowFailure } from './analytics.ts'
 import { reasonEnum, type FailureFamily } from './errors.ts'
 import {
@@ -26,11 +29,7 @@ import {
 export { RepositoryCheck } from './repository-selection.ts'
 export * from './agent-configuration.ts'
 
-// Action Center agents (ADR 0012, decisions 11 to 14). Money in integer EUR
-// cents, times in UTC Unix milliseconds. The raw brief never leaves the
-// server. Public views carry only its summary.
-
-// The same limits as in the configuration of an agent.
+// ADR 0012. Public views expose brief summaries only.
 const at = Agent.shape.createdAt
 const cents = Agent.shape.budgetCents
 const key = z.uuid()
@@ -41,12 +40,13 @@ export const deferralMs = 30 * 86_400_000
 export const impactDays = 28
 export const impactWindowMs = impactDays * 86_400_000
 
-// Who acts in a step or requested a task: agent:<id>, source:<kind>, user:<id> or system.
 export const OriginKind = z.enum([
   'strategist',
   'watcher',
   'agent',
   'site_audit',
+  'answer_lab',
+  'comparison',
   'search_console',
   'rankings',
   'competitors',
@@ -138,7 +138,7 @@ export const WorkBrief = z.strictObject({
   }),
   userInstructions: z
     .array(z.strictObject({ text: text(agentLimits.instruction), by: ActorRef, at }))
-    .max(50),
+    .max(51),
   dismissals: z
     .array(
       z.strictObject({
@@ -222,7 +222,7 @@ export const PulledTask = z.strictObject({
   generation: z.int().positive(),
   leaseUntil: at,
   brief: BriefSummary.extend({
-    userInstructions: z.array(text(agentLimits.instruction)).max(50),
+    userInstructions: z.array(text(agentLimits.instruction)).max(51),
   }),
   // Missing while no profile is confirmed.
   company: CompanyFacts.optional(),
@@ -345,7 +345,8 @@ export const AgentRun = z.strictObject({
 })
 export type AgentRun = z.infer<typeof AgentRun>
 
-export const ProposalState = z.enum(['ready', 'approved', 'superseded', 'withdrawn'])
+// returned: a person asked for changes. It stays readable and nobody can approve it any more.
+export const ProposalState = z.enum(['ready', 'approved', 'returned', 'superseded', 'withdrawn'])
 export type ProposalState = z.infer<typeof ProposalState>
 export const Instruction = z.strictObject({
   steps: z.array(text(1000)).min(1).max(30),
@@ -391,11 +392,10 @@ export const ChangeProposal = z.strictObject({
 export type ChangeProposal = z.infer<typeof ChangeProposal>
 
 export const SearchMetrics = z.strictObject({
+  searchAi: SearchAiValue.optional(),
   clicks: z.number().nonnegative(),
   impressions: z.number().nonnegative(),
-  // Share 0..1. Changes are shown in percentage points.
-  ctr: z.number().min(0).max(1),
-  // Lower is better. Null without impressions.
+  ctr: z.number().min(0).max(1), // Changes in percentage points.
   position: z.number().min(1).nullable(),
 })
 export type SearchMetrics = z.infer<typeof SearchMetrics>
@@ -516,8 +516,6 @@ export const ChangeImpact = z.discriminatedUnion('action', [
 ])
 export type ChangeImpact = z.infer<typeof ChangeImpact>
 
-// Public views ------------------------------------------------------------
-
 export const Requester = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('agent'), agentId: AgentId, type: AgentType }),
   z.strictObject({ kind: z.literal('source'), source: OriginKind }),
@@ -539,6 +537,8 @@ export const AgentWork = z.strictObject({
   steps: z.strictObject({ count: z.int().nonnegative(), handedBack: z.int().nonnegative() }),
   lane: Lane,
   proposed: z.literal(true).optional(),
+  // The last result went back to the agent and there is no newer one.
+  returned: z.literal(true).optional(),
   asks: z.literal(true).optional(),
   plannedAt: at.optional(),
   deferredUntil: at.optional(),
@@ -581,6 +581,8 @@ export const TaskResult = ChangeProposal.pick({
   approvedAt: true,
 }).extend({ actor: ActorRef })
 export type TaskResult = z.infer<typeof TaskResult>
+// Who approved a result despite a conflict with the knowledge. The history names them.
+export const TaskPerson = z.strictObject({ id: z.string().min(1).max(200), name: z.string() })
 // Names behind proposer:<id>.
 export const TaskConnection = z.strictObject({
   id: z.uuid(),
@@ -619,6 +621,7 @@ export const TaskDetail = z.strictObject({
   results: z.array(TaskResult).max(20).default([]),
   links: z.array(TaskLink).max(50).default([]),
   connections: z.array(TaskConnection).default([]),
+  people: z.array(TaskPerson).default([]),
   order: TaskOrder.nullable().default(null),
   // The done task about the same matter that this one follows.
   previous: PreviousTask.nullable().default(null),
@@ -636,10 +639,12 @@ export const StartTask = z.union([
       key,
       direct: directApproval.optional(),
       connect: directApproval.optional(),
+      wallet: directApproval.optional(),
       repositoryCheck: RepositoryCheck.extend({ confirmed: z.literal(true) }).optional(),
     })
     .refine((command) => !command.repositoryCheck || !!command.direct)
-    .refine((command) => !command.direct || !command.connect),
+    .refine(({ direct, connect, wallet }) => [direct, connect, wallet].filter(Boolean).length <= 1)
+    .refine(({ wallet, maximumCents }) => !wallet || (maximumCents > 0 && maximumCents <= 500)),
 ])
 export type StartTask = z.infer<typeof StartTask>
 export const StartQuote = z.strictObject({
@@ -647,15 +652,23 @@ export const StartQuote = z.strictObject({
   repositoryCheck: RepositoryCheck.optional(),
   direct: directApproval.extend({ model: ModelName, ...AgentRates.shape }).optional(),
   connect: directApproval.extend(AgentConnectQuote.shape).optional(),
+  wallet: directApproval
+    .extend({
+      payer: z.literal('wallet'),
+      model: ModelName,
+      markupPercent: z.literal(50),
+      rates: AgentConnectQuote.shape.rates.unwrap(),
+    })
+    .optional(),
   agentId: AgentId,
   plannedAt: at.nullable(),
   maximumCents: cents,
   availableCents: z.int().nonnegative(),
 })
 export type StartQuote = z.infer<typeof StartQuote>
-// replyTo names the question this answers.
 export const AddInstruction = z.strictObject({
-  text: text(agentLimits.instruction),
+  // An instruction wakes an agent and costs a run, so it has to say something.
+  text: text(agentLimits.instruction).refine(visibleText, visibleIssue),
   key,
   replyTo: z.int().positive().optional(),
 })
@@ -759,18 +772,7 @@ export const RemoveTask = z.strictObject({
   key,
 })
 export type RemoveTask = z.infer<typeof RemoveTask>
-export const ReviewTask = z.strictObject({
-  proposalId: ProposalId,
-  briefVersion: z.int().positive(),
-  revision: Revision,
-})
-export type ReviewTask = z.infer<typeof ReviewTask>
-export const TaskReview = z.strictObject({ key, expiresAt: at })
-export const ApproveTask = z.discriminatedUnion('target', [
-  z.strictObject({ target: z.literal('start'), key }),
-  ReviewTask.extend({ target: z.literal('result'), ...TaskReview.shape }),
-])
-export type ApproveTask = z.infer<typeof ApproveTask>
+export { ApproveTask, ReviewTask, TaskReview } from './task-approval.ts'
 
 export const AvailableModel = z.strictObject({
   provider: ModelProvider,
@@ -839,7 +841,13 @@ export const PlaceBlock = z.enum([
   'device_lost',
   'device_error',
 ])
+const sourceOption = z.strictObject({
+  kind: AgentSource,
+  ready: z.boolean(),
+  blockedBy: z.array(SourceBlock).max(16),
+})
 export const AgentReadiness = z.strictObject({
+  personalPayer: AiPayer.optional(),
   organizationId: OrganizationId,
   checkedAt: at,
   reason: AgentStartReason.nullable().optional(),
@@ -850,16 +858,7 @@ export const AgentReadiness = z.strictObject({
     recommended: AgentSource,
     revision: Revision,
     canChange: z.boolean(),
-    options: z
-      .array(
-        z.strictObject({
-          kind: AgentSource,
-          ready: z.boolean(),
-          blockedBy: z.array(SourceBlock).max(16),
-        }),
-      )
-      .min(1)
-      .max(2),
+    options: z.array(sourceOption).min(1).max(2),
   }),
   place: z.strictObject({
     kind: Environment,
@@ -953,8 +952,6 @@ export const EvidenceKind = z.enum([
   'impact',
 ])
 export type EvidenceKind = z.infer<typeof EvidenceKind>
-
-// Schedule ------------------------------------------------------------------------
 
 // Why an agent with a confirmed schedule does not start, or what became of its
 // latest planned time. Limits are checked again before each start.

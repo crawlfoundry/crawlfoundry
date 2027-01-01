@@ -3,7 +3,10 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { policy, startAudit } from '@crawlfoundry/core'
-import { setup, standard } from '../setup.ts'
+import { ComparisonJob, comparisonOutput } from '@crawlfoundry/contracts/content-comparison'
+import { contentComparison, trash } from '@crawlfoundry/database'
+import { moduleCommand, moduleQuery } from '../../packages/core/src/modules.ts'
+import { setup, standard, type TestSystem } from '../setup.ts'
 import {
   blocks,
   broken,
@@ -34,6 +37,129 @@ await test('every table has a rule and a new one without a rule is reported', as
 await test('every rule is a valid statement and reads only its own website', async () => {
   await using t = await setup()
   assert.deepEqual(await broken(t), [])
+  const rules = await t.admin.query<{ relation: string }>(`SELECT relation FROM app.erasure_rule
+    WHERE relation IN ('jobs.answer_lab_part','jobs.answer_lab','data.answer_lab_text','data.answer_lab_check','data.answer_lab',
+      'jobs.plan_text','jobs.person_order','jobs.content_comparison_part','jobs.content_comparison_page',
+      'data.content_comparison','jobs.comparison_purchase')
+      AND mode='erase' AND site='workspace_id=$1' AND organization='organization_id=$1' ORDER BY position`)
+  assert.deepEqual(
+    rules.rows.map((r) => r.relation),
+    [
+      'jobs.answer_lab_part',
+      'jobs.answer_lab',
+      'data.answer_lab_text',
+      'data.answer_lab_check',
+      'data.answer_lab',
+      'jobs.plan_text',
+      'jobs.person_order',
+      'jobs.content_comparison_part',
+      'jobs.content_comparison_page',
+      'data.content_comparison',
+      'jobs.comparison_purchase',
+    ],
+  )
+})
+
+await test('comparison admission, queue generations and closure stay with the original website', async () => {
+  await using t = await setup()
+  const { a, b, owner, reader, other, c, foreignOrg, org } = t.fixture
+  const input: contentComparison.Admission = {
+    request: randomUUID(),
+    previewId: randomUUID(),
+    maximumCents: 0,
+    method: 'words',
+    action: {
+      action: 'start',
+      phrase: 'Preis',
+      market: 'DE',
+      language: 'de',
+      device: 'mobile',
+      assistants: [],
+      location: null,
+      ownChoice: null,
+    },
+    parts: [
+      {
+        operationId: randomUUID(),
+        kind: 'serp',
+        provider: null,
+        state: 'skipped',
+        reason: 'no_results',
+        orderRef: null,
+        sourceId: null,
+        sourceVersion: null,
+      },
+    ],
+  }
+  const start = (actor: typeof owner, admission = input) =>
+    moduleCommand('content', t.app, actor, a, (tx, s, queue) =>
+      contentComparison.admit(tx, s, queue, admission),
+    )
+  await assert.rejects(start(reader))
+  const { id } = await start(owner)
+  assert.deepEqual(await start(owner), { id, created: false })
+  const read = (actor: typeof owner, site: typeof a) =>
+    moduleQuery('content', t.app, actor, site, comparisonOutput.read, (tx, s) =>
+      contentComparison.read(tx, s, 'read', { id }),
+    )
+  const view = await read(owner, a)
+  assert.equal(view.number, 1)
+  assert.equal('buyerHash' in view, false)
+  assert.equal('orderRef' in view.parts[0]!, false)
+  await assert.rejects(read(owner, b))
+  await assert.rejects(read(other, c))
+  await assert.rejects(
+    moduleCommand('content', t.app, owner, b, (tx, s) =>
+      contentComparison.change(tx, s, 'stop', { id }),
+    ),
+  )
+  const parked = await start(owner, {
+    ...input,
+    request: randomUUID(),
+    previewId: randomUUID(),
+    parts: input.parts.map((p) => ({ ...p, operationId: randomUUID() })),
+  })
+  await moduleCommand('content', t.app, owner, a, (tx, s) =>
+    contentComparison.change(tx, s, 'remove', { id: parked.id }),
+  )
+  const archived = await moduleQuery('content', t.app, owner, a, comparisonOutput.list, (tx, s) =>
+    contentComparison.forExport(tx, s, 'list', { page: 1 }),
+  )
+  assert.deepEqual(
+    archived.rows.map((r) => r.id),
+    [id],
+  )
+  const entry = await t.admin.query<{ id: string }>(
+    "SELECT id FROM app.trash_entry WHERE workspace_id=$1 AND kind='content.comparison' AND item=$2",
+    [a, parked.id],
+  )
+  await moduleCommand('content', t.app, owner, a, (tx, s) => trash.restore(tx, s, entry.rows[0]!.id))
+  const restored = await moduleQuery('content', t.app, owner, a, comparisonOutput.read, (tx, s) =>
+    contentComparison.read(tx, s, 'read', { id: parked.id }),
+  )
+  assert.equal(restored.state, 'stopped')
+  const { rows } = await t.admin.query<{ job: unknown }>(
+    `SELECT jobs.comparison_job(r) AS job
+    FROM data.content_comparison r WHERE r.workspace_id=$1 AND r.id=$2`,
+    [a, id],
+  )
+  const job = ComparisonJob.parse(rows[0]!.job)
+  const worker = await t.worker()
+  try {
+    for (const wrong of [
+      { workspaceId: b },
+      { organizationId: foreignOrg },
+      { generation: randomUUID() },
+    ]) {
+      assert.equal(await contentComparison.step(worker, { ...job, ...wrong }, 'claim', {}), null)
+    }
+    assert.equal((await contentComparison.step(worker, job, 'claim', {}))?.run.id, id)
+    await change(t, owner, org, { kind: 'site', target: a, action: 'archive' })
+    assert.equal(await contentComparison.step(worker, job, 'next', { state: 'asking' }), null)
+    assert.equal((await read(owner, a)).state, 'stopped')
+  } finally {
+    await worker.close()
+  }
 })
 
 await test('an archived website is readable but closed, a scheduled one is gone', async () => {
@@ -97,11 +223,37 @@ await test('an archived organization closes its websites and its own data, not t
   assert.deepEqual(await open(other.subject), [true])
 })
 
+async function seedReportQuestion(t: TestSystem) {
+  const { a, org, reader } = t.fixture
+  const report = randomUUID()
+  await t.admin.query(
+    `INSERT INTO data.document(workspace_id,id,kind,title,body,fingerprint,created_at,updated_at)
+      VALUES($1,$2,'report','Bericht',$3,$4,1,1)`,
+    [
+      a,
+      report,
+      {
+        kind: 'report',
+        language: 'de',
+        period: { from: '2026-11-01', to: '2026-11-30' },
+        sections: [{ chapter: 'audit', heading: 'Ergebnis', text: 'Stabil' }],
+      },
+      hash,
+    ],
+  )
+  await t.admin.query(
+    `INSERT INTO app.report_answer(organization_id,workspace_id,document_id,revision,release_key,user_id,kind,slot,question,at)
+      VALUES($1,$2,$3,0,$4,$5,'question',1,'KANARIENVOGEL?',1)`,
+    [org, a, report, hash, reader.subject],
+  )
+}
+
 await test('erasing one website leaves nothing of it and nothing else changes', async () => {
   await using t = await setup()
   const { a, b, org, owner } = t.fixture
   await fill(t)
   assert.ok((await traces(t, ['KANARIENVOGEL', 'garten.example'])).length > 3)
+  await seedReportQuestion(t)
   const other = await snapshot(t, b)
   const id = await due(t, 'site', a, org, owner.subject)
   // Small batches and an interruption in the middle of a step.
@@ -340,6 +492,14 @@ await test('an account closes all access for the period, can stay and then goes'
   await using t = await setup({ passwordHash: hash })
   const { b, owner, reader } = t.fixture
   await operator(t, owner.subject)
+  await seedReportQuestion(t)
+  await t.admin.query(
+    `INSERT INTO app.report_answer(organization_id,workspace_id,document_id,revision,release_key,user_id,kind,slot,at,seen)
+     SELECT a.organization_id,a.workspace_id,a.document_id,a.revision,a.release_key,$1,'approve',0,1,ARRAY[m.incarnation]
+     FROM app.report_answer a JOIN app.membership m ON m.organization_id=a.organization_id AND m.user_id=a.user_id
+     WHERE a.user_id=$2`,
+    [owner.subject, reader.subject],
+  )
   const { rows } = await t.admin.query<{ email: string }>('SELECT email FROM auth."user" WHERE id=$1', [
     reader.subject,
   ])
@@ -365,6 +525,14 @@ await test('an account closes all access for the period, can stay and then goes'
   const id = (await t.admin.query<{ id: string }>("SELECT id FROM app.closure WHERE kind='person'"))
     .rows[0]!.id
   assert.equal((await erase(t, id)).state, 'erased')
+  assert.equal(
+    (await t.admin.query('SELECT FROM app.report_answer WHERE user_id=$1', [reader.subject])).rowCount,
+    0,
+  )
+  assert.deepEqual(
+    (await t.admin.query('SELECT seen FROM app.report_answer WHERE user_id=$1', [owner.subject])).rows,
+    [{ seen: [] }],
+  )
   assert.deepEqual(
     (await traces(t, [rows[0]!.email])).filter((x) => !x.startsWith('app.closure ')),
     [],

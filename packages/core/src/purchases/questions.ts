@@ -1,10 +1,11 @@
 import {
+  ExplorationPreview,
   QuestionsOrder,
   QuestionsWish,
   type QuestionRun,
 } from '@crawlfoundry/contracts/agent/ai-visibility'
 import type { Payer } from '@crawlfoundry/contracts/agent/purchases'
-import type { VisibilityProvider } from '@crawlfoundry/contracts/visibility'
+import { ExplorationOrder, type VisibilityProvider } from '@crawlfoundry/contracts/visibility'
 import {
   purchaseCover,
   visibilityBrand,
@@ -27,6 +28,51 @@ type Questions = QuestionRun['questions']
 type Group = { questions: Questions; providers: VisibilityProvider[] }
 type Priced = Awaited<ReturnType<QuestionDesk['priceRun']>>
 type Run = { questions: Questions; price: Priced }
+
+// An exploration keeps the receipt and answers, without creating a watched question.
+export const ownModels = ({ questions: open }: PurchaseDeps) => {
+  const desk = () => open?.() ?? notConfigured()
+  return purchaseSource({
+    kind: 'ai_visibility.exploration',
+    input: ExplorationPreview,
+    order: ExplorationOrder.extend({ providers: ExplorationPreview.shape.providers }),
+    offer: ({ db, actor, site }, wish) =>
+      moduleCommand('visibility', db, actor, site, async (tx, s) => {
+        const { quote, lines } = await desk().priceExploration(tx, s, wish)
+        const { approval, totalMaximumCents, priceVersion } = quote
+        const { text, brand, market, language } = wish
+        const cost = answerTotals(lines, totalMaximumCents + approval.externalMaximumCents)
+        const { availableCents, coveredCents } = await purchaseCover(tx, s, totalMaximumCents)
+        const short = coveredCents < totalMaximumCents || quote.availableCents < totalMaximumCents
+        return {
+          ...cost,
+          exploration: { text, brand, market, language, models: quote.lines.map((line) => line.model) },
+          certain: true as const,
+          expiresAt: approval.expiresAt,
+          reused: { count: 0, times: [] },
+          running: [],
+          quotes: [],
+          needs: [],
+          availableCents: cost.payer === 'wallet' ? availableCents : null,
+          blocked: short ? ('balance' as const) : !quote.affordable ? ('limit' as const) : null,
+          order: {
+            ...wish,
+            action: 'explorer-run' as const,
+            confirmed: true as const,
+            approval,
+            request: approval.request,
+            priceVersion,
+            maximumCents: totalMaximumCents,
+            profiles: quote.lines.map((line) => line.profile),
+          },
+        }
+      }),
+    accept: ({ db, actor, site }, order) =>
+      purchaseCommand('visibility', db, actor, site, (tx, s) =>
+        desk().acceptExploration(tx, s, actor, order),
+      ),
+  })
+}
 
 // Saved questions, asked now. One run holds the questions that go to the same assistants.
 export const savedQuestions = ({ questions: open }: PurchaseDeps) => {
@@ -170,13 +216,21 @@ function totals(runs: Run[]) {
   const lines = runs.flatMap(({ questions, price }) =>
     price.lines.map((line) => ({ ...line, count: questions.length })),
   )
+  return answerTotals(
+    lines,
+    runs.reduce((sum, { price }) => sum + price.cents, 0),
+  )
+}
+export function answerTotals(
+  lines: (Priced['lines'][number] & { count: number })[],
+  maximumCents: number,
+) {
   const [payer = 'wallet', ...others] = new Set<Payer>(
     lines.flatMap((line) => (line.payer ? [line.payer] : [])),
   )
   // One purchase has one payer.
   if (others.length)
     throw new Fault('invalid_request', { fields: [{ path: 'providers', issue: 'several_payers' }] })
-  const maximumCents = runs.reduce((sum, { price }) => sum + price.cents, 0)
   let micros = 0
   const items = [...new Set(lines.map(({ provider }) => provider))].map((provider) => {
     const same = lines.filter((line) => line.provider === provider)

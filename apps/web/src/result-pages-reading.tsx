@@ -164,7 +164,7 @@ export function ResultReading({
 function Hits({ page, again }: { page: ResultPage; again: () => void }) {
   const { t, site } = usePage()
   const { results, measuredAt } = page
-  if (!results.length) {
+  if (!results.length && !page.unknown?.length) {
     const fetching = page.running
     const text = fetching
       ? 'srpFetching'
@@ -190,12 +190,15 @@ function Hits({ page, again }: { page: ResultPage; again: () => void }) {
   return (
     <>
       <h3 className="srp-head">
-        {t('srpHits', { count: results.length })}
+        {t('srpHits', { count: results.length + (page.unknown?.length ?? 0) })}
         <span>
           {t('srpOwn')} <OwnPosition {...page} />
         </span>
       </h3>
       <SearchedNote searched={page.searched} />
+      {page.unknown?.length && (
+        <p className="sub">{t('srpUnknownPlaces', { places: page.unknown.join(', ') })}</p>
+      )}
       <ol className="srp-hits">
         {results.map((hit, index) => (
           <li key={index} className={hit.own ? 'own' : undefined}>
@@ -212,7 +215,11 @@ function Hits({ page, again }: { page: ResultPage; again: () => void }) {
 function Beside({ page, lookUp }: { page: ResultPage; lookUp: (phrase: string) => void }) {
   const { t, site } = usePage()
   // Nothing was looked up, or its details are gone.
-  if (!page.results.length && (page.running || page.expired || !page.measuredAt))
+  if (
+    !page.results.length &&
+    !page.unknown?.length &&
+    (page.running || page.expired || !page.measuredAt)
+  )
     return <CardEmpty text={t('srpLater')} shape="rows" />
   const { types } = page
   const none = <p className="sub">{t('srpNothingHere')}</p>

@@ -1,3 +1,4 @@
+import type { Compact } from '../display/compact.ts'
 import { contrastOnWhite, textContrast } from '@crawlfoundry/contracts/contrast'
 import { bars, lines } from '../display/charts.ts'
 import { h, type Child } from '../display/dom.ts'
@@ -149,7 +150,7 @@ function metrics({ t }: V, layout: Layout, list: NonNullable<Section['metrics']>
       { key: 'value', title: t('current'), number: true, cell: ({ value }) => h('b', null, value) },
       { key: 'change', title: t('changed'), number: true, cell: ({ change }) => change ?? '–' },
     ]
-    return across(t('value'), table(columns, list, { label: t('value'), id: ({ label }) => label }))
+    return across(t('value'), table(columns, list, { label: t('value') }))
   }
   return h(
     'dl',
@@ -204,7 +205,7 @@ function rowsOf({ t }: V, heading: string, { columns, rows, total }: NonNullable
     return { key: String(index), title, ...(digits && { number: true }), cell: (row) => row[index] }
   })
   return [
-    across(heading, table(list, rows, { label: heading, id: (row) => row.join() })),
+    across(heading, table(list, rows, { label: heading })),
     total > rows.length && h('p', { class: 'sub' }, t('rows', { count: total })),
   ]
 }
@@ -566,7 +567,7 @@ const options = (view: V, answer: Answer<Options>, go: Go): Paint => {
 }
 
 // A report as the client will see it. It is saved as a draft at most and never sent from here.
-export default display({
+export default /* @__PURE__ */ display({
   shows: ['reports_get'],
   calls: ['reports_get', 'reports_save'],
   words,
@@ -580,3 +581,20 @@ export default display({
       return () => plainCard(view, answer)
     }),
 })
+
+export const compact: Compact = (answer, { t }) => {
+  const { sections, title } = typed<Preview | Content>(answer).data
+  const visible = (sections ?? []).filter((section) => !section.withheld)
+  const chart = visible.find((section) => section.chart?.series.length)?.chart
+  const series = chart?.series[0]
+  if (chart && series) {
+    const trend = chart.labels.map((label, index) => [label, series.values[index]] as const)
+    return { title, label: t('day'), metric: series.name, trend, rows: trend.slice(-5).reverse() }
+  }
+  return {
+    title: title ?? t('report'),
+    label: t('chapter'),
+    metric: t('metrics'),
+    rows: visible.map((section) => [section.heading, section.metrics?.length ?? 0]),
+  }
+}

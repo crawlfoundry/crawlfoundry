@@ -219,7 +219,8 @@ await test('independent MCP runners share durable dispatch and approval fences',
       }
       const proof = await lab.api('/tasks/' + id + '/review', params)
       assert.equal(proof.status, 200)
-      return { ...params, target: 'result' as const, ...TaskReview.parse(await proof.json()) }
+      const { key, expiresAt } = TaskReview.parse(await proof.json())
+      return { ...params, target: 'result' as const, key, expiresAt }
     }
     const approve = (id: string, input: object) => lab.api('/tasks/' + id + '/approve', input)
     const approval = await review(aId, aRun)

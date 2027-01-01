@@ -5,11 +5,8 @@ import { changeQuestions, countAnswers, storeDocument, trashService } from '@cra
 import type { Prepared } from './prepared.ts'
 
 const code = 'the reason as a code of this server, never a sentence'
-const label = 'the name of an assistant this server knows'
 // Free texts nobody else can write (tests/capabilities/untrusted.test.ts), by capability and path.
 export const plainTexts: Record<string, Record<string, string>> = {
-  'ai_visibility.providers': { 'assistants.label': label },
-  'ai_visibility.explorations': { 'items.results.label': label },
   'ai_visibility.runs': { 'items.reason': code },
   'ai_visibility.run': { reason: code },
   'ai_visibility.run_cancel': { reason: code },
@@ -133,7 +130,96 @@ export async function bought(
   )
 }
 
+export async function earlierAnswer(
+  { admin, site, org, customer }: Prepared,
+  id: string,
+  response: string,
+  links: string[] = [],
+) {
+  const local = {
+    ...{ provider: 'local', label: 'Local', model: 'local', state: 'completed', response },
+    ...{
+      citations: links,
+      sources: links.slice(1),
+      followUps: [],
+      brands: [],
+      mentioned: false,
+      cited: false,
+    },
+    ...{ maximumCents: 0, chargedCents: 0, actualUsd: null },
+  }
+  await admin.query(
+    `INSERT INTO data.visibility_exploration
+     (id,workspace_id,organization_id,customer_id,actor,request,prompt_text,brand,market,language,
+      providers,maximum_cents,charged_cents,state,results,created_at)
+     VALUES ($1,$2,$3,$4,'test',gen_random_uuid(),'Rosen?','Garten','DE','de','[]',0,0,'completed',$5,$6)`,
+    [
+      id,
+      site,
+      org,
+      customer,
+      JSON.stringify([
+        local,
+        {
+          ...local,
+          provider: 'google_ai_mode',
+          response: 'Withheld',
+          citations: ['https://hidden.example/'],
+        },
+      ]),
+      Date.now(),
+    ],
+  )
+}
+
+export const labId = 'a0000000-0000-4000-8000-00000000c341'
+
+// A completed check with pasted text and no dependency on a supplier or worker.
+export async function labRows({ admin, owner, site, org, customer }: Prepared, count = 1) {
+  if (owner.kind !== 'session') throw new Error('Owner required')
+  const question = 'Wann blühen die Wildrosen?'
+  const page = 'https://garten.example/rosen'
+  const quote = 'Das hängt bei Wildrosen von der Sorte ab.'
+  const input = { question: { text: question }, own: { kind: 'text', text: quote }, target: page }
+  const sources = {
+    root: 'https://garten.example',
+    answers: {},
+    words: [],
+    searches: [],
+    readings: [],
+    pages: [{ key: page, url: page, own: true }],
+    target: page,
+  }
+  const at = Date.now()
+  const ref = { page, from: 0, to: quote.length }
+  const result = {
+    found: {
+      state: 'unmeasured',
+      measured: 0,
+      found: 0,
+      answers: { cited: 0, of: 0 },
+      searches: [{ search: 0, state: 'unmeasured', position: null, depth: 0 }],
+      next: 'measure',
+    },
+    fit: [{ search: 0, place: 1, selected: true, state: 'partial' }],
+    proof: [
+      { ...ref, id: 'p1', version: 'v1', own: true, quote, at, search: 0, rank: 1, selected: true },
+    ],
+    gaps: [{ kind: 'unclear', search: 0, here: { ...ref, passage: 'p1', text: quote }, there: null }],
+    skipped: [],
+  }
+  await admin.query(
+    `INSERT INTO data.answer_lab(workspace_id,organization_id,customer_id,id,number,request,actor,revision,
+      question,target,market,language,device,rule,request_hash,input,sources,result,state,created_at,expires_at,removed)
+     SELECT $1,$2,$3,CASE WHEN n=1 THEN $4::uuid ELSE gen_random_uuid() END,app.next_number($1,'answer_lab'),k,$5,1,$6,$7,'DE','de','desktop',
+      1,repeat('e',64),$8::jsonb||jsonb_build_object('request',k),$9,$10,'ready',$11::bigint-n,$11::bigint+3600000,false
+     FROM (SELECT n,gen_random_uuid() k FROM generate_series(1,$12::int) n) series`,
+    [site, org, customer, labId, owner.subject, question, page, input, sources, result, at, count],
+  )
+}
+
 export async function prepare(t: Prepared) {
+  await earlierAnswer(t, sample.exploration, 'Rosen blühen im Sommer.')
   const { admin, app, owner, site, org } = t
   if (owner.kind !== 'session') throw new Error('Owner required')
   const store = (id: string, title: string, body: SaveDocument['body']) =>
@@ -252,6 +338,7 @@ export async function prepare(t: Prepared) {
 
   for (const number of [sample.check, sample.spareCheck, sample.deletedCheck])
     await aiCheck(t, { number })
+  await aiCheck(t, { number: sample.topicCheck, mentions: true })
   await aiCheck(t, { number: sample.runningCheck, state: 'running' })
   await trash.organization.put(owner, org as OrganizationId, {
     ...{ kind: 'ai_visibility.check', items: [String(sample.deletedCheck)] },

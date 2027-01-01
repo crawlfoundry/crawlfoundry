@@ -22,6 +22,9 @@ const kinds: Names<RunKind> = {
   companyBrief: { de: 'Text über die Firma', en: 'Text about the company' },
   reviewAnswer: { de: 'Antwort auf eine Rezension', en: 'Answer to a review' },
   websiteAnalysis: { de: 'Auswertung der Website', en: 'Website analysis' },
+  answerLab: { de: 'KI-Such-Labor', en: 'AI search lab' },
+  contentComparison: { de: 'Content-Vergleich', en: 'Content comparison' },
+  studyWording: { de: 'Texte der Tiefenanalyse', en: 'Texts of the deep analysis' },
   area: { de: 'Lokale Rankings', en: 'Local rankings' },
   discovery: { de: 'Keyword-Recherche', en: 'Keyword research' },
   agent: { de: 'Agent', en: 'Agent' },
@@ -109,7 +112,7 @@ const columns: ExportColumn<Run>[] = [
   },
   {
     key: 'charged_eur',
-    label: { de: 'Berechnet (EUR)', en: 'Charged (EUR)' },
+    label: { de: 'Abrechnung oder Budgetverbrauch (EUR)', en: 'Charge or budget used (EUR)' },
     kind: 'number',
     value: (run) => euros(run.cost.chargedCents),
   },
@@ -122,24 +125,40 @@ const columns: ExportColumn<Run>[] = [
 ]
 
 // All orders and runs of the organization, with the filters of the list.
-export const runExports = (db: Database) => {
+export const runExports = (db: Database, mayBuy?: (area: NonNullable<Run['area']>) => boolean) => {
   const { organization } = runService(db)
   return [
     exportSource({
       kind: 'automation.runs',
       level: 'organization',
-      filter: OrganizationRunQuery.omit({ limit: true, cursor: true }),
+      filter: OrganizationRunQuery.omit({ limit: true, cursor: true, ownConnection: true }),
       open: ({ actor, owner, filter }) => ({
         file: 'runs',
         columns,
-        json: (run: Run) => run,
-        pages: cursorPages((cursor) =>
-          organization.list(actor, organizationOf(owner), {
+        // Keep the reference to a second measurement even when its price is private.
+        json: (run: Run) =>
+          run.second && actor.kind !== 'session' && !(run.area && mayBuy?.(run.area))
+            ? { ...run, second: { ...run.second, maximumCents: null, chargedCents: null } }
+            : run,
+        pages: cursorPages(async (cursor) => {
+          const page = await organization.list(actor, organizationOf(owner), {
             ...filter,
             limit: 200,
             ...(cursor && { cursor }),
-          }),
-        ),
+          })
+          if (actor.kind !== 'session') {
+            for (const run of page.items) {
+              if (run.area && mayBuy?.(run.area)) continue
+              run.cost = {
+                maximumCents: null,
+                chargedCents: null,
+                reservedCents: null,
+                supplierUsd: null,
+              }
+            }
+          }
+          return page
+        }),
       }),
     }),
   ]

@@ -311,7 +311,7 @@
     font-size: 6.6px;
   }
 }
-@media (min-width: 691px) and (max-width: 1360px) {
+@container page (min-width: 676px) and (max-width: 1345px) {
   .su-board.compact {
     gap: 11px;
   }

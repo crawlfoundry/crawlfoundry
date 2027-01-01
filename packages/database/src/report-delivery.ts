@@ -7,17 +7,24 @@ import {
   OrganizationBrand,
   RecipientSuggestions,
   PublicLinkExpiry,
+  type ReportPdfFailure,
+  type ReportSendFailure,
   ReportActivity,
   ReportDeliveries,
   ReportPlan,
+  ReportMailWay,
   ReportRecipients,
   type DecideRecipient,
   type SaveBrand,
   type SaveOrganizationBrand,
   type SaveReportPlan,
 } from '@crawlfoundry/contracts/shared-reports'
+import type { ReportConsent } from '@crawlfoundry/contracts/mail'
 import { Approval } from '@crawlfoundry/contracts/updates'
-import type { Tx } from './connection.ts'
+import { fromDrizzle } from 'pg-boss'
+import { printQueue } from './queue.ts'
+import { schedule } from './mail.ts'
+import type { Database, Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 
 // Report branding and delivery (report_delivery.sql). Every function checks the
@@ -94,7 +101,10 @@ export async function takeRecipients(tx: Tx, s: Scope, list: string[], known: st
   )
 }
 export async function recipients(tx: Tx, s: Scope) {
-  const result = await tx.execute(sql`SELECT app.report_recipient_list(${s.site}) AS value`)
+  const result = await tx.execute(
+    sql`SELECT app.report_recipient_list(${s.site}) ||
+        jsonb_build_object('way',app.report_route(${s.site})) AS value`,
+  )
   return ReportRecipients.parse(result.rows[0]?.value)
 }
 // The waiting ones for the shared list of open approvals (core/updates.ts).
@@ -118,6 +128,7 @@ export async function planSend(
     id: string
     recipients: string[]
     note: string | null
+    pdf: boolean
     expiry: PublicLinkExpiry
     origin: string
     at: number | null
@@ -126,7 +137,7 @@ export async function planSend(
   const result = await tx.execute(
     sql`SELECT app.plan_report_send(${s.site},${document},${input.id},${JSON.stringify(
       input.recipients,
-    )}::jsonb,${input.note},${input.expiry},${input.origin},${input.at}) AS value`,
+    )}::jsonb,${input.note},${input.expiry},${input.origin},${input.at},${input.pdf}) AS value`,
   )
   return z
     .enum(['ok', 'not_found', 'invalid_request', 'limit_reached', 'conflict', 'not_shared'])
@@ -137,7 +148,10 @@ export async function cancelSend(tx: Tx, s: Scope, id: string) {
   return z.enum(['ok', 'not_found', 'conflict']).parse(result.rows[0]?.value)
 }
 export async function deliveries(tx: Tx, s: Scope, document: DocumentId) {
-  const result = await tx.execute(sql`SELECT app.report_deliveries(${s.site},${document}) AS value`)
+  const result = await tx.execute(
+    sql`SELECT app.report_deliveries(${s.site},${document}) ||
+        jsonb_build_object('way',app.report_route(${s.site})) AS value`,
+  )
   return ReportDeliveries.nullable().parse(result.rows[0]?.value ?? null)
 }
 
@@ -155,13 +169,14 @@ export async function savePlan(
   const result = await tx.execute(
     sql`SELECT app.save_report_plan(${s.site},${document},${input.version},${JSON.stringify(
       input.recipients,
-    )}::jsonb,${input.note},${origin}) AS value`,
+    )}::jsonb,${input.note},${origin},${input.pdf ?? null}::boolean) AS value`,
   )
   return z.enum(['ok', 'conflict', 'not_found', 'invalid_request']).parse(result.rows[0]?.value)
 }
 
 // Worker side: recipients and branding of a finished edition, then its link and record.
 export const EditionPlan = z.strictObject({
+  pdf: z.boolean(),
   workspaceId: z.uuid(),
   documentId: z.uuid(),
   recipients: z.array(z.string()).min(1).max(5),
@@ -199,4 +214,93 @@ export async function finishSend(tx: Tx, id: string, link: Link, mails: Mails) {
   return z
     .enum(['ok', 'same', 'invalid_request', 'not_shared', 'report', 'recipients'])
     .parse(result.rows[0]?.value)
+}
+
+export async function route(tx: Tx, site: string) {
+  const { rows } = await tx.execute(sql`SELECT app.report_route(${site}) AS way`)
+  return ReportMailWay.parse(rows[0]?.way)
+}
+
+export async function queueConnect(tx: Tx, site: string, delivery: string, hash: string) {
+  const { rows } = await tx.execute(
+    sql`SELECT app.queue_report_mail(${site},${delivery},${hash}) AS value`,
+  )
+  return rows[0]?.value
+}
+
+const MailTask = z.strictObject({
+  event: z.uuid(),
+  question: z.uuid(),
+  attempt: z.uuid(),
+  relay: z.uuid(),
+  organization: z.uuid(),
+  domain: z.string(),
+  originHash: z.string(),
+  to: z.string(),
+  language: z.enum(['de', 'en']),
+  linkId: z.string(),
+  unclear: z.boolean(),
+  asking: z.boolean(),
+  sending: z.boolean(),
+})
+export type MailTask = z.infer<typeof MailTask>
+export const nextReport = (db: Database) =>
+  db.process(async (tx) => {
+    const { rows } = await tx.execute(sql`SELECT app.next_report_mail() AS value`)
+    return MailTask.nullable().parse(rows[0]?.value)
+  })
+export const admitReport = (db: Database, { event, attempt }: MailTask, hash: string | null) =>
+  db.process(async (tx) => {
+    const { rows } = await tx.execute(
+      sql`SELECT app.admit_report_mail(${event},${attempt},${hash}) AS ok`,
+    )
+    return rows[0]?.ok === true
+  })
+export const finishReport = (
+  db: Database,
+  { event, attempt }: MailTask,
+  decision: z.infer<typeof ReportConsent> | null,
+  outcome: 'asked' | 'wait' | 'stop' | 'sent' | 'retry' | 'tomorrow' | 'unclear' | 'rejected' | 'check',
+  failure: ReportSendFailure | null = null,
+) =>
+  db.process(async (tx) => {
+    await tx.execute(
+      sql`SELECT app.finish_report_connect(${event},${attempt},${decision},${outcome},${failure})`,
+    )
+  })
+
+export async function queuePrint(tx: Tx, queue: Database['queue'], site: string, delivery: string) {
+  const { rows } = await tx.execute(sql`SELECT app.queue_report_print(${site},${delivery}) AS id`)
+  const id = z.uuid().parse(rows[0]?.id)
+  const job = await queue.send(printQueue, { v: 1, id, report: true }, { id, db: fromDrizzle(tx, sql) })
+  if (job !== id) throw new Error('The report print job was not recorded')
+}
+export const printSource = (db: Database, id: string) =>
+  db.process(async (tx) => {
+    const result = await tx.execute(sql`SELECT app.report_print_source(${id}) AS value`)
+    return result.rows[0]?.value
+  })
+export const storePage = (db: Database, id: string, page: Buffer) =>
+  db.process(async (tx) => {
+    const result = await tx.execute(sql`SELECT app.report_print_page(${id},${page}::bytea) AS ok`)
+    return result.rows[0]?.ok === true
+  })
+export async function finishPrint(
+  tx: Tx,
+  queue: Database['queue'],
+  task: string,
+  pdf: Uint8Array | null,
+  reason: z.infer<typeof ReportPdfFailure> | null,
+) {
+  const result = await tx.execute(
+    sql`SELECT app.finish_report_print(${task},${pdf && Buffer.from(pdf)}::bytea,${reason}) AS id`,
+  )
+  for (const { id } of result.rows) await schedule(tx, queue, { id, created: true })
+}
+export async function recoverPrint(db: Database) {
+  await db.process(async (tx) => {
+    const result = await tx.execute(sql`SELECT app.stale_report_print() AS id`)
+    const id = z.uuid().nullable().parse(result.rows[0]?.id)
+    if (id) await finishPrint(tx, db.queue, id, null, 'print_failed')
+  })
 }

@@ -6,6 +6,7 @@ import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
 import { eventName } from './goals-data.ts'
 import type { GoalView } from './goals-client.ts'
 import type { Label, Translate } from './messages.ts'
+import { Paged } from './paged.tsx'
 
 // The address Google names in its own help. It opens the events of the property used last.
 export const eventAdministration = 'https://analytics.google.com/analytics/web/#/?pagename=admin-events'
@@ -120,57 +121,61 @@ function Events({
   return (
     <>
       <Field type="search" label={t('glFind')} value={term} change={search} />
-      <ul className="gl-events" tabIndex={0} aria-label={t('glShown')}>
-        {rows.map(({ row, own, counts, label, title }) => (
-          <li key={row.event}>
-            <Check
-              hiddenLabel
-              label={t('glCounts', { name: title })}
-              checked={counts}
-              disabled={!edit}
-              change={(checked) =>
-                edit?.(row.event, {
-                  // The same as in the source needs no choice of its own.
-                  counts: row.marked !== null && checked === usual(row) ? null : checked,
-                })
-              }
-            />
-            <span className="gl-event">
-              {naming === row.event && edit ? (
-                <Field
-                  type="text"
-                  label={t('glName', { event: row.event })}
-                  maxLength={60}
-                  placeholder={eventName(t, row.event)}
-                  value={label ?? eventName(t, row.event)}
-                  change={(next) => edit(row.event, { label: next })}
+      <Paged items={rows} most={7} of={wanted}>
+        {(shown) => (
+          <ul className="gl-events" aria-label={t('glShown')}>
+            {shown.map(({ row, own, counts, label, title }) => (
+              <li key={row.event}>
+                <Check
+                  hiddenLabel
+                  label={t('glCounts', { name: title })}
+                  checked={counts}
+                  disabled={!edit}
+                  change={(checked) =>
+                    edit?.(row.event, {
+                      // The same as in the source needs no choice of its own.
+                      counts: row.marked !== null && checked === usual(row) ? null : checked,
+                    })
+                  }
                 />
-              ) : (
-                <strong title={title}>{title}</strong>
-              )}
-              <code title={row.event}>{row.event}</code>
-            </span>
-            <span className="gl-origin" title={row.once ? t('glOnce') : undefined}>
-              {t(origin(row, own, counts))}
-            </span>
-            <span className="gl-times">
-              {row.count === null ? t('glUnread') : t('glTimes', { count: row.count })}
-            </span>
-            {edit && (
-              <Button
-                variant="ghost"
-                className="icon-only"
-                icon={naming === row.event ? 'check' : 'edit'}
-                aria-pressed={naming === row.event}
-                aria-label={t('glRename', { name: title })}
-                title={t('glRename', { name: title })}
-                onClick={() => name(naming === row.event ? undefined : row.event)}
-              />
-            )}
-          </li>
-        ))}
-        {!rows.length && <li className="sub">{t(events.length ? 'glNoMatch' : 'glNoEvents')}</li>}
-      </ul>
+                <span className="gl-event">
+                  {naming === row.event && edit ? (
+                    <Field
+                      type="text"
+                      label={t('glName', { event: row.event })}
+                      maxLength={60}
+                      placeholder={eventName(t, row.event)}
+                      value={label ?? eventName(t, row.event)}
+                      change={(next) => edit(row.event, { label: next })}
+                    />
+                  ) : (
+                    <strong title={title}>{title}</strong>
+                  )}
+                  <code title={row.event}>{row.event}</code>
+                </span>
+                <span className="gl-origin" title={row.once ? t('glOnce') : undefined}>
+                  {t(origin(row, own, counts))}
+                </span>
+                <span className="gl-times">
+                  {row.count === null ? t('glUnread') : t('glTimes', { count: row.count })}
+                </span>
+                {edit && (
+                  <Button
+                    variant="ghost"
+                    className="icon-only"
+                    icon={naming === row.event ? 'check' : 'edit'}
+                    aria-pressed={naming === row.event}
+                    aria-label={t('glRename', { name: title })}
+                    title={t('glRename', { name: title })}
+                    onClick={() => name(naming === row.event ? undefined : row.event)}
+                  />
+                )}
+              </li>
+            ))}
+            {!rows.length && <li className="sub">{t(events.length ? 'glNoMatch' : 'glNoEvents')}</li>}
+          </ul>
+        )}
+      </Paged>
     </>
   )
 }

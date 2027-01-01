@@ -381,18 +381,23 @@ export function SummaryTab({
   const bare =
     !view.course?.points.length &&
     !!packOf(packs, 'overview')?.parts.some(({ state }) => state === 'never')
-  const fill = course.state !== undefined && (course.state !== 'there' || bare) && !target.at && (
-    <span className="ln-fill" role="status">
-      <span>
-        <b>{course.title}</b> <span className="sub">{course.text}</span>
+  // With a course on display a part that did not arrive is named once, at the button of the head.
+  const drawn = course.state === 'failed' && !!view.course?.points.length
+  const fill = course.state !== undefined &&
+    (course.state !== 'there' || bare) &&
+    !drawn &&
+    !target.at && (
+      <span className="ln-fill" role="status">
+        <span>
+          <b>{course.title}</b> <span className="sub">{course.text}</span>
+        </span>
+        {course.action && fetch && (
+          <Button variant="link" onClick={() => fetch('overview')}>
+            {t(course.state === 'failed' ? 'lnFetchAgain' : 'lnFetch')}
+          </Button>
+        )}
       </span>
-      {course.action && fetch && (
-        <Button variant="link" onClick={() => fetch('overview')}>
-          {t(course.state === 'failed' ? 'lnFetchAgain' : 'lnFetch')}
-        </Button>
-      )}
-    </span>
-  )
+    )
   return (
     <FromFirst value={firstDay(second)}>
       <Whole on={!!target.part}>

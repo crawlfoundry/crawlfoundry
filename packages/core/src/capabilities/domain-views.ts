@@ -1,5 +1,5 @@
 import type { z } from 'zod'
-import type { Missing } from '@crawlfoundry/contracts/agent/common'
+import { instant, type Missing } from '@crawlfoundry/contracts/agent/common'
 import {
   ComparedDomains,
   CompareDomainsInput,
@@ -10,6 +10,9 @@ import {
   DomainsInput,
   DomainStatus,
   DomainSummary,
+  DomainSuggestions,
+  RecentDomains,
+  RecentInput,
   figureNames,
   History,
   HistoryInput,
@@ -22,14 +25,18 @@ import {
 import { partOf } from '@crawlfoundry/contracts/agent/market'
 import type { DomainOverviewAnswer, KeywordRow } from '@crawlfoundry/contracts/domain-insights'
 import { difficultyBounds, volumeBounds } from '@crawlfoundry/contracts/domain-view'
-import type { DomainStatus as Status, ProfileModule } from '@crawlfoundry/contracts/domain-profile'
+import type {
+  DomainModules,
+  DomainStatus as Status,
+  ProfileModule,
+} from '@crawlfoundry/contracts/domain-profile'
 import type { Market as Place } from '@crawlfoundry/contracts/keywords'
 import { sortBy } from '@crawlfoundry/contracts/market-insights'
 import { addresses } from '../index.ts'
 import { competitorInsightService } from '../competitor-insights.ts'
 import { domainInsightService } from '../domain-insights.ts'
 import { domainProfileService } from '../domain-profile.ts'
-import { withheldMarket } from '../market-access.ts'
+import { siteMarket as defaultMarket, withheldMarket } from '../market-access.ts'
 import {
   basis,
   intervalFor,
@@ -176,6 +183,75 @@ export const list = capability({
     }
   },
 })
+function suggestion({ domain, day, parts, visits, trend }: NonNullable<DomainModules['items']>[number]) {
+  return {
+    domain,
+    day,
+    parts: parts.map(({ module, ...rest }) => ({ part: partOf[module], ...rest })),
+    visits,
+    trend,
+  }
+}
+async function overviewNotes(call: Call, rows: { domain: string; day: string | null }[]) {
+  const domains = rows.map((row) => row.domain)
+  const held = domains.length
+    ? await withheldMarket(call.db, call.actor, call.site.id, words, domains)
+    : []
+  return {
+    asOf: newest(rows.map((r) => r.day)),
+    missing: held.length ? [{ fields: ['items'], reason: 'not_shared' as const }] : [],
+    source: 'mixed' as const,
+    link: home,
+  }
+}
+export const recent = capability({
+  id: 'domains.recent',
+  right: read.right,
+  title: { de: 'Zuletzt angesehene Domains', en: 'Recently viewed domains' },
+  text: {
+    de: 'Zeigt die letzten 20 Domains, die du auf dieser Website geöffnet hast. Kostenlos.',
+    en: 'The last 20 domains you opened on this website, newest first. Free.',
+  },
+  input: RecentInput,
+  output: RecentDomains,
+  rest: { method: 'GET', path: '/domains/recent' },
+  example: {},
+  async run(call, asked) {
+    const { db, actor, site } = call
+    const market = marketOf(asked) ?? (await defaultMarket(db, actor, site.id))
+    const { items } = await domainProfileService(db).recent(actor, site.id, { market })
+    return {
+      data: { items: items.map((row) => ({ ...suggestion(row), opened: instant(row.opened) })) },
+      ...(await overviewNotes(call, items)),
+    }
+  },
+})
+export const modules = capability({
+  id: 'domains.modules',
+  right: read.right,
+  title: { de: 'Datenstand vergleichen', en: 'Compare saved data' },
+  text: {
+    de: 'Zeigt den Stand für bis zu 20 Domains. Den Preis für eine Domain siehst du mit domains_preview.',
+    en: 'Saved parts for up to 20 domains. Use domains_preview for the price of one domain.',
+  },
+  input: CompareDomainsInput,
+  output: DomainSuggestions,
+  rest: { method: 'GET', path: '/domains/modules' },
+  example: { domains: [domain, 'radhaus.example'] },
+  async run(call, { domains, ...place }) {
+    const { db, actor, site } = call
+    const market = marketOf(place) ?? (await defaultMarket(db, actor, site.id))
+    const found = await domainProfileService(db).modules(actor, site.id, {
+      domains,
+      market,
+      group: words,
+      summaryOnly: true,
+    })
+    const items = (found.items ?? []).map(suggestion)
+    return { data: { items }, ...(await overviewNotes(call, items)) }
+  },
+})
+
 export const compare = capability({
   id: 'domains.compare',
   own: ['strategist'],
@@ -300,6 +376,9 @@ export const summary = capability({
     const found = await service.overview(actor, site.id, wanted)
     const { zones, rows } = await service.opportunities(actor, site.id, { ...wanted, limit: 3 })
     const { parts, missing } = await statusOf(call, wanted.domain, siteMarket(found.market))
+    const eurPerUsd = found.figures.some(({ key, value }) => key === 'value' && value !== null)
+      ? await call.purchases?.displayRate(actor, site.id)
+      : null
     const near = zones.filter(({ zone }) => zone === 'strike' || zone === 'page2')
     const sum = (key: 'keywords' | 'gain') => near.reduce((all, zone) => all + zone[key], 0)
     return {
@@ -307,6 +386,7 @@ export const summary = capability({
         domain: found.domain,
         ...placeOf(found.market),
         own: found.domain === own(call),
+        ...(eurPerUsd && { eurPerUsd }),
         figures: figuresOf(found),
         movements: found.movements,
         chances: found.keywords.length

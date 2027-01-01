@@ -8,6 +8,8 @@ Record [load and endurance](#load-and-endurance) on the isolated build before si
 
 ## Before the build
 
+Before every release, check the [Google Search Status Dashboard](https://status.search.google.com/products/rGHU1u87FJnkP6W2GwMi/history) against the [knowledge log](../packages/knowledge/content/knowledge/algorithm-updates-log.md) and [update list](../packages/contracts/src/google-updates.ts). Verify sources and dates, omit announcements without a start, mark ongoing rollouts with `(ongoing)` and a null end, and refresh the review date and coverage tests.
+
 1. Complete [release-notes.json](../deploy/templates/release-notes.json) in the reviewed commit. Replace the unapproved date `YYYY-MM-DD` with the actual publication day. Supply the version, expected downtime and both languages. The [notes schema](../deploy/check-update.ts) accepts plain text. The stable channel requires an explicit `automation` value. This example uses a fictional version.
 2. Supply an independently pinned Ed25519 public key in SPKI PEM format at `CF_RELEASE_PUBLIC_KEY`. Set `CF_PREDECESSOR_DIST` and `CF_PREDECESSOR_EVIDENCE` to the previous distribution and signed proof directory. Keep both versions and the key separate. A fixture predecessor cannot enter this channel.
 3. Build from the clean commit using the pinned Node version and lockfile. Obtain the [signed release record and image attestations](../deploy/attestation.ts) separately. Set `CF_RELEASE_EVIDENCE` to that directory, including `measurements.jsonl`. Preload the exact tested images. Run `corepack pnpm package` and `corepack pnpm test:release`. Missing evidence blocks the release.
@@ -55,7 +57,7 @@ The text and feed are for discovery. The signature covers the source files in th
 
 Set `CF_RELEASE_INSTALLER` to a new directory outside the distribution and the evidence directory before running `corepack pnpm test:release`. After a successful review the command rechecks the signatures on the copied files and builds `crawlfoundry-VERSION-operator.tar.gz` there. It includes the distribution and the five public proofs. Keep the measurements private and distribute the public key independently.
 
-For the first signed installation package, leave both `CF_PREDECESSOR_*` variables unset. The build uses the local 0.0.0 upgrade fixture. Run the existing fresh installation, proxy and recovery tests on disposable machines and obtain the full signed evidence for the package. Run `corepack pnpm test:release` against those inputs. Distribute this package separately after review. The fixture cannot enter a stable index. A later channel test requires a real signed predecessor whose CLI supports channel operations.
+For the first signed installation package, leave both `CF_PREDECESSOR_*` variables and `CF_IMAGE_VERSIONS` unset. Export `CF_ISOLATED_INSTALL_TEST=yes` before `corepack pnpm package` and keep it set through the lab, signing request and verification. This selects the local 0.0.0 upgrade fixture. Run the existing fresh installation, proxy and recovery tests on disposable machines and obtain the full signed evidence for the package. Run `corepack pnpm test:release` against those inputs. Distribute this package separately after review. The fixture cannot enter a stable index. A later channel test requires a real signed predecessor whose CLI supports channel operations.
 
 ## Separate signing and verification
 
@@ -137,12 +139,22 @@ Dispatch `prepare`, review the unsigned artifact offline, then dispatch `verify`
 
 ## Publish installation images
 
-The manual workflow `images.yml` builds x64 and ARM images, mirrors the pinned base images, pushes everything to the GitHub registry and signs each digest with the identity of the workflow. The installer image contains the digests of all other images. Its signature therefore covers the complete installation. A second job verifies the signature and installs on both architectures.
+The manual workflow `images.yml` builds x64 and ARM images, mirrors the pinned base images, pushes everything to the GitHub registry and signs each digest with the identity of the workflow. The installer image contains the digests of all other images. Its signature therefore covers the complete installation. The latest Verify push or manual run on main must have succeeded for the exact commit. The publishing job reads the paginated GHCR version list and verifies the installer digests with Cosign before reading their manifests. It checks the newest version and earlier versions independently. Missing proof, a changed migration prefix or an attempt to publish an older version blocks publication.
+
+The same release builds `computer` for both architectures and publishes `computer-package` as a Compose artifact. The latter pins the former by digest. Both are signed and recorded in the installer, outside the server images. Make both packages readable by users after review. Before announcing availability, check a real run per program, including tool restrictions, the tunnel, allowed hosts and sign-in renewal, failure messages and download checksums.
+
+### Updating published installations
+
+Wait for the fresh installations and the upgrades from 0.0.5 and 0.0.6 on both architectures before distributing the new digest. Each upgrade sets up an account, performs the backup and trial restore, then checks the target version, backup and restart. Publishing and verification use standard GitHub-hosted runners, free for this public repository. Registry writes precede the installation checks. If any check fails, withhold the digest and investigate before publishing a new version.
+
+Use the [manual update](public/installation.md#update-published-images) with the verified installer digest. Keep the old image, recovery key and update archive for [recovery](public/recovery.md#return-to-the-previous-version). This path does not confer stable status. The independent signing path still requires 168 hours. Only an explicit isolated test (`CF_ISOLATED_INSTALL_TEST=yes` during packaging and verification) selects the 0.0.0 fixture for the first independently signed package. Published images reject fixtures.
+
+### Verify the installer
 
 Protect the environment `published-images` with a required reviewer. Signing records the repository, workflow and digests in the public Sigstore log. A version that is already published is refused. The workflow also stops if the registry gives no clear answer.
 
 ```sh
-cosign verify ghcr.io/crawlfoundry/crawlfoundry:VERSION \
+cosign verify ghcr.io/crawlfoundry/crawlfoundry@sha256:DIGEST \
   --certificate-identity https://github.com/crawlfoundry/crawlfoundry/.github/workflows/images.yml@refs/heads/main \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -161,7 +173,9 @@ The private evidence for one build is a continuous version 1 `measurements.jsonl
 
 ### Capture
 
-In a clean checkout build the distribution and preload the images. Supply a private JSON object mapping `app`, `worker`, `browser`, `postgres`, `valkey` and `proxy` to their six pinned registry references with digests. Use a new directory outside the checkout for each output. Compare the printed fingerprint with the one from the running deployment. Abort on any build change.
+In a clean checkout select the signed predecessor as described [before the build](#before-the-build). For the [first installation](#first-installation-without-an-eligible-predecessor) export `CF_ISOLATED_INSTALL_TEST=yes` before packaging and keep it set through verification. Both `--lab` and `--signing-request` require exactly one eligible predecessor.
+
+Build the distribution and preload the images. Supply a private JSON object mapping `app`, `worker`, `browser`, `postgres`, `valkey` and `proxy` to their six pinned registry references with digests. Use a new directory outside the checkout for each output. Compare the printed fingerprint with the one from the running deployment. Abort on any build change.
 
 ```sh
 node tools/release.ts --lab "$IMAGES" "$LAB"

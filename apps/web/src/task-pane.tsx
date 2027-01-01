@@ -7,7 +7,8 @@ import { BackToList } from './backlinks-duo.tsx'
 import { usePage } from './context.ts'
 import { taskTitle } from './task-card.tsx'
 import { TaskDialogs, type TaskDialog } from './task-dialogs.tsx'
-import { Status, SummaryBody, TaskActions, TaskReason, Who } from './task-page.tsx'
+import { SummaryBody, TaskActions, TaskReason, Who } from './task-page.tsx'
+import { Status } from './task-stage.tsx'
 
 // The opened task beside the list: what it is about, who works on it and what comes next.
 // Evidence, steps and results have their own page.

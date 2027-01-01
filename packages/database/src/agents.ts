@@ -35,6 +35,7 @@ import {
   SiteCap,
   SourceBlock,
   TaskConnection,
+  TaskPerson,
   TaskLink,
   TaskPriority,
   TaskResult,
@@ -54,11 +55,13 @@ import {
   WorkBrief,
   type Environment,
 } from '@crawlfoundry/contracts/agents'
+import { RepositoryFiles } from '@crawlfoundry/contracts/repository-source'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 import type { Lease } from './agent-worker.ts'
 import { value } from './agent-value.ts'
 export * from './agent-worker.ts'
+export { manualAgentPurchase } from './connection.ts'
 
 // Agents, tasks and runs of the Action Center (action_agents.sql). Every call
 // goes through a definer function that checks the actor again in SQL.
@@ -291,6 +294,40 @@ export type ConnectApproval = Pick<
   DirectApproval,
   'agentId' | 'revision' | 'brief' | 'model' | 'expiresAt'
 > & { grantId: string; priceVersion: number; price?: ModelPriceProof }
+const SaleOffer = z.strictObject({
+  access: z.string().regex(/^[0-9a-f]{64}$/),
+  rules: z.int().nonnegative(),
+  markupPercent: z.literal(50),
+  accountId: z.uuid(),
+  accountVersion: z.int().positive(),
+  priceVersion: z.int().positive(),
+  eurPerUsd: z.string(),
+  member: z.uuid(),
+  customer: z.uuid(),
+  epoch: z.uuid(),
+  remaining: z.int().min(0).max(500),
+})
+export function saleOffer(tx: Tx, s: Scope) {
+  return value(tx, SaleOffer.nullable(), sql`data.agent_sale_offer(${s.site})`)
+}
+export type SaleApproval = Omit<z.infer<typeof SaleOffer>, 'remaining'> &
+  Pick<ConnectApproval, 'agentId' | 'revision' | 'brief' | 'model' | 'expiresAt'> & {
+    price: ModelPriceProof
+  }
+export function startSale(
+  tx: Tx,
+  s: Scope,
+  task: PackageId,
+  maximumCents: number,
+  key: string,
+  terms: SaleApproval,
+) {
+  return value(
+    tx,
+    StartResult,
+    sql`data.sale_agent_start(${s.site},${task},${maximumCents}::integer,${key}::uuid,${JSON.stringify(terms)}::jsonb)`,
+  )
+}
 export function startConnect(
   tx: Tx,
   s: Scope,
@@ -337,20 +374,39 @@ export function assignTask(tx: Tx, s: Scope, task: PackageId, input: AssignTask)
     ${input.model},${choice?.grantId ?? null}::uuid,${choice?.text ?? null})`,
   )
 }
-export function reviewTask(tx: Tx, s: Scope, task: PackageId, input: ReviewTask) {
+export function taskContent(tx: Tx, s: Scope, task: PackageId, proposal: ProposalId) {
   return value(
     tx,
-    z.union([TaskReview.extend({ status: z.literal('review') }), approvalFailure]),
-    sql`data.task_result(${s.site},${task},${input.proposalId},${input.briefVersion}::integer,${input.revision}::integer,NULL,NULL)`,
+    z.union([
+      z.strictObject({ pages: Instruction.shape.pages, files: RepositoryFiles.nullable() }),
+      z.strictObject({ status: z.literal('not_found') }),
+      z.null(),
+    ]),
+    sql`data.task_content(${s.site},${task},${proposal})`,
   )
 }
-export function approveTask(tx: Tx, s: Scope, task: PackageId, input: ApproveTask) {
+
+type Proof = { seal: string; checksum: string }
+export function reviewTask(tx: Tx, s: Scope, task: PackageId, input: ReviewTask, proof?: Proof) {
+  return value(
+    tx,
+    z.union([
+      TaskReview.omit({ content: true }).extend({ status: z.literal('review') }),
+      approvalFailure,
+    ]),
+    sql`data.task_result(${s.site},${task},${input.proposalId},${input.briefVersion}::integer,
+      ${input.revision}::integer,NULL,NULL,${JSON.stringify(proof ?? {})}::jsonb)`,
+  )
+}
+export function approveTask(tx: Tx, s: Scope, task: PackageId, input: ApproveTask, proof?: Proof) {
   return value(
     tx,
     z.strictObject({ status: status(['approved', 'same', 'conflict', 'not_found']) }),
     input.target === 'start'
       ? sql`data.task_approve(${s.site},${task},'start')`
-      : sql`data.task_result(${s.site},${task},${input.proposalId},${input.briefVersion}::integer,${input.revision}::integer,${input.key}::uuid,${input.expiresAt}::bigint)`,
+      : sql`data.task_result(${s.site},${task},${input.proposalId},${input.briefVersion}::integer,
+        ${input.revision}::integer,${input.key}::uuid,${input.expiresAt}::bigint,
+        ${JSON.stringify({ ...proof, override: input.override })}::jsonb)`,
   )
 }
 export function removeTask(
@@ -398,6 +454,7 @@ export const TaskRecord = z.strictObject({
   results: z.array(TaskResult),
   links: z.array(TaskLink),
   connections: z.array(TaskConnection),
+  people: z.array(TaskPerson),
   order: TaskOrder.nullable(),
   previous: PreviousTask.nullable(),
 })
@@ -425,7 +482,7 @@ export const TaskOverlay = z.strictObject({
   wake: z.boolean(),
   running: z.boolean(),
   deferredUntil: z.int().positive().nullable(),
-  proposal: z.enum(['ready', 'approved']).nullable(),
+  proposal: z.enum(['ready', 'approved', 'returned']).nullable(),
   implemented: z.boolean(),
 })
 export type TaskOverlay = z.infer<typeof TaskOverlay>
@@ -447,6 +504,9 @@ export const ImpactRecord = ImpactMeasurement.extend({
 })
 export function impact(tx: Tx, s: Scope) {
   return value(tx, z.array(ImpactRecord), sql`data.impact_list(${s.site})`)
+}
+export function impactPurchaseRight(tx: Tx, s: Scope) {
+  return value(tx, z.boolean(), sql`app.grant_allows(${s.site},'actions','buy')`)
 }
 
 // Second step (action_agents_2.sql) ----------------------------------------------

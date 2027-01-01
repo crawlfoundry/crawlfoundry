@@ -15,9 +15,13 @@ export async function serpMoves(tx: Tx, s: Scope, id: KeywordId) {
     .optional()
     .parse(points.rows[0])
   if (!latest) return { measuredAt: null, previousAt: null, urls: [], hosts: [] }
-  const before = await tx.execute(sql`SELECT day,observed_at FROM data.rank_point
+  const before = await tx.execute(sql`SELECT p.day,p.observed_at FROM (
+    SELECT day,observed_at FROM data.rank_point
     WHERE workspace_id=${s.site} AND keyword_id=${id} AND profile=${latest.profile} AND day<${latest.day}
-    ORDER BY day DESC LIMIT 1`)
+    ORDER BY day DESC LIMIT 1) p
+    WHERE NOT EXISTS(SELECT FROM data.keyword_reading r WHERE r.workspace_id=${s.site}
+      AND r.keyword_id=${id} AND r.profile=${latest.profile} AND r.observed_at=p.observed_at
+      AND r.kind='serp' AND r.value ? 'unknown')`)
   const prior = z
     .object({ day: z.int(), observed_at: z.coerce.number() })
     .optional()

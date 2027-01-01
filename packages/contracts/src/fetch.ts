@@ -148,6 +148,11 @@ const queryBytes = 300
 const queryParameters = 20
 // '' without parameters, undefined when the URL must not be used.
 export function pageQuery(search: string): string | undefined {
+  return normalizedQuery(search, false)
+}
+
+// Comparison only. A request still needs the exact form accepted by CrawlPath.
+function normalizedQuery(search: string, stable: boolean): string | undefined {
   const raw = search.startsWith('?') ? search.slice(1) : search
   if (!raw) return ''
   if (raw.length > 2048 || /\p{Cc}|#/u.test(raw)) return undefined
@@ -168,7 +173,7 @@ export function pageQuery(search: string): string | undefined {
       kept.push([name, value])
     }
     if (kept.length > queryParameters) return undefined
-    kept.sort(([a, x], [b, y]) => (a < b ? -1 : a > b ? 1 : x < y ? -1 : x > y ? 1 : 0))
+    kept.sort(([a, x], [b, y]) => (a < b ? -1 : a > b ? 1 : stable ? 0 : x < y ? -1 : x > y ? 1 : 0))
     const query = kept
       .map(([name, value]) => encodeURIComponent(name) + '=' + encodeURIComponent(value))
       .join('&')
@@ -218,6 +223,9 @@ export const AssetRequestPath = AssetPath.refine((path) =>
   /\.(?:png|jpe?g|webp|avif|svg|gif|ico|css|m?js)$/i.test(path),
 )
 export type AssetRequestPath = z.infer<typeof AssetRequestPath>
+export function assetEncoding(path: string) {
+  return /\.(?:css|m?js)$/i.test(path) ? 'gzip, deflate, br' : 'identity'
+}
 // One file under every escape spelling or Unicode composition. Only for a validated path.
 export function assetKey(path: string) {
   return decodeURIComponent(path).normalize('NFC')
@@ -230,7 +238,7 @@ export const assetRequestWindow = 600_000
 
 // Rule set 10. Status checks of external link targets. Each distinct target is
 // requested at most once per run (HEAD, then a GET closed after the headers),
-// without robots.txt, one request at a time per host, sixteen hosts at a time and
+// within robots.txt, one request at a time per host, sixteen hosts at a time and
 // the hosts with the most targets first. The checks run as their own phase after the
 // page crawl and before publication. A typical site links a few hundred distinct
 // external targets on many hosts, often a few hundred on one documentation host.
@@ -246,8 +254,7 @@ export const externalLinkHosts = 16
 export const externalLinkRate = 3
 export const externalLinkTimeout = 5_000
 export const externalLinkRetryTimeout = 15_000
-// Definite answers (ok, broken, permanent redirect) are reused by later runs of the
-// same organization for this long (external-links.ts, in the worker's memory only).
+// Successful answers can be reused within the same workspace and approval.
 export const externalLinkReuse = 86_400_000
 // Redirects followed per target. Every hop is a new, separately validated request.
 export const externalLinkHops = 3
@@ -445,6 +452,7 @@ export function includeExempt(resource: z.infer<typeof Resource>) {
 
 export const FetchJob = z
   .strictObject({
+    study: z.literal(true).optional(),
     run: z.uuid(),
     origin: z.string().min(1).max(280),
     // Pages and renderer scripts may carry a normalized query. Other resources never do.
@@ -452,7 +460,7 @@ export const FetchJob = z
     path: z.string().min(1).max(600),
     binding: z.union([HttpsBinding, PublicHttpsBinding]).optional(),
     verification: verificationDigest.optional(),
-    // 'asset' reads only the HTTP status of one stored static file. 'image' reads the
+    // 'asset' reads the response headers of one stored static file. 'image' reads the
     // bytes of one stored raster image for a preview. Public routes only.
     resource: Resource,
     scope: CrawlScope.optional(),
@@ -460,6 +468,17 @@ export const FetchJob = z
     // desktop version of one page of a confirmed public crawl, never a resource.
     device: z.literal('desktop').optional(),
   })
+  .refine(
+    ({ study, resource, origin, path, verification, binding }) =>
+      !study ||
+      (!!binding &&
+        'kind' in binding &&
+        !verification &&
+        PublicHttpsOrigin.safeParse(origin).success &&
+        (!resource || resource === 'robots' || resource === 'sitemap') &&
+        localLink(path, origin, '/') === path &&
+        !/[?#]/.test(path)),
+  )
   .refine(({ device, resource, binding }) => !device || (!resource && !!binding && 'kind' in binding))
   .refine(({ resource, scope, binding, verification, origin, path }) =>
     resource === 'link'
@@ -561,7 +580,7 @@ export const throttlePauseLimit = 120_000
 // A fixed, short selection of the final page answer of a public crawl. Values
 // are trimmed printable ASCII of at most responseValueLimit characters, longer
 // ones are cut there. Never cookies, Set-Cookie, Location or any other header.
-// ttfb: milliseconds from sending the request to the response headers, the
+// ttfb: milliseconds from sending the request to the first response byte, the
 // connection included. transferred: bytes of the status line, header block and
 // body as received. The gateway asks for identity encoding, so the body counts
 // as many bytes as the stored HTML size unless the server compressed it anyway.
@@ -585,6 +604,7 @@ export const responseHeaders = {
   vary: 'vary',
 } as const
 export const PageResponse = z.strictObject({
+  decodedBytes: z.int().min(0).max(pageHtmlBytes).optional(),
   ttfb: z.int().min(0).max(86_400_000),
   transferred: z.int().min(0).max(transferLimit),
   type: headerValue.optional(),
@@ -593,6 +613,7 @@ export const PageResponse = z.strictObject({
   modified: headerValue.optional(),
   hsts: headerValue.optional(),
   csp: headerValue.optional(),
+  frameAncestors: z.boolean().optional(),
   frame: headerValue.optional(),
   nosniff: headerValue.optional(),
   referrer: headerValue.optional(),
@@ -602,6 +623,44 @@ export type PageResponse = z.infer<typeof PageResponse>
 // Rule set 13. Whether a page answer may change with the user agent.
 export const variesByAgent = (response: PageResponse | undefined) =>
   !!response?.vary && /(?:^|,)\s*(?:user-agent|\*)\s*(?=,|$)/i.test(response.vary)
+// Store only recognized type families and the presence of cache instructions.
+export const AssetDelivery = z.strictObject({
+  type: z.enum(['image', 'script', 'style', 'html', 'text', 'json', 'pdf']).optional(),
+  cache: z.boolean(),
+  ttfb: PageResponse.shape.ttfb.optional(),
+})
+export type AssetDelivery = z.infer<typeof AssetDelivery>
+// Selected link relations for analysis only. Never persist raw header values.
+const HeadLink = z.strictObject({
+  href: z.string().max(2048),
+  lang: z.string().max(64).optional(),
+})
+export type HeadLink = z.infer<typeof HeadLink>
+const Restrictions = z.strictObject({ noindex: z.boolean(), nofollow: z.boolean() })
+export const RobotDirectives = Restrictions.extend({
+  googlebot: Restrictions.optional(),
+  bingbot: Restrictions.optional(),
+})
+export type RobotDirectives = z.infer<typeof RobotDirectives>
+
+// A restriction accumulates across fields. A parameter such as
+// max-image-preview: none is not a robots restriction.
+export function restrictRobots(rules: RobotDirectives, agent: string, value: string) {
+  if (agent !== 'robots' && agent !== '*' && agent !== 'googlebot' && agent !== 'bingbot') return
+  const words = value.toLowerCase().replace(/\s+/g, ' ')
+  const directive = /(?:^|,|(?<!:) )(noindex|nofollow|none)(?=$|,| (?!:))/g
+  for (const [, word] of words.matchAll(directive)) {
+    const target =
+      agent === 'googlebot' || agent === 'bingbot'
+        ? (rules[agent] ??= { noindex: false, nofollow: false })
+        : rules
+    target.noindex ||= word !== 'nofollow'
+    target.nofollow ||= word !== 'noindex'
+  }
+}
+
+const RedirectCause = z.enum(['loop', 'missing', 'limit', 'away', 'twin', 'unsafe'])
+export type RedirectCause = z.infer<typeof RedirectCause>
 export const Fetched = z.discriminatedUnion('ok', [
   z
     .strictObject({
@@ -612,8 +671,11 @@ export const Fetched = z.discriminatedUnion('ok', [
       redirects: z.int().min(0).max(5),
       html: z.string().max(pageHtmlBytes),
       csp: ContentSecurityPolicies.optional(),
-      robots: z.strictObject({ noindex: z.boolean(), nofollow: z.boolean() }).optional(),
-      // Only the received status of an asset GET. No body, headers or redirect target.
+      headLinks: z.array(HeadLink).max(512).optional(),
+      robots: RobotDirectives.optional(),
+      // Asset GET. No body or redirect target.
+      delivery: AssetDelivery.optional(),
+      assetBytes: z.int().nonnegative().optional(),
       asset: z.literal(true).optional(),
       // Rule set 10. Only the status of an external link target and, for a redirect,
       // its Location for the next separately checked hop. Never stored.
@@ -622,8 +684,9 @@ export const Fetched = z.discriminatedUnion('ok', [
       // host (resource 'probe'). The service never follows it and reads no body.
       probe: z.literal(true).optional(),
       location: z.string().min(1).max(2048).optional(),
+      unclearLocation: z.literal(true).optional(),
       // Milliseconds of the final request. Security headers of a page as a bit mask:
-      // 1 HSTS, 2 CSP, 4 nosniff, 8 X-Frame-Options, 16 Referrer-Policy.
+      // 1 active HSTS, 2 CSP, 4 nosniff, 8 frame protection, 16 Referrer-Policy.
       elapsed: z.int().min(0).max(86_400_000).optional(),
       headers: z.int().min(0).max(31).optional(),
       // Only for a page of a public site crawl, like `headers`.
@@ -638,6 +701,13 @@ export const Fetched = z.discriminatedUnion('ok', [
     })
     .refine(
       (v) =>
+        (!v.unclearLocation || (v.link && !v.location && v.status >= 300 && v.status < 400)) &&
+        (!v.location || ((!!v.link || !!v.probe) && v.status >= 300 && v.status < 400)),
+    )
+    .refine((v) => (v.assetBytes === undefined && !v.delivery) || (v.asset === true && v.status === 200))
+    .refine((v) => !v.headLinks || (v.status === 200 && !v.asset && !v.image && !v.link && !v.probe))
+    .refine(
+      (v) =>
         (!v.image ||
           (v.status === 200 &&
             v.html === '' &&
@@ -647,7 +717,6 @@ export const Fetched = z.discriminatedUnion('ok', [
             v.headers === undefined)) &&
         (v.headers === undefined || (v.status === 200 && !v.asset)) &&
         (v.response === undefined || (v.headers !== undefined && !v.image)) &&
-        (!v.location || ((!!v.link || !!v.probe) && v.status >= 300 && v.status < 400)) &&
         (!v.probe || (!v.link && !v.asset && v.headers === undefined && !v.image)) &&
         (v.link
           ? !v.asset && v.headers === undefined && !v.image
@@ -656,7 +725,7 @@ export const Fetched = z.discriminatedUnion('ok', [
           ? v.html === '' && v.redirects === 0 && !v.csp && !v.robots
           : v.status === 200
             ? new TextEncoder().encode(v.html).byteLength <= pageHtmlBytes
-            : v.status >= 400 && v.html === '' && !v.csp && !v.robots),
+            : (v.status === 204 || v.status >= 400) && v.html === '' && !v.csp && !v.robots),
     ),
   // 'throttled' carries the pause the gateway keeps for the host after a 429 or
   // 503, or the wait for a free slot or token under a strict crawl delay. The
@@ -665,6 +734,12 @@ export const Fetched = z.discriminatedUnion('ok', [
     .strictObject({
       ok: z.literal(false),
       reason: z.union([FetchFailure, z.literal('throttled')]),
+      unreadable: z.literal(true).optional(),
+      redirectCause: RedirectCause.optional(),
+      targetHash: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
       retryAfter: z.int().min(0).max(throttlePauseLimit).optional(),
       // The wait comes from the host's pace, not from a rate limit answer.
       paced: z.literal(true).optional(),
@@ -674,15 +749,23 @@ export const Fetched = z.discriminatedUnion('ok', [
     })
     .refine(
       (v) =>
+        (!v.redirectCause || v.reason === 'redirect') &&
+        (!v.targetHash || v.redirectCause === 'away') &&
+        (!v.unreadable || v.reason === 'robots') &&
         (v.reason === 'throttled') === (v.retryAfter !== undefined) &&
         (!v.paced || !!v.retryAfter) &&
         (!v.status || (v.reason === 'throttled' && !v.paced)),
     ),
 ])
 export type Fetched = z.infer<typeof Fetched>
-export type Permit = () => Promise<boolean>
+export const StudyFetch = z.strictObject({
+  kind: z.enum(['dns', 'robots', 'sitemap', 'page']),
+  host: z.hostname().max(253).refine(publicHost),
+})
+export type StudyFetch = z.infer<typeof StudyFetch>
+export type Permit = (request?: StudyFetch) => Promise<boolean>
 export type FetchPage = (job: FetchJob, signal: AbortSignal, authorize?: Permit) => Promise<Fetched>
-export const Challenge = z.strictObject({ ticket: z.uuid() })
+export const Challenge = z.strictObject({ ticket: z.uuid(), request: StudyFetch.optional() })
 export const Approval = Challenge.extend({ allowed: z.boolean() })
 
 export function localLink(value: string, origin: string, base: string) {
@@ -705,6 +788,21 @@ export function pageLink(value: string, origin: string, base: string) {
   if (query === undefined) return undefined
   return query ? path + '?' + query : path
 }
+// Comparison keys preserve priorities. They never authorize a request.
+export function comparisonPath(url: URL) {
+  const path = pageLink(url.href, url.origin, '/')
+  if (!path || !path.includes('?')) return path
+  const query = normalizedQuery(url.search, true)
+  return query ? pathOnly(path) + '?' + query : undefined
+}
+
+export function exactPageLink(value: string, origin: string, base: string) {
+  const path = pageLink(value, origin, base)
+  if (!path || !path.includes('?')) return path
+  const query = normalizedQuery(new URL(value, origin + base).search, true)
+  return path.slice(path.indexOf('?') + 1) === query ? path : undefined
+}
+
 // A script, stylesheet or image of the same origin. A cache-busting query such as
 // ?v=3 or ?dpl=… and a fragment are cut, the path stays. The query is never stored,
 // so a token in it never reaches evidence. Pages keep the strict localLink.

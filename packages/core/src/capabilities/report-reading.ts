@@ -41,7 +41,7 @@ import { Fault, reportDelivery, reportLinks, reports, reportTemplates, sharedRep
 import { wrong } from './execute.ts'
 import { asFile } from './items.ts'
 import { ordered, slice } from './paging.ts'
-import { capability, type Call, type Reach } from './registry.ts'
+import { capability, isConnection, type Call, type Reach } from './registry.ts'
 import {
   around,
   open,
@@ -123,7 +123,7 @@ export const list = capability({
       string,
       Awaited<ReturnType<typeof reportDelivery.activity>>['items'][number]
     >()
-    for (let i = 0; i < items.length; i += 25) {
+    for (let i = 0; call.actor.kind !== 'chat' && i < items.length; i += 25) {
       const ids = items.slice(i, i + 25).map(({ id }) => id)
       const part = await reportDelivery.activity(call.db, call.actor, call.site.id, { ids })
       for (const entry of part.items) activity.set(entry.id, entry)
@@ -284,12 +284,13 @@ export const deliveries = capability({
   example: { reportId: sample.report },
   run: async ({ db, actor, site }, { reportId }) => {
     const id = DocumentId.parse(reportId)
-    const { items } = await reportDelivery.deliveries(db, actor, site.id, id)
-    const { recipients, note, waiting } = await reportDelivery.plan(db, actor, site.id, id)
+    const { way, items } = await reportDelivery.deliveries(db, actor, site.id, id)
+    const { recipients, note, waiting, pdf } = await reportDelivery.plan(db, actor, site.id, id)
     return {
       data: {
+        way,
         items: items.map((entry) => ({ ...entry, at: instant(entry.at) })),
-        editions: { recipients, note, waiting },
+        editions: { recipients, note, waiting, pdf },
       },
       asOf: items[0]?.at ?? null,
       link,
@@ -349,7 +350,7 @@ async function templateList<R extends Reach>(
 export async function findTemplate<R extends Reach>(call: Call<R>, id: string) {
   const { items } = await reportTemplates.templates(
     call.db,
-    { ...call.actor, right: 'read' },
+    isConnection(call.actor) ? { ...call.actor, right: 'read' } : call.actor,
     team(call),
   )
   const template = items.find((entry) => entry.id === id.toLowerCase())
@@ -423,6 +424,7 @@ export const recipientRow = (entry: ReportRecipients['items'][number]) => ({
   addedAt: instant(entry.at),
   connection: entry.connection,
   lastSentAt: when(entry.lastSentAt),
+  ...(entry.connect && { connect: entry.connect }),
 })
 export const recipients = capability({
   id: 'reports.recipients',
@@ -440,13 +442,13 @@ export const recipients = capability({
   rest: { method: 'GET', path: '/report-recipients' },
   example: {},
   run: async ({ db, actor, site, page }, { search }) => {
-    const { items } = await reportDelivery.recipients(db, actor, site.id)
+    const { way, items } = await reportDelivery.recipients(db, actor, site.id)
     const wanted = search?.toLowerCase()
     const { items: rows, ...rest } = slice(
       page,
       items.filter(({ address }) => !wanted || address.toLowerCase().includes(wanted)),
     )
-    return { ...rest, data: { items: rows.map(recipientRow) }, source: 'entered', link }
+    return { ...rest, data: { way, items: rows.map(recipientRow) }, source: 'entered', link }
   },
 })
 

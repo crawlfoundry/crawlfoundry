@@ -742,7 +742,13 @@ dialog:has(> .dialog-content > .va-rights) {
     width: calc(100vw - 16px);
     max-height: calc(100% - 12px);
   }
-  .step-form:has(.va-words, .va-wire) {
+  .dialog-content:has(> .step-form .va-words) {
+    padding: 8px 12px;
+  }
+  .step-form:has(.va-words) {
+    gap: 8px;
+  }
+  .step-form:has(.va-wire) {
     gap: 12px;
   }
   /* The guides differ in length, the window does not. */

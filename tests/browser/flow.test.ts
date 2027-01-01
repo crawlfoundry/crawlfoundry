@@ -7,6 +7,7 @@ import { startAudit } from '@crawlfoundry/core'
 import { standard } from '../setup.ts'
 import { local } from '../../tools/local.ts'
 import { launch } from './browser.ts'
+import { back } from './shell.ts'
 
 const navigate = (page: Page, name: string) =>
   page.getByRole('link', { name, exact: true }).first().click()
@@ -46,6 +47,8 @@ await test('large histories preserve the current page and filters through a run 
     await page.getByRole('searchbox').fill('garten')
     await click('Weiter')
     await click('Weiter')
+    // The rows before stay until the last 13 are here.
+    await page.getByRole('button', { name: 'Lauf öffnen' }).nth(13).waitFor({ state: 'detached' })
     await page.getByRole('button', { name: 'Weiter', exact: true, disabled: true }).waitFor()
     assert.equal(await page.getByRole('button', { name: 'Lauf öffnen' }).count(), 13)
     const last = page.url()
@@ -53,7 +56,7 @@ await test('large histories preserve the current page and filters through a run 
     assert.ok(row)
     assert.equal((await openRun(page, demo.origin, row)).status, 'queued')
     await page.getByRole('status').getByText('Wartet', { exact: true }).waitFor()
-    await click('Zurück zu den Aufträgen')
+    await back(page, 'Alle Aufträge')
     await page.getByRole('button', { name: 'Weiter', exact: true, disabled: true }).waitFor()
     assert.equal(page.url(), last)
     assert.equal(await page.getByRole('searchbox').inputValue(), 'garten')
@@ -126,7 +129,7 @@ await test('sign in, check a website and reopen the same result from the live jo
       assert.equal(job.status, 'completed')
       assert.equal(job.auditId, id)
       await page.getByText('Für diesen Lauf gibt es kein Crawl-Protokoll.').waitFor()
-      await click('Zurück zu den Aufträgen')
+      await back(page, 'Alle Aufträge')
       assert.equal(await page.getByRole('searchbox').inputValue(), 'garten')
       assert.equal(await page.getByRole('combobox', { name: 'Status' }).inputValue(), 'completed')
       await shot(page, 'jobs')

@@ -1,8 +1,11 @@
+import { questionMeasures } from './keywords.ts'
 import { z } from 'zod'
 import { answer, count, instant, pageOf, Paging, sortBy } from './keyword-answer.ts'
 import {
   type Candidate,
   CandidateFilter,
+  QuestionGroup,
+  QuestionGroups,
   CandidateKey,
   CandidateSort,
   CandidateTab,
@@ -66,7 +69,6 @@ export function readSeeds(text: string) {
       seen.add(key)
       return true
     })
-    .slice(0, runLimits.seeds)
 }
 
 // The AI models that ran or named a phrase, from its origins. observed wins.
@@ -189,8 +191,10 @@ function cell(value: string | number | null | undefined) {
 }
 // town: the chosen place, whose values follow the national ones.
 export function researchCsv(rows: readonly ResearchRow[], town?: string) {
+  const demand = rows.some((r) => r.aiRequests || r.citations?.length)
   const head =
     'keyword,volume,difficulty,cpc_minor,cpc_currency,intent,position,opportunity,sources' +
+    (demand ? ',ai_requests_estimated,ai_month,cited_in,place,observed_at' : '') +
     (town ? ',local_place,local_volume,local_state,local_cpc_usd,local_at' : '')
   const lines = rows.map((r) =>
     [
@@ -203,6 +207,15 @@ export function researchCsv(rows: readonly ResearchRow[], town?: string) {
       r.position?.position,
       r.opportunity,
       r.sources.join(' '),
+      ...(demand
+        ? [
+            r.aiRequests?.estimate,
+            r.aiRequests && new Date(r.aiRequests.observedAt).toISOString().slice(0, 7),
+            r.citations?.map((c) => c.engine).join(' | '),
+            r.citations?.map((c) => c.place).join(' | '),
+            r.citations?.map((c) => new Date(c.observedAt).toISOString()).join(' | '),
+          ]
+        : []),
       ...(town
         ? [
             town,
@@ -223,12 +236,13 @@ export function researchCsv(rows: readonly ResearchRow[], town?: string) {
 export type ResearchRow = Candidate & { opportunity: number | null }
 const score = z.int().min(0).max(100)
 export const ResearchKeyword = z.strictObject({
+  ...questionMeasures,
   key: CandidateKey,
   phrase: Phrase,
   // The question word, such as "wie". Null for a phrase that asks nothing.
   question: QuestionWord.nullable(),
   topic: z.strictObject({ id: z.string(), name: z.string().max(120) }).nullable(),
-  sources: z.array(DiscoverySource).max(12),
+  sources: z.array(DiscoverySource).max(13),
   models: z.array(AiModel).max(12),
   saved: z.boolean(),
   hidden: z.literal(true).optional(),
@@ -260,6 +274,9 @@ export const researchKeyword = (
   saved: row.saved,
   ...(row.hidden && { hidden: row.hidden }),
   volume: row.metrics?.volume ?? null,
+  aiRequests: row.aiRequests ?? null,
+  aiRequestsReason: row.aiRequestsReason ?? (row.aiRequests ? null : 'unknown'),
+  citations: row.citations ?? [],
   change: trendChange(row.local?.trend ?? row.metrics?.trend ?? []),
   difficulty: row.metrics?.difficulty ?? null,
   level:
@@ -289,9 +306,16 @@ export type ResearchKeywordsQuery = z.input<typeof ResearchKeywordsQuery>
 export const ResearchKeywords = z.strictObject({
   ...answer,
   ...run,
-  ...pageOf(ResearchKeyword),
+  groups: QuestionGroups.optional(),
+  ...pageOf(
+    ResearchKeyword.extend({
+      group: QuestionGroup.optional(),
+      variants: z.array(ResearchKeyword).optional(),
+    }),
+  ),
   // Matches of the filter per quick filter, source and intent.
   counts: z.strictObject({
+    excluded: count,
     tabs: z.record(CandidateTab, count),
     sources: z.record(DiscoverySource, count),
     intents: z.record(Intent, count),

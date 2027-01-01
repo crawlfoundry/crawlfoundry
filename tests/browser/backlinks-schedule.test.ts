@@ -1,11 +1,11 @@
 // The regular backlink check is set up from the head of the Backlinks page: weekly or monthly,
-// with a price, three limits, an end and the alert for lost domains already switched on.
+// with a price, three limits, an end and the alert for lost links already switched on.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import type { Locator } from 'playwright'
-import { SaveSchedule, SchedulePreviewInput } from '@crawlfoundry/contracts/schedules'
+import { SaveSchedule, SchedulePreview, SchedulePreviewInput } from '@crawlfoundry/contracts/schedules'
 import { stepsFit, verifyLayout, windowEverywhere } from './checks.ts'
 import { product } from './product.ts'
 
@@ -79,8 +79,15 @@ await test('a backlink check is set up, run and opened from its page', async () 
   // What a limit means and what it is compared with stands at the limit itself.
   const hints = dialog.locator('.auto-toggle-row[title]')
   const texts = await hints.evaluateAll((all) => all.map((el) => el.getAttribute('title') ?? ''))
-  assert.equal(texts.length, 1)
-  assert.match(texts[0]!, /Autorität ab 30.*Verglichen wird/s)
+  assert.equal(texts.length, 2)
+  assert.match(
+    texts[0]!,
+    /Autorität ab 30.*Spam-Wert unter 60.*Nofollow.*Zusatzliste.*1\.000.*Verglichen wird/s,
+  )
+  assert.match(
+    texts[1]!,
+    /neue Domains.*zwei vollständigen Listen.*1\.000.*Autorität ab 30.*Spam-Wert unter 60.*Nofollow.*Verglichen wird/s,
+  )
   await dialog.locator('.auto-numbers', { hasText: /\d/ }).waitFor()
   await stepsFit(page, 'zeitplan-links')
   await dialog.locator('.auto-cost-box > div', { hasText: /Preis gültig bis.*\d/s }).waitFor()
@@ -95,6 +102,7 @@ await test('a backlink check is set up, run and opened from its page', async () 
   // What is saved is the priced draft. Nobody typed an amount or an end.
   assert.deepEqual(Object.keys(sent!), ['previewId'])
   assert.deepEqual([priced?.tool, priced?.limits], ['backlinks', undefined])
+  assert.ok(priced?.scope?.kind === 'links' && !priced.scope.lostLinks)
   assert.partialDeepStrictEqual(priced?.rhythm, { frequency: 'weekly', weekdays: [1] })
   const rules = Object.fromEntries((priced?.alerts ?? []).map((rule) => [rule.event, rule]))
   assert.partialDeepStrictEqual(rules.threshold_reached, {
@@ -131,9 +139,7 @@ await test('a backlink check is set up, run and opened from its page', async () 
   const unread = page.getByRole('button', { name: /^1 ungelesene/ })
   await until(unread)
   await unread.click()
-  const alert = page.getByTitle(
-    /Eine wichtige Domain verlinkt nicht mehr .*zeitung\.example \(Autorität 62\)/,
-  )
+  const alert = page.getByTitle(/Verloren · eine wichtige Domain · zeitung\.example \(Autorität 62\)/)
   await alert.waitFor()
   await shot('backlinks-meldung')
   await alert.click()
@@ -142,6 +148,46 @@ await test('a backlink check is set up, run and opened from its page', async () 
   await page.setViewportSize({ width: 390, height: 844 })
   await shot('backlinks-zeitplan-mobil')
   clean()
+})
+
+await test('the optional loss list is priced separately before consent', async () => {
+  await using p = await product(undefined, undefined, undefined, {
+    marketPurchases: true,
+    simulateKeywords: true,
+  })
+  const { page, site, dialog } = p
+  let saved = false
+  page.on('request', (r) => {
+    if (r.url().endsWith('/automation/save')) saved = true
+  })
+  await page.goto(site.origin + '/#/backlinks?site=' + site.fixture.a)
+  await page.locator('.auto-ctl').click()
+  const extra = dialog.getByRole('checkbox', { name: /Verlorene Links zusätzlich prüfen/ })
+  assert.equal(await extra.isChecked(), false)
+  const quote = page.waitForResponse((response) => {
+    if (!response.url().endsWith('/automation/preview')) return false
+    const { scope } = SchedulePreviewInput.parse(response.request().postDataJSON())
+    return scope?.kind === 'links' && !!scope.lostLinks
+  })
+  await extra.check()
+  const { expected, previewId } = SchedulePreview.parse(await (await quote).json())
+  assert.ok(previewId && expected.linkLists)
+  assert.deepEqual(
+    expected.linkLists.map((item) => item.list),
+    ['referrers', 'lostLinks'],
+  )
+  assert.equal(
+    expected.perRunCents,
+    expected.linkLists.reduce((sum, item) => sum + item.maximumCents, 0),
+  )
+  await stepsFit(page, 'zeitplan-verluste')
+  await dialog.getByText('Verlorene Links bei gekürzter Liste').waitFor()
+  // A changed plan is only left after asking.
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Verwerfen', exact: true }).click()
+  await dialog.waitFor({ state: 'detached' })
+  assert.equal(saved, false)
+  p.clean()
 })
 
 // Connect and a supplier file have no price the planner could read.

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { CreatedConnection } from '@crawlfoundry/contracts/agent/connections'
+import { SavedGrid } from '@crawlfoundry/contracts/agent/local'
 import { Purchase, PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
 import { MutationResult } from '@crawlfoundry/contracts/keywords'
 import { rateScope } from '../../packages/core/src/keyword-quote.ts'
@@ -10,6 +11,7 @@ import { fingerprint } from '../cloud-metrics.ts'
 import { featureClient, ok } from '../features.ts'
 import { exampleRates } from '../keyword-orders.ts'
 import { fits, looks, manySites, still } from './agents.ts'
+import { windowFits } from './checks.ts'
 import { product } from './product.ts'
 
 const agents = '/o/studio-nord/settings/agents'
@@ -25,7 +27,8 @@ await test('an owner allows a budget, pauses it and answers what the program ask
   // An amount is an agreement. Its sentence stands above the button.
   await page.goto(site.origin + agents + '/connect/own')
   await dialog.getByRole('button', { name: 'Weiter' }).click()
-  await dialog.getByLabel('Name', { exact: true }).fill('Wochenbericht')
+  const keyName = dialog.getByLabel('Name', { exact: true })
+  await keyName.fill('Wochenbericht')
   await dialog
     .getByRole('group', { name: 'Was darf Wochenbericht?' })
     .getByRole('button', { name: 'Lesen und schreiben' })
@@ -39,6 +42,14 @@ await test('an owner allows a budget, pauses it and answers what the program ask
     .waitFor()
   await dialog.getByText(/Die Rechnung kommt direkt vom Lieferanten in US-Dollar\./).waitFor()
   await fits(page, 'a key with a budget')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await windowFits(page, 'key with budget')
+  await dialog.getByRole('button', { name: /^Genauer einstellen/ }).click()
+  await dialog.locator('.dialog-page h2:focus').waitFor()
+  await windowFits(page, 'individual rights with budget')
+  await page.keyboard.press('Escape')
+  await keyName.waitFor()
+  assert.equal(await keyName.inputValue(), 'Wochenbericht')
   await looks(page, 'budget-key', 'dialog[open]')
   const created = page.waitForResponse(
     (r) => r.request().method() === 'POST' && r.url().endsWith('/connections'),
@@ -68,7 +79,7 @@ await test('an owner allows a budget, pauses it and answers what the program ask
       channel: 'selfhost',
       supplier: 'dataforseo',
       accountHash: rateScope(keywordRates),
-      products: ['keywordMetrics', 'organic'],
+      products: ['keywordMetrics', 'organic', 'area'],
       uses: ['app', 'reuse', 'api'],
       reference: 'example',
       startsAt: Date.now() - 1000,
@@ -221,6 +232,27 @@ await test('an owner allows a budget, pauses it and answers what the program ask
   await page.getByRole('link', { name: 'Freigabe öffnen' }).nth(1).waitFor()
   await looks(page, 'approvals')
 
+  const grid = SavedGrid.parse(
+    await send('/local/grids', {
+      location: 'Hamburg',
+      center: { lat: 53.55, lon: 9.99 },
+      keywords: ['garten'],
+      grid: 'ring9',
+      cadence: 'weekly',
+      maximumRuns: 3,
+    }),
+  )
+  const series = await order(`/local/grids/${grid.id}/preview`, { version: grid.version })
+  assert.ok(series.approval)
+  await page.goto(series.approval.url)
+  await page.getByText(/Wöchentlich.*3 Messungen für je höchstens/).waitFor()
+  await page.getByText(/Höchstens .* in 30 Tagen/).waitFor()
+  await page.getByRole('button', { name: /^Reihe bis .* freigeben$/ }).waitFor()
+  assert.equal(await once.count(), 0)
+  await looks(page, 'approval-local-schedule')
+  await page.getByRole('button', { name: 'Ablehnen', exact: true }).click()
+  await visible('Abgelehnt')
+
   // Less applies at once, more is a new agreement.
   await page.goto(`${site.origin}${agents}/${connection.number}`)
   await page.getByRole('button', { name: 'Einkaufen fortsetzen' }).click()
@@ -263,8 +295,24 @@ await test('an owner allows a budget, pauses it and answers what the program ask
       assert.equal(await change.isEnabled(), text === '1250')
       await room.check(`own amount ${text} at ${String(width)}`)
     }
-    await dialog.getByRole('button', { name: /^Genauer einstellen/ }).click()
+    const opener = dialog.getByRole('button', { name: /^Genauer einstellen/ })
+    const kept = await own.inputValue()
+    const sites = dialog.locator('.va-rights .va-pick')
+    await sites.press('Enter')
+    await dialog.locator('.dialog-page h2:focus').waitFor()
+    assert.equal(await dialog.count(), 1)
+    await page.keyboard.press('Escape')
+    assert.ok(await sites.evaluate((button) => button === document.activeElement))
+    assert.equal(await own.inputValue(), kept)
+    await room.check('back from website selection')
+    await opener.press('Enter')
     const fine = page.getByRole('dialog', { name: 'Genauer einstellen' })
+    await fine.locator('h2:focus').waitFor()
+    assert.equal(await dialog.count(), 1)
+    await page.keyboard.press('Escape')
+    assert.ok(await opener.evaluate((button) => button === document.activeElement))
+    assert.equal(await own.inputValue(), kept)
+    await opener.click()
     if (width > 500) await fine.getByRole('button', { name: 'Arbeiten', exact: true }).click()
     else await fine.getByRole('combobox', { name: 'Genauer einstellen' }).selectOption('work')
     await fine.getByRole('group', { name: 'Berichte' }).getByRole('button', { name: 'Ansehen' }).click()

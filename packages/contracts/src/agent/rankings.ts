@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { GoogleUpdate, GoogleUpdateCoverage } from '../google-updates.ts'
 import { ExportFormat } from '../exports.ts'
 import {
   bulkLimit,
@@ -8,7 +9,7 @@ import {
   KeywordId,
   ListName,
   Market,
-  Phrase,
+  KeywordInput,
   TargetPage,
   RefusedEntry,
   Result,
@@ -80,7 +81,7 @@ const known = z.number().nullable()
 export const Place = z
   .union([z.int().min(1).max(100), z.string().regex(/^>\d{1,3}$/)])
   .nullable()
-  .describe("Organic position. '>100': not among the first 100. null: not measured.")
+  .describe("Organic position. '>100': not among the first 100. null: not measured or position unknown.")
 export type Place = z.infer<typeof Place>
 
 export const RankFilter = RankingFilter.omit({ ids: true }).extend({
@@ -181,6 +182,8 @@ export const RankSummary = z.strictObject({
 export const RankCourseInput = z.strictObject({ ...period, ...intervalInput })
 const step = Interval.describe('Each entry is the last stored day of its step.')
 export const RankCourse = z.strictObject({
+  googleUpdates: z.array(GoogleUpdate),
+  googleUpdateCoverage: GoogleUpdateCoverage,
   interval: step,
   points: z.array(RankFigures.omit({ visibilityByVolume: true }).extend({ day: Day })),
 })
@@ -264,6 +267,8 @@ export const RankKeyword = RankRow.extend({
 export const RankHistoryInput = z.strictObject({ keywordId, ...periodInput, ...intervalInput })
 const url = text.nullable()
 export const RankHistory = z.strictObject({
+  googleUpdates: z.array(GoogleUpdate),
+  googleUpdateCoverage: GoogleUpdateCoverage,
   keyword: z.strictObject({
     id: Id,
     phrase: text,
@@ -434,6 +439,8 @@ const HostCourse = z.strictObject({
   averagePosition: z.array(known),
 })
 export const RivalCourse = z.strictObject({
+  googleUpdates: z.array(GoogleUpdate),
+  googleUpdateCoverage: GoogleUpdateCoverage,
   interval: step,
   // Every list of a website has one value per day, in this order.
   days: z.array(Day),
@@ -646,7 +653,7 @@ export const TrackInput = z.strictObject({
     .max(4)
     .optional()
     .describe('Towns or regions of the search. null or left out: the whole country.'),
-  phrases: z.array(Phrase).min(1).max(trackLimit),
+  phrases: z.array(KeywordInput.shape.phrase).min(1).max(trackLimit),
   list: ListName.optional().describe('Created if it does not exist.'),
   tags: z.array(TagName).max(tagLimit).optional(),
   targetPage: TargetPage.optional().describe('The page of the website that should rank for them.'),
@@ -800,6 +807,7 @@ export const RankRunResult = RankRun.extend({
       state: z.enum(['delivered', 'missing', 'pending']),
       position: Place,
       measuredAt: Instant.nullable(),
+      unknown: z.literal(true).optional(),
       unconfirmed: z.boolean(),
     }),
   ),
@@ -834,7 +842,7 @@ export const MeasurePreview = z.strictObject({
     .describe('Only this many of the choice, such as 20 with sort position for the best 20.'),
   runId: Id.optional().describe('Measures again what this run did not deliver, at its depth.'),
   depth: RankDepth.optional().describe(
-    'Results per search, 100 if left out. Fewer cost less and miss a website further down.',
+    'Results per search. Defaults to the website setting, otherwise 100. Fewer cost less and miss a website further down.',
   ),
   fresh: z
     .boolean()

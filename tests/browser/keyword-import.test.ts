@@ -29,11 +29,9 @@ await test('5,000 keywords from a tool export import in one go, stop, continue a
         .click()
     const dialog = page.getByRole('dialog')
     const accept = (name: string) => dialog.getByRole('button', { name, exact: true }).click()
-    const column = (name: string) =>
-      dialog
-        .locator('label.select')
-        .filter({ has: page.getByText(name, { exact: true }) })
-        .locator('select')
+    const column = (name: string) => dialog.getByRole('combobox', { name, exact: true })
+    const progress = (done: string) =>
+      dialog.getByRole('progressbar', { name: done + ' von 5.000 Keywords verarbeitet' })
     const shot = async (name: string) => {
       for (const width of [1440, 375]) {
         await page.setViewportSize({ width, height: 900 })
@@ -73,23 +71,27 @@ await test('5,000 keywords from a tool export import in one go, stop, continue a
     await click('Demo öffnen')
     await click('Keyword-Datenbank')
     await choose()
-    const preview = dialog.getByRole('button', { name: 'Vorschau', exact: true })
-    // The metrics have no date yet.
-    assert.ok(await preview.isDisabled())
-    await dialog.getByLabel('Stand der Kennzahlen').fill('2026-01-31')
-    assert.equal(await column('Suchvolumen').inputValue(), '3')
-    await dialog.getByText('Zeile 5003 · Schwierigkeit nicht lesbar: leicht').waitFor()
+    const found = (name: string) => dialog.getByRole('button', { name, exact: true })
+    await accept('3 Spalten erkannt')
+    // The metrics hold the day of the file until someone says otherwise.
+    const day = dialog.getByLabel('Stand der Kennzahlen')
+    assert.equal(await day.inputValue(), new Date().toISOString().slice(0, 10))
+    await day.fill('2026-01-31')
+    assert.equal(await column('Volume').inputValue(), 'volume')
+    await found('2 unklar').waitFor()
     await shot('import-columns')
     // Without that column the row is fine.
-    await column('Schwierigkeit').selectOption('')
-    await dialog.getByText('Eine Zeile wird nicht importiert').waitFor()
+    await column('KD').selectOption('')
+    await found('1 unklar').waitFor()
+    await column('KD').selectOption('difficulty')
+    await accept('2 unklar')
+    await dialog.getByText('Zeile 5003 · Schwierigkeit nicht lesbar: leicht').waitFor()
     await dialog.getByText('Zeile 5006 · Keyword fehlt').waitFor()
-    await column('Schwierigkeit').selectOption('2')
-    await dialog.getByText('2 Zeilen werden nicht importiert').waitFor()
-    await dialog.getByText('Eine doppelte Zeile, die erste zählt').waitFor()
-    await accept('Vorschau')
-    await dialog.getByText('5.000 Keywords').waitFor()
-    await dialog.getByText('5.000 neu · 0 schon in der Datenbank').waitFor({ timeout: 60000 })
+    await shot('import-refused')
+    await accept('1 doppelt')
+    await dialog.getByText('Zeile 5005 wie Zeile 9', { exact: true }).waitFor()
+    await accept('5.000 neu')
+    await dialog.getByRole('button', { name: '0 schon da' }).waitFor({ timeout: 60000 })
     await shot('import-preview')
 
     // Hold the third request, stop, then let it finish.
@@ -108,16 +110,20 @@ await test('5,000 keywords from a tool export import in one go, stop, continue a
       }
       return route.fallback()
     })
-    await accept('Auswahl speichern')
-    await dialog.getByText('400 von 5.000 Keywords verarbeitet').waitFor()
+    await accept('5.000 Keywords speichern')
+    // A second click lands on the new pause button. A later deliberate pause still works.
+    await dialog.getByRole('button', { name: 'Anhalten' }).evaluate((button) => {
+      button.dispatchEvent(new MouseEvent('click', { detail: 2, bubbles: true, cancelable: true }))
+    })
+    await progress('400').waitFor()
     await accept('Anhalten')
     release?.()
-    await dialog.getByText('600 von 5.000 Keywords verarbeitet').waitFor()
-    await dialog.getByRole('button', { name: 'Fortsetzen', exact: true }).waitFor()
+    await progress('600').waitFor()
+    await dialog.getByRole('button', { name: 'Weiter speichern', exact: true }).waitFor()
     assert.equal(await saved(), 600)
     await shot('import-stopped')
-    await accept('Fortsetzen')
-    await dialog.getByText('800 von 5.000 Keywords verarbeitet').waitFor()
+    await accept('Weiter speichern')
+    await progress('800').waitFor()
     await dialog.getByRole('alert').first().waitFor()
     assert.equal(await saved(), 1000)
     let reloads = 0
@@ -125,7 +131,7 @@ await test('5,000 keywords from a tool export import in one go, stop, continue a
       if (new URL(req.url()).pathname === '/api/v1/dashboard') reloads++
     })
     const started = performance.now()
-    await accept('Fortsetzen')
+    await accept('Weiter speichern')
     await dialog.waitFor({ state: 'hidden', timeout: 120000 })
     const ms = Math.round(performance.now() - started)
     console.log('4,200 keywords in ' + ms + ' ms, ' + reloads + ' reloads behind the dialog')
@@ -136,10 +142,11 @@ await test('5,000 keywords from a tool export import in one go, stop, continue a
 
     // The same file again finds everything and adds nothing.
     await choose()
+    await accept('3 Spalten erkannt')
     await dialog.getByLabel('Stand der Kennzahlen').fill('2026-01-31')
-    await accept('Vorschau')
-    await dialog.getByText('0 neu · 5.000 schon in der Datenbank').waitFor({ timeout: 60000 })
-    await accept('Auswahl speichern')
+    await dialog.getByRole('button', { name: '5.000 schon da' }).waitFor({ timeout: 60000 })
+    await dialog.getByRole('button', { name: '0 neu' }).waitFor()
+    await accept('5.000 Keywords speichern')
     await dialog.waitFor({ state: 'hidden', timeout: 120000 })
     await page.getByText('Alle Begriffe sind bereits gespeichert.').waitFor()
     assert.equal(await saved(), 5000)
@@ -164,26 +171,27 @@ await test('a keyword with other metrics for the same day stays out and is named
     page.setDefaultTimeout(20000)
     const dialog = page.getByRole('dialog')
     const accept = (name: string) => dialog.getByRole('button', { name, exact: true }).click()
-    const load = async (...rows: string[]) => {
+    const load = async (save: string, ...rows: string[]) => {
       await page.getByRole('button', { name: 'Keywords hinzufügen', exact: true }).first().click()
       await dialog.locator('input[type=file]').setInputFiles({
         name: 'metrics.csv',
         mimeType: 'text/csv',
         buffer: Buffer.from(['keyword,volume,date', ...rows].join('\n')),
       })
-      await accept('Vorschau')
-      await accept('Auswahl speichern')
+      await accept(save)
     }
     await page.goto(t.origin)
     await page.getByRole('button', { name: 'Demo öffnen', exact: true }).click()
     await page.getByRole('link', { name: 'Keyword-Datenbank', exact: true }).first().click()
-    await load('rosen,10,2026-01-31')
+    await load('1 Keyword speichern', 'rosen,10,2026-01-31')
     await dialog.waitFor({ state: 'hidden' })
-    await load('rosen,20,2026-01-31', 'tulpen,5,2026-01-31')
+    await load('2 Keywords speichern', 'rosen,20,2026-01-31', 'tulpen,5,2026-01-31')
+    await dialog.getByText('1 gespeichert, 1 blieb draußen').waitFor()
     await dialog
-      .getByText('rosen · Für dieses Datum sind andere oder neuere Kennzahlen gespeichert.')
+      .getByRole('listitem')
+      .filter({ hasText: 'rosen' })
+      .getByText('Für dieses Datum sind andere oder neuere Kennzahlen gespeichert.')
       .waitFor()
-    await dialog.getByText('2 von 2 Keywords verarbeitet').waitFor()
     await page.screenshot({ path: '.agent-work/staging/keywords-shots/import-left.png' })
     await accessibility(page)
     await accept('Fertig')

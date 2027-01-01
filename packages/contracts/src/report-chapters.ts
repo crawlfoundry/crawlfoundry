@@ -211,7 +211,7 @@ export function chapterNote(
   period: Window,
   language: ReportLanguage,
 ): BuiltChapter[] {
-  if (!noted.has(chapter) || !chapterOn(chapter, site.modules)) return []
+  if (chapter === 'work' || !noted.has(chapter) || !chapterOn(chapter, site.modules)) return []
   const key = ReportPartKey.options.find((part) => partChapter[part] === chapter)
   const heading = reportText(language)(chapterLabels[chapter])
   return [
@@ -273,7 +273,12 @@ const percentChange = (now: number, before: number, locale: ReportLanguage) =>
     ? signed(((now - before) / before) * 100, locale) + (locale === 'de' ? '\u00a0%' : '%')
     : '–'
 
-function searchRows(rows: SearchResult[] | undefined, locale: ReportLanguage, path = false) {
+function searchRows(
+  rows: SearchResult[] | undefined,
+  locale: ReportLanguage,
+  compare: boolean,
+  path = false,
+) {
   return (rows ?? [])
     .slice()
     .sort((a, b) => b.clicks - a.clicks)
@@ -284,18 +289,18 @@ function searchRows(rows: SearchResult[] | undefined, locale: ReportLanguage, pa
         row.clicks.toLocaleString(locale),
         row.impressions.toLocaleString(locale),
         row.position === null ? '–' : row.position.toLocaleString(locale, { maximumFractionDigits: 1 }),
-        row.previous ? percentChange(row.clicks, row.previous.clicks, locale) : '–',
+        compare && row.previous ? percentChange(row.clicks, row.previous.clicks, locale) : '–',
       ]
     })
 }
 const percent = (value: number, locale: ReportLanguage) =>
   value.toLocaleString(locale, { maximumFractionDigits: 1 }) + (locale === 'de' ? '\u00a0%' : '%')
-function rankedRows(rows: Ranked[] | undefined, locale: ReportLanguage) {
+function rankedRows(rows: Ranked[] | undefined, locale: ReportLanguage, compare: boolean) {
   return (rows ?? []).map((row) => [
     row.name,
     row.value.toLocaleString(locale),
     row.share === null ? '–' : percent(row.share, locale),
-    row.before === null ? '–' : percentChange(row.value, row.before, locale),
+    compare && row.before !== null ? percentChange(row.value, row.before, locale) : '–',
   ])
 }
 
@@ -506,8 +511,7 @@ function enrich(
   site: ReportSite,
   language: ReportLanguage,
   limit: number,
-  days: NonNullable<ReportPart['days']>,
-  viewsOnly = false,
+  { days = [], viewsOnly, compareGroups = false }: ReportPart,
 ): BuiltChapter[] {
   const t = reportText(language)
   const { section } = chapter
@@ -526,7 +530,7 @@ function enrich(
       ? table(
           [t('rsQuery'), t('rsClicks'), t('rsImpressions'), t('rsPosition'), t('rsChange')],
           [1, 2, 3, 4],
-          searchRows(report.groups.query, language),
+          searchRows(report.groups.query, language, compareGroups),
           limit,
         )
       : undefined
@@ -541,7 +545,7 @@ function enrich(
       ? table(
           [t('rsPage'), t('rsClicks'), t('rsImpressions'), t('rsPosition'), t('rsChange')],
           [1, 2, 3, 4],
-          searchRows(report.groups.page, language, true),
+          searchRows(report.groups.page, language, compareGroups, true),
           limit,
         )
       : undefined
@@ -584,7 +588,7 @@ function enrich(
       ? table(
           [t('rsChannel'), t(unit[report.groupMetric]), t('rsShare'), t('rsChange')],
           [1, 2, 3],
-          rankedRows(report.groups.channel ?? report.groups.referrer, language),
+          rankedRows(report.groups.channel ?? report.groups.referrer, language, compareGroups),
           limit,
         )
       : undefined
@@ -755,7 +759,7 @@ export function buildChapters(
   // dates of their own stored measurement inside it.
   const window = reportWindow(data)
   const name = measurementSource(data.monitoring?.source?.provider, language)
-  const parts = reportParts(site, data, language, name, { ...fixed, measure: window })
+  const parts = reportParts(site, data, language, name, { ...fixed, measure: window, taskDetails: true })
   const sections = reportSections(parts, window ?? reportPeriod(parts), language)
   const chapters = parts.flatMap((part, i) => {
     const key = partChapter[part.key]
@@ -773,8 +777,7 @@ export function buildChapters(
       site,
       language,
       limit,
-      part.days ?? [],
-      part.viewsOnly,
+      part,
     )
   })
   const local = localChapter(data, window, language)

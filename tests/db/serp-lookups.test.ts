@@ -7,9 +7,10 @@ import { slotOf } from '@crawlfoundry/contracts/keyword-insights'
 import type { LookupRows, LookupView } from '@crawlfoundry/contracts/agent/serp-lookups'
 import type { SerpCourseView, SerpHistoryView } from '@crawlfoundry/contracts/agent/research'
 import type { z } from 'zod'
-import type { Reply } from '../agent.ts'
+import { type Reply } from '../agent.ts'
+import { samePendingOrder } from '../purchases.ts'
 import { serpShop } from '../serp-purchases.ts'
-import { monthsAgo, noResults } from '../serp-supplier.ts'
+import { monthsAgo, noResults, resultPage } from '../serp-supplier.ts'
 
 // Result pages of any phrase and their course, bought by programs from a simulated supplier.
 type Rows = z.infer<typeof LookupRows>
@@ -22,6 +23,44 @@ const read = <T>(reply: Reply) => {
   return reply.body.data as T
 }
 const search = { market: 'DE', language: 'de' } as const
+
+await test('an unresolved page is delivered once, readable and reusable', async () => {
+  await using resources = new AsyncDisposableStack()
+  const hits = Array.from({ length: 10 }, () => ({ domain: 'shop.example', url: '/goto?url=opaque' }))
+  const t = await serpShop(resources, (request) => resultPage(request, hits))
+  const program = await t.server.connect('mcp')
+  await t.agree(program)
+  const wish = { ...search, phrases: ['Gartenhaus'] }
+  const offer = await t.price(program, 'pages', wish)
+  await t.confirm(program, offer.previewId)
+  await t.drain()
+  await t.drain()
+  const [row] = read<Rows>(
+    await t.server.call(program, 'serp_get', {
+      view: 'lookups',
+      fields: ['all'],
+    }),
+  ).items
+  assert.ok(row)
+  assert.equal(row.position, null)
+  assert.deepEqual(
+    row.unknown,
+    hits.map((_, i) => i + 1),
+  )
+  const page = read<View>(
+    await t.server.call(program, 'serp_get', {
+      view: 'lookup',
+      lookupId: row.lookupId,
+    }),
+  )
+  assert.deepEqual(page.results, [])
+  assert.deepEqual(page.unknown, row.unknown)
+  assert.deepEqual(page.questions, ['Was kostet ein Gartenhaus?'])
+  assert.deepEqual(page.types, ['people_also_ask'])
+  assert.doesNotMatch(JSON.stringify(page), /opaque|shop\.example/)
+  assert.equal((await t.price(program, 'pages', wish)).reused.count, 1)
+  assert.equal(t.requests.length, 1)
+})
 
 await test('a program looks up result pages of phrases nobody saved', async (suite) => {
   await using resources = new AsyncDisposableStack()
@@ -51,7 +90,7 @@ await test('a program looks up result pages of phrases nobody saved', async (sui
   await suite.test('confirming twice orders once', async () => {
     const bought = await t.confirm(program, offer.previewId)
     assert.deepEqual([bought.state, bought.runs.length], ['accepted', 1])
-    assert.deepEqual(await t.confirm(program, offer.previewId), bought)
+    samePendingOrder(bought, await t.confirm(program, offer.previewId))
     assert.deepEqual(await t.wallet(), { balance: 1000, reserved: offer.maximumCents })
     // Another program sees that they are on their way, and buys only what is missing.
     assert.partialDeepStrictEqual(await t.price(second, 'pages', wish), {

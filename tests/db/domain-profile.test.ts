@@ -7,14 +7,16 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
+import { z } from 'zod'
+import { TaskSuggestion } from '@crawlfoundry/contracts/task-work'
+import { moduleQuery } from '../../packages/core/src/modules.ts'
+import { taskWork } from '@crawlfoundry/database'
 import { createDataWork, library } from '@crawlfoundry/core'
+import { domainInsightService } from '@crawlfoundry/core/domain-insights'
 import { domainProfileService } from '@crawlfoundry/core/domain-profile'
 import { setup, type TestSystem } from '../setup.ts'
-import { marketReceipt } from './market-channel-fixture.ts'
+import { buy, date, market, save } from './market-lists-fixture.ts'
 
-const day = 86400000
-const date = (ago: number) => new Date(Date.now() - ago * day).toISOString().slice(0, 10)
-const market = { market: 'DE', language: 'de', device: 'desktop', location: null, engine: 'google' }
 // Foreign websites answer like missing ones.
 const denied = /^(forbidden|not_found)$/
 const code = async (run: () => Promise<unknown>) => {
@@ -26,30 +28,6 @@ const code = async (run: () => Promise<unknown>) => {
   }
 }
 
-async function save(
-  t: TestSystem,
-  workspace: string,
-  kind: string,
-  ago: number,
-  body: object,
-  fetched = Date.now() - ago * day,
-) {
-  const id = randomUUID()
-  await t.admin.query(
-    `INSERT INTO data.document(workspace_id,id,kind,title,body,fingerprint,created_at,updated_at)
-     VALUES ($1,$2,$3,'Fixture',$4,$5,$6,$6)`,
-    [
-      workspace,
-      id,
-      kind,
-      JSON.stringify({ kind, date: date(ago), market, partial: false, source: 'Fixture', ...body }),
-      randomUUID().replaceAll('-', '').repeat(2),
-      fetched,
-    ],
-  )
-  if ('delivery' in body && body.delivery === 'purchase') await marketReceipt(t, workspace, id)
-  return id
-}
 const hit = (position: number, url: string, extra: object = {}) => ({ position, url, ...extra })
 const stats = (volume: number) => ({
   volume,
@@ -94,8 +72,6 @@ await test('the domain profile enriches, shares within a customer and stays insi
   const { a, b, c, org, customerA, owner, editor, reader, other } = t.fixture
   const profile = domainProfileService(t.app)
   const keywordsOf = (domain: string) => ({ domain, group: 'keywords' as const })
-  // Only the worker stores purchased reports. Simulate stored deliveries directly.
-  await t.admin.query('ALTER TABLE data.document DISABLE TRIGGER market_report_guard')
   // A second website of the same customer.
   const a2 = randomUUID() as WorkspaceId
   await t.admin.query(
@@ -133,7 +109,7 @@ await test('the domain profile enriches, shares within a customer and stays insi
         { traffic: 40 },
       ),
     )
-    await save(t, a, 'domainReport', 3, totals('garten.example', 120))
+    await buy(t, a, 'domainReport', 3, totals('garten.example', 120))
     assert.equal(await count(t, 'SELECT count(*) AS n FROM data.domain_profile'), 1)
     assert.equal(await count(t, 'SELECT count(*) AS n FROM data.domain_observation'), 2)
     const latest = await profile.latest(owner, a, keywordsOf('garten.example'))
@@ -148,9 +124,9 @@ await test('the domain profile enriches, shares within a customer and stays insi
   })
 
   await suite.test('every website of the customer feeds and reads the same profile', async () => {
-    await save(t, a2, 'domainReport', 1, totals('garten.example', 150))
-    await save(t, b, 'domainReport', 0, totals('garten.example', 999))
-    await save(t, c, 'domainReport', 0, totals('garten.example', 777))
+    await buy(t, a2, 'domainReport', 1, totals('garten.example', 150))
+    await buy(t, b, 'domainReport', 0, totals('garten.example', 999))
+    await buy(t, c, 'domainReport', 0, totals('garten.example', 777))
     // One profile per organization, customer and domain.
     assert.equal(
       await count(t, `SELECT count(*) AS n FROM data.domain_profile WHERE domain='garten.example'`),
@@ -182,13 +158,91 @@ await test('the domain profile enriches, shares within a customer and stays insi
     assert.deepEqual(await valuesOf(reader, a), [150])
   })
 
+  await suite.test('only complete organic lists prove losses, other reports stay separate', async () => {
+    const domain = 'fallen.example'
+    const insights = domainInsightService(t.app)
+    const read = (actor: typeof owner) => insights.keywords(actor, a, { domain, state: 'lost', market })
+    await assert.rejects(read(other), { code: 'not_found' })
+    const word = { phrase: 'Nelken', organic: [hit(6, 'https://fallen.example/')] }
+    const add = (ago: number, rows: object[], partial = false) =>
+      save(
+        t,
+        a,
+        'domainSnapshot',
+        ago,
+        snapshot(rows, { domain, partial, total: rows.length + Number(partial) }),
+      )
+    await add(6, [word])
+    assert.equal((await read(reader)).unknown, 'no_earlier')
+    await add(5, [word], true)
+    assert.equal((await read(reader)).unknown, 'later_partial')
+    await add(4, [word])
+    assert.equal((await read(reader)).unknown, 'earlier_partial')
+    await add(3, [{ ...word, phrase: 'Rosen' }])
+    await buy(t, a, 'domainReport', 2, {
+      domain,
+      delivery: 'purchase',
+      source: 'Lost keywords',
+      report: { type: 'lostKeywords', rows: [{ phrase: 'Tulpen', position: null, url: null }] },
+    })
+    await buy(
+      t,
+      a,
+      'domainSnapshot',
+      1,
+      snapshot([{ phrase: 'Anzeige', paid: [hit(1, 'https://fallen.example/')] }], {
+        domain,
+        source: 'Paid keywords',
+        delivery: 'purchase',
+      }),
+    )
+    const result = await read(reader)
+    assert.equal(result.unknown, null)
+    assert.deepEqual(
+      result.rows.map((row) => row.phrase),
+      ['Nelken'],
+    )
+  })
+
+  await suite.test('losses require the same source, depth and ordering across saved lists', async () => {
+    const domain = 'scope.example'
+    const insights = domainInsightService(t.app)
+    const add = (ago: number, phrase: string, extra = {}) =>
+      save(
+        t,
+        a,
+        'domainSnapshot',
+        ago,
+        snapshot([{ phrase, organic: [hit(6, 'https://scope.example/')] }], { domain, ...extra }),
+      )
+    const lost = () => insights.keywords(reader, a, { domain, market, state: 'lost' })
+    await add(6, 'Rosen')
+    for (const [i, extra] of [{ depth: 10 }, { source: 'Other' }, { order: 'traffic' }].entries()) {
+      await add(5 - i, 'Nelken', extra)
+      const result = await lost()
+      assert.equal(result.unknown, 'no_earlier')
+      assert.equal(result.earlier, null)
+      assert.deepEqual(result.rows, [])
+    }
+    await add(2, 'Tulpen')
+    const result = await lost()
+    assert.equal(result.earlier?.day, date(6))
+    assert.deepEqual(
+      result.rows.map((row) => row.phrase),
+      ['Rosen'],
+    )
+    const changes = await insights.changes(reader, a, { domain, market, from: date(3), to: date(2) })
+    assert.equal(changes.earlier?.day, date(6))
+    assert.equal(changes.counts.lost, 1)
+  })
+
   await suite.test('lost needs a complete list, a partial one only leaves the sample', async () => {
     const rows = [
       { domain: 'one.example', links: 3 },
       { domain: 'two.example', links: 1 },
     ]
-    await save(t, a, 'linkReport', 5, referrers('rival.example', rows))
-    await save(
+    await buy(t, a, 'linkReport', 5, referrers('rival.example', rows))
+    await buy(
       t,
       a,
       'linkReport',
@@ -204,7 +258,7 @@ await test('the domain profile enriches, shares within a customer and stays insi
         ['two.example', 'outside_latest_sample'],
       ],
     )
-    await save(t, a, 'linkReport', 2, referrers('rival.example', rows.slice(0, 1)))
+    await buy(t, a, 'linkReport', 2, referrers('rival.example', rows.slice(0, 1)))
     const lost = (await listed()).find((row) => row.key === 'two.example')
     assert.equal(lost?.state, 'lost')
     assert.equal(lost?.lostDay, date(2))
@@ -213,7 +267,7 @@ await test('the domain profile enriches, shares within a customer and stays insi
   })
 
   await suite.test('erasing a document keeps the dated observation without its figures', async () => {
-    const id = await save(t, a, 'domainReport', 0, totals('erase.example', 5))
+    const { id } = await buy(t, a, 'domainReport', 0, totals('erase.example', 5))
     assert.equal(await metricsOf(t, id), 2)
     await t.admin.query('DELETE FROM data.document WHERE workspace_id=$1 AND id=$2', [a, id])
     assert.equal(
@@ -295,7 +349,7 @@ await test('the domain profile enriches, shares within a customer and stays insi
           [a],
         )
       ).rows
-    await save(t, a, 'domainReport', 1, rivals(['flora.example', 'beet.example']))
+    await buy(t, a, 'domainReport', 1, rivals(['flora.example', 'beet.example']))
     assert.deepEqual(await pool(), [
       { host: 'beet.example', state: 'suggested' },
       { host: 'flora.example', state: 'suggested' },
@@ -304,7 +358,7 @@ await test('the domain profile enriches, shares within a customer and stays insi
       `UPDATE data.competitor SET state='hidden' WHERE workspace_id=$1 AND host='beet.example'`,
       [a],
     )
-    await save(t, a, 'domainReport', 0, rivals(['beet.example']))
+    await buy(t, a, 'domainReport', 0, rivals(['beet.example']))
     assert.deepEqual(
       (await pool()).find((row) => row.host === 'beet.example'),
       { host: 'beet.example', state: 'hidden' },
@@ -364,7 +418,7 @@ await test('the domain profile enriches, shares within a customer and stays insi
   })
 
   await suite.test('the action center reads market signals and spam from the profile', async () => {
-    await save(
+    await buy(
       t,
       a,
       'linkReport',
@@ -374,9 +428,26 @@ await test('the domain profile enriches, shares within a customer and stays insi
         { domain: 'fine.example', links: 2, spam: 5 },
       ]),
     )
-    const run = await createDataWork(t.app, owner, a, {})
-    const snapshots = run.packages.flatMap((task) =>
-      task.before.state === 'retained' ? [task.before.snapshot] : [],
+    const raw = await moduleQuery(
+      'agents',
+      t.app,
+      owner,
+      a,
+      z.array(TaskSuggestion),
+      taskWork.suggestions,
+    )
+    const snapshots = raw.map(({ finding }) => finding)
+    const preview = await createDataWork(t.app, owner, a, {})
+    assert.deepEqual(
+      preview.suggestions?.map((row) => row.finding.source),
+      ['spam'],
+    )
+    const selected = preview.suggestions?.[0]
+    assert.ok(selected)
+    const result = await createDataWork(t.app, owner, a, { refs: [selected.ref] })
+    assert.deepEqual(
+      result.packages.map((row) => row.source),
+      ['spam'],
     )
     const signals = snapshots.flatMap((s) => (s.source === 'market' ? [[s.signal, s.position]] : []))
     assert.deepEqual(
@@ -429,9 +500,8 @@ await test('the domain profile enriches, shares within a customer and stays insi
   })
 
   await suite.test('retention compacts old raw documents and keeps their figures', async () => {
-    const old = Date.now() - 200 * day
     for (let i = 0; i < 12; i++)
-      await save(t, a, 'domainReport', 200 + i, totals('archive.example', 10 + i), old - i * day)
+      await buy(t, a, 'domainReport', 200 + i, totals('archive.example', 10 + i))
     assert.equal(await count(t, 'SELECT data.domain_maintain() AS n'), 2)
     assert.equal(
       await count(

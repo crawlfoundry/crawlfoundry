@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import {
   Sketch,
   SketchBox,
@@ -27,6 +28,8 @@ export function PolarGuide({ payments, board, setup, ...rest }: PaymentGuideProp
   const access = usePaymentSetup(payments, board, setup, 'polar_oat_')
   const { t, mode, publicWebhook, host, facts, made, hooked, stepOf } = access
   const tax = useTax(access, t('gdTaxQuestionPolar'))
+  // Keep the pages stable when saving a new key in this window.
+  const [stored] = useState(!!access.account?.current && !!access.account.hint)
   const live = mode === 'live'
   const arrived = stepOf('webhook')?.checkedAt
   const created = {
@@ -51,7 +54,7 @@ export function PolarGuide({ payments, board, setup, ...rest }: PaymentGuideProp
         ...(live ? [{ ...facts.tax(), act: t('gdChange') }] : []),
       ]}
       steps={(changing, remove) => [
-        keyStep(access, changing === 'key', remove),
+        keyStep(access, changing === 'key', remove, stored),
         {
           id: 'rest',
           label: t('gdCreate'),
@@ -102,7 +105,12 @@ export function PolarGuide({ payments, board, setup, ...rest }: PaymentGuideProp
 
 const hostOf = (mode: PaymentAccess['mode']) => (mode === 'live' ? 'polar.sh' : 'sandbox.polar.sh')
 
-function keyStep(access: PaymentAccess, changing: boolean, remove: () => void): GuideStep {
+function keyStep(
+  access: PaymentAccess,
+  changing: boolean,
+  remove: () => void,
+  stored: boolean,
+): GuideStep {
   const { t, mode, publicWebhook, stepOf, keyed, key } = access
   const live = mode === 'live'
   const { key: address } = paymentLinks.polar[mode]
@@ -110,10 +118,30 @@ function keyStep(access: PaymentAccess, changing: boolean, remove: () => void): 
   const rights = (stepOf('key')?.copy ?? []).map(({ value }) => value).sort()
   const page = keyPage(access, { changing, remove, hint: t('gdStartsWith', { prefix: 'polar_oat_' }) })
   const missing = page.state === 'bad' ? missingRight(key.reason ?? stepOf('key')?.reason) : undefined
+  const step = { id: 'key', label: t('payKey'), done: keyed && !changing }
+  if (stored && !changing && access.account?.current && access.account.hint) {
+    return {
+      ...step,
+      pages: [
+        {
+          ...page,
+          title: t('gdCheckStoredKey'),
+          why: t('gdEnds', { hint: access.account.hint }),
+          ...(page.state === 'open' &&
+            !page.entered && {
+              act: { label: t('gdCheckNow'), again: t('gdCheckAgain'), run: key.checkStored },
+            }),
+          picture: () => (
+            <Sketch host={hostOf(mode)}>
+              <SketchTicks n={1} label="Scopes" items={rights} missing={missing} />
+            </Sketch>
+          ),
+        },
+      ],
+    }
+  }
   return {
-    id: 'key',
-    label: t('payKey'),
-    done: keyed && !changing,
+    ...step,
     pages: [
       {
         title: t(live ? 'gdKeyLive' : 'gdKeyTest'),

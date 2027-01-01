@@ -1,7 +1,9 @@
-import { gapStats } from './competitor-figures.ts'
+import { gapStats, segmentBands, sharedTop10, topThree } from './competitor-figures.ts'
+import type { Window } from './analytics.ts'
+import { windowDays } from './period-data.ts'
 import { bestHit, DomainSnapshot, type DomainKeyword } from './market-snapshots.ts'
 import { AnyLinkReportDocument, DomainReportDocument } from './market-reports.ts'
-import type { DomainReport, DomainSegment } from './domain-report.ts'
+import type { DomainReport } from './domain-report.ts'
 import type { LinkReport } from './link-report.ts'
 import type { Intent, Market } from './keywords.ts'
 import type { SerpType } from './rankings.ts'
@@ -29,6 +31,7 @@ type Links<T extends LinkReport['type']> = Extract<LinkReport, { type: T }>
 export type Docs = {
   ranked?: DomainSnapshot | undefined
   paid?: DomainSnapshot | undefined
+  lostKeywords?: DomainDoc | undefined
   totals?: DomainDoc | undefined
   history?: DomainDoc | undefined
   pages?: DomainDoc | undefined
@@ -141,7 +144,8 @@ export const linkDayRows = (d: Docs) => (d.linkDays?.report as Links<'linkDays'>
 export const linkChangeRows = (d: Docs) =>
   (d.linkChanges?.report as Links<'linkChanges'> | undefined)?.rows ?? []
 // Daily rows of the shown period: the last span days before the newest row.
-export function withinDays<T extends { date: string }>(rows: readonly T[], span: number) {
+export function withinDays<T extends { date: string }>(rows: readonly T[], span: number | Window) {
+  if (typeof span !== 'number') return rows.filter((r) => r.date >= span.from && r.date <= span.to)
   const last = rows.at(-1)?.date
   if (!last) return []
   const from = new Date(Date.parse(last) - (span - 1) * 86400000).toISOString().slice(0, 10)
@@ -158,15 +162,19 @@ export const gapRows = (d: Docs) =>
 export const blocks = {
   figures: ['totals', 'history'],
   rankings: ['ranked'],
+  ads: ['paid'],
+  losses: ['lostKeywords'],
   rivals: ['rivals'],
   pages: ['pages'],
   links: ['linkTotals', 'anchors', 'referrers', 'linkPages', 'linkHistory'],
-  // Daily links with gained and lost. Fresh only on the day of purchase, so
-  // it is bought on request and never by the head button.
+  // Only fresh on the day of purchase.
   daily: ['linkDays', 'linkChanges'],
 } as const satisfies Record<string, readonly OverviewModule[]>
 export type Block = keyof typeof blocks
 export const blockNames = Object.keys(blocks) as Block[]
+export const regularBlocks = blockNames.filter(
+  (block) => block !== 'ads' && block !== 'losses' && block !== 'daily',
+)
 export const blockOf = (module: string): Block | undefined =>
   blockNames.find((block) => (blocks[block] as readonly string[]).includes(module))
 
@@ -251,17 +259,19 @@ export function presentParts(modules: readonly ModuleStatus[], opened: SurfacesO
 }
 
 // ---------------------------------------------------------------------------
-// Time: the period of the head as calendar months of the monthly histories.
-// Shorter periods than two months keep the last two monthly points, a monthly
-// series cannot be cut finer. `coarse` tells the tooltip to say so.
+// Short views keep two monthly points unless dates are explicit.
 export function monthsBack(span: number) {
   return Math.max(2, Math.ceil(span / 30.44) + 1)
 }
 export const coarse = (span: number) => span < 60
 // Daily rows replace monthly ones up to this period.
 export const dailyUpTo = 90
-export function withinMonths<T>(rows: readonly T[], day: (row: T) => string, months: number) {
-  return rows.slice(-months).filter((row) => !!day(row))
+export function withinMonths<T>(rows: readonly T[], day: (r: T) => string, months: number | Window) {
+  if (typeof months === 'number') return rows.slice(-months).filter((row) => !!day(row))
+  const from = monthKey(months.from)
+  const to = monthKey(months.to)
+  const inside = (key: string) => key >= from && key <= to
+  return rows.filter((row) => inside(monthKey(day(row))))
 }
 export const monthKey = (day: string) => day.slice(0, 7)
 
@@ -525,18 +535,7 @@ export const entityRow = <T>(entity: ProfileEntity) => entity.value as T
 export const bandLabels = ['1–3', '4–10', '11–20', '21–50', '51–100'] as const
 export const bandOf = (position: number) =>
   position <= 3 ? 0 : position <= 10 ? 1 : position <= 20 ? 2 : position <= 50 ? 3 : 4
-export function segmentBands(s: DomainSegment | undefined) {
-  if (!s) return undefined
-  const v = (x: number | undefined) => x ?? 0
-  const bands = [
-    v(s.pos1) + v(s.pos2_3),
-    v(s.pos4_10),
-    v(s.pos11_20),
-    v(s.pos21_30) + v(s.pos31_40) + v(s.pos41_50),
-    v(s.pos51_100),
-  ]
-  return bands.some((b) => b > 0) ? bands : undefined
-}
+export { segmentBands }
 export type BandMeasure = 'keywords' | 'volume' | 'traffic'
 export function bands(d: Docs, rows: Ranked[], measure: BandMeasure) {
   if (measure === 'keywords' && !d.target) {
@@ -742,14 +741,16 @@ export function trafficAtRisk(rows: Ranked[]) {
 }
 
 export function brandSplit(rows: Ranked[], isBrand = (row: Ranked) => row.branded) {
-  const brand = rows.filter(isBrand)
-  const sum = (list: Ranked[]) => list.reduce((s, r) => s + (r.traffic ?? 0), 0)
-  const total = sum(rows)
-  return {
-    brand: { keywords: brand.length, traffic: sum(brand) },
-    other: { keywords: rows.length - brand.length, traffic: total - sum(brand) },
-    share: total ? sum(brand) / total : null,
+  const group = (list: Ranked[]) => {
+    const known = list.flatMap((row) => row.traffic ?? [])
+    const traffic = list.length && !known.length ? null : known.reduce((a, b) => a + b, 0)
+    return { keywords: list.length, traffic }
   }
+  const brand = group(rows.filter(isBrand))
+  const other = group(rows.filter((row) => !isBrand(row)))
+  const { traffic } = brand
+  const total = traffic !== null && other.traffic !== null ? traffic + other.traffic : null
+  return { brand, other, share: total && traffic !== null ? traffic / total : null }
 }
 
 // ---------------------------------------------------------------------------
@@ -804,7 +805,7 @@ export function gapKeywords(d: Docs, rivals: readonly string[]) {
 export const paidKeywords = (d: Docs, domain: string): Ranked[] =>
   (d.paid?.rows ?? [])
     .flatMap((row) => {
-      const hit = row.paid?.find((h) => h.url.includes(domain)) ?? row.paid?.[0]
+      const hit = bestHit(row, domain, 'paid')
       return hit ? [otherKeyword(row, hit.position, hit, null)] : []
     })
     .sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0))
@@ -839,7 +840,7 @@ export function pageEntry(d: Docs) {
       url: row.url,
       path,
       keywords: o?.keywords ?? null,
-      top10: o ? (o.pos1 ?? 0) + (o.pos2_3 ?? 0) + (o.pos4_10 ?? 0) : null,
+      top10: sharedTop10(o),
       traffic: o?.traffic ?? null,
       valueUsd: o?.trafficValueUsd ?? null,
       up: o?.new != null && o.up != null ? o.new + o.up : null,
@@ -913,15 +914,19 @@ export function strength(rows: { rank?: number | undefined }[]) {
   return { bins, strong, medium, weak, known: strong + medium + weak }
 }
 
-// ---------------------------------------------------------------------------
 // History: derived monthly figures.
-export function historySeries(d: Docs, months: number) {
-  return calendar(historyRows(d), months).map(({ month, row }) => {
+export function historySeries(d: Docs, months: number | Window) {
+  const rows = historyRows(d)
+  const series =
+    typeof months === 'number'
+      ? calendar(rows, months)
+      : calendar(
+          withinMonths(rows, (row) => row.month, months),
+          120,
+        )
+  return series.map(({ month, row }) => {
     const o = row?.organic
     const keywords = o?.keywords ?? null
-    const bandsOf = segmentBands(o)
-    const top3 = bandsOf?.[0] ?? null
-    const top10 = bandsOf ? bandsOf[0]! + bandsOf[1]! : null
     const share = (part: number | null) => (part !== null && keywords ? part / keywords : null)
     return {
       day: month,
@@ -935,11 +940,11 @@ export function historySeries(d: Docs, months: number) {
       up: o?.up ?? null,
       down: o?.down ?? null,
       churn: keywords && o?.new != null && o.lost != null ? (o.new + o.lost) / keywords : null,
-      top3: share(top3),
-      top10: share(top10),
+      top3: share(topThree(o)),
+      top10: share(sharedTop10(o)),
       perKeyword: o?.traffic != null && keywords ? o.traffic / keywords : null,
       perVisit: o?.trafficValueUsd != null && o.traffic ? o.trafficValueUsd / o.traffic : null,
-      bands: bandsOf ?? null,
+      bands: segmentBands(o) ?? null,
       strike: o ? (o.pos4_10 ?? null) : null,
       page2: o ? (o.pos11_20 ?? null) : null,
     }
@@ -1010,12 +1015,13 @@ export function authorityGap(rows: Ranked[]) {
   }
 }
 // Gained and lost in the period: domains when the index states them, links otherwise.
-export function dailyMoves(d: Docs, span: number) {
+export function dailyMoves(d: Docs, span: number | Window) {
   const rows = withinDays(linkChangeRows(d), span)
   const sum = (pick: (r: (typeof rows)[number]) => number | undefined) =>
     rows.reduce((s, r) => s + (pick(r) ?? 0), 0)
   const byDomain =
-    rows.length === span && rows.every((r) => r.newDomains != null && r.lostDomains != null)
+    rows.length === (typeof span === 'number' ? span : windowDays(span)) &&
+    rows.every((r) => r.newDomains != null && r.lostDomains != null)
   return {
     rows,
     byDomain,

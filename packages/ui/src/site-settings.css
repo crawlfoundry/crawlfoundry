@@ -436,13 +436,22 @@
   margin: 0;
   font-size: 13px;
 }
-.detail-value > :is(.field, .select, .detail-prefix, .detail-pair) {
+.detail-value > :is(.field, .select, .detail-prefix, .detail-pair, .rs-recipients) {
   flex: 1 1 260px;
   max-width: 520px;
 }
 .detail-value :is(.field, input, .select, select) {
   width: 100%;
   max-width: none;
+}
+/* A price beside the value: it may arrive later and moves nothing. */
+.detail-extra {
+  margin-left: 8px;
+  font-size: 13px;
+  font-weight: 400;
+}
+.detail-value .rs-recipients input {
+  width: auto;
 }
 /* The name of the line already labels its field. */
 .detail-value .field > span:first-child {

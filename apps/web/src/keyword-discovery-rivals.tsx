@@ -1,9 +1,8 @@
 import { useState } from 'react'
-import { Button, ChoiceRows, Field } from '@crawlfoundry/ui'
+import { ChoiceRows, Field } from '@crawlfoundry/ui'
 import type { CompetitorSuggestion } from '@crawlfoundry/contracts/keyword-discovery'
 import { usePage } from './context.ts'
-
-const shortList = 5
+import { Paged } from './paged.tsx'
 
 // The website to research: any typed domain, or one of the known competitors in
 // the list below. Typing filters the list, a choice fills the field.
@@ -21,11 +20,9 @@ export function RivalPicker({
   const { t, locale } = usePage()
   // Only typed text filters. After a choice the others stay in sight.
   const [typed, setTyped] = useState('')
-  const [all, setAll] = useState(false)
   const chosen = value.trim().toLowerCase()
   const text = typed.trim().toLowerCase()
   const matches = rivals.filter((r) => r.domain.includes(text) || r.label?.toLowerCase().includes(text))
-  const rows = all ? matches : matches.slice(0, shortList)
   const fact = ({ keywords, best }: CompetitorSuggestion) =>
     [
       ...(keywords ? [t('kdRivalSeen', { count: keywords })] : []),
@@ -47,28 +44,26 @@ export function RivalPicker({
           setTyped(next)
         }}
       />
-      {rows.length > 0 && (
-        <ChoiceRows
-          legend={t('kdKnownCompetitors')}
-          disabled={disabled}
-          value={chosen}
-          change={(domain) => {
-            change(domain)
-            setTyped('')
-          }}
-          options={rows.map((r) => ({
-            value: r.domain,
-            title: r.domain,
-            note: r.label && r.label.toLowerCase() !== r.domain ? r.label : undefined,
-            fact: fact(r),
-          }))}
-        >
-          {matches.length > rows.length && (
-            <Button variant="link" onClick={() => setAll(true)}>
-              {t('kdRivalsAll', { count: matches.length })}
-            </Button>
+      {matches.length > 0 && (
+        <Paged items={matches} most={5} of={text} at={matches.findIndex((r) => r.domain === chosen)}>
+          {(shown) => (
+            <ChoiceRows
+              legend={t('kdKnownCompetitors')}
+              disabled={disabled}
+              value={chosen}
+              change={(domain) => {
+                change(domain)
+                setTyped('')
+              }}
+              options={shown.map((r) => ({
+                value: r.domain,
+                title: r.domain,
+                note: r.label && r.label.toLowerCase() !== r.domain ? r.label : undefined,
+                fact: fact(r),
+              }))}
+            />
           )}
-        </ChoiceRows>
+        </Paged>
       )}
     </div>
   )

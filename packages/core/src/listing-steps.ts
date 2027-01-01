@@ -1,5 +1,9 @@
-import type { ListingFacts, ListingStep, Weekday } from '@crawlfoundry/contracts/agent/local-profiles'
-import type { z } from 'zod'
+import {
+  dailyHours,
+  Weekday,
+  type ListingFacts,
+  type ListingStep,
+} from '@crawlfoundry/contracts/agent/local-profiles'
 
 // What to do next for a listing on Google Maps. Every step follows from the listing itself or
 // from the comparison with the others. Nothing here guesses.
@@ -7,17 +11,11 @@ import type { z } from 'zod'
 export type Measured = { facts: ListingFacts | null; votes: number | null }
 export type ReviewCounts = { unanswered: number; critical: number } | null
 const enoughPhotos = 10
-const week = [
-  'monday',
-  'tuesday',
-  'wednesday',
-  'thursday',
-  'friday',
-  'saturday',
-  'sunday',
-] as const satisfies z.infer<typeof Weekday>[]
-export const openDays = (facts: ListingFacts | null | undefined) =>
-  week.filter((day) => facts?.hours.some((entry) => entry.day === day))
+const week = Weekday.options
+export function openDays(facts: ListingFacts | null | undefined) {
+  const hours = dailyHours(facts?.hours ?? [])
+  return week.filter((day) => hours.some((entry) => entry.day === day))
+}
 
 // Count each minute once, including overnight intervals crossing Sunday.
 function weeklyHours(hours: ListingFacts['hours']) {

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { visibleIssue, visibleText } from './whitespace.ts'
 import { OrganizationId, Revision, WorkspaceId } from './access.ts'
 
 // Who the agents of the Action Center are and how a team sets them up.
@@ -309,7 +310,7 @@ export const ConfigureAgent = z
     agentId: AgentId,
     type: AgentType,
     workspaceId: WorkspaceId.nullable(),
-    name: AgentName.nullable(),
+    name: AgentName.refine(visibleText, visibleIssue).nullable(),
     instructions: z.string().max(agentLimits.instructions),
     workTypes: z.array(WorkType).max(agentLimits.workTypes),
     pace: Pace,

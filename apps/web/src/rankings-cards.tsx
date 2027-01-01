@@ -8,8 +8,10 @@ import {
   type SerpType,
 } from '@crawlfoundry/contracts/rankings'
 import { usePage } from './context.ts'
+import { googleEvents } from './google-events.ts'
 import { LoadProblem } from './evidence.tsx'
 import type { Rankings, useCompetitorTimeline, useMovers } from './rankings-data.ts'
+import { rangeDays } from './period-range.ts'
 import { serpLabel } from './rankings-serp-types.ts'
 
 export type Metric = 'visibility' | 'position' | 'top10' | 'spread'
@@ -91,15 +93,13 @@ export function VisiblePlace({ row }: { row: RankingRow }) {
   )
 }
 
-export const dayLabel =
-  (locale: string, long = false) =>
-  (day: string) =>
-    new Intl.DateTimeFormat(locale, {
-      day: '2-digit',
-      month: '2-digit',
-      ...(long ? { year: '2-digit' } : {}),
-      timeZone: 'UTC',
-    }).format(Date.parse(day))
+export const dayLabel = (locale: string, range?: Rankings['range']) => (day: string) =>
+  new Intl.DateTimeFormat(locale, {
+    day: '2-digit',
+    month: '2-digit',
+    ...(range && rangeDays[range] >= 365 ? { year: '2-digit' } : {}),
+    timeZone: 'UTC',
+  }).format(Date.parse(day))
 
 const moverKinds = [
   ['up', 'teal', 'rkWinners'],
@@ -134,7 +134,7 @@ export function MoversCard({
     .slice(0, limit)
     .map(({ row }) => row)
     .toSorted(byMove((row) => ({ ...row, places: [row.position, row.baseline?.position] })))
-  const tick = dayLabel(locale)
+  const tick = dayLabel(locale, r.range)
   return (
     <section className="panel rk-card rk-movers">
       <header className="panel-title">
@@ -263,10 +263,11 @@ export function CompetitorCard({
           <div className="rk-rival-chart">
             <TimeChart
               title={t('rkRivalsOf', { metric: label })}
+              events={googleEvents(t, days, data.googleUpdates)}
               series={{ label: own.host, points: own.values }}
               others={lines.slice(1).map((l) => ({ label: l.host, points: l.values }))}
               display={shown}
-              tick={dayLabel(locale, r.range === '12m' || r.range === '16m')}
+              tick={dayLabel(locale, r.range)}
               reverse={key === 'position'}
               floor={key === 'position' ? 1 : 0}
               fractional={key !== 'top10'}

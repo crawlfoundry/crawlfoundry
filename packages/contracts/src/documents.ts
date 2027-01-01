@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { visibleIssue, visibleText } from './whitespace.ts'
 import { WorkspaceId, Revision, Identity } from './access.ts'
 import type { Feature } from './modules.ts'
 import { WebsiteDomain, Preferences } from './settings.ts'
@@ -37,9 +38,11 @@ export * from './search-operators.ts'
 export * from './link-list.ts'
 export type LinkScope = LinkTargetScope
 
+// Word, PowerPoint and PDF tools put a vertical tab or a form feed where a line or page ends.
 export const plainText = (max: number) =>
   z
     .string()
+    .overwrite((text) => text.replace(/[\v\f]/g, '\n'))
     .trim()
     .min(1)
     .max(max)
@@ -102,7 +105,8 @@ export const Prompt = z.strictObject({
   tracked: z.boolean(),
 })
 export type Prompt = z.infer<typeof Prompt>
-export const Answer = z.strictObject({
+export const visibleAnswer = (v: string) => /[^\s\p{Default_Ignorable_Code_Point}]/u.test(v)
+export const RecordedAnswer = z.strictObject({
   kind: z.literal('answer'),
   prompt: DocumentId,
   model: shortText(100),
@@ -113,8 +117,15 @@ export const Answer = z.strictObject({
   sources: z.array(PublicPage).max(50),
   followUps: z.array(shortText(200)).max(25),
 })
+export const Answer = RecordedAnswer.extend({
+  response: RecordedAnswer.shape.response.refine(visibleAnswer, {
+    params: { issue: 'visible_text_required' },
+  }),
+})
 export type Answer = z.infer<typeof Answer>
+export const WordRule = z.strictObject({ avoid: shortText(80), use: shortText(80).nullable() })
 export const Profile = z.strictObject({
+  words: z.array(WordRule).max(100).optional(),
   kind: z.literal('profile'),
   brand: shortText(120),
   audience: plainText(2400),
@@ -360,9 +371,10 @@ export const DocumentInfo = z.strictObject({
   version: Revision,
 })
 export type DocumentInfo = z.infer<typeof DocumentInfo>
-export const Stored = DocumentInfo.extend({ body: DocumentBody }).refine(
-  (doc) => doc.kind === doc.body.kind,
-)
+// Keep older, unreadable answers accessible as documents.
+export const Stored = DocumentInfo.extend({
+  body: DocumentBody.or(RecordedAnswer),
+}).refine((doc) => doc.kind === doc.body.kind)
 export type Stored = z.infer<typeof Stored>
 export const documentPage = 25
 const knowledgeKind = z.enum(['profile', 'note'])
@@ -485,7 +497,10 @@ export const SaveDocument = z.strictObject({
   id: DocumentId,
   version: Revision.nullable(),
   title: DocumentTitle,
-  body: DocumentBody,
+  body: DocumentBody.refine(
+    (body) => body.kind !== 'prompt' || (visibleText(body.text) && visibleText(body.brand)),
+    visibleIssue,
+  ),
   maximumCents: z.literal(0),
 })
 export type SaveDocument = z.infer<typeof SaveDocument>

@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { fromDrizzle } from 'pg-boss'
+import { schedule as scheduleMail } from './mail.ts'
 import { z } from 'zod'
 import { Cents, OperationId, OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
@@ -18,26 +18,26 @@ import {
   ScheduleId,
   ScheduleRhythm,
   type ScheduleState,
+  type AuditScopeConfig,
   type MetricsScopeConfig,
   type TrackingScopeConfig,
   UnifiedScheduleRow,
   type CreateScheduleInput,
   type UpdateScheduleInput,
 } from '@crawlfoundry/contracts/automation'
-import { Accepted } from '@crawlfoundry/contracts/audit'
+import { Accepted, type AuditJobInput } from '@crawlfoundry/contracts/audit'
 import { RunStats } from '@crawlfoundry/contracts/audit-stats'
+import { unverifiedPageLimit } from '@crawlfoundry/contracts/fetch'
 import { Keyword } from '@crawlfoundry/contracts/keywords'
 import { KeywordDelivery, type OrderPlan } from '@crawlfoundry/contracts/keyword-orders'
-import { MailMessage } from '@crawlfoundry/contracts/mail'
 import type { MarketPlan } from '@crawlfoundry/contracts/market-library'
 import { Preferences } from '@crawlfoundry/contracts/settings'
 
-const MailJobPayload = z.strictObject({ v: z.literal(1), id: z.uuid() })
 import type { Scope } from './access.ts'
 import type { Database, Principal, Tx } from './connection.ts'
 import * as keywordOrders from './keyword-orders.ts'
 import * as marketOrders from './market-orders.ts'
-import { automationQueue, enqueue as enqueueAudit, mailQueue } from './queue.ts'
+import { automationQueue, enqueue as enqueueAudit } from './queue.ts'
 import { enqueueEdition } from './shared-reports.ts'
 
 export const AuditQuotaSnapshot = z.strictObject({
@@ -144,7 +144,7 @@ const ClaimResult = z.discriminatedUnion('decision', [
     organizationId: OrganizationId,
     scheduleName: z.string(),
     // None when a list of the same day already exists.
-    delivery: marketOrders.Message.nullable(),
+    deliveries: z.array(marketOrders.Message).max(2),
   }),
   // The AI answers of the website. The web server sends the questions, so nothing is delivered here.
   z.strictObject({
@@ -354,15 +354,25 @@ export async function jobLinks(tx: Tx, s: Scope, jobIds: string[]): Promise<JobL
   return z.array(JobLinkSummary).parse(result.rows[0]?.value ?? [])
 }
 
+const notificationPage = NotificationListResponse.extend({
+  items: z.array(
+    NotificationItem.extend({
+      mailStatus: z.enum(['confirmation', 'expired', 'timeout', 'unavailable', 'upgrade']).nullable(),
+      mailLanguage: z.enum(['de', 'en']),
+    }),
+  ),
+})
+
+export type NotificationPage = z.infer<typeof notificationPage>
 export async function listNotifications(
   tx: Tx,
   s: Scope,
   includeRead: boolean,
-): Promise<NotificationListResponse> {
+): Promise<NotificationPage> {
   const result = await tx.execute(
     sql`SELECT app.automation_notifications(${s.site},${includeRead}) AS value`,
   )
-  return NotificationListResponse.parse(result.rows[0]?.value)
+  return notificationPage.parse(result.rows[0]?.value)
 }
 
 export async function listMembers(tx: Tx, s: Scope): Promise<AutomationMember[]> {
@@ -499,13 +509,28 @@ export async function trackingRoom(tx: Tx, scheduleId: ScheduleId, slotAt: numbe
   return z.number().int().nullable().parse(result.rows[0]?.cents)
 }
 
+// The sample and laboratory adapters accept only the standard page limit.
+export async function auditScheduleIssue(tx: Tx, s: Scope, config: AuditScopeConfig) {
+  const result = await tx.execute(sql`
+    SELECT CASE
+      WHEN octet_length(choice::text)>32768 THEN 'too_big'
+      WHEN w.offline AND w.origin IS NOT NULL THEN 'not_supported'
+      WHEN NOT w.offline AND (choice-ARRAY['kind','mode','maxPages','assets']<>'{}'::jsonb
+        OR choice->>'mode'<>'standard' OR choice->'assets'='true'::jsonb
+        OR (choice->>'maxPages')::int>${unverifiedPageLimit}) THEN 'page_limit_only'
+    END AS issue
+    FROM app.workspace w, (SELECT ${JSON.stringify(config)}::jsonb AS choice) c
+    WHERE w.id=${s.site} AND w.organization_id=${s.org} AND w.customer_id=${s.customer}`)
+  return z.enum(['too_big', 'not_supported', 'page_limit_only']).nullable().parse(result.rows[0]?.issue)
+}
+
 export async function claimAndAdmitSlot(
   tx: Tx,
   queue: Database['queue'],
   scheduleId: ScheduleId,
   slotAt: number,
-  // The orders of a ranking run or the one order of a backlink check.
-  plans: OrderPlan[] | MarketPlan[] | null = null,
+  // Orders or the validated input to compare with the locked crawl schedule.
+  plans: OrderPlan[] | MarketPlan[] | AuditJobInput | null = null,
 ): Promise<ClaimResult | null> {
   const result = await tx.execute(
     sql`SELECT jobs.claim_automation_slot(${scheduleId},${slotAt},${plans ? JSON.stringify(plans) : null}::jsonb) AS value`,
@@ -519,8 +544,7 @@ export async function claimAndAdmitSlot(
   } else if (parsed.decision === 'admit_tracking') {
     for (const delivery of parsed.deliveries) await keywordOrders.enqueue(tx, queue, delivery)
   } else if (parsed.decision === 'admit_links') {
-    const { delivery } = parsed
-    if (delivery)
+    for (const delivery of parsed.deliveries)
       await marketOrders.enqueue(
         tx,
         queue,
@@ -677,6 +701,7 @@ const AuditFacts = z.strictObject({
   ruleVersion: z.int().positive(),
   // The other stored counts are not needed here.
   stats: RunStats.pick({
+    assets: true,
     checked: true,
     errors: true,
     affected: true,
@@ -694,6 +719,16 @@ const IndexFacts = z.strictObject({
   // At most three, the ones with the most clicks first. The reason is the state of the page.
   pages: z.array(z.strictObject({ path: z.string(), reason: z.int().min(2).max(12) })).max(3),
 })
+
+const LinkChanges = z.array(
+  z.strictObject({
+    domain: z.string(),
+    rank: z.int().nonnegative().nullable(),
+    links: z.int().nonnegative(),
+    nofollow: z.int().nonnegative().nullable(),
+    spam: z.int().nonnegative().nullable(),
+  }),
+)
 
 export const AlertFacts = z.strictObject({
   runId: AutomationRunId,
@@ -728,16 +763,10 @@ export const AlertFacts = z.strictObject({
   links: z
     .strictObject({
       at: z.int().nonnegative(),
-      // Domains of the earlier complete list that the new complete list no longer names.
-      lost: z.array(
-        z.strictObject({
-          domain: z.string(),
-          rank: z.int().nonnegative().nullable(),
-          links: z.int().nonnegative(),
-          nofollow: z.int().nonnegative().nullable(),
-          spam: z.int().nonnegative().nullable(),
-        }),
-      ),
+      lost: LinkChanges,
+      partial: z.boolean().optional(),
+      reported: LinkChanges.optional(),
+      gained: LinkChanges.optional(),
     })
     .nullable(),
   index: IndexFacts.nullable(),
@@ -825,29 +854,23 @@ export async function recordNotification(
   return z.uuid().parse(result.rows[0]?.id)
 }
 
-const OutboxEnqueueResult = z.union([
-  z.strictObject({ id: z.uuid(), created: z.boolean() }),
-  z.strictObject({ issue: z.literal('limit_reached') }),
-])
-
 export async function enqueueAutomationMail(
   tx: Tx,
   queue: Database['queue'],
-  m: MailMessage,
-): Promise<{ queued: boolean; full?: true; id?: string }> {
-  const msg = MailMessage.parse(m)
+  ids: string[],
+  m: {
+    key: string
+    template: 'alert' | 'digest'
+    language: 'de' | 'en'
+    to: string
+    domain: string
+  },
+) {
   const result = await tx.execute(
-    sql`SELECT app.enqueue_automation_mail(${msg.key},${msg.to},${msg.subject},${msg.text},${msg.html ?? null}) AS value`,
+    sql`SELECT app.enqueue_member_mail(${sql.param(ids)}::uuid[],${m.key},${m.template},
+      ${m.language},${m.to},${m.domain}) AS value`,
   )
-  const raw = result.rows[0]?.value
-  if (raw === null || raw === undefined) return { queued: false }
-  const parsed = OutboxEnqueueResult.parse(raw)
-  if ('issue' in parsed) return { queued: false, full: true }
-  if (parsed.created) {
-    const body = MailJobPayload.parse({ v: 1, id: parsed.id })
-    await queue.send(mailQueue, body, { id: body.id, db: fromDrizzle(tx, sql) })
-  }
-  return { queued: true, id: parsed.id }
+  return scheduleMail(tx, queue, result.rows[0]?.value, -1)
 }
 
 export async function pendingDigests(db: Database, atMs: number): Promise<PendingDigestItem[]> {
@@ -855,11 +878,6 @@ export async function pendingDigests(db: Database, atMs: number): Promise<Pendin
     const result = await tx.execute(sql`SELECT app.pending_automation_digests(${atMs}) AS value`)
     return z.array(PendingDigestItem).parse(result.rows[0]?.value ?? [])
   })
-}
-
-export async function markDigestSent(tx: Tx, ids: string[], mailed: boolean): Promise<void> {
-  if (ids.length === 0) return
-  await tx.execute(sql`SELECT app.mark_automation_digest_sent(${sql.param(ids)}::uuid[],${mailed})`)
 }
 
 // The keywords whose bought figures a schedule keeps up to date. due: only those that are too old.

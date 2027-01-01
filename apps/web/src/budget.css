@@ -1,0 +1,343 @@
+/* Monthly budgets: the meter, the amount field, the table of a client and the step before a
+   purchase that does not fit. */
+.fd-meter {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 2px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--viz-neutral-soft);
+  overflow: hidden;
+}
+.fd-meter > span {
+  flex: none;
+  background: var(--viz-info);
+}
+.fd-meter > span + span {
+  opacity: 0.45;
+}
+.fd-meter[data-level='near'] > span {
+  background: var(--viz-warn);
+}
+.fd-meter[data-level='full'] > span {
+  background: var(--viz-bad);
+}
+.bu-left[data-level='near'] {
+  color: var(--viz-warn-text);
+}
+.bu-left[data-level='full'] {
+  color: var(--viz-bad-text);
+}
+.bu-amount {
+  position: relative;
+  display: inline-flex;
+}
+.bu-amount::after {
+  content: '€' / '';
+  position: absolute;
+  top: 50%;
+  right: 11px;
+  translate: 0 -50%;
+  color: var(--sub);
+  pointer-events: none;
+}
+.bu-amount .field {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+.bu-amount input {
+  width: 116px;
+  padding-right: 28px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.bu-note {
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 400;
+}
+.bu-note[data-bad] {
+  color: var(--viz-bad-text);
+}
+
+/* A client with its budget has four tiles in one row. */
+.cu-tabs[data-four] {
+  grid-template-columns:
+    minmax(0, 1fr) minmax(0, 1.7fr) minmax(0, 0.95fr)
+    minmax(0, 1.45fr);
+}
+.cu-tabs[data-four] .cu-values strong {
+  font-size: 1.32rem;
+  white-space: nowrap;
+}
+
+/* The whole client above its websites. */
+.bu-whole {
+  display: grid;
+  gap: 11px;
+  padding: 15px var(--pad) 16px;
+  border-bottom: 1px solid var(--line);
+}
+.bu-whole > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  min-height: 38px;
+}
+.bu-whole h2 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 620;
+}
+.bu-now,
+.bu-edit {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.bu-now b {
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+}
+.bu-stop {
+  margin: 0 0 0 auto;
+  color: var(--sub);
+  font-size: 13px;
+}
+.bu-stop svg {
+  width: 16px;
+  height: 16px;
+  margin-right: 8px;
+  vertical-align: -3px;
+  color: var(--viz-bad-text);
+}
+.bu-stop b {
+  color: var(--fg);
+  font-weight: 580;
+}
+.bu-whole > .bu-under {
+  justify-content: space-between;
+}
+
+.bu-sites {
+  border-radius: 0 0 var(--radius) var(--radius);
+  overflow: clip;
+}
+.bu-sites :is(td, th) {
+  padding: 7px 9px;
+}
+.bu-sites :is(td, th):first-child {
+  padding-left: var(--pad);
+}
+.bu-sites :is(td, th):nth-child(n + 2):not(.bu-bar) {
+  text-align: right;
+}
+.bu-sites thead th {
+  border-top: none;
+}
+.bu-sites th[scope='row'] {
+  color: var(--fg);
+  font-size: inherit;
+  font-weight: inherit;
+}
+.bu-sites th .btn.ghost {
+  gap: 4px;
+  font-size: 0.84rem;
+}
+.bu-sites td {
+  font-variant-numeric: tabular-nums;
+}
+.bu-sites thead th:nth-child(n + 2) {
+  width: 124px;
+}
+.bu-sites thead th:nth-child(2) {
+  width: 152px;
+}
+.bu-sites thead th.bu-bar {
+  width: 128px;
+}
+.bu-sites thead th.bu-do {
+  width: 56px;
+}
+.bu-sites .bu-amount {
+  justify-content: flex-end;
+}
+.bu-sites tr.open {
+  background: var(--inset);
+}
+.bu-sites th[scope='row'] > .bu-note {
+  display: block;
+  margin-top: 3px;
+}
+/* A narrow page keeps the name, what is left and the pencil. */
+.bu-sites[data-narrow] tr:not(.bu-row) > :is(:nth-child(2), :nth-child(3), :nth-child(4), .bu-bar) {
+  display: none;
+}
+.bu-row td {
+  background: var(--inset);
+  text-align: start;
+}
+.bu-ceiling {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.bu-first {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* The budget line in the settings of a website. */
+.bu-value {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 9px;
+}
+.bu-value .sub {
+  font-weight: 400;
+}
+.bu-line {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.bu-line .fd-meter {
+  flex: 0 1 184px;
+}
+
+.detail-value .bu-amount .field {
+  width: auto;
+}
+.detail-value .bu-amount input {
+  width: 116px;
+}
+
+/* A purchase that does not fit, and the same place after it does. */
+.bu-short {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 10px 12px;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--viz-warn) 55%, var(--line));
+  border-radius: 12px;
+  background: var(--viz-warn-soft);
+  text-align: start;
+}
+.es-action > .bu-short {
+  width: min(100%, 460px);
+}
+.bu-short > svg {
+  margin-top: 1px;
+  color: var(--viz-warn-text);
+}
+.bu-short > div {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  min-width: 0;
+}
+.bu-short strong {
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.bu-short > div > span,
+.bu-raise > small {
+  color: color-mix(in srgb, var(--fg) 82%, transparent);
+  font-size: 13px;
+}
+.bu-short .btn.link {
+  min-height: 0;
+  padding: 0;
+}
+.bu-short > .bu-raise {
+  grid-column: 2;
+  gap: 8px;
+}
+/* A window without room for the form keeps one button beside the reason. */
+.bu-short:has(> .btn) {
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+}
+/* On its page the form alone decides how high the window is. */
+dialog:has(> .dialog-page .bu-alone) > [inert] {
+  display: none;
+}
+dialog > .dialog-page:has(.bu-alone) {
+  position: static;
+}
+.bu-raise > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.bu-raise > small[data-bad] {
+  color: var(--fg);
+  font-weight: 580;
+}
+.bu-short[data-done] {
+  border-color: color-mix(in srgb, var(--viz-good) 50%, var(--line));
+  background: var(--viz-good-soft);
+}
+.bu-short[data-done] > svg {
+  color: var(--viz-good-text);
+}
+
+/* Between the two forms only the budget has room for the line beside its name. */
+@container customers (920px <= width < 1100px) {
+  .cu-tabs[data-four] > :not(:last-child) .cu-tab-title .sub {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@container customers (width < 920px) {
+  .cu-tabs[data-four] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .cu-tabs[data-four] > :last-child .cu-values > span {
+    min-width: 0;
+  }
+  .bu-stop {
+    flex-basis: 100%;
+    margin-left: 0;
+  }
+}
+@media (max-width: 520px) {
+  .bu-line {
+    flex-wrap: wrap;
+  }
+  /* The amount and its button share one line, so the window fits a phone without scrolling. */
+  .bu-short > .bu-raise {
+    grid-column: 1 / -1;
+  }
+  .bu-raise > div {
+    flex-wrap: nowrap;
+    justify-self: stretch;
+    gap: 8px;
+  }
+  .bu-raise .bu-amount,
+  .bu-raise .bu-amount .field {
+    flex: 1;
+    min-width: 0;
+  }
+  .bu-raise .bu-amount .field > span:first-child {
+    flex: none;
+  }
+  .bu-raise .bu-amount input {
+    flex: 1;
+    width: 0;
+    padding-inline: 8px 23px;
+  }
+  .bu-raise .bu-amount::after {
+    right: 8px;
+  }
+}

@@ -2,9 +2,9 @@ import { z } from 'zod'
 import { AuditId, OrganizationId, UrlId, WorkspaceId } from './access.ts'
 import { AuditSummary, RunRetention } from './audit.ts'
 import { CrawlPath } from './fetch.ts'
-import { RepeatedLink, Rule, ruleLevel, ruleSeverity, type RuleLevel } from './evidence.ts'
-import { ruleComparable } from './audit-rules.ts'
-export { ruleComparable }
+import { PageHost, RepeatedLink, Rule, ruleLevel, ruleSeverity, type RuleLevel } from './evidence.ts'
+import { fileRule, fileRules, ruleComparable } from './audit-rules.ts'
+export { fileRule, ruleComparable }
 
 const amount = z.int().nonnegative()
 const share = z.int().min(0).max(100)
@@ -42,11 +42,23 @@ export const Buckets = z
   )
 export type Buckets = z.infer<typeof Buckets>
 
+export const AssetCoverage = z.strictObject({
+  checked: amount,
+  unchecked: amount,
+  limit: amount,
+  robots: amount,
+  throttled: amount,
+  unreachable: amount,
+  restricted: amount,
+})
+export type AssetCoverage = z.infer<typeof AssetCoverage>
+
 // Compact counts stored with every published run. Details stay only for the
 // last three complete runs, these numbers stay with the summary. Null groups
 // were not measurable for that run, for example without a link graph.
 export const RunStats = z.strictObject({
   version: z.literal(1),
+  assets: AssetCoverage.optional(),
   checked: amount,
   http: z.strictObject({
     ok: amount,
@@ -246,7 +258,13 @@ export type AuditSeries = z.infer<typeof AuditSeries>
 
 export const ChangeState = z.enum(['new', 'fixed', 'unchanged'])
 export type ChangeState = z.infer<typeof ChangeState>
-const ruleChange = z.strictObject({ new: amount, fixed: amount, unchanged: amount })
+const ruleChange = z.strictObject({
+  new: amount,
+  fixed: amount,
+  unchanged: amount,
+  failed: amount.optional(),
+  sampledOut: amount.optional(),
+})
 export const RunDetail = RunPoint.extend({ stats: RunStats.nullable() })
 export type RunDetail = z.infer<typeof RunDetail>
 // Counts over the pages both runs checked, so runs of different size compare
@@ -283,7 +301,7 @@ export const ruleChangeLimit = 20
 export const AuditRuleChanges = z.strictObject({
   workspaceId: WorkspaceId,
   total: amount,
-  rows: z.array(z.strictObject({ urlId: UrlId, path: CrawlPath })).max(ruleChangeLimit),
+  rows: z.array(z.strictObject({ urlId: UrlId, path: CrawlPath, host: PageHost })).max(ruleChangeLimit),
 })
 export type AuditRuleChanges = z.infer<typeof AuditRuleChanges>
 // Template links of one run with stored details: each problem target of a
@@ -359,8 +377,57 @@ export function measuredRuns(runs: RunPoint[]) {
 
 export const httpErrors = (stats: TrendStats) => stats.http.clientError + stats.http.serverError
 
+type Measurement = Pick<RunPoint, 'ruleVersion'> & {
+  stats?:
+    { assets?: AssetCoverage | undefined; rules?: Record<string, number> | undefined } | null | undefined
+}
+
+export function measuredRule(before: Measurement, after: Measurement, rule: string) {
+  if (fileRule(rule) && (!before.stats?.assets?.checked || !after.stats?.assets?.checked)) return false
+  return ruleComparable(before.ruleVersion, after.ruleVersion, rule)
+}
+
+// Missing evidence for even one affected page can turn a partial fix into "gone".
+export function findingDelta(
+  rule: Rule,
+  before: number,
+  after: number,
+  pages: AuditCompare['pages'] | undefined,
+) {
+  const change = pages?.[rule]
+  if (!change || change.fixed + change.unchanged !== before || change.new + change.unchanged !== after)
+    return undefined
+  return change.new - change.fixed
+}
+
+// Count findings without a counterpart separately from new and fixed findings.
+export function unpairedFindings(data: {
+  before: { findingCount: number }
+  after: { findingCount: number }
+  pages: AuditCompare['pages']
+}) {
+  let before = data.before.findingCount
+  let after = data.after.findingCount
+  for (const change of Object.values(data.pages ?? {})) {
+    before -= change.fixed + change.unchanged
+    after -= change.new + change.unchanged
+  }
+  return { before, after }
+}
+
+export function completeComparison(data: AuditCompare | undefined) {
+  if (!data?.pages || !data.common || healthBreak(data.before, data.after) !== undefined) return false
+  const gap = unpairedFindings(data)
+  return (
+    !gap.before &&
+    !gap.after &&
+    data.common.pages === data.before.pagesChecked &&
+    data.common.pages === data.after.pagesChecked
+  )
+}
+
 type Ruled = Pick<RunPoint, 'findingCount' | 'warningCount' | 'ruleVersion'> & {
-  stats: { rules?: Record<string, number> | undefined } | null
+  stats: Measurement['stats']
 }
 // Findings per level of the given runs over the rules each of them checked like
 // `newest` (ruleComparable, data.rule_matches). A rule only a newer rule set checks
@@ -370,8 +437,15 @@ type Ruled = Pick<RunPoint, 'findingCount' | 'warningCount' | 'ruleVersion'> & {
 export function comparison(runs: Ruled[], newest: Ruled) {
   const ruled = runs.filter((run) => run.stats?.rules && run.ruleVersion != null)
   const known = newest.stats?.rules !== undefined && newest.ruleVersion != null
-  const keep = (rule: Rule) =>
-    !known || ruled.every((run) => ruleComparable(run.ruleVersion, newest.ruleVersion, rule))
+  const sameSeries = runs.every(
+    (run) => Math.max(14, run.ruleVersion ?? 0) === Math.max(14, newest.ruleVersion ?? 0),
+  )
+  const keep = (rule: Rule) => {
+    if (!sameSeries) return false
+    return fileRule(rule)
+      ? runs.every((run) => measuredRule(run, newest, rule))
+      : !known || ruled.every((run) => measuredRule(run, newest, rule))
+  }
   const levels = (run: Ruled): LevelCounts =>
     run.stats?.rules && run.ruleVersion != null
       ? levelCounts(run.stats.rules, keep)
@@ -383,11 +457,12 @@ export function comparison(runs: Ruled[], newest: Ruled) {
   return { keep, levels, fresh }
 }
 
-export function healthBreak(
-  previous: Pick<RunPoint, 'ruleVersion'> | undefined,
-  run: Pick<RunPoint, 'ruleVersion'>,
-) {
-  if (!previous || previous.ruleVersion === run.ruleVersion) return undefined
+export function healthBreak(previous: Measurement | undefined, run: Measurement) {
+  if (!previous) return undefined
+  if (previous.ruleVersion === run.ruleVersion)
+    return !!previous.stats?.assets?.checked === !!run.stats?.assets?.checked
+      ? undefined
+      : fileRules.length
   if (previous.ruleVersion == null || run.ruleVersion == null) return null
   return Rule.options.filter((rule) => !ruleComparable(previous.ruleVersion, run.ruleVersion, rule))
     .length

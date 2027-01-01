@@ -9,6 +9,7 @@ import {
   type Principal,
   type Tx,
 } from '@crawlfoundry/database'
+import { notificationPage } from './automation-texts.ts'
 import { Fault } from './fault.ts'
 import { websites } from './runs.ts'
 import { updateService } from './updates.ts'
@@ -38,8 +39,10 @@ export async function eventsFor(
   query: Pick<UpdatesQuery, 'sites' | 'cursor'> & { limit: number },
 ) {
   const service = updateService(db)
+  // Every area must stop at the same instant, including the last page.
+  const now = Date.now()
   const pages = await each(readers, ({ actor, kinds }) =>
-    service.events(actor, org, { ...query, kinds }),
+    service.events(actor, org, { ...query, kinds }, now),
   )
   const seen = new Set<string>()
   const found = pages
@@ -107,7 +110,7 @@ export async function notificationsFor(
   let open = 0
   await db.read(actor, (tx) =>
     eachSite(tx, org, sites, async (scope) => {
-      const page = await automation.listNotifications(tx, scope, !unread)
+      const page = notificationPage(await automation.listNotifications(tx, scope, !unread))
       items.push(...page.items)
       open += page.unreadCount
     }),

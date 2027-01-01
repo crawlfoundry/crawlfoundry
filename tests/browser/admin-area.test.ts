@@ -8,6 +8,7 @@ import { fakeSmtp } from '../smtp.ts'
 import { modelProbe } from '../visibility-model.ts'
 import { guided } from './guide.ts'
 import { product } from './product.ts'
+import { switchTheme } from './language.ts'
 
 await test('the operator finds the installation at the top of the settings and sees its state', async () => {
   await using smtp = await fakeSmtp()
@@ -23,16 +24,17 @@ await test('the operator finds the installation at the top of the settings and s
       .getByRole('group', { name: 'Betreiber Ganze Installation' })
     const main = page.getByRole('main')
     const title = (name: string) => page.getByRole('heading', { name, level: 1, exact: true }).waitFor()
-    // The settings keep one title, the marked entry says which page is open.
+    // The page is the title at the end of the path and the marked entry beside it.
     const opened = async (name: string) => {
-      await title('Einstellungen')
+      await title(name)
       await rail.locator('[aria-current=page]').filter({ hasText: name }).waitFor()
     }
     const at = (path: string) => page.waitForURL((url) => url.pathname === path)
 
     // Everybody else finds no entry, no page and no data.
     await click('Konto · RK')
-    assert.equal(await dialog.getByRole('link', { name: 'Betreiber' }).count(), 0)
+    await page.getByRole('menuitem', { name: 'Mein Konto' }).waitFor()
+    assert.equal(await page.getByRole('menuitem', { name: 'Betreiber', exact: true }).count(), 0)
     await page.keyboard.press('Escape')
     await page.goto(site.origin + '/account')
     await main.getByRole('navigation', { name: 'Bereiche der Einstellungen' }).waitFor()
@@ -58,24 +60,27 @@ await test('the operator finds the installation at the top of the settings and s
     const start = '/o/studio-nord/w/garten-example/keywords'
     await page.goto(site.origin + start)
     await page.locator('.top .avatar').click()
-    await dialog.getByRole('link', { name: 'Betreiber', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Betreiber', exact: true }).click()
     await at('/admin')
     await opened('Übersicht')
     // The app stays around it, with the settings marked and the way back to everything.
     const shell = page.locator('aside')
     assert.equal(await shell.locator('.btn.row.active').innerText(), 'Einstellungen')
     await shell.getByRole('link', { name: 'Keyword-Recherche' }).waitFor()
-    const trail = page.locator('.breadcrumb')
+    const trail = page.locator('.trail')
     assert.equal((await trail.innerText()).replace(/\s+/g, ' '), 'Dashboard Betreiber Übersicht')
     assert.deepEqual(
       (await rail.getByRole('link').allInnerTexts()).map((text) => text.split('\n')[0]),
       [
         'Übersicht',
+        'Umsatz und Einkauf',
+        'Läufe und Fehler',
         'Nutzer',
         'Organisationen',
         'Registrierung',
         'Anbieter',
         'Crawl Foundry Connect',
+        'Verkauf und Grenzen',
         'Zahlungen',
         'System',
       ],
@@ -109,7 +114,7 @@ await test('the operator finds the installation at the top of the settings and s
       await at(to)
       await page.reload()
       await at(to)
-      await main.getByRole('heading', { level: 1 }).waitFor()
+      await page.getByRole('heading', { level: 1 }).waitFor()
       assert.equal(await rail.locator('[aria-current=page]').count(), 1, from + ' marks one entry')
       await page.goBack()
       await at('/o/studio-nord/team')
@@ -120,11 +125,14 @@ await test('the operator finds the installation at the top of the settings and s
 
     // The overview names the most urgent problem and never claims more than it read.
     await opened('Übersicht')
-    await main.getByText('Es gibt noch keine Sicherung', { exact: true }).waitFor()
+    const todo = main.getByRole('region', { name: 'Zu tun' })
+    const missing = todo.getByRole('button', { name: /^Es gibt noch keine Sicherung/ })
+    await missing.click()
+    await todo.getByRole('complementary', { name: 'Es gibt noch keine Sicherung' }).waitFor()
     const now = Date.now() - 4000
     await pg.query('UPDATE app.installation SET backup_at=$1,verified_at=$2', [now - 1000, now])
     await click('Neu prüfen')
-    await main.getByText('Es gibt noch keine Sicherung', { exact: true }).waitFor({ state: 'detached' })
+    await missing.waitFor({ state: 'detached' })
     await main
       .getByRole('link', { name: /Datensicherung/ })
       .getByText('Geprüft', { exact: true })
@@ -230,10 +238,10 @@ await test('the operator finds the installation at the top of the settings and s
     }
     await page.setViewportSize({ width: 1440, height: 940 })
     await rail.getByRole('link', { name: /^Übersicht/ }).click()
-    await main
-      .getByRole('listitem')
-      .filter({ hasText: down })
-      .getByRole('link', { name: 'Ansehen' })
+    // The most urgent entry stands open already.
+    await todo
+      .getByRole('complementary', { name: down })
+      .getByRole('link', { name: 'Zum Anbieter' })
       .click()
     await at('/admin/providers')
     market = 'ready'
@@ -243,11 +251,7 @@ await test('the operator finds the installation at the top of the settings and s
     await page.unroute('**/api/v1/operator/providers')
     await main.getByText(/weitere Anbieter$/).click()
 
-    await main
-      .getByRole('listitem')
-      .filter({ hasText: 'E-Mail-Versand' })
-      .getByRole('button', { name: 'Einrichten: E-Mail-Versand' })
-      .click()
+    await main.getByRole('button', { name: 'Einrichten: Eigener Mailserver' }).click()
     // The window itself is tested in operator-guide.test.ts.
     const mail = guided(page, 'mail')
     await mail.title('Mailserver eintragen')
@@ -262,7 +266,7 @@ await test('the operator finds the installation at the top of the settings and s
     await mail.next()
     await mail.title('Testmail an dich')
     await mail.press('Später weiter')
-    await main.getByText('smtp.garten.example', { exact: true }).waitFor()
+    await main.getByText('post@garten.example verschickt alles.', { exact: true }).waitFor()
 
     // A module changes after one confirmation.
     await rail.getByRole('link', { name: 'System', exact: true }).click()
@@ -275,14 +279,14 @@ await test('the operator finds the installation at the top of the settings and s
 
     for (const theme of ['light', 'dark']) {
       await page.setViewportSize({ width: 1440, height: 940 })
-      if (theme === 'dark') await click('Dunkle Darstellung')
+      if (theme === 'dark') await switchTheme(page, 'dark')
       for (const [name, path] of [
         ['overview', '/admin'],
         ['providers', '/admin/providers'],
         ['system', '/admin/system'],
       ] as const) {
         await page.goto(site.origin + path)
-        await main.getByRole('heading', { level: 1 }).waitFor()
+        await page.getByRole('heading', { level: 1 }).waitFor()
         await page.waitForFunction(() => !document.querySelector('main .loading'))
         for (const [width, height] of [
           [1440, 940],

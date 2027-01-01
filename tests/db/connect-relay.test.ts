@@ -257,6 +257,35 @@ await test('Connect: two installations, one relay', async (suite) => {
     assert.equal((await pair.open()).state, 'open', 'the same request again')
   })
 
+  await suite.test('only installations requesting the extended catalogue see its offers', async () => {
+    const before = await wallet(nord.org)
+    const calls: unknown[] = []
+    const legacy = linkClient(
+      async (path, body) => {
+        const { call } = (body as { envelope: { call: object } }).envelope
+        calls.push(call)
+        if ('catalogue' in call) return { status: 400, body: null }
+        return post(path, body)
+      },
+      pinned,
+      a,
+    )
+    const original = await legacy.status(true)
+    assert.deepEqual(calls, [
+      { action: 'status', confirmedEpoch: true, catalogue: 2 },
+      { action: 'status', confirmedEpoch: true },
+    ])
+    const extended = await a.client.status()
+    const added = ['areaMaps', 'localKeywordMetrics', 'businessProfiles', 'visibility_app']
+    for (const product of added) assert.ok(extended.products.some((p) => p.product === product))
+    assert.deepEqual(
+      original.products,
+      extended.products.filter((p) => !added.includes(p.product)),
+    )
+    assert.deepEqual(original.rights, extended.rights)
+    assert.deepEqual(await wallet(nord.org), before)
+  })
+
   await suite.test('free notices go only to a verified payer and survive a lost reply', async () => {
     await checkMail({
       admin,
@@ -318,6 +347,40 @@ await test('Connect: two installations, one relay', async (suite) => {
       0,
       'the answer is deleted afterwards',
     )
+  })
+
+  await suite.test('v1 data orders keep their confirmed rate through changes and expiry', async () => {
+    const { operation, reply, cents } = await buy(a.client, 'keywordMetrics', '0.05')
+    assert.deepEqual(reply, { state: 'open' })
+    const { priceVersion, eurPerUsd, rateUntil } = config
+    const order = {
+      operation,
+      product: 'keywordMetrics',
+      supplier: 'dataforseo' as const,
+      usd: '0.05',
+      maximumCents: cents,
+      priceVersion,
+    }
+    const send = async (part: number) => {
+      const result = await words(1).submit(a.client.transport(operation, part))
+      assert.equal(result.items[0]?.state, 'complete')
+    }
+    try {
+      config.priceVersion++
+      config.eurPerUsd = '1.8'
+      await send(1)
+      const fresh = { ...order, operation: randomUUID() }
+      assert.deepEqual(await a.client.open(fresh), { state: 'refused', reason: 'price' })
+      config.rateUntil = Date.now() - 1
+      assert.deepEqual(await a.client.open(order), { state: 'open' })
+      assert.deepEqual(await a.client.open(fresh), { state: 'refused', reason: 'blocked' })
+      await send(2)
+      const closed = await a.client.close(operation)
+      assert.ok(closed.state === 'completed')
+      assert.equal(closed.chargedCents, 6)
+    } finally {
+      Object.assign(config, { priceVersion, eurPerUsd, rateUntil })
+    }
   })
 
   await suite.test('lost connections never buy twice', async () => {
@@ -586,6 +649,29 @@ await test('Connect: two installations, one relay', async (suite) => {
     )
   })
 
+  // Otherwise a buyer could repeat this and use up the supplier limit of every payer for nothing.
+  await suite.test('an early close still pays for an uncollected answer, exactly once', async () => {
+    const before = await wallet(nord.org)
+    const { operation, cents } = await buy(a.client, 'keywordMetrics', '0.01212')
+    await words(1).submit(a.client.transport(operation, 1))
+    await admin.query(
+      `UPDATE billing.connect_part p SET served_at=NULL FROM billing.connect_sale s
+       WHERE s.id=p.sale_id AND s.operation_id=$1 AND p.state='answered'`,
+      [operation],
+    )
+    const closed = await a.client.close(operation)
+    assert.partialDeepStrictEqual(closed, { state: 'completed', chargedCents: cents })
+    assert.deepEqual(await a.client.close(operation), closed)
+    assert.deepEqual(await wallet(nord.org), { ...before, balance: before.balance - cents })
+    assert.deepEqual(await a.client.part({ action: 'fetch', operation, part: 1 }), {
+      ...{ state: 'refused', reason: 'closed' },
+    })
+    assert.equal(
+      await one('supplier_cents>0 FROM billing.connect_sale WHERE operation_id=$1', [operation]),
+      true,
+    )
+  })
+
   await suite.test(
     'a vanished installation: ended after seven days, uncollected data is free',
     async () => {
@@ -753,6 +839,7 @@ await test('Connect: two installations, one relay', async (suite) => {
     assert.equal((await old.status()).state, 'active', 'ten minutes of overlap')
     const restored = linkClient(post, pinned, { ...a, epoch: randomUUID(), key: next }, quick)
     assert.equal((await restored.status()).state, 'restored')
+    assert.equal(await restored.questionSources(true), null)
     assert.deepEqual((await buy(restored, 'organic', '0.01')).reply, {
       state: 'refused',
       reason: 'link',
@@ -781,6 +868,7 @@ await test('Connect: two installations, one relay', async (suite) => {
     assert.equal(await b.client.leave(), 'changed')
     assert.equal(await b.client.leave(), 'same')
     assert.equal((await b.client.status()).state, 'ended')
+    assert.equal(await b.client.questionSources(true), null)
     assert.equal((await b.client.part({ action: 'fetch', operation, part: 1 })).state, 'answered')
     assert.equal((await b.client.close(operation)).state, 'completed')
     paid = []
@@ -866,6 +954,26 @@ await test('Connect: two installations, one relay', async (suite) => {
         { state: 'refused', reason: 'blocked' },
         'not agreed',
       )
+      const before = await wallet(nord.org)
+      const offers = (await a.client.status()).products
+      assert.deepEqual(await a.client.questionSources(true), { googleQuestions: false, aiMarkets: [] })
+      for (const product of [
+        'areaMaps',
+        'localKeywordMetrics',
+        'visibility_app',
+        'businessProfiles',
+        'visibility',
+        'keywordDiscovery',
+        'marketLinks',
+        'domainSnapshot',
+      ]) {
+        assert.ok(offers.find((o) => o.supplier === 'dataforseo' && o.product === product)?.blocked)
+        assert.deepEqual((await buy(a.client, product, '0.1')).reply, {
+          state: 'refused',
+          reason: 'blocked',
+        })
+      }
+      assert.deepEqual(await wallet(nord.org), before)
       // The test money has no payment receipt and does not count.
       assert.deepEqual((await buy(a.client, 'organic', '0.01')).reply, {
         state: 'refused',

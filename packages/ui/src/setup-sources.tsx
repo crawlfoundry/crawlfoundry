@@ -40,23 +40,35 @@ export function ConnectCard({
   text,
   tip,
   connected,
+  preview = false,
   tiles,
+  introduction,
   mails,
   note,
+  refused = false,
   action,
 }: {
   title: string
   text: string
   tip?: string | undefined
   connected: boolean
+  // The tiles only show what Connect is made for. Nothing of it is confirmed.
+  preview?: boolean
+  introduction?: string | undefined
   tiles: readonly ConnectTile[]
   mails: readonly string[]
   note: string
+  // The note says why connecting failed.
+  refused?: boolean
   action: ReactNode
 }) {
   return (
     <section
-      className={'su-card solo ' + (tiles.length > 2 ? 'all' : 'some') + (connected ? ' on' : '')}
+      className={
+        'su-card solo ' +
+        (tiles.length > 2 ? 'all' : 'some') +
+        (connected ? ' on' : preview ? ' preview' : '')
+      }
       data-tiles={tiles.length}
     >
       <header>
@@ -70,31 +82,37 @@ export function ConnectCard({
         </div>
         {connected ? <Ready /> : <i className="su-dot" aria-hidden="true" />}
       </header>
-      <ul>
-        {tiles.map((tile) => (
-          <li key={tile.id} data-use={tile.id}>
-            <div>
-              <Icon name={tile.icon} />
-              <strong>{tile.label}</strong>
-              {tile.tip && <Tip text={tile.tip} />}
-            </div>
-            {tile.suppliers?.length ? (
-              tile.suppliers.map(({ name, text }) => (
-                <small key={name} className="su-supplier">
-                  <b>{name}</b> <span>{text}</span>
-                </small>
-              ))
-            ) : (
-              <small>{tile.text}</small>
-            )}
-            <span className="su-art" aria-hidden="true">
-              <TileArt id={tile.id} mails={mails} />
-            </span>
-          </li>
-        ))}
-      </ul>
+      {introduction ? (
+        <p className="su-intro">{introduction}</p>
+      ) : (
+        <ul>
+          {tiles.map((tile) => (
+            <li key={tile.id} data-use={preview ? undefined : tile.id}>
+              <div>
+                <Icon name={tile.icon} />
+                <strong>{tile.label}</strong>
+                {tile.tip && <Tip text={tile.tip} />}
+              </div>
+              {tile.suppliers?.length ? (
+                tile.suppliers.map(({ name, text }) => (
+                  <small key={name} className="su-supplier">
+                    <b>{name}</b> <span>{text}</span>
+                  </small>
+                ))
+              ) : (
+                <small>{tile.text}</small>
+              )}
+              <span className="su-art" aria-hidden="true">
+                <TileArt id={tile.id} mails={mails} />
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
       <footer>
-        <span>{note}</span>
+        <span role={refused ? 'alert' : undefined} className={refused ? 'su-refused' : undefined}>
+          {note}
+        </span>
         {action}
       </footer>
     </section>
@@ -155,6 +173,46 @@ export type SourceEntry = {
   on: boolean
   action: ReactNode
 }
+export function SourceRow({ entry, next = false }: { entry: SourceEntry; next?: boolean }) {
+  return (
+    <div className={'su-source' + (entry.on ? ' on' : next ? ' best' : '')}>
+      {entry.icon ? <Mark icon={entry.icon} /> : <ConnectMark />}
+      <div>
+        <strong>
+          {entry.label}
+          {entry.tip && <Tip text={entry.tip} />}
+        </strong>
+        <small>{entry.text}</small>
+      </div>
+      {entry.action}
+      {entry.on && <Ready />}
+    </div>
+  )
+}
+// The other ways stand in one small line below the card of Connect.
+export const OwnLine = ({ children }: { children: ReactNode }) => (
+  <div className="su-below">{children}</div>
+)
+export function QuietWay({
+  icon,
+  label,
+  text,
+  open,
+}: {
+  icon: SymbolName
+  label: string
+  text?: string
+  open: () => void
+}) {
+  return (
+    <button type="button" className="su-small" onClick={open}>
+      <Icon name={icon} />
+      <span>{label}</span>
+      {text && <small>{text}</small>}
+      <Icon name="next" />
+    </button>
+  )
+}
 export function SourceCard({
   id,
   icon,
@@ -196,18 +254,7 @@ export function SourceCard({
       </header>
       <div className="su-choice">
         {entries.map((entry) => (
-          <div key={entry.label} className={'su-source' + (entry.on ? ' on' : '')}>
-            {entry.icon ? <Mark icon={entry.icon} /> : <ConnectMark />}
-            <div>
-              <strong>
-                {entry.label}
-                {entry.tip && <Tip text={entry.tip} />}
-              </strong>
-              <small>{entry.text}</small>
-            </div>
-            {entry.action}
-            {entry.on && <Ready />}
-          </div>
+          <SourceRow key={entry.label} entry={entry} />
         ))}
         {more.length > 0 && (
           <div className="su-more-sources">
@@ -245,20 +292,13 @@ export type SetupLink = {
   on: boolean
   // The next thing to do.
   next?: boolean
-  // Optional and of little weight.
-  small?: boolean
   action: ReactNode
 }
 export function SetupLinks({ rows }: { rows: readonly SetupLink[] }) {
   return (
     <ul className={'su-ways n' + rows.length}>
       {rows.map((row) => (
-        <li
-          key={row.id}
-          className={
-            'su-source tall' + (row.on ? ' on' : row.next ? ' best' : '') + (row.small ? ' mini' : '')
-          }
-        >
+        <li key={row.id} className={'su-source tall' + (row.on ? ' on' : row.next ? ' best' : '')}>
           <Mark icon={row.icon} />
           <div>
             <strong>{row.label}</strong>

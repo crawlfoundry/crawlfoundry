@@ -6,7 +6,7 @@ Hast du Rankings oder Linkdaten aus einem anderen Werkzeug, kannst du sie für e
 
 Die Knöpfe **Domain-Daten importieren** und **Linkdaten importieren** stehen in der Ansicht eines gespeicherten Messstands. Öffne unter **Aktivität** einen Auftrag und dort sein Ergebnis. Links aus der Search Console haben einen eigenen Import auf der Seite **Backlinks**, ebenso [lokale Rankings](area-tracking.md#eine-messung-importieren).
 
-1. Wähle die Domain sowie Land, Sprache, Gerät und Ort. Sie müssen zur Datei passen. Der Zeitraum im Seitenkopf muss den Messtag enthalten.
+1. Wähle die Domain sowie Land, Sprache, Gerät und Ort. Sie müssen zur Datei passen. Wähle einen Zeitraum, der den Messtag enthält.
 2. Füge die Daten ein oder wähle eine Datei in CSV, TSV oder JSON. Die **CSV-Vorlage** enthält alle Spalten.
 3. Trage Quelle, Messtag und Prüftiefe ein. Wähle **Einzelmessung** für einen einzelnen Tag und **Historischer Stand** für einen Punkt aus einer älteren Reihe. Kennzeichne Auszüge und aufgeteilte Dateien als **Teilbestand**.
 4. Prüfe die Vorschau und wähle **Messstand speichern**. Jeder Import wird ein eigener Messstand.

@@ -18,6 +18,7 @@ import { accessibility, verifyLayout } from './checks.ts'
 import { pictures } from './browser.ts'
 import { product } from './product.ts'
 import { steady } from './steady.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 const newest = new Date(Date.now() - 4 * 86400000).toISOString().slice(0, 10)
 // Weeks from the first value to the last one, with a little unrest.
@@ -377,8 +378,8 @@ await test('loading times of real visitors: values, competitors and every page, 
   await page.getByRole('searchbox', { name: 'Seiten durchsuchen' }).fill('')
   await page.waitForURL((url) => !url.href.includes('pagepath'))
 
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await visible('Real loading times of Chrome users')
   await sizes('ladezeiten-en-dunkel')
   p.clean()

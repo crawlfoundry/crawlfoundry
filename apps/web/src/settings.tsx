@@ -3,18 +3,21 @@ import type { Settings as SettingsData } from '@crawlfoundry/contracts/settings'
 import { Loading, Notice } from '@crawlfoundry/ui'
 import { AuditAlerts } from './audit-alerts.tsx'
 import { AgentConnections } from './agents-connections.tsx'
+import { SiteChat } from './chat-settings.tsx'
 import { ConnectionPanel, SiteServices } from './connections.tsx'
 import { WebsiteSources } from './data-sources.tsx'
 import { usePage, type Route, type Search } from './context.ts'
+import { focusTitle } from './page-path.ts'
 import { ResultPanel } from './feature-state.tsx'
 import { AccessLocked, SiteAccess } from './site-access.tsx'
 import { useSiteOptions } from './site-options.ts'
 import { SiteEndCard } from './site-end-card.tsx'
 import { SiteDetails } from './site-settings-details.tsx'
 import { SettingsFrame } from './site-settings-frame.tsx'
+import { KeywordDefaults } from './site-settings-keywords.tsx'
 import { CrawlerPanel } from './site-settings-preferences.tsx'
 
-const sections = ['general', 'crawler', 'connections', 'access'] as const
+const sections = ['general', 'tracking', 'crawler', 'connections', 'access'] as const
 type Section = (typeof sections)[number]
 
 function SectionContent({
@@ -34,9 +37,13 @@ function SectionContent({
         return (
           <>
             <SiteDetails current={prefs} org={org} reload={refresh} />
+            <SiteChat org={org} />
             {org && prefs.canManage && <SiteEndCard org={org} />}
           </>
         )
+      case 'tracking':
+        if (site.modules?.includes('keywords')) return <KeywordDefaults current={prefs} />
+        break
       case 'crawler':
         return (
           <>
@@ -80,7 +87,7 @@ export function Settings() {
   const current = search.s ?? 'general'
   const prefs = useSiteOptions()
   useEffect(() => {
-    document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
+    focusTitle()
   }, [current])
   const section = sections.find((id) => id === current)
   if (!section) {

@@ -43,7 +43,8 @@ export function CheckCloud({
     () =>
       points.map((point) => ({
         ...{ id: point.target, x: point.authority, y: point.traffic },
-        tone: (point.spamScore ?? 0) >= badSpam ? ('bad' as const) : ('plain' as const),
+        tone:
+          point.spamScore !== null && point.spamScore >= badSpam ? ('bad' as const) : ('plain' as const),
         title: factsOf(point, t, locale, point.target),
       })),
     [points, t, locale],

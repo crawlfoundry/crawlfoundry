@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { visibleText } from './whitespace.ts'
 import { AuditId, OperationId, UrlId } from './access.ts'
 import { AuditInput, AuditSummary, jobsPerPage, RunRetention } from './audit.ts'
 import { CheckedPage, Observations, Occurrence, Placement, Rule, StructuredType } from './evidence.ts'
@@ -53,13 +54,20 @@ export type DepthBucket = z.infer<typeof DepthBucket>
 // page, by descending or ascending authority, equal values by ordinal.
 export const ReachFilter = z.enum(['orphans', 'noContent', 'oneSource', 'authorityHigh', 'authorityLow'])
 export type ReachFilter = z.infer<typeof ReachFilter>
-const search = z
+// What the audit looks for across pages and runs, beside the single rules.
+export const PriorityKind = z.enum(['index', 'duplicate', 'menu', 'loading', 'island'])
+export type PriorityKind = z.infer<typeof PriorityKind>
+export const AuditSearchTerm = z
   .string()
   .trim()
   .min(1)
   .max(64)
-  .refine((v) => v.isWellFormed() && !/[\p{Cc}\p{Cf}]/u.test(v))
-const listing = { term: search.optional(), page: UrlQuery.shape.page }
+  .refine((v) => {
+    // Joiners and the tags inside regional flags belong to the visible text.
+    const plain = v.replace(/\u{1f3f4}[\u{e0061}-\u{e007a}]+\u{e007f}/gu, '🏴')
+    return v.isWellFormed() && visibleText(v) && !/(?![\u200c\u200d])[\p{Cc}\p{Cf}]/u.test(plain)
+  })
+const listing = { term: AuditSearchTerm.optional(), page: UrlQuery.shape.page }
 const conditions = {
   criterion: AuditCriterion.optional(),
   structure: StructureFilter.optional(),
@@ -98,11 +106,15 @@ export const AuditInsightQuery = z.discriminatedUnion('part', [
       .refine((value) => RunSelection.safeParse(value.split(',')).success),
   }),
   z.strictObject({ part: z.literal('overview') }),
+  // With a kind only that finding, with all its pages instead of a few examples.
+  z.strictObject({ part: z.literal('priorities'), kind: PriorityKind.optional() }),
+  z.strictObject({ part: z.literal('structure') }),
   z.strictObject({ part: z.literal('selection'), before: AuditId }),
   z.strictObject({
     part: z.literal('depth'),
     bucket: DepthBucket.optional(),
     filter: ReachFilter.optional(),
+    folder: AuditFolder.optional(),
     page: UrlQuery.shape.page,
   }),
   z.strictObject({
@@ -181,13 +193,110 @@ const Connectivity = z.strictObject({
   authority: Authority.nullable().optional(),
   fromSitemap: z.literal(true).optional(),
 })
+export const DuplicateRule = Rule.extract([
+  'title_duplicate',
+  'description_duplicate',
+  'heading_duplicate',
+  'content_duplicate',
+])
 export const PageInsight = CheckedPage.omit({ findings: true }).extend({
   issues: z.array(Rule).max(Rule.options.length),
   facts: Observations.nullable(),
   graph: Connectivity.nullable(),
+  // On a prior page, the duplicate changes proved against the selected run.
+  comparedDuplicates: z.array(DuplicateRule).max(4).optional(),
 })
 export type PageInsight = z.infer<typeof PageInsight>
 const endpoint = z.strictObject({ path: CrawlPath, urlId: UrlId })
+const priorityPage = endpoint.extend({
+  host: CheckedPage.shape.host,
+  clicks: amount.nullable(),
+  impressions: amount.nullable(),
+  // The page in the previous and in this run. Clicks from the homepage for a lost menu,
+  // where null means no path, and milliseconds for loading.
+  before: amount.optional(),
+  after: amount.nullable().optional(),
+})
+export const priorityPageLimit = 1000
+const priority = z.strictObject({
+  level: z.enum(['error', 'warning']),
+  affected: z.int().positive(),
+  // Google clicks of all affected pages. Null when none of them has a known value.
+  clicks: amount.nullable(),
+  // Clicks per affected page, the most first.
+  spread: z.array(amount).max(40),
+  // A few examples. Asked for one kind, up to priorityPageLimit pages.
+  pages: z.array(priorityPage).min(1).max(priorityPageLimit),
+})
+// One leading example per question and the rules that weigh most, ranked: errors before
+// warnings, then clicks of all affected pages, then their number. The first page of an
+// island is its suggested entry.
+export const AuditPriority = z.discriminatedUnion('kind', [
+  priority.extend({
+    kind: z.literal('index'),
+    reason: z.enum(['gone', 'noindex', 'canonical']),
+    clicksBefore: amount.nullable(),
+  }),
+  priority.extend({ kind: z.literal('duplicate') }),
+  priority.extend({ kind: z.literal('menu'), source: priorityPage }),
+  priority.extend({
+    kind: z.literal('loading'),
+    template: z.string().max(200),
+    device: z.enum(['mobile', 'desktop']),
+    metric: z.enum(['ttfb', 'lcp']),
+    sample: z.int().positive(),
+    beforeMs: amount,
+    afterMs: amount,
+    // Before and after of single pages of the sample in milliseconds.
+    times: z.array(z.tuple([amount, amount])).max(60),
+  }),
+  // reached: pages with a path from the homepage.
+  priority.extend({ kind: z.literal('island'), reached: amount }),
+  priority.extend({
+    kind: z.literal('rule'),
+    rule: Rule,
+    // The top folders with most of the affected pages. "/" holds pages outside a folder.
+    areas: z.array(z.strictObject({ folder: AuditFolder, pages: z.int().positive() })).max(5),
+  }),
+])
+export type AuditPriority = z.infer<typeof AuditPriority>
+export const priorityLimit = 6
+export const PriorityList = z.array(AuditPriority).max(priorityLimit)
+// Pages per top folder and click depth. "/" holds pages outside a folder, null all folders
+// beyond the largest. Weak pages have many Google clicks and at most two linking pages.
+const depths = z.record(DepthBucket, amount)
+const weakPage = endpoint.extend({
+  host: CheckedPage.shape.host,
+  clicks: amount,
+  sources: amount,
+  depth: amount.nullable(),
+})
+export const StructureArea = z.strictObject({
+  folder: AuditFolder.nullable(),
+  pages: z.int().positive(),
+  buckets: depths,
+  // Clicks from the homepage to the middle page. Null when no page has a path.
+  median: amount.nullable(),
+  // The same folder in the comparable run before. Null without such a run.
+  before: z.strictObject({ pages: amount, buckets: depths, median: amount.nullable() }).nullable(),
+  clicks: amount.nullable(),
+  weak: depths,
+  weakest: z.array(weakPage).max(4),
+  folders: z
+    .array(z.strictObject({ folder: TreeFolder, pages: z.int().positive(), clicks: amount.nullable() }))
+    .max(4),
+})
+export type StructureArea = z.infer<typeof StructureArea>
+export const structureAreaLimit = 12
+export const StructureWindow = z.strictObject({
+  checked: amount,
+  // Whether Google clicks are known.
+  search: z.boolean(),
+  before: z.strictObject({ auditId: AuditId, checkedAt: z.int().positive() }).nullable(),
+  // Null when the link network was too large to analyze.
+  areas: z.array(StructureArea).max(structureAreaLimit).nullable(),
+})
+export type StructureWindow = z.infer<typeof StructureWindow>
 const DepthWindow = z.strictObject({
   checked: amount.max(10000),
   noSources: amount,
@@ -263,14 +372,15 @@ export const TreeWindow = z.strictObject({
 })
 export type TreeWindow = z.infer<typeof TreeWindow>
 export const Route = z.array(endpoint).max(24)
+const linkEndpoint = endpoint.extend({ host: CheckedPage.shape.host })
 export const LinkInsight = Occurrence.extend({
   targetNoindex: z.boolean().nullable().optional(),
   canonical: z.enum(['internal', 'external']).nullable().optional(),
   canonicalPath: CrawlPath.nullable().optional(),
   sourcePages: amount.nullable().optional(),
   weak: z.boolean().optional(),
-  source: endpoint,
-  target: endpoint,
+  source: linkEndpoint,
+  target: linkEndpoint,
   status: CheckedPage.shape.status,
   placement: Placement,
   count: z.int().positive(),
@@ -340,6 +450,8 @@ export const RunSnapshot = AuditSummary.pick({
 }).extend({ operationId: OperationId, available: z.boolean(), retention: RunRetention.optional() })
 export type RunSnapshot = z.infer<typeof RunSnapshot>
 export const AuditInsights = z.discriminatedUnion('part', [
+  target.extend({ part: z.literal('priorities'), before: AuditId.nullable(), items: PriorityList }),
+  target.extend({ part: z.literal('structure'), ...StructureWindow.shape }),
   target.extend({ part: z.literal('titles'), rows: PageTitles }),
   target.extend({ part: z.literal('runs'), runs: z.array(RunSnapshot).max(jobsPerPage) }),
   target.extend({ part: z.literal('depth'), distribution: DepthWindow.nullable() }),

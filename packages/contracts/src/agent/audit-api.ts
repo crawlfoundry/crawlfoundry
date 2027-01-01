@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { CrawlSummary } from '../audit-crawl-log.ts'
 import { AuditDevices } from '../audit-devices.ts'
-import { ExportFormat } from '../exports.ts'
+import { FileFormat } from '../exports.ts'
 import {
   AuditCriterion,
   AuditFolder,
@@ -9,6 +9,8 @@ import {
   LinkChangeState,
   LinkFilter,
   LinkInsight,
+  PriorityKind,
+  PriorityList,
   ReachFilter,
   StructureFilter,
   TreeFolder,
@@ -17,7 +19,7 @@ import {
 import { LabPages, PerformanceRow, PerformanceSort, PerformanceSummary } from '../audit-performance.ts'
 import { AuditAlertRule, AuditException, AuditProfile, ExceptionId } from '../audit-preferences.ts'
 import { RuleCategory, RuleLevel } from '../audit-rules.ts'
-import { FindingMove, RunRepeatedLink } from '../audit-stats.ts'
+import { AssetCoverage, FindingMove, RunRepeatedLink } from '../audit-stats.ts'
 import { Operation, OperationState, RunRetention, SiteCrawl } from '../audit.ts'
 import { DeviceFacts, Placement, StructuredFacts, StructuredType } from '../evidence.ts'
 import { ExternalState } from '../external-links.ts'
@@ -28,6 +30,7 @@ import {
   AuditOverview,
   AuditStatistics,
   columnTypes,
+  PageHost,
   DepthList,
   ExternalLinkList,
   LinkComparison,
@@ -94,12 +97,22 @@ export const Run = z.strictObject({
   complete: z.boolean(),
   // full, reduced (without single links) or none (only the figures are left).
   details: RunRetention,
+  assets: AssetCoverage.optional(),
 })
 const levels = { errors: total, warnings: total, notices: total }
 export const RunRow = Run.extend({ score, ...levels })
 export const Runs = z.strictObject({ items: z.array(RunRow) })
 export const NoInput = z.strictObject({})
 export const RunInput = z.strictObject(of)
+export const PrioritiesInput = RunInput.extend({
+  kind: PriorityKind.optional().describe('Only this finding, with its pages instead of examples.'),
+})
+export const Priorities = z.strictObject({
+  run: Run,
+  before: Run.nullable(),
+  indexUnchecked: total.nullable(),
+  items: PriorityList,
+})
 
 const Finding = z.strictObject({
   rule: Key,
@@ -251,6 +264,7 @@ export const FindingsInput = z.strictObject({
   language,
 })
 export const Findings = z.strictObject({
+  assetRequestLimit: total.optional(),
   run: Run.nullable(),
   before: Run.nullable(),
   items: z.array(Finding.extend({ excepted: number })),
@@ -271,12 +285,14 @@ export const RulePagesInput = z.strictObject({
   language,
 })
 export const RulePages = z.strictObject({
+  assetRequestLimit: total.optional(),
   run: Run,
   rule: RuleText,
   items: z.array(
     Page.extend({
       status: number,
       count: total.optional(),
+      host: PageHost,
       // The page a wrong link stands on, the address it asks for and its place.
       from: text.nullable(),
       requested: text.nullable(),
@@ -309,7 +325,7 @@ export const PagesInput = z.strictObject({
 const clicked = { clicks: number, clicksBefore: number, impressions: number }
 export const Pages = z.strictObject({
   run: Run.nullable(),
-  items: z.array(Page.extend({ ...columnTypes, ...z.object(clicked).partial().shape })),
+  items: z.array(Page.extend({ host: PageHost, ...columnTypes, ...z.object(clicked).partial().shape })),
 })
 export const TreeInput = z.strictObject({
   ...of,
@@ -417,6 +433,7 @@ export const DepthInput = z.strictObject({
   ...of,
   bucket: DepthBucket.optional().describe('Clicks from the homepage.'),
   filter: ReachFilter.optional(),
+  folder: AuditFolder.optional().describe('Top folder such as /shop/. / for pages outside a folder.'),
   minDepth: z
     .int()
     .min(0)
@@ -437,6 +454,7 @@ export const Depth = z.strictObject({
   // null depth: no path of links leads from the homepage to the page.
   items: z.array(
     Page.extend({
+      host: PageHost,
       depth: number,
       sources: total,
       contentSources: number,
@@ -503,7 +521,13 @@ export const ChangedPagesInput = z.strictObject({
 export const ChangedPages = z.strictObject({
   ...compared,
   items: z.array(
-    Page.extend({ new: z.array(Key), fixed: z.array(Key), clicksBefore: number, ...traffic }),
+    Page.extend({
+      host: PageHost,
+      new: z.array(Key),
+      fixed: z.array(Key),
+      clicksBefore: number,
+      ...traffic,
+    }),
   ),
 })
 export const ChangedLinksInput = z.strictObject({
@@ -532,18 +556,21 @@ const urls = z
   .array(z.string().trim().min(1).max(2048))
   .min(1)
   .max(500)
-  .describe('Addresses or paths of the website.')
+  .describe('Addresses or paths of the website without query parameters.')
 const pageLimit = SiteCrawl.shape.pageLimit
 const rendering = CrawlDefaults.shape.rendering.describe(
   'Whether pages run their scripts: auto (samples), all or off.',
 )
 const choice = {
+  assets: SiteCrawl.shape.assets.describe('Check up to 500 local files. On by default.'),
   pageLimit: pageLimit.optional().describe('Saved setting of the website if left out.'),
   rendering: rendering.optional(),
   source: z
     .enum(['links', 'sitemap'])
     .optional()
-    .describe('links follows links and reads sitemaps, the usual way. sitemap reads only sitemaps.'),
+    .describe(
+      'Both start on the homepage. links prioritizes internal links, then sitemap pages. sitemap follows only sitemaps. Both read up to 500 child sitemaps depending on the page limit.',
+    ),
   maxDepth: CrawlScope.shape.maxDepth,
   include: CrawlScope.shape.include.describe('Only these folders, such as /blog.'),
   exclude: CrawlScope.shape.exclude,
@@ -573,7 +600,9 @@ const requestId = Id.optional().describe(
 export const StartInput = z.strictObject({ ...choice, requestId })
 export const RecheckPreviewInput = z.strictObject({
   ...of,
-  rule: rule.optional().describe('Checks the pages of this finding again, up to 500.'),
+  rule: rule
+    .optional()
+    .describe('Recheck up to 500 pages. For URLs with query parameters, use a crawl with source links.'),
   urls: urls.optional(),
 })
 export type RecheckOptions = z.output<typeof RecheckPreviewInput>
@@ -683,7 +712,7 @@ export const ExportInput = z.strictObject({
     .enum(['findings', 'pages', 'links', 'external_links'])
     .optional()
     .describe('findings if left out.'),
-  format: ExportFormat.optional(),
+  format: FileFormat.optional().describe('markdown for findings only. csv if left out.'),
   rule: rule.optional(),
 })
 

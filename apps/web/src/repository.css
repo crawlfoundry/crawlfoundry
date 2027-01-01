@@ -103,6 +103,136 @@
   color: var(--primary);
 }
 
+/* The comparison with the knowledge (content-review.tsx). Its views stand below each other or,
+   where the window is too small for that, share one place. */
+.gh-stage {
+  display: grid;
+  align-items: start;
+  gap: 18px;
+}
+.gh-stage > section {
+  grid-area: 1 / 1;
+  align-content: start;
+  min-width: 0;
+}
+.gh-stage[data-below] > section {
+  grid-area: auto;
+}
+.gh-stage[data-tight] :is(.ac-rows, .notice .sub) {
+  display: none;
+}
+.gh-stage > section[inert] {
+  visibility: hidden;
+}
+/* Only a list that ran out of room cuts its texts (Paged, ReadOn). */
+.gh-paged .gh-text {
+  overflow-wrap: anywhere;
+}
+.gh-paged[data-lines] .gh-text {
+  display: block;
+  max-height: 14lh;
+  overflow: hidden;
+}
+.gh-paged[data-lines='10'] .gh-text {
+  max-height: 10lh;
+}
+.gh-paged[data-lines='8'] .gh-text {
+  max-height: 8lh;
+}
+.gh-paged[data-lines='6'] .gh-text {
+  max-height: 6lh;
+}
+.gh-paged[data-lines='4'] .gh-text {
+  max-height: 4lh;
+}
+.gh-paged[data-lines='3'] .gh-text {
+  max-height: 3lh;
+}
+.gh-paged[data-lines='2'] .gh-text {
+  max-height: 2lh;
+}
+.gh-paged[data-lines='1'] .gh-text {
+  max-height: 1lh;
+}
+.gh-more {
+  display: none;
+}
+.gh-stage > section:has([data-cut]) > .gh-more {
+  display: block;
+}
+.gh-more > .btn.link {
+  min-height: 0;
+  padding: 0;
+}
+.gh > .segment {
+  align-self: start;
+}
+.gh .pager {
+  padding: 0;
+  border: 0;
+}
+.ac-ticks .gh-paged {
+  display: grid;
+  gap: 6px;
+}
+/* The facts side by side where the window is wide, so the texts get the room. */
+@media (width >= 768px) {
+  .gh-wide .ac-rows {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .gh-wide .ac-rows > div {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    gap: 2px;
+  }
+  .gh-wide .ac-rows > div + div {
+    border-top: 0;
+    border-inline-start: 1px solid var(--line);
+  }
+}
+@media (width < 768px) {
+  .gh .ac-rows > div {
+    grid-template-columns: minmax(110px, 0.6fr) minmax(0, 1.4fr);
+    gap: 12px;
+  }
+  .gh > .segment {
+    flex-wrap: nowrap;
+    align-self: stretch;
+  }
+  .gh > .segment .btn {
+    flex: 1 1 auto;
+    gap: 5px;
+    padding-inline: 6px;
+  }
+}
+.gh-only[data-open='true'] svg {
+  color: var(--sub);
+}
+.gh-source {
+  display: block;
+  width: fit-content;
+  margin-top: 2px;
+  font-size: 0.86rem;
+  font-weight: 400;
+}
+span.gh-source {
+  color: var(--sub);
+}
+.gh-both .wide {
+  grid-column: 1 / -1;
+}
+@media (max-width: 480px) {
+  .gh,
+  .gh-stage > .stack {
+    gap: 12px;
+  }
+}
+.gh:has(> .gh-stage[data-tight]),
+.gh-stage[data-tight],
+.gh-stage[data-tight] > .stack {
+  gap: 12px;
+}
+
 /* The way after the approval */
 .gh-way {
   display: grid;
@@ -194,22 +324,38 @@
   }
 }
 @media (width < 768px) {
+  .gk-list:not(dialog *) {
+    max-height: 21svh;
+  }
   .gh-both li {
     grid-template-columns: minmax(0, 1fr);
   }
   .gh-both svg {
     display: none;
   }
+  .gh-stage[data-below] .gh-both li {
+    grid-template-columns: max-content minmax(0, 1fr);
+    align-items: baseline;
+  }
+  .gh-stage[data-below] :is(.old, .new) {
+    display: contents;
+  }
+  .gh-stage[data-below] :is(.old, .new) > :not(small) {
+    grid-column: 2;
+  }
   .gh-foot > .actions {
     width: 100%;
   }
 }
 /* Several accounts (repository-dialogs.tsx, github-settings.tsx, github-share.tsx). */
+/* A page may scroll a long list, a window turns its pages. */
+.gk-list:not(dialog *) {
+  max-height: min(280px, 30svh);
+  overflow: auto;
+}
 .gk-list {
   border: 1px solid var(--line);
   border-radius: var(--control);
-  max-height: min(280px, 30svh);
-  overflow: auto;
 }
 .gk-group {
   margin: 0;
@@ -264,6 +410,7 @@
 }
 .gk-ways {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
   gap: 10px;
   margin: 0;
   padding: 0;
@@ -399,9 +546,6 @@
   }
   .gk-path li {
     padding: 6px 12px;
-  }
-  .gk-list {
-    max-height: 21svh;
   }
   .gk-rows li {
     padding: 10px 14px;

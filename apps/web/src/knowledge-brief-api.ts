@@ -52,7 +52,7 @@ export function useKnowledgeRoute() {
     },
     add: (body: z.input<typeof AddStatement>) => post('/statements/add', body, Statement),
     review: (items: Decision[]) => post('/statements/review', { items }, ReviewedStatements),
-    preview: (body: { language: 'de' | 'en'; groups?: PageGroup[] }, signal: AbortSignal) =>
+    preview: (body: { language: 'de' | 'en' } & Reach, signal: AbortSignal) =>
       post('/website/preview', body, AnalysisPreview, signal),
     start: (previewId: string, maximumCents: number) =>
       post('/website/start', { previewId, maximumCents, confirmed: true }, AnalysisStatus),
@@ -95,15 +95,17 @@ export function useAnalysis() {
   return useSiteQuery(['website-analysis'], status, true, ({ run }) => reading(run))
 }
 
-// A price holds for a few minutes. The same choice on the page and in the window is one request.
-export function useOffer(groups: PageGroup[] | undefined, enabled: boolean) {
+// Which pages are read. Without a number the server takes a hundred.
+export type Reach = { groups?: PageGroup[]; pages?: number }
+// A price holds for a few minutes. The one before stays on screen until the next is there.
+export function useOffer(reach: Reach, enabled: boolean) {
   const { locale } = usePage()
   const { preview } = useKnowledgeRoute()
   // The server uses this only when neither pages nor market have a language.
   const fallback = locale === 'de' ? 'de' : 'en'
   return useSiteQuery(
-    ['website-offer', fallback, { part: 'groups', groups }],
-    (signal) => preview({ language: fallback, ...(groups && { groups }) }, signal),
+    ['website-offer', fallback, { part: 'reach', ...reach }],
+    (signal) => preview({ language: fallback, ...reach }, signal),
     enabled,
   )
 }

@@ -1,6 +1,8 @@
+import { MetricMoney } from './order-money.tsx'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Icon, Segments, Select, type Column } from '@crawlfoundry/ui'
 import { usePage, type Search } from './context.ts'
+import { LostKeywords } from './domain-view-losses.tsx'
 import { CutAddress } from './cut-address.tsx'
 import { serpLabel } from './rankings-serp-types.ts'
 import {
@@ -30,7 +32,13 @@ import {
 } from '@crawlfoundry/contracts/domain-view'
 import type { Shared } from './domain-view-model.ts'
 import { WindowContext, useWindow, type Axis, type View } from './domain-view-open.ts'
-import { intentStyle, keywordColumns, useCompare, zoneStyle } from './domain-view-keywords.tsx'
+import {
+  intentStyle,
+  keywordColumns,
+  useChanceTask,
+  useCompare,
+  zoneStyle,
+} from './domain-view-keywords.tsx'
 import { pickColumn, Num, savedText } from './domain-view-parts.tsx'
 import { CellBar } from './domain-view-charts.tsx'
 import { ExportDomainKeywords, ShareButton, type KeywordShare } from './domain-view-export.tsx'
@@ -116,7 +124,9 @@ export function DomainWindow({ shared, children }: { shared: Shared; children: R
               }
             }
           >
-            {view.kind === 'keywords' ? (
+            {view.kind === 'keywords' && view.axis === 'change' && view.value === 'lost' ? (
+              <LostKeywords shared={shared} />
+            ) : view.kind === 'keywords' ? (
               <Keywords
                 key={key}
                 shared={shared}
@@ -307,6 +317,8 @@ const pageName = (shared: Shared, url: string, t: T) =>
   shared.multipleHosts ? pageKey(url) : pathOf(url) === '/' ? t('dvHome') : pathOf(url)
 
 function titleOf(shared: Shared, view: View, t: T) {
+  if (view.kind === 'keywords' && view.axis === 'change' && view.value === 'lost')
+    return t('mrLostKeywords')
   const [name, count] = nameOf(shared, view, t)
   return name + ' · ' + shared.fmt.int(count)
 }
@@ -446,6 +458,12 @@ function KeywordRows({
   const { state } = useWindow()
   const compare = useCompare(shared)
   const chosen = useKeptChoice(id)
+  const chance = useChanceTask(
+    shared,
+    id === 'chance' && chosen.chosen.length === 1
+      ? every.find((r) => r.phrase === chosen.chosen[0])
+      : undefined,
+  )
   const partial = loaded && loaded[0] < loaded[1]
   const text = (r: Row) => r.phrase + ' ' + (r.url === null ? r.host : pageKey(r.url))
   const output = () =>
@@ -487,6 +505,7 @@ function KeywordRows({
                   })}
               </span>
             )}
+            {chance.note}
             <ShareButton share={output} />
           </span>
         )
@@ -499,6 +518,7 @@ function KeywordRows({
           phrases={chosen.chosen}
           chosen={chosen}
           extra={all}
+          task={chance.task}
           compare={compare}
           share={output}
         />
@@ -678,7 +698,7 @@ function Pages({ shared, deeper }: { shared: Shared; deeper: (view: View) => voi
       title: t('dvValue'),
       numeric: true,
       sort: (p) => p.valueUsd ?? -1,
-      display: (p) => fmt.money(p.valueUsd),
+      display: (p) => <MetricMoney value={p.valueUsd} rate={fmt.eurPerUsd} />,
     },
     {
       id: 'links',

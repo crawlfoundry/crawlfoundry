@@ -20,9 +20,12 @@ import type {
 } from '@crawlfoundry/contracts/activity'
 import {
   SpendingQuery,
+  SpendingOverview,
+  type SpendSum,
   type SpendingJobsRequest,
   type SpendingRequest,
 } from '@crawlfoundry/contracts/spending-report'
+import { sumUsd } from '@crawlfoundry/contracts/order-money'
 import { BillingRequest, canBillCustomer } from '@crawlfoundry/contracts/billing-report'
 import { samplePayments } from './checkout.ts'
 import { billMonth } from './billing-report.ts'
@@ -36,11 +39,11 @@ import { HandoverCommand } from '@crawlfoundry/contracts/site-transfer'
 import { handoverSite } from './site-transfer.ts'
 import { Login } from '@crawlfoundry/contracts/sources'
 import {
-  mail,
   settings,
   signup,
   organizations as records,
   agentConnections,
+  agentTeam,
   readActivityDays,
   readActivityOverview,
   readBalance,
@@ -48,15 +51,15 @@ import {
   readSpending,
   readSpendingJobs,
   readSpendingOverview,
+  spendingClients,
   monthlyUsage,
   type Database,
   type Tx,
   type Principal,
 } from '@crawlfoundry/database'
 import { digest, Fault } from './access.ts'
-import { enqueueMail } from './mail.ts'
 import { addressKey, visitorKey } from './signup.ts'
-import { personMail, link } from './person-mail.ts'
+import { queueInvitation, linkRoute } from './person-mail.ts'
 import { seal, openSealed, sourceContext } from './sources.ts'
 
 export async function organizationAccess(tx: Tx, actor: Principal, id: OrganizationId) {
@@ -68,7 +71,7 @@ export async function organizationAccess(tx: Tx, actor: Principal, id: Organizat
 }
 // The same for a call that may also come from a connection. SQL knows its organization.
 export async function organizationReach(tx: Tx, actor: Principal, id: OrganizationId) {
-  if (actor.kind === 'own_agent') throw new Fault('forbidden')
+  if (actor.kind === 'own_agent' || actor.kind === 'chat') throw new Fault('forbidden')
   if (actor.kind === 'session') await organizationAccess(tx, actor, id)
   else if (!(await agentConnections.reachesTeam(tx, id))) throw new Fault('not_found')
 }
@@ -165,6 +168,42 @@ export function moveSecrets(
   }
   return sealed
 }
+function sumParts(parts: SpendSum[]) {
+  return {
+    ...(parts.some((part) => part.hidden) && { hidden: true as const }),
+    jobs: parts.reduce((n, p) => n + p.jobs, 0),
+    cents: parts.reduce((n, p) => n + p.cents, 0),
+    usd: sumUsd(parts.map((p) => p.usd)),
+  }
+}
+
+async function spendingParts(tx: Tx, team: OrganizationId, raw: SpendingQuery) {
+  const query = SpendingQuery.parse(raw)
+  if (query.group !== 'customer') return readSpendingOverview(tx, team, query)
+  // Group all visible sites before pagination, including the comparison period.
+  const result = await readSpendingOverview(tx, team, { ...query, group: 'site', limit: 500 })
+  if (result.more) throw new Fault('limit_reached')
+  const clients = await spendingClients(tx, team)
+  const byClient = Map.groupBy(result.groups, (part) => clients[part.key] ?? 'none')
+  const groups = Array.from(byClient, ([key, parts]) => ({
+    key,
+    domain: null,
+    ...sumParts(parts),
+    previous: result.previous ? sumParts(parts.flatMap((p) => p.previous ?? [])) : null,
+  })).sort(
+    (a, b) =>
+      b.cents - a.cents ||
+      Number(b.usd) - Number(a.usd) ||
+      b.jobs - a.jobs ||
+      a.key.localeCompare(b.key),
+  )
+  return SpendingOverview.parse({
+    ...result,
+    groups: groups.slice(0, query.limit),
+    more: Math.max(0, groups.length - query.limit),
+  })
+}
+
 // Everything that only reads. Exports and programs need no secrets for it.
 export function organizationReader(db: Database) {
   async function query<T>(
@@ -226,13 +265,32 @@ export function organizationReader(db: Database) {
   }
   const funds = financial(readFunds)
   const balance = financial(readBalance)
-  function billingReport(actor: Principal, id: OrganizationId, request: BillingRequest) {
-    return query(actor, id, async (tx, org) => {
-      if (!canBillCustomer(org)) throw new Fault('forbidden')
+  async function billingReport(actor: Principal, id: OrganizationId, request: BillingRequest) {
+    const load = async (tx: Tx) => {
       const input = BillingRequest.parse(request)
       if (input.month > new Date().toISOString().slice(0, 7)) throw new Fault('invalid_request')
-      return billMonth(await monthlyUsage(tx, id, input), input)
-    })
+      const usage = await monthlyUsage(tx, id, input)
+      if (actor.kind !== 'session' && usage.markupBps === undefined) throw new Fault('forbidden')
+      const markupBps =
+        input.markupBps ??
+        usage.markupBps ??
+        (await records.budgets(tx, id)).items.find(
+          (item) => item.kind === 'customer' && item.target === input.customerId,
+        )?.markupBps ??
+        0
+      return billMonth(usage, { ...input, markupBps })
+    }
+    if (actor.kind === 'session')
+      return query(actor, id, (tx, org) => {
+        if (!canBillCustomer(org)) throw new Fault('forbidden')
+        return load(tx)
+      })
+    if (actor.kind !== 'api' && actor.kind !== 'mcp') throw new Fault('forbidden')
+    const report = await db.read(actor, load)
+    // Catch a withdrawal or a change in coverage during the calculation.
+    if (!(await db.read(actor, (tx) => agentTeam.whole(tx, id, 'team', 'read'))))
+      throw new Fault('not_found')
+    return report
   }
   function activity(actor: Principal, id: OrganizationId, page: number) {
     return query(actor, id, (tx, org) => {
@@ -268,6 +326,7 @@ export function organizationReader(db: Database) {
     financial,
     view,
     spendLimit,
+    budgets: (actor: Principal, id: OrganizationId) => query(actor, id, (tx) => records.budgets(tx, id)),
     funds,
     balance,
     billingReport,
@@ -277,7 +336,7 @@ export function organizationReader(db: Database) {
       financial((tx, team) => readSpendingJobs(tx, team, request))(actor, id),
     // A free period of up to 16 months, compared and in parts.
     spendingOverview: (actor: Principal, id: OrganizationId, raw: SpendingQuery) =>
-      financial((tx, team) => readSpendingOverview(tx, team, SpendingQuery.parse(raw)))(actor, id),
+      financial((tx, team) => spendingParts(tx, team, raw))(actor, id),
     activity,
     timeline,
     activityOverview: (actor: Principal, id: OrganizationId, request: ActivityOverviewRequest) =>
@@ -321,7 +380,9 @@ export function organizationService(
       }
       const network = visitorKey(key, visitor)
       if (change.action === 'create' && change.email) {
-        if (!origin || !(await db.entry(signup.mailReady))) throw new Fault('mail_unavailable')
+        if (!origin) throw new Fault('mail_unavailable')
+        const via = await db.entry(async (tx) => linkRoute(tx, 'handover', origin))
+        if (!via || via === 'copy') throw new Fault('mail_unavailable')
         const address = addressKey(key, change.email)
         await limit('mail_ip', id)
         await limit('mail_ip', network)
@@ -340,7 +401,8 @@ export function organizationService(
     return query(actor, id, async (tx, org) => {
       if (org.role === 'member' && org.level === 'customer') throw new Fault('forbidden')
       const members = await records.members(tx, id)
-      return { ...members, mail: Boolean(origin) && (await mail.supportRecipient(tx)).mail }
+      const via = await linkRoute(tx, 'invite', origin)
+      return { ...members, mail: via === 'smtp' || via === 'connect' }
     })
   }
   // One mail a minute to an address, whether the link is new or renewed. The
@@ -358,20 +420,17 @@ export function organizationService(
     if (!invitation) throw new Fault('internal_error')
     if (!origin) throw new Fault('mail_unavailable')
     const minute = Math.floor(Date.now() / 60000)
-    const queued = await enqueueMail(tx, queue, {
+    const queued = await queueInvitation(tx, queue, key, {
       key: 'invitation:' + digest([id, invitation.email, minute].join(':')),
       to: invitation.email,
-      ...(await personMail(
-        tx,
-        invitation.email,
-        'invite',
-        link(origin, '/invite', ticket),
-        language,
-        organization.name,
-      )),
+      origin,
+      token: ticket,
+      language,
+      name: organization.name,
     })
     if (!queued) throw new Fault('mail_unavailable')
     if ('created' in queued && !queued.created) throw new Fault('rate_limited', { retryAfter: 60 })
+    return (await linkRoute(tx, 'invite', origin)) === 'connect' ? 'pending' : undefined
   }
   function change(
     actor: Principal,
@@ -392,7 +451,9 @@ export function organizationService(
       if (
         !canAdminister(org) &&
         cmd.action !== 'leave' &&
-        (!canInvite(org) || !['invite', 'renew', 'revoke'].includes(cmd.action))
+        !(cmd.action === 'customerMarkup' && canBillCustomer(org)) &&
+        (!canInvite(org) ||
+          !['invite', 'renew', 'revoke', 'customerBudget', 'siteBudget'].includes(cmd.action))
       )
         throw new Fault('forbidden')
       const result = await records.change(
@@ -409,16 +470,21 @@ export function organizationService(
       if ('error' in result) {
         if (result.error === 'closed')
           return { organizationId: id, workspaceId: result.workspaceId, closed: true as const }
+        if ('reason' in result && result.reason === 'budget_held')
+          throw new Fault('conflict', { reason: result.reason })
         throw new Fault(result.error)
       }
       const { expiresAt, ...data } = result
       if (result.organizationId !== id || Boolean(expiresAt) !== Boolean(ticket))
         throw new Fault('internal_error')
       if (ticket && (cmd.action === 'invite' || cmd.action === 'renew') && cmd.mail) {
-        await mailInvitation(tx, queue, id, ticket, language, (invitation) =>
+        const delivery = await mailInvitation(tx, queue, id, ticket, language, (invitation) =>
           cmd.action === 'invite' ? invitation.email === cmd.email : invitation.id === cmd.invitationId,
         )
-        return OrganizationResult.parse({ ...data, mailed: { expiresAt } })
+        return OrganizationResult.parse({
+          ...data,
+          mailed: { expiresAt, ...(delivery && { delivery }) },
+        })
       }
       return OrganizationResult.parse(
         ticket ? { ...data, invitation: { token: ticket, expiresAt } } : data,

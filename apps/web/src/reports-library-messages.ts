@@ -52,6 +52,10 @@ export const reportsLibraryMessages = {
   rlNow: ['Jetzt', 'Now'],
   rlLater: ['Später', 'Later'],
   rlAt: ['Datum und Uhrzeit', 'Date and time'],
+  rlSkippedTime: [
+    'Diese Uhrzeit entfällt bei der Zeitumstellung. Wähle eine andere Uhrzeit.',
+    'The clocks skip this time. Choose another time.',
+  ],
   rlSend: [
     '{count, plural, one {An # senden} other {An # senden}}',
     '{count, plural, one {Send to #} other {Send to #}}',
@@ -76,6 +80,136 @@ export const reportsLibraryMessages = {
   rlFailRecipients: ['Ein Empfänger war nicht mehr erlaubt.', 'A recipient was no longer allowed.'],
   rlFailUnavailable: ['Der E-Mail-Versand war nicht eingerichtet.', 'Email was not set up.'],
   rlCancelMail: ['Versand abbrechen', 'Cancel e-mail'],
+  // Sending through Connect. A new address is asked once (docs/public/connect.md).
+  rxAdd: ['Hinzufügen', 'Add'],
+  rxFull: ['Höchstens {limit}', 'At most {limit}'],
+  rxNobody: [
+    'Noch niemand. Trage oben die erste Adresse ein.',
+    'Nobody yet. Enter the first address above.',
+  ],
+  rxYes: ['Bestätigt', 'Confirmed'],
+  rxNew: ['Neu', 'New'],
+  rxAsked: ['Gefragt', 'Asked'],
+  rxDeclined: ['Abgelehnt', 'Declined'],
+  rxBlocked: ['Gesperrt', 'Blocked'],
+  rxGets: ['Bekommt den Bericht sofort', 'Gets the report right away'],
+  rxGetsEach: ['Bekommt jede neue Ausgabe', 'Gets every new edition'],
+  rxAskFirst: ['Wird zuerst einmal gefragt', 'Is asked once first'],
+  rxNoAnswer: ['Hat noch nicht geantwortet', 'Has not answered yet'],
+  rxNoAnswerSince: ['Gefragt am {date} · Antwort offen', 'Asked on {date} · No reply yet'],
+  rxDeclinedText: [
+    'Möchte keine E-Mails. Gib den Link selbst weiter.',
+    'Wants no emails. Pass on the link yourself.',
+  ],
+  rxBlockedText: [
+    'Hat E-Mails gesperrt. Gib den Link selbst weiter.',
+    'Has blocked emails. Pass on the link yourself.',
+  ],
+  rxOnce: [
+    'Neue Adressen fragen wir einmal, nach dem Ja kommt der Bericht von allein.',
+    'We ask new addresses once, after a yes the report arrives on its own.',
+  ],
+  rxPlain: [
+    'Betreff und Absender legt Connect fest. Notiz und PDF gehen mit eigenem Mailserver.',
+    'Connect sets the subject and sender. A note and a PDF need your own mail server.',
+  ],
+  rxAsk: [
+    '{count, plural, one {# Person fragen} other {# Personen fragen}}',
+    '{count, plural, one {Ask # person} other {Ask # people}}',
+  ],
+  rxSendAsk: ['Senden und fragen', 'Send and ask'],
+  rxHold: ['Bericht vormerken', 'Hold the report'],
+  rxCreateSend: ['Erstellen und senden', 'Create and send'],
+  rxCopyLink: ['Link kopieren', 'Copy link'],
+  rxStepSent: ['Verschickt', 'Sent'],
+  rxEarlier: ['Bisher verschickt', 'Sent so far'],
+  rxDone: ['Fertig', 'Done'],
+  rxSentOn: ['Abgeschickt am {date}', 'Sent off on {date}'],
+  rxMoving: ['Bericht ist unterwegs', 'The report is on its way'],
+  rxAsking: [
+    'Frage ist unterwegs. Nach dem Ja kommt der Bericht von allein.',
+    'The question is on its way. After a yes the report arrives on its own.',
+  ],
+  rxWaiting: [
+    'Gefragt. Nach dem Ja kommt der Bericht von allein.',
+    'Asked. After a yes the report arrives on its own.',
+  ],
+  rxArrived: ['Bericht verschickt am {date}', 'Report sent on {date}'],
+  rxGetsLater: ['Bekommt ihn zum Termin', 'Gets it at the set time'],
+  rxAskLater: ['Wird zum Termin einmal gefragt', 'Is asked once at the set time'],
+  rxWaitingSince: [
+    'Gefragt am {date}. Nach dem Ja kommt der Bericht von allein.',
+    'Asked on {date}. The report goes out automatically after approval.',
+  ],
+  rxAskedAt: ['Gefragt am {date}.', 'Asked on {date}.'],
+  rxNextCheck: ['Nächste Prüfung am {date}.', 'Next check on {date}.'],
+  rxNextAttempt: ['Nächster Versuch am {date}.', 'Next attempt on {date}.'],
+  rxDelayed: ['Der Versand ist gerade gestört.', 'Delivery is interrupted.'],
+  rxDailyLimit: ['Die Tagesgrenze ist erreicht.', 'The daily limit has been reached.'],
+  rxTooMany: [
+    'Diese Adresse hat schon viele E-Mails erhalten.',
+    'This address has already received many emails.',
+  ],
+  rxNoOffer: [
+    'Wartet, bis Connect hier Berichte verschickt.',
+    'Waits until Connect sends reports here.',
+  ],
+  rxOpen: ['Unklar', 'Uncertain'],
+  rxUnclear: [
+    'Zustellung noch unklar. Wir fragen weiter nach.',
+    'Delivery still uncertain. We keep checking.',
+  ],
+  rxFailAccess: [
+    'Connect wurde getrennt. Verbinde es wieder und sende den Bericht neu.',
+    'Connect was disconnected. Link it again and send the report again.',
+  ],
+  rxFailDomain: [
+    'Für diese Domain verschickt Connect keine Berichte. Gib den Link selbst weiter.',
+    'Connect sends no reports for this domain. Pass on the link yourself.',
+  ],
+  rxFailUnresolved: [
+    'Ob der Bericht ankam, blieb ungeklärt. Frag nach, bevor du neu sendest.',
+    'Whether the report arrived remained unclear. Ask before you send it again.',
+  ],
+  rxFailServer: [
+    'Du nutzt jetzt deinen eigenen Mailserver. Sende den Bericht neu.',
+    'You now use your own mail server. Send the report again.',
+  ],
+  rxFailShared: [
+    'Die Freigabe wurde zurückgenommen. Gib den Bericht frei und sende ihn neu.',
+    'Sharing was withdrawn. Share the report and send it again.',
+  ],
+  rxFailReplaced: [
+    'Ein neuerer Bericht ersetzt diesen. Nach dem Ja kommt der neue.',
+    'A newer report replaces this one. After a yes the new one arrives.',
+  ],
+  rxFailSilent: [
+    'Der Versand klappte 14 Tage lang nicht. Sende den Bericht neu.',
+    'Sending did not work for 14 days. Send the report again.',
+  ],
+  rxFailUnanswered: [
+    'Keine Antwort in 14 Tagen. Gib den Link selbst weiter.',
+    'No answer within 14 days. Pass on the link yourself.',
+  ],
+  rxListWaiting: ['Wartet auf Antwort', 'Waiting for an answer'],
+  rxMissing: ['Noch kein E-Mail-Versand', 'No email sending yet'],
+  rxMissingText: [
+    'Über Connect geht es kostenlos, oder du nimmst deinen eigenen Mailserver.',
+    'Connect sends free of charge, or you use your own mail server.',
+  ],
+  rxMissingLinked: [
+    'Connect verschickt hier noch keine Berichte. Dein eigener Mailserver kann es sofort.',
+    'Connect does not send reports here yet. Your own mail server can right away.',
+  ],
+  rxMissingOther: [
+    'Der Betreiber dieser Installation richtet ihn ein. Bis dahin gibst du den Link weiter.',
+    'The operator of this installation sets it up. Until then you pass on the link.',
+  ],
+  rxMissingWaits: [
+    'Bis dahin wartet jede neue Ausgabe einen Tag.',
+    'Until then every new edition waits for a day.',
+  ],
+  rxConnect: ['Connect verbinden', 'Link Connect'],
 } as const satisfies Record<string, readonly [string, string]>
 
 export const mailLabels = {

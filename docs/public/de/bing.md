@@ -18,7 +18,7 @@ Crawl Foundry verlangt nur Leserecht. Teilst du die Anmeldung mit den Verwaltern
 
 Du kannst auch unter **Übersicht → Suche** beginnen: **Bing verbinden** steht dort neben Google, und nach der Anmeldung kommst du an dieselbe Stelle zurück.
 
-Danach kommen neue Zahlen einmal am Tag von selbst. **Werte abrufen** holt sie sofort, höchstens einmal je Minute.
+Danach kommen neue Zahlen einmal am Tag von selbst. Wähle im Fenster der Verbindung **Jetzt prüfen**, um die Zahlen zu aktualisieren.
 
 ## Google und Bing zusammen lesen
 
@@ -38,9 +38,9 @@ Ist nur Bing verbunden, stehen seine Zahlen allein. Der Export enthält die Zahl
 
 Die Zeile der Verbindung nennt den Grund und den nächsten Schritt. Gespeicherte Werte bleiben lesbar.
 
-- **Die Anmeldung bei Bing gilt nicht mehr**: Wähle **Neu anmelden**. Deine bisherigen Zahlen bleiben. Bis dahin ruht der automatische Abruf. Die neue Anmeldung gilt für alle Websites, die mit ihr lesen.
-- **Bing hat nicht geantwortet** oder **nimmt keine weiteren Abrufe an**: Crawl Foundry versucht es innerhalb einer guten Stunde dreimal und am nächsten Tag wieder.
-- **Bing hat den Zugang dieser Installation abgelehnt**: Das kann nur der Betreiber beheben.
+- Lehnt Bing den Zugriff ab, wähle **Neu anmelden**. Deine bisherigen Zahlen bleiben. Bis dahin ruht der automatische Abruf. Die Anmeldung gilt für alle Websites, die dieses Konto nutzen.
+- Antwortet Bing nicht oder ist das Limit erreicht, warte und wähle **Nochmal prüfen**.
+- Lehnt Bing die Installation ab, bitte den Betreiber, die Verbindung zu prüfen.
 
 Archivierte Websites und Websites ohne das Modul Search Console bleiben außen vor. Holst du sie zurück, geht der Abruf innerhalb einer Stunde weiter.
 
@@ -53,7 +53,7 @@ Archivierte Websites und Websites ohne das Modul Search Console bleiben außen v
 | Suchanfragen und Seiten | wöchentlich   | 16 Monate, je Woche und Art bis zu 1.000 Zeilen mit den meisten Klicks             |
 | Links                   | laufend       | Letzter Stand, verlinkende Seiten nur für die zehn am häufigsten verlinkten Seiten |
 
-Adressen mit Zugangsdaten und Adressen anderer Websites werden verworfen. **Verbindung trennen** löscht alle Werte von Bing endgültig. Nutzt keine andere Website die Anmeldung, wird auch sie gelöscht. Widerrufen kannst du den Zugriff zusätzlich in deinem Microsoft-Konto.
+Adressen mit Zugangsdaten und Adressen anderer Websites werden verworfen. **Trennen** löscht alle Werte von Bing endgültig. Nutzt keine andere Website die Anmeldung, wird auch sie gelöscht. Widerrufen kannst du den Zugriff zusätzlich in deinem Microsoft-Konto.
 
 ## Über Programme lesen
 

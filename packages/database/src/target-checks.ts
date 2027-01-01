@@ -1,7 +1,14 @@
 import { searchPosition } from './search-position.ts'
 import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
-import { bulkKinds, type BulkKind, type bulkSorts } from '@crawlfoundry/contracts/agent/bulk-checks'
+import {
+  bulkKinds,
+  checkNumber,
+  checkTag,
+  nameTag,
+  type BulkKind,
+  type bulkSorts,
+} from '@crawlfoundry/contracts/agent/bulk-checks'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 
@@ -211,7 +218,8 @@ export async function medians(tx: Tx, s: Scope, check: number) {
 
 // Every target of all evaluations once, with the newest value of each figure and the lists it
 // belongs to. Its visitors are those of the country it was asked for last.
-const listed = sql`coalesce(c.name,'#'||c.number)`
+const listed = sql`CASE WHEN c.name IS NULL THEN ${checkTag}||'#'||c.number
+  WHEN c.name ~ ${checkNumber.source} THEN ${nameTag}||c.name ELSE c.name END`
 const everything = (s: Scope) => sql`WITH u AS MATERIALIZED (
     SELECT x.target,c.number,${listed} AS list,c.market,c.language,
       EXISTS(SELECT FROM data.discovery_task d WHERE d.workspace_id=c.workspace_id AND d.id=c.order_id

@@ -192,6 +192,20 @@ await test('the keyword database reads, filters and sums one town', async (suite
       course.map(({ month, volume }) => ({ month, volume: volume * 3, counted: 5 })),
     )
   })
+  await suite.test('a stored series stops at the original request month', async () => {
+    await add(['später'])
+    await store(t, a, 'später', {
+      volume: 50,
+      trend: [...course, { month: '2027-01-01', volume: 990 }],
+    })
+    const page = await read()
+    const saved = page.items.find((row) => row.phrase === 'später')?.local
+    assert.partialDeepStrictEqual(saved, { volume: 50, trend: course })
+    assert.deepEqual(
+      page.local?.demand.map((d) => d.month),
+      course.map((d) => d.month),
+    )
+  })
 })
 
 await test('keywords nobody can request never count as open, a dropped town keeps its name', async () => {

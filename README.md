@@ -8,20 +8,34 @@ Crawl Foundry is open source SEO software for agencies and website owners. Run i
 
 ## Self-host with Docker
 
-**Preview 0.0.3** runs on Docker with Linux containers on AMD64 or ARM64. You can try it without a GitHub account, a hosted service or an API key. Start with a test site. The [AGPL-3.0-only](LICENSE) software is free. Hosting, external SEO data and AI services can cost money. A direct upgrade from this preview to the first stable release has not been verified. Keep the original image and volume if you need your test data.
+**Preview 0.0.6** runs on your computer. No Cloud account or API key required. [Download for Windows](https://github.com/crawlfoundry/crawlfoundry/releases/download/v0.0.6-preview.1/CrawlFoundry-Setup.exe) · [Download for macOS](https://github.com/crawlfoundry/crawlfoundry/releases/download/v0.0.6-preview.1/CrawlFoundry-macOS.zip) · [Download for Linux](https://github.com/crawlfoundry/crawlfoundry/releases/download/v0.0.6-preview.1/linux.sh) · [All files on GitHub](https://github.com/crawlfoundry/crawlfoundry/releases/tag/v0.0.6-preview.1)
 
-**Keep real payments off during the preview.** In 0.0.3, each approval lets Crawl Foundry ask Polar to issue a refund at most once. If you enabled payments in 0.0.2, [check every pending refund](docs/public/payments.md) against Polar. That version could repeat a partial refund after a lost response.
+- **Windows** — Download and open `CrawlFoundry-Setup.exe`. It checks Docker Desktop and offers to install any missing prerequisites.
+- **macOS** — Unzip `CrawlFoundry-macOS.zip` and open `CrawlFoundry.command`. Follow the prompts in Terminal.
+- **Linux** — Download `linux.sh`. Open a terminal in your download folder and run `bash linux.sh`. On supported Ubuntu and Debian versions you can choose to install Docker during setup.
+
+Already running 0.0.5 or 0.0.6? Keep your current installer and recovery key. Use a newer release that explicitly supports [updating published images](docs/public/installation.md#update-published-images). The 0.0.6 installer cannot upgrade 0.0.5.
+
+Wait for the local address and one-time code. If storage or port 3100 is in use, setup can offer a separate installation. Open the address shown (normally [Crawl Foundry](http://127.0.0.1:3100)) on the same computer and enter the code within 15 minutes. Keep it private. Create your operator account and add a test site. [Connect](docs/public/connect.md#connect) is optional.
+
+Docker keeps the data on this computer in volumes, separate from your downloads. Keep those volumes and the original image. A direct upgrade to the first stable release has not been verified. The [AGPL-3.0-only](LICENSE) software is free. Hosting, external SEO data and AI services can cost money.
+
+**Keep real payments off during the preview.** If upgrading an installation that used payments, [check pending refunds](docs/public/payments.md) first.
+
+<details>
+<summary>Manual Docker installation with Linux containers (AMD64 or ARM64)</summary>
 
 The installer controls the local Docker engine through its socket. [Check the image signature](docs/public/installation.md#install-published-images) before running this command in a terminal connected to that engine.
 
 ```sh
-docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/crawlfoundry/crawlfoundry@sha256:b58ce5aa04a59049f39d18958feef83a7e4768e153b35e309c1aa3515319c276 install
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/crawlfoundry/crawlfoundry@sha256:cd9599bb0abfc3176921694bd862f58320f330ec3f101d215ae3091e1e34bffd install
 ```
 
-Open [the local app](http://127.0.0.1:3100) on the same computer. Use the one-time code from the terminal within 15 minutes to create your operator account. Keep the code private.
+</details>
 
 - [Install, restart and back up](docs/public/installation.md) · [Auf Deutsch](docs/public/de/installation.md)
 - [Run a first crawl](docs/public/getting-started.md#run-the-first-crawl) · [Den ersten Crawl starten](docs/public/de/getting-started.md#den-ersten-crawl-starten)
+- [Search and website chat](docs/public/chat.md) · [Suche und Website-Chat](docs/public/de/chat.md)
 - [Build from source](docs/public/installation.md#install-with-one-command) on Linux AMD64 with Git, Docker and Node.js 24.15 or a later 24.x with Corepack. This path keeps its own installation directory.
 
 ## Develop

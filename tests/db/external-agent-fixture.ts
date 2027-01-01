@@ -54,8 +54,10 @@ export async function externalAgentServer(
   intercept?: Intercept,
 ) {
   const { owner } = t.fixture
-  const port = await freePort()
-  const origin = 'http://127.0.0.1:' + port
+  const cloud = t.app.serviceMode === 'cloud'
+  const port = cloud ? 0 : await freePort()
+  const origin = cloud ? 'https://cloud.example' : 'http://127.0.0.1:' + port
+  let dispatch: (url: string, init: RequestInit) => Promise<Response> = fetch
   const start = async () => {
     const app = await createApp({
       db: t.app,
@@ -74,16 +76,28 @@ export async function externalAgentServer(
         },
       },
     })
+    const handle = (request: Request) =>
+      intercept ? intercept(request, async () => app.app.fetch(request)) : app.app.fetch(request)
+    // Cloud requires an HTTPS origin. Keep its requests inside Hono and name the host like a browser.
+    if (cloud) {
+      dispatch = async (url, init) => {
+        const request = new Request(url, init)
+        request.headers.set('host', new URL(origin).host)
+        return handle(request)
+      }
+      return () => app.close()
+    }
     const remote = serve({
-      fetch: (request) =>
-        intercept ? intercept(request, async () => app.app.fetch(request)) : app.app.fetch(request),
+      fetch: handle,
       port,
       hostname: '127.0.0.1',
     })
     await once(remote, 'listening')
     return async () => {
       const closed = once(remote, 'close')
+      // Like the real server: a kept connection must not hold up the restart.
       remote.close()
+      if ('closeAllConnections' in remote) remote.closeAllConnections()
       await closed
       await app.close()
     }
@@ -94,7 +108,7 @@ export async function externalAgentServer(
     await close()
     close = await start()
   }
-  return { origin, restart }
+  return { origin, restart, send: (url: string, init: RequestInit) => dispatch(url, init) }
 }
 
 export async function externalAgentLab(
@@ -107,7 +121,7 @@ export async function externalAgentLab(
 ) {
   const { owner, org: team, a } = t.fixture
   const domain = 'garten.example'
-  const { origin, restart } = await externalAgentServer(t, stack, intercept)
+  const { origin, restart, send } = await externalAgentServer(t, stack, intercept)
   const request = (
     path: string,
     access: string,
@@ -115,7 +129,7 @@ export async function externalAgentLab(
     user = owner,
     method = body ? 'POST' : 'GET',
   ) =>
-    fetch(origin + '/api/v1' + path, {
+    send(origin + '/api/v1' + path, {
       method,
       headers: {
         origin,
@@ -222,5 +236,19 @@ export async function externalAgentLab(
     CF_AGENT_MODEL: model,
   })
 
-  return { domain, issue, work, environment, config, restart, lead, api, auditWork, current, assignment }
+  return {
+    domain,
+    issue,
+    work,
+    environment,
+    config,
+    restart,
+    lead,
+    api,
+    auditWork,
+    current,
+    assignment,
+    origin,
+    dispatch: send,
+  }
 }

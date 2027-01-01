@@ -44,8 +44,8 @@ import type { DiscoveryDeps } from './keyword-discovery.ts'
 type Run = store.RunRow
 export const reuseAge = metricAge
 
-export async function findRun(tx: Tx, s: Scope, number: number) {
-  const run = await store.runByNumber(tx, s.site, RunNumber.parse(number))
+export async function findRun(tx: Tx, s: Scope, number: number, totals = true) {
+  const run = await store.runByNumber(tx, s.site, RunNumber.parse(number), totals)
   if (!run) throw new Fault('not_found')
   return run
 }
@@ -65,21 +65,25 @@ export async function currentRun<S extends z.ZodType>(
     db,
     actor,
     site,
-    z.object({ id: z.uuid(), stale: z.boolean() }),
+    z.union([z.strictObject({ refresh: z.uuid() }), z.tuple([schema])]),
     async (tx, s) => {
-      const run = await findRun(tx, s, number)
-      return { id: run.id, stale: staleFor(actor, run, Date.now()) }
+      const run = await findRun(tx, s, number, false)
+      if (staleFor(actor, run, Date.now())) return { refresh: run.id }
+      const value = await load(tx, s, run)
+      return value === undefined ? undefined : ([value] satisfies [z.input<S>])
     },
   )
-  if (state.stale) await refreshEnrichment(db, actor, site, state.id, Date.now())
+  if (!('refresh' in state)) return state[0]
+  await refreshEnrichment(db, actor, site, state.refresh, Date.now())
   return moduleQuery('keywords', db, actor, site, schema, async (tx, s) =>
-    load(tx, s, await findRun(tx, s, number)),
+    load(tx, s, await findRun(tx, s, number, false)),
   )
 }
 
 const StoredProgress = z.object({
   state: z.string(),
   found: z.int().default(0),
+  omitted: z.int().nonnegative().optional(),
   done: z.int().default(0),
   total: z.int().default(0),
   issue: z.string().nullable().default(null),
@@ -105,6 +109,7 @@ function summary(s: Scope, run: Run, busy: boolean): RunSummary {
     hidden: run.hidden ?? 0,
     measured: run.measured ?? 0,
     withVolume: run.with_volume ?? 0,
+    ...(run.sources.rejected !== undefined && { rejected: run.sources.rejected }),
     sources: Object.entries(run.sources).flatMap(progress),
     createdAt: run.created_at,
     updatedAt: run.updated_at,
@@ -119,6 +124,25 @@ const unavailable = (issue: SourceIssue) => ({
   total: 0,
   issue,
 })
+
+async function answerSearches(tx: Tx, site: string, run: Run, match: ReturnType<typeof seedMatcher>) {
+  const answers = await store.savedSearches(tx, site, run.market, run.language)
+  const fanout: Found[] = []
+  const related: Found[] = []
+  for (const { answer, question, provider, model, searches } of answers) {
+    const seed = match(question)
+    if (!seed) continue
+    const google = provider === 'google_ai_overview' || provider === 'google_ai_mode'
+    const source = google ? 'serp_related' : 'fanout'
+    const prompt = question.replace(/\s+/gu, ' ').trim().slice(0, 400).toWellFormed()
+    for (const phrase of searches)
+      (google ? related : fanout).push({
+        phrase,
+        provenance: { source, seed, provider, model, prompt, answer },
+      })
+  }
+  return { fanout, related }
+}
 
 // Local collection and its provenance. Only saved results for matching
 // keywords contribute related searches. Fresh metrics remain reusable
@@ -156,17 +180,21 @@ async function localSources(tx: Tx, s: Scope, actor: Principal, run: Run, seeds:
     return seed ? [{ phrase, provenance: { source: 'audit', seed } }] : []
   })
   const pages = await store.serpPhrases(tx, s.site, [...seedOf.keys()].slice(0, 2000))
-  const related = pages.flatMap((page) => {
+  const related: Found[] = pages.flatMap((page) => {
     const seed = seedOf.get(page.keyword_id) ?? ''
     return [...page.questions, ...page.related].map((phrase) => ({
       phrase,
       provenance: { source: 'serp_related', seed },
     }))
   })
+  const answers = await answerSearches(tx, s.site, run, match)
+  related.push(...answers.related)
+  const count = (items: Found[]) => merge([], items, language).rows.length
   return {
-    found: [...savedFound, ...queries, ...titles, ...related],
+    found: [...savedFound, ...queries, ...titles, ...related, ...answers.fanout],
     sources: {
       saved: done(savedFound.length),
+      ...(answers.fanout.length && { fanout: done(count(answers.fanout)) }),
       search_console:
         search === null
           ? unavailable('module_off')
@@ -174,7 +202,7 @@ async function localSources(tx: Tx, s: Scope, actor: Principal, run: Run, seeds:
             ? unavailable('not_stored')
             : done(queries.length),
       audit: done(titles.length),
-      serp_related: related.length ? done(related.length) : unavailable('not_stored'),
+      serp_related: related.length ? done(count(related)) : unavailable('not_stored'),
     },
     gatewaySupported: lang !== null,
   }
@@ -211,7 +239,8 @@ export function discoveryRuns(db: Database, deps: Pick<DiscoveryDeps, 'autocompl
     const pending = usable
       ? { state: 'queued', found: 0, done: 0, total: 0, issue: null }
       : unavailable(supported ? 'busy' : 'not_configured')
-    const { rows } = merge(seeds, found)
+    const { rows, rejected } = merge(seeds, found, run.language)
+    await store.countRejected(tx, s.site, run.id, rejected)
     await store.upsertCandidates(
       tx,
       s.site,
@@ -255,14 +284,18 @@ export function discoveryRuns(db: Database, deps: Pick<DiscoveryDeps, 'autocompl
     return summary(s, fresh!, await store.busy(tx, s.site, run.id))
   }
 
-  const cleanSeeds = (seeds: string[]) => merge(seeds, []).rows.map((r) => r.phrase)
+  const cleanSeeds = (seeds: string[], language: Run['language']) => {
+    const { rows, rejected } = merge(seeds, [], language)
+    if (!rows.length) {
+      const reason = Object.entries(rejected).find(([, count]) => count > 0)?.[0] ?? 'empty'
+      throw new Fault('invalid_request', { fields: [{ path: 'seeds', issue: 'seed_' + reason }] })
+    }
+    return { phrases: rows.map((r) => r.phrase), rejected }
+  }
   function create(actor: Principal, site: WorkspaceId, raw: unknown) {
     const input = CreateRun.parse(raw)
     return moduleCommand('keywords', db, actor, site, async (tx, s, queue) => {
-      const seeds = cleanSeeds(input.seeds)
-      // Only numbers, addresses or signs: nothing to search with.
-      if (!seeds.length)
-        throw new Fault('invalid_request', { fields: [{ path: 'seeds', issue: 'invalid_value' }] })
+      const { phrases: seeds, rejected } = cleanSeeds(input.seeds, input.language)
       const groups = input.groups?.length ? [...new Set(input.groups)] : defaultGroups
       const wanted = { seeds, market: input.market, language: input.language, groups }
       if (actor.kind !== 'session') {
@@ -273,6 +306,7 @@ export function discoveryRuns(db: Database, deps: Pick<DiscoveryDeps, 'autocompl
         }
       }
       const run = await store.createRun(tx, s, { ...wanted, sources: {} }, Date.now())
+      await store.countRejected(tx, s.site, run.id, rejected)
       return collect(tx, s, actor, queue, run, seeds)
     })
   }
@@ -282,8 +316,11 @@ export function discoveryRuns(db: Database, deps: Pick<DiscoveryDeps, 'autocompl
     return moduleCommand('keywords', db, actor, site, async (tx, s, queue) => {
       const run = await findRun(tx, s, number)
       const known = new Set(run.seeds.map(fold))
-      const added = cleanSeeds(input.seeds).filter((p) => !known.has(fold(p)))
-      if (!added.length) return summary(s, run, await store.busy(tx, s.site, run.id))
+      const { phrases, rejected } = cleanSeeds(input.seeds, run.language)
+      await store.countRejected(tx, s.site, run.id, rejected)
+      const added = phrases.filter((p) => !known.has(fold(p)))
+      if (!added.length)
+        return summary(s, await findRun(tx, s, number), await store.busy(tx, s.site, run.id))
       if (run.seeds.length + added.length > runLimits.seeds * 5) throw new Fault('limit_reached')
       const seeds = [...run.seeds, ...added]
       await store.updateRun(tx, s.site, run.id, { seeds }, Date.now())

@@ -1,12 +1,17 @@
-import { html as namespaces, parse, type DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { html as namespaces, type DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { comparableText } from '@crawlfoundry/contracts/whitespace'
+import { parse } from './page-parser.ts'
+import { attr, documentBase, elements, inHead, pageText, readable } from './audit-document.ts'
 import {
   ruleSeverity,
+  indexable,
   ruleVersion,
   pageLinkLimit,
   safeExcerpt,
   titleRange,
   descriptionRange,
   largeHtmlBytes,
+  fileRules,
   shortContentWords,
   slowResponseMs,
   deepClicks,
@@ -18,77 +23,37 @@ import {
   type Observations,
   type LinkFacts,
 } from '@crawlfoundry/contracts/evidence'
-import { contentWordMinimum, proofLimit, thinContentWords } from '@crawlfoundry/contracts/page-relations'
 import {
+  assetIssue,
+  contentWordMinimum,
+  proofLimit,
+  thinContentWords,
+} from '@crawlfoundry/contracts/page-relations'
+import {
+  environmentHost,
   externalLink,
   externalPageLimit,
-  localLink,
-  pageHtmlBytes,
+  exactPageLink,
   pageLink,
+  type HeadLink,
+  pageHtmlBytes,
   pathOnly,
   withinCrawl,
   type CrawlScope,
+  type RobotDirectives,
 } from '@crawlfoundry/contracts/fetch'
 import { scriptLimit } from '@crawlfoundry/contracts/render'
 import { pageSignals } from './page-relations.ts'
 import { contentStats } from './content-stats.ts'
 import { structuredData } from './structured.ts'
-import { attr, technicalFacts } from './technical.ts'
+import { destination, technicalFacts } from './technical.ts'
+import type { PageView } from './render-sampling.ts'
 import { eleven } from './render-rules.ts'
 import { twelve } from './host-rules.ts'
 import { thirteen } from './device-rules.ts'
-import { siteLinkKey, splitKey } from '@crawlfoundry/contracts/site-hosts'
+import { registrableDomain, siteLinkKey, splitKey } from '@crawlfoundry/contracts/site-hosts'
 
-function children(node: Tree.Node, stack: Tree.Node[]) {
-  if ('childNodes' in node)
-    for (let i = node.childNodes.length - 1; i >= 0; i--) {
-      const child = node.childNodes[i]
-      if (child) stack.push(child)
-    }
-}
-export class PageBudgetExceeded extends Error {}
-// Nodes one page may hold. 8 MiB of HTML yields at most about 400,000 nodes.
-export const parserNodeLimit = 400_000
-function elements(document: Tree.Document) {
-  const stack: Tree.Node[] = [document]
-  const nodes: Tree.Element[] = []
-  let visited = 0
-  while (stack.length) {
-    const node = stack.pop()
-    if (!node) break
-    if (++visited > parserNodeLimit) throw new PageBudgetExceeded('Page exceeds the analysis budget')
-    if ('tagName' in node) nodes.push(node)
-    children(node, stack)
-  }
-  return nodes
-}
-function words(node: Tree.Element, link = false) {
-  const queue: Tree.Node[] = [node]
-  let value = ''
-  const length = link ? 500 : Infinity
-  while (queue.length && value.length < length) {
-    const child = queue.pop()
-    if (!child) break
-    if ('tagName' in child) {
-      if (['script', 'style', 'template', 'noscript'].includes(child.tagName)) continue
-      if (child.tagName === 'img') value += (attr(child, 'alt') ?? '').slice(0, length)
-    }
-    if ('value' in child)
-      value += (!link || value ? child.value : child.value.trimStart()).slice(0, length)
-    children(child, queue)
-  }
-  return value.trim()
-}
-function placement(element: Tree.Element): Placement {
-  let parent = element.parentNode
-  let area: Placement = 'content'
-  while (parent && 'tagName' in parent) {
-    if (parent.tagName === 'footer') return 'footer'
-    if (parent.tagName === 'nav' || parent.tagName === 'header') area = 'navigation'
-    parent = parent.parentNode
-  }
-  return area
-}
+export { PageBudgetExceeded, parserNodeLimit } from './page-parser.ts'
 export { ruleVersion }
 function utf8Bytes(text: string) {
   let total = 0
@@ -104,8 +69,7 @@ function utf8Bytes(text: string) {
   }
   return total
 }
-const comparable = (text: string | undefined) =>
-  text?.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim()
+const comparable = (text: string | undefined) => (text === undefined ? undefined : comparableText(text))
 // A replacement character or UTF-8 read as Latin-1 or Windows-1252.
 const garbled = /�|Ã[\u0080-¿]|â€[\u0080-¿‘-„†-•…‰€™]/u
 // Labels that do not describe a destination, after case and whitespace folding.
@@ -134,17 +98,22 @@ type CapturedLink = {
   emptyAnchor?: true
 }
 // Counts per page. Only a complete list can show that no content link exists.
-function linkFacts(links: readonly CapturedLink[], limited: boolean): LinkFacts {
+function linkFacts(
+  links: readonly CapturedLink[],
+  names: (string | undefined)[],
+  limited: boolean,
+  own: string,
+): LinkFacts {
   let empty = 0,
     generic = 0,
     nofollow = 0,
     body = 0
   const targets = new Map<string, Set<string>>()
-  for (const link of links) {
+  for (const [index, link] of links.entries()) {
     if (link.emptyAnchor) empty++
     if (link.flags & 1) nofollow++
-    if (link.placement === 'content') body++
-    const label = comparable(link.anchor ?? undefined)?.replace(/[\s.:!?»›→>…-]+$/u, '')
+    if (link.placement === 'content' && link.path !== own) body++
+    const label = comparable(names[index])?.replace(/[\s.:!?»›→>…-]+$/u, '')
     if (!label) continue
     if (genericAnchors.has(label)) {
       generic++
@@ -160,7 +129,7 @@ function linkFacts(links: readonly CapturedLink[], limited: boolean): LinkFacts 
     ...(limited ? {} : { body }),
     ...(empty ? { empty } : {}),
     ...(generic ? { generic } : {}),
-    ...(nofollow ? { nofollow } : {}),
+    ...(nofollow ? { nofollow, nofollowOccurrences: nofollow } : {}),
     ...(conflicts ? { conflicts } : {}),
   }
 }
@@ -171,6 +140,7 @@ function thin(f: Observations, version: number) {
   const { content, technical } = f
   return (
     !!content?.main &&
+    !content.uncertainWords &&
     !!technical &&
     !f.noindex &&
     // Rule set 10 judges a page that fell back from rendering by its delivered HTML.
@@ -180,11 +150,7 @@ function thin(f: Observations, version: number) {
     (content.words > 0 || !technical.scripts)
   )
 }
-// A page meant for the index: no noindex and no canonical link to another URL.
-function indexable(f: Observations) {
-  const canonical = f.technical?.canonical
-  return !f.noindex && (!canonical || canonical === 'none' || canonical === 'self')
-}
+
 function lengths(f: Observations, add: (rule: Rule) => void) {
   const t = f.technical
   if (!t) return
@@ -210,15 +176,20 @@ function linkIssues(f: Observations, add: (rule: Rule) => void) {
   if (listed && l?.incoming === 1) add('links_weak')
 }
 
+function languageIssues(t: NonNullable<Observations['technical']>, add: (rule: Rule) => void) {
+  if (t.invalidAlternates) add('hreflang_invalid')
+  if (!t.incompleteAlternates && (t.alternates || t.defaultAlternate) && !t.selfAlternate)
+    add('hreflang_self')
+}
+
 function depth(f: Observations, add: (rule: Rule) => void) {
   const t = f.technical
   lengths(f, add)
   if (t?.titleHeading) add('title_heading_same')
   if (t?.encoding) add('text_encoding')
-  if (t?.nofollow) add('robots_nofollow')
+  if (t?.nofollow || botRestriction(f, 'nofollow')) add('robots_nofollow')
   if (t?.canonical === 'none' && !f.noindex) add('canonical_missing')
-  if (t?.invalidAlternates) add('hreflang_invalid')
-  if (t && (t.alternates || t.defaultAlternate) && !t.selfAlternate) add('hreflang_self')
+  if (t) languageIssues(t, add)
   if (f.fromSitemap && f.noindex) add('sitemap_noindex')
   if (f.fromSitemap && (t?.canonical === 'internal' || t?.canonical === 'external'))
     add('sitemap_canonical')
@@ -242,13 +213,19 @@ function nine(f: Observations, add: (rule: Rule) => void, version: number) {
     if (missingHeaders(t)) add('security_headers')
   }
   const ttfb = t?.response?.ttfb
-  if (ttfb !== undefined && ttfb > slowResponseMs.error) add('response_very_slow')
-  else if (ttfb !== undefined && ttfb > slowResponseMs.warning) add('response_slow')
+  const repeated = version < 15 ? ttfb : Math.min(ttfb ?? 0, t?.previousTtfb ?? 0)
+  if (repeated !== undefined && repeated > slowResponseMs.error) add('response_very_slow')
+  else if (repeated !== undefined && repeated > slowResponseMs.warning) add('response_slow')
   if (t && !t.viewport) add('viewport_missing')
   if (listed && f.unlisted) add('sitemap_missing')
   if (listed && f.links?.none) add('links_dead_end')
   const words = f.content?.words
-  if (listed && words !== undefined && (version >= 10 || !f.renderFailure)) {
+  if (
+    listed &&
+    words !== undefined &&
+    !f.content?.uncertainWords &&
+    (version >= 10 || !f.renderFailure)
+  ) {
     if (!words && t?.scripts) add('content_script_only')
     else if (words < shortContentWords && !thin(f, version)) add('content_short')
   }
@@ -269,23 +246,29 @@ function ten(f: Observations, add: (rule: Rule) => void) {
   if (l?.self) add('link_self')
   if (listed && l?.navigationOnly) add('links_navigation_only')
   if (listed && f.depth !== undefined && f.depth >= deepClicks) add('depth_high')
-  if (f.listedRedirects) add('sitemap_redirect')
+  if (f.listedRedirects || f.failedRedirects?.listed) add('sitemap_redirect')
   if (f.listing?.errors) add('sitemap_error')
   if (f.listing?.blocked) add('sitemap_blocked')
   if (f.listing?.files) add('sitemap_unreadable')
   if (t?.duplicateAlternates) add('hreflang_duplicate')
-  if (t && t.alternates > 1 && !t.defaultAlternate) add('hreflang_default')
+  if (t && !t.incompleteAlternates && t.alternates > 1 && !t.defaultAlternate) add('hreflang_default')
   if (f.relations?.canonicalTargets) add('hreflang_canonical')
-  if ((t?.elements ?? 0) > largeDomElements) add('dom_large')
+  if (largeDocument(f)) add('dom_large')
+}
+function largeDocument(f: Observations) {
+  if ((f.technical?.elements ?? 0) > largeDomElements) return true
+  const r = f.render
+  if (!r || r.failure || r.deadline || r.redirect || r.errors || r.blocked || r.unserved) return false
+  return (r.elements ?? 0) > largeDomElements
 }
 // Missing browser protections besides HSTS: CSP, framing, nosniff and Referrer-Policy.
 export function missingHeaders(t: NonNullable<Observations['technical']>) {
   const headers = t.headers ?? 0
-  const framed = !!(headers & 8) || /(?:^|;)\s*frame-ancestors\s/i.test(t.response?.csp ?? '')
+  const framed =
+    !!(headers & 8) ||
+    (t.response?.frameAncestors ?? /(?:^|;)\s*frame-ancestors\s/i.test(t.response?.csp ?? ''))
   return Number(!(headers & 2)) + Number(!framed) + Number(!(headers & 4)) + Number(!(headers & 16))
 }
-const labelled = (node: Tree.Element) =>
-  ['aria-label', 'aria-labelledby', 'title'].some((key) => attr(node, key))
 // Rule set 10. Distinct external targets of one page: the requestable addresses for
 // the run's status check (at most externalPageLimit) and the parser's own counts.
 function externalTargets() {
@@ -328,16 +311,21 @@ function externalTargets() {
 // Relations only report targets and peers measured in the same run.
 function relationIssues(f: Observations, add: (rule: Rule) => void, version: number) {
   const r = f.relations
-  if (r?.canonical && r.canonical !== 'ok') add('canonical_target')
+  if (r?.canonicalChain || (r?.canonical && r.canonical !== 'ok')) add('canonical_target')
   if (r?.invalidTargets) add('hreflang_target')
   if (r?.hreflang?.missing) add('hreflang_return')
   if (r?.title) add('title_duplicate')
   if (r?.description) add('description_duplicate')
   if (r?.h1) add('heading_duplicate')
   if (r?.content) add('content_duplicate')
-  if (r?.chains) add('redirect_chain')
+  if (r?.chains || f.failedRedirects?.chains) add('redirect_chain')
   if (f.technical?.refresh) add('meta_refresh')
   if (thin(f, version)) add('content_thin')
+}
+
+function botRestriction(f: Observations, key: 'noindex' | 'nofollow') {
+  const sources = f.technical?.robots
+  return sources && [sources.header, sources.meta].some((s) => s?.googlebot?.[key] || s?.bingbot?.[key])
 }
 
 export function check(f: Observations, version = ruleVersion): Issue[] {
@@ -351,7 +339,7 @@ export function check(f: Observations, version = ruleVersion): Issue[] {
   if (f.descriptions > 1) add('description_multiple')
   if (!f.language) add('language_missing')
   if (f.missingAlt) add('alt_missing')
-  if (f.noindex) add('noindex')
+  if (f.noindex || botRestriction(f, 'noindex')) add('noindex')
   if (f.canonicals > 1) add('canonical_multiple')
   if (version >= 3 && f.structured?.malformed) add('jsonld_malformed')
   if (version >= 4) relationIssues(f, add, version)
@@ -361,6 +349,11 @@ export function check(f: Observations, version = ruleVersion): Issue[] {
   if (version >= 11) eleven(f, add)
   if (version >= 12) twelve(f, add)
   if (version >= 13) thirteen(f, add)
+  if (version >= 14) {
+    const files = f.relations?.assets
+    for (const rule of fileRules) if (files?.some((file) => assetIssue(rule, file))) add(rule)
+  }
+  if (version >= 15 && f.soft404) add('soft_404')
   return issues
 }
 // A static plan avoids interpreting arbitrary browser requests as crawl permissions.
@@ -369,8 +362,7 @@ export function check(f: Observations, version = ruleVersion): Issue[] {
 // left out: the renderer reports them as unserved and the page still renders.
 export function scriptPaths(html: string, origin: string, path: string): string[] {
   const nodes = elements(parse(html))
-  const base = nodes.find((e) => e.tagName === 'base' && attr(e, 'href'))
-  const resolved = base ? localLink(attr(base, 'href') ?? '', origin, path) : path
+  const resolved = documentBase(nodes, origin + path)
   const scripts = new Set<string>()
   for (const node of nodes) {
     if (
@@ -383,7 +375,8 @@ export function scriptPaths(html: string, origin: string, path: string): string[
     if (type && type !== 'module' && !/^(application|text)\/(java|ecma)script$/.test(type)) continue
     const src = attr(node, 'src')
     if (!src) continue
-    const local = resolved && pageLink(src, origin, resolved)
+    const href = destination(src, resolved)
+    const local = href && exactPageLink(href, origin, '/')
     if (!local || !/\.m?js$/i.test(pathOnly(local))) continue
     scripts.add(local)
     if (scripts.size >= scriptLimit) break
@@ -406,39 +399,91 @@ export type SiteScope = {
 // run's http check (http-probe.ts).
 export const httpLinkLimit = 20
 
-export function analyze(
+export type AnalyzeOptions = {
+  // Indexing rules of the HTTP answer.
+  robots?: RobotDirectives | undefined
+  scope?: CrawlScope | undefined
+  site?: SiteScope | undefined
+  headLinks?: readonly HeadLink[] | undefined
+  mobileTarget?: string | undefined
+  // Reads the parsed elements once more after the analysis.
+  inspect?: ((nodes: Tree.Element[]) => void) | undefined
+  // Receives the full values only a comparison needs. They are never stored.
+  comparison?: { canonical?: string; terms: Map<string, number> } | undefined
+}
+
+// Discard the full comparison inputs before storing observations.
+export function comparisonView(
   html: string,
   origin: string,
   path: string,
-  headers?: { noindex: boolean; nofollow: boolean },
-  scope?: CrawlScope,
-  site?: SiteScope,
-) {
+  options: Pick<AnalyzeOptions, 'robots' | 'scope' | 'headLinks' | 'mobileTarget'> = {},
+): PageView {
+  const comparison: NonNullable<AnalyzeOptions['comparison']> = { terms: new Map() }
+  let elements = 0
+  const { facts, links, signals, limited } = analyze(html, origin, path, {
+    ...options,
+    inspect: (nodes) => {
+      elements = nodes.length
+    },
+    comparison,
+  })
+  return {
+    ...comparison,
+    elements,
+    facts,
+    title: signals.title,
+    description: signals.description,
+    links: links.map((link) => link.path),
+    limited,
+    layout: signals.layout,
+    important: new Set(
+      links
+        .filter(
+          (link) =>
+            link.placement === 'content' &&
+            /^(?:(?:jetzt |direkt )?(?:kaufen|kauflink|bestellen|buchen)|(?:in den |zum )?warenkorb|buy(?: now)?|checkout|order now|add to cart|book now)\b/iu.test(
+              link.anchor ?? '',
+            ),
+        )
+        .map((link) => link.path),
+    ),
+  }
+}
+
+export function analyze(html: string, origin: string, path: string, options: AnalyzeOptions = {}) {
+  const { robots, scope, site } = options
   const document = parse(html)
   const nodes = elements(document)
-  const title = nodes
-    .filter((e) => e.tagName === 'title' && e.namespaceURI === namespaces.NS.HTML)
+  const titles = nodes.filter((e) => e.tagName === 'title' && e.namespaceURI === namespaces.NS.HTML)
+  const title = titles
+    .filter(inHead)
     .map((e) =>
       e.childNodes
         .map((n) => ('value' in n ? n.value : ''))
         .join('')
         .trim(),
     )
-    .filter(Boolean)
-  const descriptions = nodes
-    .filter((e) => e.tagName === 'meta' && attr(e, 'name')?.toLowerCase() === 'description')
+    .filter(readable)
+  const meta = nodes.filter(
+    (e) => e.tagName === 'meta' && attr(e, 'name')?.toLowerCase() === 'description',
+  )
+  const descriptions = meta
+    .filter(inHead)
     .map((e) => attr(e, 'content'))
-    .filter(Boolean)
-  const base = nodes.find((e) => e.tagName === 'base' && attr(e, 'href'))
-  const resolved = base ? localLink(attr(base, 'href') ?? '', origin, path) : path
-  const headings = nodes
-    .filter((e) => e.tagName === 'h1')
-    .map((e) => words(e))
-    .filter(Boolean)
-  const signals = pageSignals(title, descriptions, headings)
+    .filter(readable)
+  const resolved = documentBase(nodes, origin + path)
+  const text = pageText(nodes, html.length)
+  const { headings, headingComplete } = text
+  const signals = pageSignals(title, descriptions, headingComplete ? headings : [])
   const facts: Observations = {
-    ...technicalFacts(nodes, origin, path, resolved, title[0], descriptions[0], signals, scope),
-    content: contentStats(document, signals, { origin, heading: headings[0] }),
+    ...technicalFacts(nodes, origin, path, resolved, title[0], descriptions[0], signals, options),
+    content: contentStats(
+      document,
+      signals,
+      { origin, heading: headings[0], labels: text.labels },
+      options.comparison?.terms,
+    ),
     structured: structuredData(
       nodes.filter(
         (e) =>
@@ -452,28 +497,34 @@ export function analyze(
     descriptions: descriptions.length,
     description: safeExcerpt(descriptions[0]),
     headings: headings.length,
+    ...(headingComplete && headings.length === 1 && { heading: safeExcerpt(headings[0]) }),
   }
-  if (headers?.noindex) facts.noindex = true
-  if (headers?.nofollow && facts.technical) facts.technical.nofollow = true
+  if (robots?.noindex) facts.noindex = true
+  if (robots?.nofollow && facts.technical) facts.technical.nofollow = true
   if (facts.technical) {
     const t = facts.technical
+    if (robots) t.robots = { ...t.robots, header: robots }
     t.bytes = Math.min(utf8Bytes(html), pageHtmlBytes)
-    // Stored only above the rule's bound, so ordinary pages keep their observation size.
     if (nodes.length > largeDomElements) t.elements = nodes.length
-    if (title.length === 1 && headings.length === 1 && comparable(title[0]) === comparable(headings[0]))
+    const misplacedTitles = titles.filter((e) => !inHead(e)).length
+    const misplacedDescriptions = meta.filter((e) => !inHead(e)).length
+    if (misplacedTitles) t.misplacedTitles = Math.min(50_000, misplacedTitles)
+    if (misplacedDescriptions) t.misplacedDescriptions = Math.min(50_000, misplacedDescriptions)
+    if (
+      headingComplete &&
+      title.length === 1 &&
+      headings.length === 1 &&
+      comparable(title[0]) === comparable(headings[0])
+    )
       t.titleHeading = true
     if ([title[0], descriptions[0]].some((text) => text && garbled.test(text))) t.encoding = true
   }
-  const links: {
-    path: string
-    placement: Placement
-    flags: number
-    anchor: string | null
-    emptyAnchor?: true
-  }[] = []
+  const links: CapturedLink[] = []
+  const names: (string | undefined)[] = []
   const seen = new Set<string>()
   const repeated: number[] = []
   let limited = !resolved
+  let excludedBodyLink = false
   const outside = externalTargets()
   let self = 0
   const own = site ? site.prefix + path : path
@@ -484,28 +535,43 @@ export function analyze(
   const runHost = new URL(site?.origin ?? origin).hostname.replace(/^www\./, '')
   const siteHost = (host: string) =>
     host.replace(/^www\./, '') === runHost || new URL(origin).hostname === host || !!site?.includes(host)
-  function linkTarget(node: Tree.Element, basePath: string) {
-    const href = attr(node, 'href')
-    if (!href || href.startsWith('#')) return undefined
-    // Rule set 10: links to other origins feed the external status check.
-    const away = externalLink(href, origin, basePath)
+  function linkTarget(node: Tree.Element, basePath: string | undefined) {
+    const raw = attr(node, 'href')
+    if (!raw || raw.startsWith('#')) return undefined
+    const href = destination(raw, basePath)
+    if (!href) return undefined
+    const away = externalLink(href, origin, '/')
     // Plan 13a: a link to another host of the run is an internal link with its key.
-    const inside =
-      away && site ? siteLinkKey(href, origin + basePath, site.origin, site.includes) : undefined
+    const inside = away && site ? siteLinkKey(href, origin + '/', site.origin, site.includes) : undefined
+    if (inside && !exactPageLink(href, new URL(href).origin, '/')) {
+      limited = true
+      return undefined
+    }
     if (away && !inside) {
       const target = URL.parse(away.key)
       if (away.insecure && !away.environment && target && siteHost(target.hostname)) {
         if (http.size < pageLinkLimit) http.add(away.key)
-        const request = !target.port && pageLink(href, target.origin, '/')
+        const request = !target.port && exactPageLink(href, target.origin, '/')
         if (request && plain.length < httpLinkLimit && !plain.includes(target.origin + request))
           plain.push(target.origin + request)
         return undefined
       }
-      outside.add(away, () => !words(node, true) && !labelled(node))
+      // A shared suffix alone proves no affiliation. Keep the original request exclusion.
+      if (away.environment && target) {
+        const domain = registrableDomain(target.hostname)
+        const local = registrableDomain(new URL(origin).hostname)
+        if (domain && local && local !== domain && !environmentHost(target.hostname, ''))
+          away.environment = false
+      }
+      outside.add(
+        away,
+        () => attr(node, 'aria-hidden')?.toLowerCase() !== 'true' && text.link(node).name === '',
+      )
       return undefined
     }
     // Rule set 8: a link keeps its normalized query (pageLink).
-    const local = inside ?? pageLink(href, origin, basePath)
+    const local = inside ?? exactPageLink(href, origin, '/')
+    if (!local && pageLink(href, origin, '/')) limited = true
     const link = local && !inside && site ? site.prefix + local : local
     if (
       !link ||
@@ -513,14 +579,16 @@ export function analyze(
     )
       return undefined
     // Out-of-scope targets must not consume the page's evidence budget.
-    if (!withinCrawl(scope, splitKey(link).path)) return undefined
+    if (!withinCrawl(scope, splitKey(link).path)) {
+      if (link !== own && text.placement(node) === 'content') excludedBodyLink = true
+      return undefined
+    }
     return link
   }
 
   function collectLinks() {
-    if (!resolved) return
     for (const node of nodes) {
-      if (node.tagName !== 'a') continue
+      if (node.tagName !== 'a' && node.tagName !== 'area') continue
       const link = linkTarget(node, resolved)
       if (!link) continue
       // When the page budget fills, prefer evidence for a new target over another identical URL.
@@ -536,21 +604,21 @@ export function analyze(
       // Bit 0 nofollow, bit 1 sponsored, bit 2 user-generated.
       const flags =
         Number(rel.has('nofollow')) + 2 * Number(rel.has('sponsored')) + 4 * Number(rel.has('ugc'))
-      const label = words(node, true)
-      const empty = !label && !labelled(node)
-      const area = placement(node)
+      const { visible, name, placement: area } = text.link(node)
+      names[index] = name
+      const empty = name === '' && attr(node, 'aria-hidden')?.toLowerCase() !== 'true'
       if (link === own && area === 'content') self++
       links[index] = {
         path: link,
         placement: area,
         flags,
-        anchor: safeExcerpt(label),
+        anchor: safeExcerpt(visible),
         ...(empty ? { emptyAnchor: true as const } : {}),
       }
     }
   }
   collectLinks()
-  facts.links = linkFacts(links, limited)
+  facts.links = linkFacts(links, names, limited || excludedBodyLink, own)
   if (self) facts.links.self = Math.min(self, pageLinkLimit)
   if (http.size) facts.links.http = http.size
   const external = outside.facts()
@@ -568,12 +636,12 @@ export function analyze(
     if (link.flags & 1) area.nofollow++
     areas.set(link.path, area)
   }
-  signals.links = limited ? null : [...areas.keys()]
-  if (!limited)
-    for (const [path, area] of areas) {
-      if (!area.content) signals.layout.push(path)
-      if (area.nofollow) signals.nofollow.push([path, area.nofollow])
-    }
+  signals.links = [...areas.keys()]
+  for (const [path, area] of areas) {
+    if (!area.content) signals.layout.push(path)
+    if (area.nofollow) signals.nofollow.push([path, area.nofollow])
+  }
+  options.inspect?.(nodes)
   return { facts, issues: check(facts), links, limited, signals }
 }
 export const inspectHtml = (html: string) => analyze(html, 'https://audit.example', '/').issues

@@ -1,4 +1,5 @@
 import type { SymbolName } from '@crawlfoundry/ui'
+import type { ItemKind } from '@crawlfoundry/contracts/agent/items'
 import type { TrashEntry } from '@crawlfoundry/contracts/trash'
 import { trashArea } from '@crawlfoundry/contracts/trash'
 import { Rule } from '@crawlfoundry/contracts/evidence'
@@ -53,6 +54,7 @@ export const binKinds: Record<string, Kind> = {
   'backlinks.import': { name: 'tbkLinkFile', icon: 'document', back: 'tbrSame' },
   'backlinks.snapshot': { name: 'tbkLinkList', icon: 'link', back: 'tbrData' },
   'content.brief': { name: 'tbkBrief', icon: 'pages', back: 'tbrSame' },
+  'content.comparison': { name: 'odContentComparison', icon: 'compare', back: 'tbrData' },
   'domains.check': { name: 'tbkDomainCheck', icon: 'checked', back: 'tbrData' },
   'domains.snapshot': { name: 'tbkDomainList', icon: 'globe', back: 'tbrData' },
   'keywords.keyword': { name: 'tbkKeyword', icon: 'search', back: 'tbrKeyword' },
@@ -74,7 +76,7 @@ export const binKinds: Record<string, Kind> = {
   'research.serp': { name: 'tbkSerp', icon: 'rows', back: 'tbrData' },
   'research.topic': { name: 'tbkTopic', icon: 'folder', back: 'tbrTopic', named: true },
   'research.trend': { name: 'tbkTrend', icon: 'activity', back: 'tbrData' },
-}
+} satisfies Record<ItemKind, Kind>
 const unknown: Kind = { name: 'tbTitle', icon: 'trash', back: 'tbrSame' }
 export const binKind = (kind: string) => binKinds[kind] ?? unknown
 

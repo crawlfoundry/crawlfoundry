@@ -1,3 +1,5 @@
+import { useTextDraft } from './use-text-draft.ts'
+import { shortGoal } from './input-issues.ts'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { agentLimits, type AgentRow } from '@crawlfoundry/contracts/agents'
 import { ruleLevel } from '@crawlfoundry/contracts/evidence'
@@ -6,16 +8,17 @@ import { Button, Dialog, Icon, Radio, SuggestField, TextArea } from '@crawlfound
 import { useAgents } from './action-api.ts'
 import { displayName } from './agents-labels.ts'
 import { useOpportunities, useSettled } from './content-api.ts'
+import { useAi } from './ai-display.ts'
 import { usePage } from './context.ts'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
 import { useFreeTask } from './free-task.ts'
 import type { Translate } from './messages.ts'
 
 const goalLimit = 500
-const addressLimit = 1024
+export const addressLimit = 1024
 const pathOf = (url: string) => URL.parse(url)?.pathname ?? url
 
-function websitePage(domain: string, value: string) {
+export function websitePage(domain: string, value: string) {
   if (value.length > addressLimit) return ''
   const raw = value.trim()
   const input = raw.startsWith('/') ? 'https://' + domain + raw : raw
@@ -37,7 +40,8 @@ function firstPageIssue(address: string, url: string, required: boolean, t: Tran
 }
 
 // An impact measurement treats addresses with and without a final slash as one page.
-function additionalPages(domain: string, first: string, extra: string, t: Translate) {
+function taskPages(domain: string, first: string, extra: string | undefined, t: Translate) {
+  if (extra === undefined) return { pages: first ? [first] : [], problem: undefined }
   const max = agentLimits.impactPages
   const pages = [first]
   if (!first) return { problem: undefined, pages }
@@ -117,7 +121,7 @@ function usePageFacts(url: string) {
 }
 
 // The page the words of the task are about, and the pages that fit what somebody types.
-function usePages(goal: string, typed: string | undefined) {
+export function usePages(goal: string, typed: string | undefined) {
   const { site, locale, t } = usePage()
   const { suggest } = useFreeTask()
   const words = useSettled(goal.trim())
@@ -158,12 +162,22 @@ function usePages(goal: string, typed: string | undefined) {
   }
 }
 
+function ShortGoal({ shown, id }: { shown: boolean; id: string }) {
+  const { t } = usePage()
+  return shown ? (
+    <p className="sub" id={id} role="status">
+      {t('naShortGoal')}
+    </p>
+  ) : null
+}
+
 export function CreateTask({ agent, close }: { agent?: string | undefined; close: () => void }) {
   const { t, site, openSite } = usePage()
   const { create } = useFreeTask()
   const command = useCommand('create-task')
-  const team = makers(useAgents().data?.view?.agents ?? [], site.workspaceId, agent)
-  const [goal, setGoal] = useState('')
+  const agents = useAgents().data?.view?.agents
+  const team = makers((useAi() && agents) || [], site.workspaceId, agent)
+  const [goal, setGoal, discardGoal] = useTextDraft('task', agent ?? '')
   const [picked, pick] = useState<string>()
   const [typed, type] = useState<string>()
   const [chosen, choose] = useState<string>()
@@ -180,12 +194,12 @@ export function CreateTask({ agent, close }: { agent?: string | undefined; close
   useLayoutEffect(() => {
     if (editing) panel.current?.querySelector('textarea')?.focus()
   }, [editing])
-  const { pages, problem } = editing
-    ? additionalPages(site.domain, url, extra, t)
-    : { pages: url ? [url] : [], problem: undefined }
+  const { pages, problem } = taskPages(site.domain, url, extra, t)
   const firstProblem = firstPageIssue(address, url, editing, t)
   const warning = firstProblem ?? (maker && editing ? t('naOneForAgent') : problem)
-  const ready = goal.trim().length > 3 && !warning && (!editing || pages.length > 1)
+  const goalHint = useId()
+  const tooShort = shortGoal(goal)
+  const ready = !tooShort && !warning && (!editing || pages.length > 1)
   const save = () =>
     command.run(
       () =>
@@ -198,6 +212,7 @@ export function CreateTask({ agent, close }: { agent?: string | undefined; close
             : facts.map(({ label, value }) => ({ label, value: value.slice(0, 300) })),
         }),
       ({ packageId }) => {
+        discardGoal()
         close()
         openSite(site, '/action', { task: packageId })
       },
@@ -219,8 +234,11 @@ export function CreateTask({ agent, close }: { agent?: string | undefined; close
             change={setGoal}
             rows={2}
             maxLength={goalLimit}
+            invalid={!!goal && tooShort}
+            {...(tooShort && { describedBy: goalHint })}
             required
           />
+          <ShortGoal shown={tooShort} id={goalHint} />
           <div className="na-page">
             <span aria-hidden="true">{t('naPage')}</span>
             <SuggestField

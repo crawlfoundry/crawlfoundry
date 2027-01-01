@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react'
-import { Button, CardEmpty, ChipInput, Dialog, Loading, Segments } from '@crawlfoundry/ui'
+import { Button, CardEmpty, ChipInput, Dialog, Layers, Loading, Segments } from '@crawlfoundry/ui'
 import { sameName, spellingLimit } from '@crawlfoundry/contracts/visibility'
 import type { NamedRivals, OwnBrand } from '@crawlfoundry/contracts/visibility-export'
 import type { VisibilitySummary } from '@crawlfoundry/contracts/visibility-summary'
@@ -7,6 +7,7 @@ import { useRivalStep } from './citations-parts.tsx'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import { useCommand } from './feature-state.tsx'
+import { Paged } from './paged.tsx'
 import { useReload, useSpellings } from './visibility-topics-query.ts'
 
 export type SpellingTab = 'own' | 'rivals'
@@ -104,25 +105,32 @@ function Names({
 }) {
   const { t } = usePage()
   const [text, write] = useState('')
+  const [added, add] = useState<number>()
   return (
-    <ChipInput
-      type="text"
-      items={[...items]}
-      label={label}
-      value={text}
-      keepOne={keepOne}
-      open={!disabled && items.length < limit}
-      removeLabel={(name) => t('ktSpellDrop', { name })}
-      remove={(name) => {
-        if (!disabled) change(items.filter((other) => other !== name))
-      }}
-      change={write}
-      commit={() => {
-        const name = text.trim()
-        write('')
-        if (name && !items.some((other) => sameName(other, name))) change([...items, name])
-      }}
-    />
+    <Paged items={items} most={8} at={added}>
+      {(shown) => (
+        <ChipInput
+          type="text"
+          items={[...shown]}
+          label={label}
+          value={text}
+          keepOne={keepOne && items.length < 2}
+          open={!disabled && items.length < limit}
+          removeLabel={(name) => t('ktSpellDrop', { name })}
+          remove={(name) => {
+            if (!disabled) change(items.filter((other) => other !== name))
+          }}
+          change={write}
+          commit={() => {
+            const name = text.trim()
+            write('')
+            if (!name || items.some((other) => sameName(other, name))) return
+            change([...items, name])
+            add(items.length)
+          }}
+        />
+      )}
+    </Paged>
   )
 }
 
@@ -143,12 +151,13 @@ function Editor({
   close: () => void
   done: (text: string) => void
 }) {
-  const { t, site, client } = usePage()
+  const { t, locale, site, client } = usePage()
   const reload = useReload()
   const { run, pending, problem } = useCommand('spellings')
   const [names, setNames] = useState<string[]>(brand.names)
   const [excludes, setExcludes] = useState<string[]>(brand.excludes)
   const [others, setOthers] = useState<ReadonlyMap<string, string[]>>(new Map())
+  const [rival, choose] = useState(rivals[0]?.id ?? '')
   // What is stored already when a later step fails is not sent twice.
   const stored = useRef(new Set<string>())
   const locked = pending || !site.canStart
@@ -190,58 +199,95 @@ function Editor({
   return (
     <div className="kt-dialog">
       <div className="kt-spell">
-        {tab === 'own' ? (
-          <>
-            <Block title={t('ktSpellNames')}>
-              <Names label={t('ktSpellAdd')} items={names} change={setNames} disabled={locked} />
-              {!!found.length && !locked && names.length < spellingLimit && (
-                <div className="kt-found">
-                  <span className="sub">{t('ktSpellFound')}</span>
-                  {found.slice(0, 6).map((row) => (
-                    <Button
-                      key={row.brand}
-                      icon="plus"
-                      className="kt-suggest"
-                      onClick={() => setNames([...names, row.brand])}
-                    >
-                      <bdi>{row.brand}</bdi>
-                      <span className="sub">{t('ktQuestions', { count: row.questions })}</span>
-                    </Button>
-                  ))}
+        {/* Both halves and the names of every competitor keep their room, so the window never
+            changes its size. */}
+        <Layers
+          at={tab}
+          of={[
+            {
+              key: 'own',
+              node: (
+                <div className="kt-half">
+                  <Block title={t('ktSpellNames')}>
+                    <Names label={t('ktSpellAdd')} items={names} change={setNames} disabled={locked} />
+                    {!!found.length && !locked && names.length < spellingLimit && (
+                      <div className="kt-found">
+                        <span className="sub">{t('ktSpellFound')}</span>
+                        {found.slice(0, 6).map((row) => (
+                          <Button
+                            key={row.brand}
+                            icon="plus"
+                            className="kt-suggest"
+                            onClick={() => setNames([...names, row.brand])}
+                          >
+                            <bdi>{row.brand}</bdi>
+                            <span className="sub">{t('ktQuestions', { count: row.questions })}</span>
+                          </Button>
+                        ))}
+                      </div>
+                    )}
+                  </Block>
+                  <Block title={t('ktSpellNot')}>
+                    <Names
+                      label={t('ktSpellNotAdd')}
+                      items={excludes}
+                      change={setExcludes}
+                      disabled={locked}
+                    />
+                  </Block>
                 </div>
-              )}
-            </Block>
-            <Block title={t('ktSpellNot')}>
-              <Names
-                label={t('ktSpellNotAdd')}
-                items={excludes}
-                change={setExcludes}
-                disabled={locked}
-              />
-            </Block>
-          </>
-        ) : rivals.length ? (
-          <>
-            <p className="sub">{t('ktSpellFirst')}</p>
-            <ul className="kt-rivals">
-              {rivals.map((row) => (
-                <li key={row.id} aria-label={t('ktSpellOf', { name: row.domain })}>
-                  <bdi>{row.domain}</bdi>
-                  <Names
-                    label={t('ktSpellAdd')}
-                    items={others.get(row.id) ?? row.names}
-                    limit={spellingLimit + 1}
-                    keepOne
-                    disabled={locked}
-                    change={(next) => setOthers(new Map(others).set(row.id, next))}
+              ),
+            },
+            {
+              key: 'rivals',
+              node: rivals.length ? (
+                <div className="kt-rivals">
+                  <Paged items={rivals} most={7}>
+                    {(shown) => (
+                      <ul aria-label={t('ktSpellRivals')}>
+                        {shown.map((row) => (
+                          <li key={row.id}>
+                            <Button
+                              variant="ghost"
+                              aria-pressed={row.id === rival}
+                              onClick={() => choose(row.id)}
+                            >
+                              <bdi title={row.domain}>{row.domain}</bdi>
+                              <span className="sub">
+                                {(others.get(row.id) ?? row.names).length.toLocaleString(locale)}
+                              </span>
+                            </Button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </Paged>
+                  <Layers
+                    at={rival}
+                    of={rivals.map((row) => ({
+                      key: row.id,
+                      node: (
+                        <Block title={t('ktSpellOf', { name: row.domain })}>
+                          <Names
+                            label={t('ktSpellAdd')}
+                            items={others.get(row.id) ?? row.names}
+                            limit={spellingLimit + 1}
+                            keepOne
+                            disabled={locked}
+                            change={(next) => setOthers(new Map(others).set(row.id, next))}
+                          />
+                          <p className="sub">{t('ktSpellFirst')}</p>
+                        </Block>
+                      ),
+                    }))}
                   />
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : (
-          <NoRivals data={data} />
-        )}
+                </div>
+              ) : (
+                <NoRivals data={data} />
+              ),
+            },
+          ]}
+        />
       </div>
       {problem}
       <div className="kt-dialog-foot">

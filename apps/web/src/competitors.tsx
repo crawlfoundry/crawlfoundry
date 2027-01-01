@@ -1,6 +1,16 @@
+import { MetricMoney } from './order-money.tsx'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Button, Dialog, Notice, Loading, PageHeader, type HeaderTabs } from '@crawlfoundry/ui'
+import {
+  Button,
+  Dialog,
+  HeldText,
+  Notice,
+  Loading,
+  PageHeader,
+  ToolButton,
+  type HeaderTabs,
+} from '@crawlfoundry/ui'
 import { isFresh } from '@crawlfoundry/contracts/domain-profile'
 import { poolLimit } from '@crawlfoundry/contracts/competitors'
 import type { Market } from '@crawlfoundry/contracts/keywords'
@@ -11,8 +21,9 @@ import { LoadProblem } from './evidence.tsx'
 import { formatDay } from './analytics-labels.ts'
 import { euro } from './order-money.tsx'
 import { useCompetitorTimeline } from './rankings-data.ts'
-import { CompetitorPool } from './competitor-pool.tsx'
+import { CompetitorWindow } from './competitor-pool.tsx'
 import { MarketDialog } from './market-dialog.tsx'
+import { Paged } from './paged.tsx'
 import {
   authorityOf,
   formats,
@@ -33,32 +44,35 @@ import {
   type Gap,
   type Line,
 } from './competitors-data.ts'
-import { KeywordView, TopicView } from './competitors-keywords.tsx'
+import { TopicView } from './competitors-keywords.tsx'
 import { Duel } from './competitors-duel.tsx'
 import { EmptyPool, RankingsHint } from './competitors-gap.tsx'
-import { KeywordGapTable } from './competitors-gap-table.tsx'
 import { useBuy } from './competitors-buy.tsx'
 import { AnalysisEntry, useAnalysisOpened } from './competitors-entry.tsx'
 import { type Shared, latestOf, Authority, authoritySteps, FetchButton } from './competitors-parts.tsx'
 import { Overview } from './competitors-overview.tsx'
 import { RowFetch } from './competitors-market.tsx'
+import { WordsView } from './competitors-words.tsx'
+import { StudyView, type HeadParts } from './competitor-study.tsx'
+import { studySearch } from './competitor-study-data.ts'
 
 const pendingLimit = 10 * 60000
 
 // The analysis tabs need no data, so they stand in the head while the settings
 // load. A duel has no tabs and no head of its own.
-type AnalysisTab = 'overview' | 'topics' | 'keywords'
+type AnalysisTab = 'overview' | 'topics' | 'keywords' | 'studies'
 export function useAnalysisTabs(): HeaderTabs<AnalysisTab> | undefined {
   const { t, search, go, path, href } = usePage()
   const view = search.cpView
   if (view === 'duel') return undefined
-  const tab: AnalysisTab = view === 'topics' || view === 'keywords' ? view : 'overview'
+  const tab: AnalysisTab = view ?? 'overview'
   return {
     label: t('caTabs'),
     items: [
       { id: 'overview' as const, label: t('caOverview') },
       { id: 'topics' as const, label: t('caTopics') },
       { id: 'keywords' as const, label: t('caKeywords') },
+      { id: 'studies' as const, label: t('cyTab') },
     ],
     selected: tab,
     change: (id) => go(path, viewSearch(search, id === 'overview' ? undefined : id)),
@@ -100,7 +114,7 @@ function selection(search: Search, sides: Shared['sides']) {
 
 // The analysis of the pool (W4): overview, topics, keywords and the duel of two domains.
 export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
-  const { t, locale, search, go, path } = usePage()
+  const { t, locale, site, search, go, path } = usePage()
   const [pool, showPool] = useState(false)
   const [marketOpen, openMarket] = useState(false)
   const market = selectedMarket(search, settings)
@@ -157,8 +171,10 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
   const entry = useAnalysisOpened(own, market)
   const loading = entry.loading || figures.loading || gaps.query.isLoading || keywordGaps.query.isLoading
   const readError = figures.problem || gaps.query.isError || keywordGaps.query.isError
-  const prices = usePrices(domains, gapList, refresh, market, r.period, !!data && !loading && !readError)
-  const offers = readError || loading ? undefined : prices.data
+  const canPrice = !!data && !loading && !readError
+  const prices = usePrices(domains, gapList, refresh, market, r.period, canPrice)
+  const priceFailed = canPrice && prices.isError
+  const offers = canPrice && !prices.isError && !prices.isFetching ? prices.data : undefined
   const buyer = useBuy({
     before: entry.opened ? undefined : entry.mark,
     market,
@@ -222,7 +238,10 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
     gapDomain,
     measured: data.sample > 0,
     prices: offers,
-    buy: buyer.start,
+    buy: (lines) => {
+      setDetail(undefined)
+      buyer.start(lines)
+    },
     busy: buyer.busy || !!waiting,
     stored,
     due,
@@ -230,7 +249,7 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
     marketLines,
     linkLines,
     timeline: timeline.data,
-    fmt: formats(locale, data.eurPerUsd),
+    fmt: formats(locale, data.eurPerUsd ?? site.eurPerUsd ?? null),
     months: monthsOf(r.period),
     detail: setDetail,
   }
@@ -253,39 +272,97 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
     ...refresh.filter((l) => !marketLines.some((m) => m.domain === l.domain && m.module === l.module)),
   ])
   const marketPrice = priceOf(offers, headerLines)
-  function renderHeader() {
+  // One width from the first moment on: before the price, with it and while a fetch runs.
+  const marketWords = (text?: string) => (
+    <HeldText room={[`${t('caFetchAll')} · ${euro(88888, locale)}`, t('caRunningFor', { minutes: 88 })]}>
+      {text}
+    </HeldText>
+  )
+  function renderHeader(parts?: HeadParts) {
     return (
       tabs && (
         <PageHeader
           title={t('competition')}
           tabs={tabs}
+          context={parts?.context}
           actions={
             <>
-              <Button icon="globe" onClick={() => openMarket(true)} title={t('caMarket')}>
-                {[market.market, market.language].join(' · ')}
-              </Button>
-              <Button icon="plus" onClick={() => showPool(true)}>
-                {t('caPool', { count: poolCount, limit: poolLimit })}
-              </Button>
-              {offers?.canBuy && (waiting || (headerLines.length > 0 && marketPrice !== undefined)) && (
-                <Button
-                  variant="primary"
-                  icon={buyer.busy || waiting ? 'loading' : 'wallet'}
-                  disabled={buyer.busy || !!waiting}
-                  title={
-                    waiting ? t('caRunningHint') : buyer.blocked ? t('mlOverBudget') : t('caMarketHint')
-                  }
-                  onClick={() => buyer.start(headerLines)}
-                >
-                  {waiting
-                    ? t('caRunningFor', { minutes: Math.max(1, Math.ceil((now - waiting) / 60000)) })
-                    : `${t('caFetchAll')} · ${euro(marketPrice!, locale)}`}
-                </Button>
-              )}
+              {parts?.actions}
+              <ToolButton
+                icon="globe"
+                label={t('caMarket') + ': ' + [market.market, market.language].join(' · ')}
+                onClick={() => openMarket(true)}
+              />
+              <ToolButton
+                icon="team"
+                label={t('caPool', { count: poolCount, limit: poolLimit })}
+                onClick={() => showPool(true)}
+              />
             </>
+          }
+          main={
+            parts ? (
+              parts.main
+            ) : priceFailed ? (
+              <Button icon="wallet" disabled>
+                {marketWords(t('caFetchAll'))}
+              </Button>
+            ) : waiting || (offers?.canBuy && headerLines.length > 0 && marketPrice !== undefined) ? (
+              <Button
+                // Among the keywords planning a page comes first, not another purchase.
+                // Without competitors or with half an analysis the page itself names the next step.
+                variant={
+                  view === 'keywords' || sides.length < 2 || (halfView && view !== 'duel')
+                    ? 'plain'
+                    : 'primary'
+                }
+                icon={buyer.busy || waiting ? 'loading' : 'wallet'}
+                disabled={buyer.busy || !!waiting}
+                title={
+                  waiting ? t('caRunningHint') : buyer.blocked ? t('mlOverBudget') : t('caMarketHint')
+                }
+                onClick={() => buyer.start(headerLines)}
+              >
+                {marketWords(
+                  waiting
+                    ? t('caRunningFor', { minutes: Math.max(1, Math.ceil((now - waiting) / 60000)) })
+                    : `${t('caFetchAll')} · ${euro(marketPrice ?? 0, locale)}`,
+                )}
+              </Button>
+            ) : offers?.canBuy ? (
+              <Button icon="wallet" disabled title={t('dvStandCurrent')}>
+                {marketWords(t('caFetchAll'))}
+              </Button>
+            ) : (
+              !offers &&
+              !analysis.isError &&
+              !readError &&
+              site.canStart && (
+                <Button icon="wallet" disabled aria-label={t('loading')}>
+                  {marketWords()}
+                </Button>
+              )
+            )
           }
         />
       )
+    )
+  }
+  function renderStudy() {
+    return data ? (
+      <StudyView
+        r={r}
+        market={market}
+        hosts={sides.slice(1).map(({ host }) => host)}
+        canBuy={!!offers?.canBuy}
+        header={renderHeader}
+        openPool={() => showPool(true)}
+      />
+    ) : (
+      <>
+        {renderHeader({})}
+        {analysis.isError ? <LoadProblem query={analysis} /> : <Loading label={t('loading')} />}
+      </>
     )
   }
   function renderAnalysis() {
@@ -305,6 +382,7 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
         changed={() => {
           queries.invalidateQueries({ queryKey: r.scope }).catch(() => undefined)
         }}
+        open={() => showPool(true)}
       />
     ) : halfView && own && !readError ? (
       <AnalysisEntry
@@ -328,45 +406,51 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
         <RankingsHint />
       )
     ) : tab === 'keywords' ? (
-      <>
-        {shared.measured && <KeywordView shared={shared} />}
-        <KeywordGapTable shared={shared} />
-      </>
+      <WordsView shared={shared} />
     ) : (
       <Overview shared={shared} />
     )
   }
 
+  // The deep analysis has a head and purchases of its own.
+  function renderView() {
+    if (view === 'studies') return renderStudy()
+    return (
+      <>
+        {renderHeader()}
+        {priceFailed && <LoadProblem priceCheck query={prices} />}
+        {buyer.notice}
+        {failed && (
+          <Notice
+            alert
+            tone="red"
+            title={failed}
+            action={<Button onClick={() => setFailed(undefined)}>{t('close')}</Button>}
+          />
+        )}
+        {renderAnalysis()}
+      </>
+    )
+  }
   return (
     <div className="stack ca">
-      {renderHeader()}
-      {buyer.notice}
-      {failed && (
-        <Dialog title={t('caConfirmTitle')} close={() => setFailed(undefined)} closeLabel={t('close')}>
-          <Notice alert tone="red" title={failed} />
-        </Dialog>
-      )}
-      {renderAnalysis()}
+      {renderView()}
       {buyer.dialog}
       {shared && detail && (
         <DomainDetail shared={shared} host={detail} close={() => setDetail(undefined)} />
       )}
       {pool && (
-        <Dialog
-          title={t('caPoolTitle')}
+        <CompetitorWindow
+          source="analysis"
           close={() => showPool(false)}
-          closeLabel={t('close')}
-          dismissible
-          settled
-        >
-          <CompetitorPool
-            source="analysis"
-            window
-            changed={() => {
-              queries.invalidateQueries({ queryKey: r.scope }).catch(() => undefined)
-            }}
-          />
-        </Dialog>
+          compare={(host) => {
+            showPool(false)
+            go(path, { ...search, cpView: 'duel', cpA: own, cpB: host, page: undefined })
+          }}
+          changed={() => {
+            queries.invalidateQueries({ queryKey: r.scope }).catch(() => undefined)
+          }}
+        />
       )}
       {marketOpen && (
         <MarketDialog
@@ -380,6 +464,8 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
               kwLanguage: next.language,
               kwDevice: next.device,
               kwLocation: next.location ?? undefined,
+              cpOpen: undefined,
+              page: undefined,
             })
           }}
         />
@@ -393,12 +479,21 @@ function leftOwn(a: string | undefined, b: string | undefined, own: string | und
 }
 
 function viewSearch(search: Search, view: Search['cpView']): Search {
-  return { ...search, cpView: view, cpA: undefined, cpB: undefined, page: undefined }
+  const closed = { cpA: undefined, cpB: undefined, cpStudy: undefined, page: undefined }
+  return { ...search, ...closed, cpView: view }
 }
 
 // Every stored market module of one domain, the own measurement beside it
 // and the price of what is still missing.
-function DomainDetail({ shared, host, close }: { shared: Shared; host: string; close: () => void }) {
+export function DomainDetail({
+  shared,
+  host,
+  close,
+}: {
+  shared: Shared
+  host: string
+  close: () => void
+}) {
   const { t, locale, search, go, path } = usePage()
   const { fmt } = shared
   const index = shared.sides.findIndex((s) => s.host === host)
@@ -443,7 +538,10 @@ function DomainDetail({ shared, host, close }: { shared: Shared; host: string; c
             <dl className="ca-facts">
               <Fact label={t('caKeywordsCol')} value={fmt.big(totals.organic?.keywords)} />
               <Fact label={t('caTrafficMonth')} value={fmt.big(totals.organic?.traffic)} />
-              <Fact label={t('caValueMonth')} value={fmt.money(totals.organic?.trafficValueUsd)} />
+              <Fact
+                label={t('caValueMonth')}
+                value={<MetricMoney value={totals.organic?.trafficValueUsd} rate={fmt.eurPerUsd} />}
+              />
               <Fact label={t('caPaidKeywords')} value={fmt.big(totals.paid?.keywords)} />
             </dl>
           ) : (
@@ -477,17 +575,21 @@ function DomainDetail({ shared, host, close }: { shared: Shared; host: string; c
         <section>
           <h3>{t('caModulePages')}</h3>
           {pages.length ? (
-            <ul className="ca-list">
-              {pages.map((p) => (
-                <li key={p.url}>
-                  <bdi className="ca-truncate" title={p.url}>
-                    {p.url.replace(/^https?:\/\/[^/]+/, '') || '/'}
-                  </bdi>
-                  <span className="sub">{t('caTrafficMonth')}</span>
-                  <b className="ca-num">{fmt.big(p.organic?.traffic)}</b>
-                </li>
-              ))}
-            </ul>
+            <Paged items={pages} most={5}>
+              {(shown) => (
+                <ul className="ca-list">
+                  {shown.map((p) => (
+                    <li key={p.url}>
+                      <bdi className="ca-truncate" title={p.url}>
+                        {p.url.replace(/^https?:\/\/[^/]+/, '') || '/'}
+                      </bdi>
+                      <span className="sub">{t('caTrafficMonth')}</span>
+                      <b className="ca-num">{fmt.big(p.organic?.traffic)}</b>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Paged>
           ) : (
             <RowFetch shared={shared} side={side} module="pages" />
           )}
@@ -495,6 +597,17 @@ function DomainDetail({ shared, host, close }: { shared: Shared; host: string; c
         <div className="actions end">
           {lines.length > 1 && (
             <FetchButton shared={shared} lines={lines} domain={host} label={t('caFetchAll')} />
+          )}
+          {!side.own && (
+            <Button
+              icon="chart"
+              onClick={() => {
+                close()
+                go(path, studySearch(search, host))
+              }}
+            >
+              {t('cyTab')}
+            </Button>
           )}
           {!side.own && (
             <Button

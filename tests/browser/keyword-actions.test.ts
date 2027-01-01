@@ -173,11 +173,12 @@ await test('a large selection is planned and priced in one step, an Excel file c
     mimeType: book.type,
     buffer: Buffer.from(await book.arrayBuffer()),
   })
+  await dialog.getByRole('button', { name: '2 neu' }).waitFor()
+  await dialog.getByRole('button', { name: '0 schon da' }).waitFor()
+  await accept('2 Spalten erkannt')
   await dialog.getByLabel('Stand der Kennzahlen').fill('2026-01-31')
   await screens('keyword-excel')
-  await accept('Vorschau')
-  await dialog.getByText('2 neu · 0 schon in der Datenbank').waitFor()
-  await accept('Auswahl speichern')
+  await accept('2 Keywords speichern')
   await dialog.waitFor({ state: 'hidden' })
   const spiral = (await library({ text: 'kräuterspirale' })).items[0]
   assert.equal(spiral?.metrics?.value.volume, 1300)

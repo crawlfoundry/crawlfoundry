@@ -114,7 +114,7 @@ function page(script, style) {
   ].join('')
 }
 
-async function bundle(name, catalog) {
+async function bundle(name, catalog, compact) {
   const entry = '\0display'
   const { output } = await build({
     configFile: false,
@@ -134,7 +134,13 @@ async function bundle(name, catalog) {
         resolveId: (id) => (id === 'display' ? entry : undefined),
         load: (id) =>
           id === entry
-            ? `import '${path('src/display/charts.css')}'
+            ? compact
+              ? `import '${path('src/display/charts.css')}'
+                 import '${path('src/display/compact.css')}'
+                 import { compact } from '${folder}/${name}.ts'
+                 import { startCompact } from '${path('src/display/compact.ts')}'
+                 startCompact(compact)`
+              : `import '${path('src/display/charts.css')}'
                import '${path('src/display/display.css')}'
                import '${path('src/display/report.css')}'
                import '${path('src/display/measure.css')}'
@@ -155,18 +161,21 @@ async function bundle(name, catalog) {
   }
 }
 
-export async function buildDisplays(wanted = names()) {
+export async function buildDisplays(wanted = names(), mode = 'inline') {
   const theme = readFileSync(base, 'utf8')
   const { messages } = await import(new URL('src/messages.ts', import.meta.url).href)
   return Promise.all(
     wanted.map(async (name) => {
       const { default: display } = await import(new URL(`src/displays/${name}.ts`, import.meta.url).href)
       const { shows, calls, catalog = [] } = display
-      const words = Object.fromEntries(catalog.map((key) => [key, messages[key]]))
-      const { script, style: shared } = await bundle(name, words)
+      const words = catalog.map((key) => messages[key])
+      const { script, style: shared } = await bundle(name, words, mode === 'compact')
       const style = rules(shared, script)
-      const html = page(script, colors(theme, style + script) + style)
-      if (Buffer.byteLength(html) > displayLimit) throw new Error('A display is too large')
+      // The minifier keeps the space after a comma. No text in a rule contains one.
+      const css = (colors(theme, style + script) + style).replaceAll(', ', ',')
+      const html = page(script, css)
+      const limit = mode === 'compact' ? displayLimit - 1 : displayLimit
+      if (Buffer.byteLength(html) > limit) throw new Error('A display is too large')
       return { name, shows, calls, html }
     }),
   )
@@ -176,13 +185,28 @@ export async function buildDisplays(wanted = names()) {
 export function displays() {
   return {
     name: 'displays',
-    apply: 'build',
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        const name = /^\/displays\/compact\/([a-z]+)$/.exec(req.url ?? '')?.[1]
+        if (!name || !names().includes(name)) return next()
+        try {
+          const [page] = await buildDisplays([name], 'compact')
+          res.setHeader('Content-Type', 'text/html; charset=utf-8')
+          res.setHeader('Content-Security-Policy', "frame-ancestors 'self'; sandbox allow-scripts")
+          res.end(page.html)
+        } catch (error) {
+          next(error)
+        }
+      })
+    },
     async generateBundle() {
       const built = await buildDisplays()
       const list = built.map(({ name, shows, calls }) => ({ name, shows, calls }))
       this.emitFile({ type: 'asset', fileName: 'displays/index.json', source: JSON.stringify(list) })
       for (const { name, html } of built)
         this.emitFile({ type: 'asset', fileName: `displays/${name}.html`, source: html })
+      for (const { name, html } of await buildDisplays(names(), 'compact'))
+        this.emitFile({ type: 'asset', fileName: `displays/compact/${name}.html`, source: html })
     },
   }
 }

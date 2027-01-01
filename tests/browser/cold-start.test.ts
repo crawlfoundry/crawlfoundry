@@ -4,9 +4,11 @@
 // address gets a new page, loads the document and has to bring everything it shows.
 import assert from 'node:assert/strict'
 import { readdir, readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import type { Page } from 'playwright'
+import { starterPath } from '@crawlfoundry/contracts/computer'
 import type { PairRequest } from '@crawlfoundry/contracts/connect-link'
 import { pathTable } from '../../apps/web/src/paths.ts'
 import { verifyLayout } from './checks.ts'
@@ -29,18 +31,21 @@ const areas: [address: string, heading: string | RegExp][] = [
   // Whoever has a website already lands on the dashboard.
   ['/start', 'Dashboard'],
   // Once an installation is set up, its tiles are in the overview of the operator.
-  ['/setup', settings],
+  ['/setup', 'Übersicht'],
   ['/account', settings],
-  ['/admin', settings],
-  ['/operator', settings],
-  ['/betreiber', settings],
-  ['/admin/users', settings],
-  ['/admin/organizations', settings],
-  ['/admin/registration', settings],
-  ['/admin/providers', settings],
-  ['/admin/payments', settings],
-  ['/admin/system', settings],
-  ['/admin/connect', settings],
+  ['/admin', 'Übersicht'],
+  ['/operator', 'Übersicht'],
+  ['/betreiber', 'Übersicht'],
+  ['/admin/figures', 'Umsatz und Einkauf'],
+  ['/admin/runs', 'Läufe und Fehler'],
+  ['/admin/sales', 'Verkauf und Grenzen'],
+  ['/admin/users', 'Nutzer'],
+  ['/admin/organizations', 'Organisationen'],
+  ['/admin/registration', 'Registrierung'],
+  ['/admin/providers', 'Anbieter'],
+  ['/admin/payments', 'Zahlungen'],
+  ['/admin/system', 'System'],
+  ['/admin/connect', 'Crawl Foundry Connect'],
   ['/connect/' + request, 'Installation verbinden'],
   // A page for people without an account. It follows the language of the browser.
   ['/github/share', /^(Dieser Link gilt nicht mehr|This link is no longer valid)$/],
@@ -64,6 +69,7 @@ const areas: [address: string, heading: string | RegExp][] = [
   [ws, 'Übersicht'],
   [ws + '/audit', 'Site Audit'],
   [ws + '/actions', actions],
+  [ws + '/actions/suggestions', actions],
   [ws + '/actions/impact', actions],
   [ws + '/actions/runs', actions],
   [ws + '/actions/agents', actions],
@@ -82,12 +88,18 @@ const areas: [address: string, heading: string | RegExp][] = [
   [ws + '/knowledge', 'Wissen'],
   [ws + '/content', 'Content'],
   [ws + '/content/planning', 'Content'],
+  [ws + '/content/compare', 'Text mit Wissen vergleichen'],
   [ws + '/reports', 'Berichte'],
   [ws + '/trash', 'Papierkorb'],
   [ws + '/approvals', 'Käufe freigeben'],
   [ws + '/domain', 'Domain-Übersicht'],
   [ws + '/competitors', 'Wettbewerbsanalyse'],
+  [ws + '/competitors/studies', 'Wettbewerbsanalyse'],
   [ws + '/ai/prompts', 'KI-Sichtbarkeit'],
+  [ws + '/content/comparisons', /Content/],
+  [ws + '/ai/lab', /Content/],
+  [ws + '/ai/lab/17', /Content/],
+  [ws + '/ai/prompts/find', 'KI-Sichtbarkeit'],
   // Both moved to the tools.
   [ws + '/ai/explorer', tools],
   [ws + '/ai/checker', tools],
@@ -95,6 +107,7 @@ const areas: [address: string, heading: string | RegExp][] = [
   [ws + '/ai/citations/domains', 'KI-Sichtbarkeit'],
   [ws + '/ai/tracking', 'KI-Sichtbarkeit'],
   [ws + '/ai/tracking/topics', 'KI-Sichtbarkeit'],
+  [ws + '/chat', 'Fragen'],
   [ws + '/settings', settings],
 ]
 // Links from an e-mail and the consent page of a connected program. They need a key that only
@@ -156,6 +169,16 @@ await test('every area opens on its own with its heading, its layout and its sty
   const sources = await screenStyles()
   await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, context } = p
+  // The download is a public file, outside the browser's page table.
+  const starter = await fetch(new URL(starterPath, site.origin), { redirect: 'error' })
+  assert.equal(starter.status, 200)
+  assert.equal(starter.headers.get('content-type'), 'application/gzip')
+  assert.equal(starter.headers.get('x-content-type-options'), 'nosniff')
+  assert.equal(starter.headers.get('cache-control'), 'public, max-age=31536000, immutable')
+  const archive = Buffer.from(await starter.arrayBuffer())
+  assert.equal(archive.readUInt16BE(), 0x1f8b)
+  const dist = process.env.CF_WEB_DIST || join(import.meta.dirname, '../../apps/web/dist')
+  assert.deepEqual(archive, await readFile(join(dist, starterPath.slice(1))))
   const admin = new Client({ connectionString: site.urls.migrate })
   await admin.connect()
   try {
@@ -199,6 +222,8 @@ await test('every area opens on its own with its heading, its layout and its sty
       assert.equal(response?.status(), 200, address)
       const title = typeof heading === 'string' ? new RegExp('^' + heading + '$') : heading
       await page.locator('h1').filter({ hasText: title }).first().waitFor()
+      if (address.startsWith(ws + '/ai/lab'))
+        await page.waitForURL(site.origin + ws + '/content/comparisons')
       await page.waitForFunction(() => !document.querySelector('.loading'))
       for (const width of [1440, 375]) {
         await page.setViewportSize({ width, height: 940 })

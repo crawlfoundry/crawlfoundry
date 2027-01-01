@@ -153,6 +153,16 @@ await test('a missing field never costs a paid answer', () => {
   )
 })
 
+await test('a Maps task can return zero groups or an unknown total', () => {
+  for (const result of [null, [], undefined])
+    assert.deepEqual(mapsListings(read(answer(null, { result })), grid), [])
+  for (const items of [[], [listing(1)]]) {
+    const task = answer(items)
+    const result = [{ ...task.result?.[0], total_count: null, items: items.length ? items : null }]
+    assert.equal(mapsListings(read({ ...task, result }), grid)?.length, items.length)
+  }
+})
+
 await test('an empty search is a result, a refused field is not', () => {
   const none = answer(null, { status_code: 40102, status_message: 'No Search Results.' })
   assert.deepEqual(mapsListings(read(none), grid), [])

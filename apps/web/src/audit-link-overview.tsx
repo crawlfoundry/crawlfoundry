@@ -152,7 +152,11 @@ function PageList({
                 <Button variant="link" className="audit-url" onClick={() => open(row)}>
                   <bdi>{row.path}</bdi>
                 </Button>
-                {row.facts?.title && <bdi className="sub">{row.facts.title}</bdi>}
+                {row.facts?.title && (
+                  <bdi className="sub" title={row.facts.title}>
+                    {row.facts.title}
+                  </bdi>
+                )}
               </div>
               {value ? (
                 <span className="ax-list-value">
@@ -468,6 +472,22 @@ export function LinkOverview({ auditId, run }: { auditId: AuditId; run: Run['sum
       open={(row) => explore(row, 'in')}
     />
   )
+  const lacking = (
+    <PageList
+      title={t('axNoIncomingPages')}
+      rows={orphans.data?.rows.slice(0, 10)}
+      total={orphans.data?.total}
+      empty={t('axAllLinked')}
+      more={() =>
+        openSite(site, '/audit', {
+          ansicht: 'urls',
+          report: auditId,
+          auditCriterion: 'no_sources',
+        })
+      }
+      open={(row) => explore(row, 'out')}
+    />
+  )
   const anchors = <AuditAnchors anchors={current?.links?.anchors} />
   const settling =
     overview.loading ||
@@ -531,32 +551,22 @@ export function LinkOverview({ auditId, run }: { auditId: AuditId; run: Run['sum
           </div>
         </Panel>
       )}
-      {/* Without pages lacking incoming links the empty list gives its place to the anchor texts.
-          A reduced run keeps neither that list nor anchor texts. */}
+      {/* A few pages lacking incoming links stand above and give their place to the anchor texts,
+          so no half stays empty. A reduced run keeps neither that list nor anchor texts. */}
       {reduced ? (
         mostLinked
-      ) : orphans.data?.total === 0 ? (
-        <div className="ax-pair">
-          {mostLinked}
-          {anchors}
-        </div>
+      ) : (orphans.data?.total ?? 0) <= 4 ? (
+        <>
+          {!!orphans.data?.total && lacking}
+          <div className="ax-pair">
+            {mostLinked}
+            {anchors}
+          </div>
+        </>
       ) : (
         <>
           <div className="ax-pair">
-            <PageList
-              title={t('axNoIncomingPages')}
-              rows={orphans.data?.rows.slice(0, 10)}
-              total={orphans.data?.total}
-              empty={t('axAllLinked')}
-              more={() =>
-                openSite(site, '/audit', {
-                  ansicht: 'urls',
-                  report: auditId,
-                  auditCriterion: 'no_sources',
-                })
-              }
-              open={(row) => explore(row, 'out')}
-            />
+            {lacking}
             {mostLinked}
           </div>
           {anchors}

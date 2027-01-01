@@ -53,7 +53,7 @@ await test('one-off checks work without an assigned website or access to the for
   await accept('Organisation anlegen')
   // Its first website opens under the readable address, ready for the first crawl.
   await page.waitForURL(/\/o\/eigenstaendig\/w\/eigene-example\/audit$/)
-  await main.getByRole('heading', { name: 'Site Audit', level: 1 }).waitFor()
+  await page.getByRole('heading', { name: 'Site Audit', level: 1 }).waitFor()
   assert.doesNotMatch(await main.innerText(), /garten\.example|Studio Nord|radhaus\.example/)
   clean()
 })

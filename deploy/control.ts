@@ -1,3 +1,6 @@
+import { launchLab, labService, labStatus, removeLab, withLabWorker } from './lab-control.ts'
+import { optionalService, runningImages } from './running-images.ts'
+export { runningImages } from './running-images.ts'
 import { backupRole } from './backup-role.ts'
 import { backupSettings, startBackups, stopBackups } from './backup-host.ts'
 import { join } from 'node:path'
@@ -42,7 +45,15 @@ import {
   checkRendererImage,
   removeRenderer,
 } from './renderer.ts'
-import { execute, localTag, publishedRenderer, release, runningImage, templates } from './docker.ts'
+import {
+  execute,
+  operatorSlot,
+  operatorWait,
+  publishedRenderer,
+  release,
+  templates,
+  working,
+} from './docker.ts'
 import type { SourceProbe } from './source-release.ts'
 import { checkTracking, verifyTracking } from './tracking-control.ts'
 import {
@@ -205,21 +216,11 @@ export function refreshAgentRole(i: Installation) {
   ])
 }
 
-// A killed Docker client can leave an operator between create and start.
-// The installation lock excludes other callers. Never remove by name, force a
-// running command to stop, or reuse a container from a different installation.
-function operatorSlot(i: Installation) {
-  const name = i.id + '-operator'
-  const label = 'io.crawlfoundry.operator-epoch'
-  const format = `{{.Id}} {{.State.Status}} {{.HostConfig.AutoRemove}} {{.HostConfig.NetworkMode}} {{index .Config.Labels "${label}"}}`
-  const current = execute(['container', 'inspect', '--format', format, name], { optional: true })
-  if (current) {
-    const id = current.split(' ')[0]!
-    if (!/^[0-9a-f]{64}$/.test(id) || current !== id + ' created true ' + i.id + '_state ' + i.epoch)
-      throw new Error('Operator slot is occupied. Check the installation before resuming.')
-    execute(['container', 'rm', id])
-  }
-  return ['--name', name, '--label', label + '=' + i.epoch]
+export function requireMigrationIdle(i: Installation) {
+  operatorSlot(i)
+  if (!compose(i, ['ps', '-q', '--status', 'running', 'postgres'])) return
+  const idle = psql(i, ["SELECT pg_try_advisory_lock(hashtext('cf.schema'));"])
+  if (idle !== 't') throw new Error(working)
 }
 export function control(i: Installation, cmd: Record<string, unknown>) {
   const mount =
@@ -256,7 +257,7 @@ export function control(i: Installation, cmd: Record<string, unknown>) {
       i.images.CF_APP_IMAGE,
       'src/operator.mjs',
     ],
-    { input: operatorInput(cmd), wait: 420000 },
+    { input: operatorInput(cmd), wait: operatorWait(cmd.action) },
   )
   return z.record(z.string(), z.unknown()).parse(JSON.parse(response))
 }
@@ -281,8 +282,12 @@ function startWithProfiles(i: Installation, mode: 'start' | 'restart' | 'existin
         try {
           compose(i, ['stop', '--timeout', '75', service])
         } catch (error) {
-          // A failed start may not have created a suggestions container.
-          if (service !== 'suggestions') throw error
+          // A failed start may not have created a container.
+          if (
+            service !== 'suggestions' &&
+            (!optionalService(i, service) || compose(i, ['ps', '-q', '--status', 'running', service]))
+          )
+            throw error
         }
       }
       if (service === 'market' && i.providers?.connect)
@@ -318,13 +323,17 @@ function startWithProfiles(i: Installation, mode: 'start' | 'restart' | 'existin
   ])
   if (alongside) start('market')
   if (i.github && mode !== 'existing') start('github')
-  if (unavailable.length)
+  if (unavailable.length) {
+    const names = unavailable.join(', ')
     console.warn(
-      'Optional services unavailable: ' + unavailable.join(', ') + '. Review status and repeat start.',
+      process.env.CRAWLFOUNDRY_UPDATE_LANG === 'de'
+        ? 'Nicht verfügbar: ' + names + '. Prüfe „status“ und wiederhole „start“.'
+        : 'Optional services unavailable: ' + names + '. Review status and repeat start.',
     )
+  }
   return unavailable
 }
-export function up(i: Installation) {
+export function up(i: Installation, offline = true) {
   if (existsSync(join(i.home, 'retired'))) throw new Error('This installation has been retired')
   try {
     checkProviderFiles(i)
@@ -354,6 +363,7 @@ export function up(i: Installation) {
         compose(runtime, ['up', '-d', '--wait', '--wait-timeout', '420', '--no-deps', 'proxy'])
     } else compose(i, ['up', '-d', '--wait', '--wait-timeout', '420'])
     checkIsolation(runtime, true)
+    if (runtime.lab) launchLab(runtime, offline)
     if (!existsSync(join(i.home, 'update.json'))) startBackups(runtime)
     return true
   } catch (error) {
@@ -378,9 +388,10 @@ export function stopPreview(i: Installation) {
 export function down(i: Installation) {
   stopBackups(i)
   stopAgent(i)
+  if (i.lab) removeLab(i)
   const services = compose(i, ['ps', '-a', '--services'])
     .split(/\s+/)
-    .filter((name) => name && name !== 'postgres')
+    .filter((name) => name && name !== 'postgres' && !labService(name))
   if (services.length) compose(i, ['stop', '--timeout', '75', ...services])
   stopDatabase(i)
 }
@@ -601,10 +612,11 @@ export function setRenderer(i: Installation, selection?: string, offline = false
     configure(home, previous)
     throw error
   }
-  if (i.renderer && !next.renderer) for (const name of rendererFiles) unlinkSync(join(home, name))
+  if (i.renderer && !next.renderer)
+    for (const name of next.lab ? ['renderer.yaml'] : rendererFiles) unlinkSync(join(home, name))
   const runtime = startRendering(next)
   if ((i.renderer || runtime.renderer) && running.includes('worker'))
-    compose(runtime, ['up', '-d', '--wait', '--wait-timeout', '420', '--no-deps', 'worker'])
+    withLabWorker(runtime, ['up', '-d', '--wait', '--wait-timeout', '420', '--no-deps', 'worker'])
   if (running.includes('app')) startWithProfiles(runtime, 'existing')
   return runtime
 }
@@ -755,7 +767,16 @@ function replaceProviders(i: Installation, prepare: () => ProviderSet | undefine
   if (running) {
     const runtime = rendererRuntime(next)
     if (binding)
-      compose(runtime, ['up', '-d', '--wait', '--wait-timeout', '420', '--no-deps', 'worker', 'mail'])
+      withLabWorker(runtime, [
+        'up',
+        '-d',
+        '--wait',
+        '--wait-timeout',
+        '420',
+        '--no-deps',
+        'worker',
+        'mail',
+      ])
     if (startWithProfiles(runtime, 'restart').length)
       throw new Error(
         'Settings saved. Optional services failed to start. Check status and run start to retry.',
@@ -802,7 +823,7 @@ export function capacity(i: Installation) {
     memoryMiB: Math.floor(totalmem() / 1048576),
     freeMiB: Math.floor((fs.bsize * fs.bavail) / 1048576),
     concurrentAudits: 1,
-    browserMiB: 256,
+    browserMiB: 512,
   }
 }
 // A signed installation record alone does not establish what is running.
@@ -812,34 +833,12 @@ export function automaticUpdateReady(i: Installation) {
   } catch {
     return false
   }
-  const images = i.images
-  const expected: Record<string, string | undefined> = {
-    app: images.CF_APP_IMAGE,
-    worker: images.CF_WORKER_IMAGE,
-    mail: images.CF_WORKER_IMAGE,
-    postgres: images.CF_POSTGRES_IMAGE,
-    browser: images.CF_BROWSER_IMAGE,
-    valkey: images.CF_VALKEY_IMAGE,
-  }
-  if (i.mode === 'caddy') expected.proxy = images.CF_CADDY_IMAGE
-  if (i.preview) {
-    expected['preview-site'] = images.CF_BROWSER_IMAGE
-    expected['preview-dns'] = images.CF_BROWSER_IMAGE
-  }
-  if (i.renderer) expected.renderer = i.renderer
-  if (i.github) expected.github = images.CF_APP_IMAGE
-  if (i.tracking?.state === 'preparing') return false
-  if (i.tracking?.state === 'enabled') expected.umami = localTag('umami')
-  for (const name of providerServices(i.providers)) expected[name] = images.CF_WORKER_IMAGE
   // The agent needs manual approval to restart. Do not silently stop it.
   if (i.agentKeyMode && compose(i, ['--profile', 'agent', 'ps', '-q', '--status', 'running', 'agent']))
     return false
-  return (
-    Object.entries(expected).every(
-      ([name, ref]) => !!ref && runningImage(compose(i, ['ps', '-q', '--status', 'running', name]), ref),
-    ) && diagnose(i).healthy
-  )
+  return runningImages(i)?.missing.length === 0 && diagnose(i).healthy
 }
+
 function databaseHealth(i: Installation, results: Record<string, unknown>) {
   try {
     checkIsolation(i, true)
@@ -877,13 +876,14 @@ function serviceNames(i: Installation, backup: boolean) {
   if (backup) names.push('backup')
   if (i.preview) names.push('preview-dns', 'preview-site')
   if (i.tracking?.state === 'enabled') names.push('umami')
+  if (i.lab) names.push('lab', 'lab-firewall')
   if (i.renderer) names.push('renderer')
   if (i.github) names.push('github')
   names.push(...providerServices(i.providers))
   return names
 }
 
-export function diagnose(i: Installation) {
+function serviceOverview(i: Installation) {
   const backup = backupSettings(i)
   const names = serviceNames(i, !!backup)
   const output = compose(i, [
@@ -910,7 +910,13 @@ export function diagnose(i: Installation) {
       return [name, name === 'backup' && backup?.disabled ? 'disabled' : serviceState(item)]
     }),
   )
+  return { entries, services }
+}
+
+export function diagnose(i: Installation, manualImages = false) {
+  const { entries, services } = serviceOverview(i)
   const results: Record<string, unknown> = { ...capacity(i), services }
+  if (i.lab) results.lab = labStatus(i)
   if (i.cloud) results.serviceMode = 'cloud'
   if (i.agentKeyMode)
     results.agent = {
@@ -941,7 +947,9 @@ export function diagnose(i: Installation) {
       ...(i.providers.marketLibrary && { marketLibrary: true }),
       ...(i.providers.marketSupplier && { marketSupplier: true }),
     }
-  let providersHealthy = providerServices(i.providers).every((name) => services[name] === 'healthy')
+  let requiredProvidersHealthy = providerServices(i.providers).every(
+    (name) => name === 'suggestions' || services[name] === 'healthy',
+  )
   if (i.providers?.cloudMetrics || i.providers?.connect) {
     const field = i.providers.connect ? 'connectProfileValid' : 'cloudTermsValid'
     try {
@@ -949,13 +957,14 @@ export function diagnose(i: Installation) {
       results[field] = true
     } catch {
       results[field] = false
-      providersHealthy = false
+      requiredProvidersHealthy = false
     }
   }
   let healthy = Object.entries(services).every(
     ([name, s]) =>
       // Updates restart backups only after the new services pass this check.
       (name === 'backup' && (s === 'disabled' || existsSync(join(i.home, 'update.json')))) ||
+      labService(name) ||
       ['suggestions', 'market', 'renderer', 'github'].includes(name) ||
       s === 'healthy' ||
       s === 'running',
@@ -985,9 +994,15 @@ export function diagnose(i: Installation) {
   }
   // Report the database and backup status even if another service is down.
   if (!databaseHealth(i, results)) healthy = false
+  const providersHealthy =
+    requiredProvidersHealthy && (!i.providers?.suggestions || services.suggestions === 'healthy')
   return {
     healthy: healthy && providersHealthy && rendererHealthy && githubHealthy,
-    readyForUpdate: healthy && (!i.cloud || providersHealthy),
+    readyForUpdate:
+      healthy &&
+      (manualImages
+        ? optionalService(i, 'market') || requiredProvidersHealthy
+        : !i.cloud || providersHealthy),
     results,
   }
 }

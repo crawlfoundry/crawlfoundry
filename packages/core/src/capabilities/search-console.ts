@@ -1,3 +1,4 @@
+import { clicks as localClicks } from './source-actions.ts'
 import { bingDisconnect, bingSync, bingTools } from './bing.ts'
 import type { z } from 'zod'
 import { SearchTableQuery, type SearchTable } from '@crawlfoundry/contracts/agent/search'
@@ -42,6 +43,7 @@ import {
   SyncInput,
   type SearchFigures,
 } from '@crawlfoundry/contracts/agent/search-api'
+import { googleUpdateCoverage, updatesIn } from '@crawlfoundry/contracts/rankings'
 import { IndexCheck, type IndexPage, type IndexWatch } from '@crawlfoundry/contracts/index-monitor'
 import type { SavedInspection } from '@crawlfoundry/contracts/google'
 import {
@@ -63,7 +65,7 @@ import {
 } from '../index.ts'
 import { paths, time, windowed } from './audit-parts.ts'
 import { wrong } from './execute.ts'
-import { asFile } from './items.ts'
+import { measurementFile } from './items.ts'
 import {
   accepted,
   choiceOf,
@@ -114,6 +116,10 @@ async function performance(call: Call, input: z.infer<typeof SearchSummaryInput>
       data: {
         ...{ figures: null, before: null, change: null, days: 0, known: 0 },
         ...{ series: null, seriesBefore: null },
+        ...(input.interval && {
+          googleUpdateCoverage,
+          googleUpdates: choice.period ? updatesIn(choice.period) : [],
+        }),
       },
       ...about(found, 'figures'),
     }
@@ -121,11 +127,13 @@ async function performance(call: Call, input: z.infer<typeof SearchSummaryInput>
   const unmatched = compare !== 'none' && !earlier?.values
   return {
     data: {
+      ...(found.searchAi && { searchAi: found.searchAi }),
       figures: current.values && figures(current.values),
       before: earlier?.values ? figures(earlier.values) : null,
       change: change && rounded(change),
       ...{ days: current.days, known: current.known },
       ...(earlier && earlier.known < earlier.days && { knownBefore: earlier.known }),
+      ...(input.interval && { googleUpdateCoverage, googleUpdates: updatesIn(current) }),
       series: course(found.series, figures),
       seriesBefore: input.compare && !unmatched ? course(found.compareSeries, figures) : null,
     },
@@ -139,7 +147,13 @@ async function performance(call: Call, input: z.infer<typeof SearchSummaryInput>
     missing: [
       ...(current.missing ? [{ fields: ['figures'], reason: current.missing }] : []),
       ...(compare !== 'none' && !change
-        ? [{ fields: unmatched ? ['before', 'change'] : ['change'], reason: 'no_comparison' as const }]
+        ? [
+            {
+              fields: unmatched ? ['before', 'change'] : ['change'],
+              reason: 'no_comparison' as const,
+              availableFrom: found.availableFrom ?? null,
+            },
+          ]
         : []),
     ],
   }
@@ -155,6 +169,7 @@ const summary = capability({
   },
   input: SearchSummaryInput,
   output: SearchSummary,
+  untrusted: ['searchAi.pages.name'],
   rest: { method: 'GET', path: base + '/summary' },
   example: { period: '1m', compare: 'previous' },
   run: performance,
@@ -170,6 +185,7 @@ const series = capability({
   },
   input: SearchSeriesInput,
   output: SearchSummary,
+  untrusted: ['searchAi.pages.name'],
   rest: { method: 'GET', path: base + '/series' },
   example: { period: '1m', interval: 'week' },
   run: performance,
@@ -254,7 +270,11 @@ const searchPages = capability({
   example: { sort: '-impressions' },
   async run(call, input) {
     const { rows, about, frame } = await table(call, 'page', input)
-    const items = rows.map((row) => ({ page: row.page ?? '', ...rest(row) }))
+    const items = rows.map((row) => ({
+      page: row.page ?? '',
+      ...rest(row),
+      ...(row.searchAi && { searchAi: row.searchAi }),
+    }))
     return { data: { items, ...about }, ...frame }
   },
 })
@@ -397,8 +417,8 @@ const searchTool = tool(
     name: 'search_performance',
     title: { de: 'Suchleistung', en: 'Search performance' },
     text: {
-      de: 'Echte Klicks und Impressionen aus der Search Console. summary für Summen, Vergleich und Verlauf, dazu Suchanfragen, Seiten, Paare aus beiden, Geräte und Länder, Sitemaps und die Verbindung. Kostet nichts. Fehlt ein Zeitraum (not_measured), holt ihn search_sync. Für eine einzelne Seite nimm page_details. Geordnete Chancen zeigt search_opportunities.',
-      en: 'Real clicks and impressions from Search Console. summary for totals, comparison and course, also search queries, pages, pairs of both, devices and countries, sitemaps and the connection. Costs nothing. If a period is missing (not_measured), search_sync reads it. For a single page use page_details. For prioritized opportunities use search_opportunities.',
+      de: 'Echte Klicks und Impressionen aus der Search Console. summary zeigt auch Google-KI-Antworten als Teil der Summe mit eigenen Zeiträumen. Mit interval auch Tageswerte. Dazu Suchanfragen, Seiten, Paare aus beiden, Geräte und Länder, Sitemaps und die Verbindung. Kostet nichts. Fehlt ein Zeitraum (not_measured), holt ihn search_sync. Für eine einzelne Seite nimm page_details. Geordnete Chancen zeigt search_opportunities.',
+      en: 'Real clicks and impressions from Search Console. summary includes Google AI answers within overall figures with their own dates. Set interval for daily values. Also search queries, pages, pairs of both, devices and countries, sitemaps and the connection. Costs nothing. If a period is missing (not_measured), search_sync reads it. For a single page use page_details. For prioritized opportunities use search_opportunities.',
     },
   },
   {
@@ -659,6 +679,11 @@ const indexPage = capability({
     }
   },
 })
+async function connectedWatch(call: Call) {
+  const found = await watching(call)
+  if (!found) throw new Fault('conflict', { reason: 'not_connected' })
+  return found
+}
 const indexPageById = capability({
   id: 'search_console.index_page_by_id',
   own: ['strategist', 'watcher', 'content_maker'],
@@ -743,8 +768,7 @@ const check = capability({
   example: { urls: ['/rosen'] },
   async run(call, { urls }) {
     const { actor, site } = call
-    const found = await watching(call)
-    if (!found) throw new Fault('not_found')
+    const found = await connectedWatch(call)
     const start = found.target.startsWith('http://') ? 'http://' : 'https://'
     const wanted = urls.map((url) => {
       const place = placeOf(url, site.domain)
@@ -856,8 +880,7 @@ const watch = capability({
   rest: { method: 'PATCH', path: '/index' },
   example: { watch: 'pause' },
   async run(call, { watch: action }) {
-    const found = await watching(call)
-    if (!found) throw new Fault('not_found')
+    const found = await connectedWatch(call)
     await found.watch.command(call.actor, call.site.id, { source: found.id, action })
     return indexState(call, found)
   },
@@ -876,8 +899,7 @@ const startWatch = capability({
   rest: { method: 'POST', path: '/index' },
   example: {},
   async run(call) {
-    const found = await watching(call)
-    if (!found) throw new Fault('not_found')
+    const found = await connectedWatch(call)
     const { watch } = await found.watch.state(call.actor, call.site.id, { source: found.id })
     // Asking twice leaves one watch.
     if (!watch)
@@ -937,9 +959,8 @@ const file = capability({
   output: FileReady,
   rest: { method: 'GET', path: base + '/export' },
   example: { type: 'pages' },
-  run: async (call, { type = 'queries', format, period }) => ({
-    data: await asFile(call, 'search_console.' + type, format, { last: lastOf(period) }),
-  }),
+  run: (call, { type = 'queries', format, period }) =>
+    measurementFile(call, 'search_console.' + type, format, { last: lastOf(period) }),
 })
 const indexFile = capability({
   id: 'search_console.index_export',
@@ -953,9 +974,8 @@ const indexFile = capability({
   output: FileReady,
   rest: { method: 'GET', path: '/index/export' },
   example: { status: 'excluded' },
-  run: async (call, { format, ...filter }) => ({
-    data: await asFile(call, 'search_console.index', format, indexFilter(filter)),
-  }),
+  run: (call, { format, ...filter }) =>
+    measurementFile(call, 'search_console.index', format, indexFilter(filter)),
 })
 
 export const searchConsole = removingLast(
@@ -964,7 +984,7 @@ export const searchConsole = removingLast(
     { de: 'Search Console und Google-Index', en: 'Search Console and Google index' },
     {
       tools: [...[searchTool, chances, indexTool, syncTool, saveTool, disconnectTool], ...bingTools],
-      rest: [series, indexPageById, startWatch, file, indexFile],
+      rest: [series, indexPageById, startWatch, file, indexFile, localClicks],
     },
   ),
 )

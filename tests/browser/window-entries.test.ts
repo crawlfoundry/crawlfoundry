@@ -34,7 +34,7 @@ await test('a window keeps its entries', async () => {
     await page.setContent('<!doctype html><title>Fenster</title><body></body>')
     await mount()
     const dialog = page.getByRole('dialog', { name: 'Fenster', exact: true })
-    const question = page.getByRole('dialog', { name: 'Eingaben verwerfen?', exact: true })
+    const question = page.getByRole('group', { name: 'Eingaben verwerfen?', exact: true })
     const name = dialog.getByLabel('Name', { exact: true })
     const open = async (kind: string) => {
       await page.getByRole('button', { name: kind, exact: true }).click()
@@ -99,6 +99,21 @@ await test('a window keeps its entries', async () => {
     await beside()
     await kept('')
     await page.keyboard.press('Escape')
+    await gone()
+
+    // A field that was saved on its own is no loss, until somebody writes in it again.
+    const save = () => name.evaluate((field) => field.setAttribute('data-kept', ''))
+    await open('window')
+    await name.fill('Rosen')
+    await save()
+    await page.keyboard.press('Escape')
+    await gone()
+    await open('window')
+    await name.fill('Rosen')
+    await save()
+    await name.fill('Rosen und Tulpen')
+    await page.keyboard.press('Escape')
+    await question.getByRole('button', { name: 'Verwerfen' }).click()
     await gone()
 
     // A window that saves by itself loses nothing. One that never closed beside it still does not.

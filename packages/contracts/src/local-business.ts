@@ -62,6 +62,8 @@ export const MapsPlace = z.strictObject({
   position: position.nullable(),
 })
 export type MapsPlace = z.infer<typeof MapsPlace>
+export const measuredPlace = (place: MapsPlace): MapsPlace =>
+  place.reviews === 0 && place.rating !== null ? { ...place, rating: null } : place
 
 export const localBusinessLimit = 100
 

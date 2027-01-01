@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { reservedSlugs } from '@crawlfoundry/contracts/slugs'
 import { addresses } from '@crawlfoundry/core'
+import { capabilities } from '@crawlfoundry/core/capabilities'
 import { searchTarget, targetSearch } from '../../apps/web/src/target-search.ts'
 import { routes, searchSchema, type Route, type Search } from '../../apps/web/src/context.ts'
 import {
@@ -65,6 +66,10 @@ const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 const samples: [Route, Search][] = [
   ['/dashboard', {}],
   ['/dashboard', { ansicht: 'jobs' }],
+  ['/dashboard', { ansicht: 'jobs', odArea: 'rankings', odState: 'partial', odFrom: 1234 }],
+  ['/dashboard', { ansicht: 'jobs', orderAgent: `agent:${job}`, odAgents: 'waiting' }],
+  ['/dashboard', { ansicht: 'jobs', orderAgent: other }],
+  ['/dashboard', { ansicht: 'jobs', receipt: job, filter: site }],
   ['/dashboard', { ansicht: 'planned' }],
   ['/dashboard', { ansicht: 'services' }],
   ['/organisation/neu', {}],
@@ -90,6 +95,11 @@ const samples: [Route, Search][] = [
   ['/betreiber', { s: 'users', entry: 'Zk3v9QpLw2XsT7bNc1RfYh8GdM4JaE6u' }],
   ['/betreiber', { s: 'users', entry: work }],
   ['/betreiber', { s: 'organizations' }],
+  ['/betreiber', { s: 'organizations', entry: work }],
+  ['/betreiber', { s: 'figures' }],
+  ['/betreiber', { s: 'figures', adMonth: '2026-11' }],
+  ['/betreiber', { s: 'runs' }],
+  ['/betreiber', { s: 'sales' }],
   ['/betreiber', { s: 'payments' }],
   ['/betreiber', { s: 'payments', setup: 'polar-test' }],
   ['/betreiber', { s: 'payments', setup: 'stripe-live', sheet: 2 }],
@@ -101,6 +111,8 @@ const samples: [Route, Search][] = [
   ['/tools', { tool: 'keywords' }],
   ['/tools', { org, check: 17 }],
   ['/tools', { tool: 'prompts', site }],
+  ['/tools', { tool: 'prompts', site, tpModels: 'own' }],
+  ['/tools', { tool: 'prompts', tpModels: 'own' }],
   ['/tools', { org, check: 17, site }],
   ['/org', { org }],
   ['/organisation', { org }],
@@ -135,6 +147,8 @@ const samples: [Route, Search][] = [
   ['/audit', { site, ansicht: 'history' }],
   ['/audit', { site, ansicht: 'leistung' }],
   ['/action', { site }],
+  ['/action', { site, ansicht: 'list' }],
+  ['/action', { site, action: 'vorschlaege' }],
   ['/action', { site, action: 'wirkung' }],
   ['/action', { site, action: 'meldungen' }],
   ['/action', { site, task: work }],
@@ -150,6 +164,14 @@ const samples: [Route, Search][] = [
     { site, kwRun: 7, kwList: 'questions', kwWord: 'wie', kwSort: 'difficulty', kwAsc: '1' },
   ],
   ['/keywords', { site, kwRun: 7, kwList: 'topics', kwTopic: '0123456789abcdef', kwDifficulty: 'easy' }],
+  ['/keywords', { site, kwRun: 7, tcLook: 'keywords', kwTopic: 'none,0123456789abcdef' }],
+  [
+    '/keywords',
+    {
+      ...{ site, kwRun: 7, tcSort: '-volume', tcText: 'leasing', tcStep: 'create_content,defend' },
+      ...{ tcVolume: '100-', tcDifficulty: '-40', tcOpen: '0123456789abcdef', page: 2 },
+    },
+  ],
   [
     '/keywords',
     { site, kwRun: 7, kwText: 'leasing -privat', kwVolume: '100', kwFrom: 'search_console', page: 2 },
@@ -170,7 +192,7 @@ const samples: [Route, Search][] = [
     {
       site,
       range: '16m',
-      compare: '1',
+      compare: 'previous',
       device: 'mobile',
       rkShow: 'up',
       rkSort: 'volume',
@@ -233,6 +255,8 @@ const samples: [Route, Search][] = [
   ['/domain', { site, term: 'example.com', tgScope: 'host' }],
   ['/freigaben', { site }],
   ['/freigaben', { site, entry: '12' }],
+  ['/chat', { site }],
+  ['/chat', { site, chat: doc }],
   ['/papierkorb', { site }],
   ['/papierkorb', { site, filter: 'keywords', binWho: 'program-0123456789ab' }],
   ['/wissen', { site }],
@@ -250,6 +274,10 @@ const samples: [Route, Search][] = [
   ['/content', { site, url: page, coPart: 'links' }],
   ['/content', { site, coView: 'planning' }],
   ['/content', { site, coView: 'planning', term: 'Rosen schneiden wann' }],
+  ['/content', { site, coView: 'comparisons' }],
+  ['/content', { site, coView: 'comparisons', comparison: 17, cvStep: 2 }],
+  ['/content', { site, coView: 'compare' }],
+  ['/content', { site, coView: 'compare', url: page }],
   ['/berichte', { site }],
   ['/berichte', { site, entry: doc }],
   ['/berichte', { site, entry: 'new' }],
@@ -258,11 +286,35 @@ const samples: [Route, Search][] = [
   ['/domains', { site, entry: doc }],
   ['/domains', { site, cpView: 'topics', rkTopic: 'Rosen' }],
   ['/domains', { site, cpView: 'keywords', cpRel: 'shared' }],
+  [
+    '/domains',
+    {
+      site,
+      cpView: 'keywords',
+      cpRel: 'onlyUs',
+      cpFrom: 'tracked',
+      cpSort: 'distance',
+      cpRivals: 'rosenhof.example,garten.example',
+      cpMin: 2,
+      cpHidden: '1',
+      cpOpen: 'hecke schneiden',
+      direction: 'desc',
+    },
+  ],
+  ['/dashboard', { compare: 'year', range: '1m' }],
+  ['/rankings', { site, compare: 'none' }],
   ['/domains', { site, cpView: 'duel', cpA: 'garten.example', cpB: 'rosenhof.example', zeit: '90' }],
   ['/ki/prompts', { site }],
   ['/ki/prompts', { site, entry: doc }],
+  ['/ki/prompts', { site, kfView: 'find' }],
+  ['/ki/prompts', { site, kfView: 'find', kwRun: 7 }],
+  [
+    '/ki/prompts',
+    { site, kfView: 'find', kwRun: 7, kfOnly: 'demand', kfBy: '-trend', kfItem: 'was kostet das' },
+  ],
   ['/ki/explorer', { site }],
   ['/ki/checker', { site }],
+  ['/content', { site, coView: 'comparisons' }],
   ['/ki/zitate', { site }],
   ['/ki/zitate', { site, ztView: 'domains' }],
   ['/ki/tracking', { site, kiView: 'topics', kiTopic: 'Hochbeete' }],
@@ -271,6 +323,7 @@ const samples: [Route, Search][] = [
   ['/ki/tracking', { site }],
   ['/einstellungen', { site }],
   ['/einstellungen', { site, s: 'crawler' }],
+  ['/einstellungen', { site, s: 'tracking' }],
   ['/einstellungen', { site, s: 'connections', setup: 'visitors' }],
   ['/einstellungen', { site, s: 'connections', setup: 'google' }],
 ]
@@ -317,6 +370,13 @@ await test('former pages of the website settings lead to the page that took thei
   // The organization keeps its page about agents.
   const kept = toPath('/org/einstellungen', searchSchema.parse({ org, s: 'agents' }), book()).href
   assert.match(kept, /\/settings\/agents$/)
+})
+
+// Former addresses only knew the period before.
+await test('a former comparison opens the period before', () => {
+  const { state } = fromPath('/o/agentur/w/kunde-de/rankings', new URLSearchParams('compare=1'), book())
+  assert.equal(state?.search.compare, 'previous')
+  assert.equal(searchSchema.parse({ site, compare: 'gestern' }).compare, undefined)
 })
 
 await test('each path reads back to the same view', () => {
@@ -551,8 +611,31 @@ await test('old hash addresses still open their view', () => {
   assert.equal(readLegacyHash(''), undefined)
 })
 
+await test('old lab addresses open the comparison list without reusing a run number', () => {
+  for (const suffix of ['ai/lab', 'ai/lab/17', 'ki/labor']) {
+    const path = '/o/agentur/w/kunde-de/' + suffix
+    const { state } = fromPath(path, new URLSearchParams('lab=17&step=2&comparison=17'), book())
+    assert.equal(state?.route, '/content')
+    assert.ok(state)
+    assert.equal(
+      toPath(state.route, state.search, book()).href,
+      '/o/agentur/w/kunde-de/content/comparisons',
+    )
+  }
+  assert.deepEqual(readLegacyHash('#/ki/labor?site=' + site + '&lab=17'), {
+    kind: 'view',
+    route: '/content',
+    search: { site, coView: 'comparisons' },
+  })
+})
+
 await test('server links use the same paths as the browser', () => {
-  const { appPaths } = addresses
+  const { appPaths, sitePaths } = addresses
+  const list = appPaths.workspace('agentur', 'kunde-de', sitePaths.comparisons)
+  const version = appPaths.workspace('agentur', 'kunde-de', sitePaths.comparison(17))
+  assert.equal(list, '/o/agentur/w/kunde-de/content/comparisons')
+  assert.equal(version, list + '/17')
+  assert.ok(registered(list) && registered(version))
   assert.equal(appPaths.run('agentur', 'kunde-de', 17), '/o/agentur/w/kunde-de/audit/runs/17')
   assert.equal(appPaths.job('agentur', 3), '/o/agentur/jobs/3')
   assert.equal(appPaths.invitation('tok'), '/invite#tok')
@@ -602,4 +685,162 @@ await test('nobody builds app addresses by hand', () => {
   scan(join(root, 'apps/server/src'), [])
   scan(join(root, 'packages/core/src'), ['addresses.ts'])
   assert.deepEqual(offenders, [])
+})
+
+// A new address must have an explicit entry. Permission checks still run per operation.
+const webAccess: Record<string, string> = {
+  '/': 'sites.list',
+  '/services': 'sites.connections',
+  '/jobs': 'runs.list',
+  '/jobs/schedules': 'automation.schedules.list',
+  '/new': 'sites.create',
+  '/account': '!account',
+  '/account/$section': '!account',
+  '/admin': '!operator',
+  '/admin/$section': '!operator',
+  '/admin/users/$user': '!operator',
+  '/admin/organizations/$team': '!operator',
+  '/admin/payments/$setup': '!operator',
+  '/admin/providers/$setup': '!operator',
+  '/operator': '!operator',
+  '/operator/$section': '!operator',
+  '/betreiber': '!operator',
+  '/betreiber/$section': '!operator',
+  '/start': '!login',
+  '/setup': '!operator',
+  '/setup/$page': '!operator',
+  '/setup/$page/$setup': '!operator',
+  '/invite': '!login',
+  '/reset': '!login',
+  '/email': '!login',
+  '/oauth/consent': '!grant',
+  '/connect/$request': '!grant',
+  '/tools': 'ai_visibility.checks backlinks.domain_checks',
+  '/tools/$tool':
+    'ai_visibility.tool_preview backlinks.preview_domain_check ai_visibility.brand_report ai_visibility.cited_domains research.ideas',
+  '/o/$org': 'sites.figures',
+  '/o/$org/clients': 'sites.customers',
+  '/o/$org/activity': 'team.activity',
+  '/o/$org/team': 'team.members',
+  '/o/$org/funds': 'team.balance',
+  '/o/$org/invoices': 'team.invoices',
+  '/o/$org/reports': 'reports.team_list',
+  '/o/$org/settings': 'sites.connections',
+  '/o/$org/settings/$section': 'sites.connections',
+  '/o/$org/settings/connections/$service': 'sites.connections',
+  '/o/$org/settings/agents/$n': 'actions.agent',
+  '/o/$org/settings/agents/keys': '!grant',
+  '/o/$org/trash': 'items.trash',
+  '/o/$org/settings/agents/connect/$program': '!grant',
+  '/o/$org/jobs': 'runs.organization.list',
+  '/o/$org/jobs/$n': 'runs.organization.get',
+  '/o/$org/schedules': 'automation.organization.list',
+  '/o/$org/checks/$n': 'ai_visibility.check backlinks.domain_check',
+  '/o/$org/w/$ws': 'sites.overview',
+  '/o/$org/w/$ws/overview/$tab': 'sites.context',
+  '/o/$org/w/$ws/audit': 'audit.overview',
+  '/o/$org/w/$ws/audit/$view': 'audit.pages',
+  '/o/$org/w/$ws/audit/findings/$rule': 'audit.finding_pages',
+  '/o/$org/w/$ws/audit/page/$page': 'audit.page',
+  '/o/$org/w/$ws/audit/runs/$n': 'audit.run',
+  '/o/$org/w/$ws/audit/runs/$n/$view': 'audit.statistics',
+  '/o/$org/w/$ws/audit/runs/$n/findings/$rule': 'audit.finding_pages',
+  '/o/$org/w/$ws/audit/runs/$n/page/$page': 'audit.page_by_id',
+  '/o/$org/w/$ws/audit/compare/$compare': 'audit.compare',
+  '/o/$org/w/$ws/actions': 'actions.tasks',
+  '/o/$org/w/$ws/actions/$view': 'actions.changes',
+  '/o/$org/w/$ws/actions/packages/$n': 'actions.task',
+  '/o/$org/w/$ws/keywords': 'keywords.list',
+  '/o/$org/w/$ws/keywords/r/$n': 'research.get',
+  '/o/$org/w/$ws/keywords/library': 'keywords.lists',
+  '/o/$org/w/$ws/keywords/trends': 'research.trends',
+  '/o/$org/w/$ws/keywords/k/$phrase': 'keywords.get',
+  '/o/$org/w/$ws/keywords/results': 'research.serps',
+  '/o/$org/w/$ws/keywords/results/$phrase': 'research.serp',
+  '/o/$org/w/$ws/keywords/results/$phrase/$view': 'research.serp_history',
+  '/o/$org/w/$ws/rankings': 'rankings.summary',
+  '/o/$org/w/$ws/rankings/losses': 'rankings.movers',
+  '/o/$org/w/$ws/rankings/losses/$phrase': 'rankings.diagnosis',
+  '/o/$org/w/$ws/local': 'local.summary',
+  '/o/$org/w/$ws/local/$n': 'local.measurement',
+  '/o/$org/w/$ws/local/maps': 'local.grids',
+  '/o/$org/w/$ws/local/maps/$n': 'local.grid',
+  '/o/$org/w/$ws/backlinks': 'backlinks.overview',
+  '/o/$org/w/$ws/backlinks/links': 'backlinks.links',
+  '/o/$org/w/$ws/backlinks/opportunities': 'backlinks.link_gaps',
+  '/o/$org/w/$ws/backlinks/opportunities/$list': 'backlinks.lost_link_tasks',
+  '/o/$org/w/$ws/backlinks/analyses/$n': 'backlinks.check',
+  '/o/$org/w/$ws/knowledge': 'knowledge.documents',
+  '/o/$org/w/$ws/knowledge/$n': 'knowledge.document',
+  '/o/$org/w/$ws/content': 'content.pages',
+  '/o/$org/w/$ws/content/page/$page': 'content.page',
+  '/o/$org/w/$ws/content/planning': 'content.plan',
+  '/o/$org/w/$ws/content/planning/$phrase': 'content.brief',
+  '/o/$org/w/$ws/content/comparisons': 'content.comparisons',
+  '/o/$org/w/$ws/content/comparisons/$n': 'content.comparison',
+  '/o/$org/w/$ws/content/compare': 'audit.site_comparison',
+  '/o/$org/w/$ws/content/compare/$page': 'audit.page_by_id',
+  '/o/$org/w/$ws/content/runs/$n': 'content.care',
+  '/o/$org/w/$ws/content/runs/$n/page/$page': 'content.page_by_id',
+  '/o/$org/w/$ws/reports': 'reports.list',
+  '/o/$org/w/$ws/reports/$n': 'reports.content',
+  '/o/$org/w/$ws/approvals': 'sites.approvals',
+  '/o/$org/w/$ws/approvals/$n': '!approve',
+  '/o/$org/w/$ws/domain': 'domains.summary',
+  '/o/$org/w/$ws/domain/$tab': 'domains.overview',
+  '/o/$org/w/$ws/competitors': 'competitors.list',
+  '/o/$org/w/$ws/competitors/studies': 'competitors.study_list competitors.study_plan',
+  '/o/$org/w/$ws/competitors/studies/$n': 'competitors.study_detail competitors.study_pages',
+  '/o/$org/w/$ws/competitors/$n': 'competitors.get',
+  '/o/$org/w/$ws/competitors/duel/$a/$b': 'competitors.duel',
+  '/o/$org/w/$ws/ai/prompts': 'ai_visibility.prompts',
+  '/o/$org/w/$ws/ai/prompts/$n': 'ai_visibility.prompt',
+  '/o/$org/w/$ws/ai/prompts/find': 'ai_visibility.prompt_suggestions',
+  '/o/$org/w/$ws/ai/prompts/find/$n': 'ai_visibility.measured_questions',
+  '/o/$org/w/$ws/ai/explorer': 'ai_visibility.explorations',
+  '/o/$org/w/$ws/ai/checker': 'ai_visibility.citations',
+  '/o/$org/w/$ws/ai/tracking': 'ai_visibility.summary',
+  '/o/$org/w/$ws/ai/tracking/topics': 'ai_visibility.topics',
+  '/o/$org/w/$ws/ai/citations': 'ai_visibility.citations',
+  '/o/$org/w/$ws/ai/citations/domains': 'ai_visibility.cited_domains',
+  '/o/$org/w/$ws/chat': '!chat',
+  '/o/$org/w/$ws/chat/$chat': '!chat',
+  '/o/$org/w/$ws/trash': 'items.trash',
+  '/o/$org/w/$ws/settings': 'sites.card',
+  '/o/$org/w/$ws/settings/$section': 'sites.update',
+  '/o/$org/w/$ws/settings/connections/$service': 'sites.connections',
+}
+const personal: Record<string, string> = {
+  '!account': 'personal account and session settings',
+  '!login': 'personal sign-in or verification',
+  '!grant': 'issue a credential or authorize a connection',
+  '!operator': 'operator setup and provider credentials',
+  '!approve': 'personal approval outside a spending mandate',
+  '!chat': 'personal conversation, which only its person reads',
+}
+
+await test('every web address has a REST capability and an MCP tool or a personal reason', () => {
+  assert.deepEqual(Object.keys(webAccess).sort(), [...pathTable].sort())
+  const rest = new Set(capabilities.capabilities.map((entry) => entry.id))
+  const mcp = new Set(capabilities.tools.flatMap((tool) => [...tool.uses.values()].map((use) => use.id)))
+  for (const [path, names] of Object.entries(webAccess)) {
+    if (personal[names]) continue
+    for (const id of names.split(' ')) {
+      assert.ok(rest.has(id), path + ' REST ' + id)
+      assert.ok(mcp.has(id), path + ' MCP ' + id)
+    }
+  }
+})
+
+await test('a study link uses the site slugs and the public run number', () => {
+  const path = addresses.appPaths.workspace('agentur', 'kunde-de', addresses.sitePaths.study(17))
+  assert.equal(path, '/o/agentur/w/kunde-de/competitors/studies/17')
+  assert.equal(addresses.sitePaths.study(), '/competitors/studies')
+})
+
+await test('a broken search in a bookmark does not hide rankings on every reload', () => {
+  const read = (term: string) =>
+    fromPath('/o/agentur/w/kunde-de/rankings', new URLSearchParams('view=keywords&q=' + term), book())
+  assert.equal(read('a%00b').state?.search.kwText, undefined)
+  assert.equal(read('rad').state?.search.kwText, 'rad')
 })

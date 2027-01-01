@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { SpendingRequest } from '@crawlfoundry/contracts/access-requests'
 import { canAdminister, type TeamView } from '@crawlfoundry/contracts/organization'
-import { Button, Dialog, TextArea } from '@crawlfoundry/ui'
+import { StepDialog, TextArea } from '@crawlfoundry/ui'
 import { spendingApi } from './team-spending-api.ts'
 import { errorLabel, RequestError } from './api.ts'
 import type { Label } from './messages.ts'
@@ -109,89 +109,80 @@ export function SpendingDecisionDialog({
   const dismiss = () => {
     if (!submitting.current) close()
   }
-  return (
-    <Dialog
-      title={t(action === 'approve' ? 'rqApproveFor' : 'rqDeclineFor', { name })}
-      close={dismiss}
-      closeLabel={t('close')}
-    >
-      <form
-        className="tm-dialog stack"
-        onSubmit={(event) => {
-          event.preventDefault()
-          submit()
-        }}
-      >
-        <div className="tm-scroll">
-          <fieldset className="stack" disabled={busy}>
-            <div className="stack compact">
-              <strong>
-                <bdi>{name}</bdi>
-              </strong>
-              <span>{spendingWish(page, request)}</span>
-              {request.reason && (
-                <q className="sub">
-                  <bdi>{request.reason}</bdi>
-                </q>
-              )}
-              <span className="sub">
-                {current.mode === 'limited'
-                  ? t('spNow', {
-                      limit: euro(current.maximumCents, locale),
-                      spent: euro(spentCents, locale),
-                    })
-                  : t('spNowNone')}
-              </span>
-            </div>
-            {action === 'approve' ? (
-              <>
-                <SpendingField
-                  value={draft}
-                  update={setDraft}
-                  most={most}
-                  without
-                  hint={
-                    own === Infinity ? t('spApproveHint') : t('tmSpendOwn', { limit: euro(own, locale) })
-                  }
-                  t={t}
-                  locale={locale}
-                />
-                {spending && !more && <p role="alert">{t('spApproveLess')}</p>}
-              </>
-            ) : (
-              <>
-                <TextArea
-                  label={t('rqReason')}
-                  value={reason}
-                  change={setReason}
-                  rows={2}
-                  maxLength={280}
-                />
-                <p className="sub">{t('rqDeclineHint', { name })}</p>
-              </>
+  const steps = [
+    {
+      id: 'decision',
+      label: t(action === 'approve' ? 'rqApprove' : 'rqDecline'),
+      content: (
+        <>
+          <div className="stack compact">
+            <strong>
+              <bdi>{name}</bdi>
+            </strong>
+            <span>{spendingWish(page, request)}</span>
+            {request.reason && (
+              <q className="sub">
+                <bdi>{request.reason}</bdi>
+              </q>
             )}
-          </fieldset>
-        </div>
-        {failure && (
-          <p className="tm-failure" role="alert">
-            {t(failure)}
-          </p>
-        )}
-        <div className="actions end">
-          <Button disabled={busy} onClick={dismiss}>
-            {t('cancel')}
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={!valid || busy}
-            className={action === 'decline' ? 'tm-destructive' : ''}
-            icon={busy ? 'loading' : undefined}
-          >
-            {t(action === 'approve' ? 'rqApprove' : 'rqDecline')}
-          </Button>
-        </div>
-      </form>
-    </Dialog>
+            <span className="sub">
+              {current.mode === 'limited'
+                ? t('spNow', {
+                    limit: euro(current.maximumCents, locale),
+                    spent: euro(spentCents, locale),
+                  })
+                : t('spNowNone')}
+            </span>
+          </div>
+          {action === 'approve' ? (
+            <>
+              <SpendingField
+                value={draft}
+                update={setDraft}
+                most={most}
+                without
+                hint={
+                  own === Infinity ? t('spApproveHint') : t('tmSpendOwn', { limit: euro(own, locale) })
+                }
+                t={t}
+                locale={locale}
+              />
+              {spending && !more && <p role="alert">{t('spApproveLess')}</p>}
+            </>
+          ) : (
+            <>
+              <TextArea
+                label={t('rqReason')}
+                value={reason}
+                change={setReason}
+                rows={2}
+                maxLength={280}
+              />
+              <p className="sub">{t('rqDeclineHint', { name })}</p>
+            </>
+          )}
+          {failure && (
+            <p className="tm-failure" role="alert">
+              {t(failure)}
+            </p>
+          )}
+        </>
+      ),
+    },
+  ]
+  return (
+    <StepDialog
+      title={t(action === 'approve' ? 'rqApproveFor' : 'rqDeclineFor', { name })}
+      closeLabel={t('close')}
+      close={dismiss}
+      busy={busy}
+      steps={steps}
+      finish={{
+        label: t(action === 'approve' ? 'rqApprove' : 'rqDecline'),
+        ready: valid,
+        className: action === 'decline' ? 'tm-destructive' : undefined,
+        run: submit,
+      }}
+    />
   )
 }

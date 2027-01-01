@@ -4,7 +4,7 @@ import { Fault } from './access.ts'
 // A person, or a connection inside one call with its area and right. The database decides
 // which areas are open (app.grant_opening). Keys of one website stay out.
 export function personOrGrant(actor: Principal) {
-  if (actor.kind === 'own_agent') throw new Fault('forbidden')
+  if (actor.kind === 'own_agent' || actor.kind === 'chat') throw new Fault('forbidden')
   if (actor.kind !== 'session' && !(actor.area && actor.right)) throw new Fault('forbidden')
 }
 
@@ -21,7 +21,8 @@ export async function partOf<T>(
   } catch (error) {
     const known = error instanceof Fault || error instanceof StorageError
     // A run identifies itself with the capability and area together (app.own_agent).
-    const closed = actor.kind === 'own_agent' ? ['forbidden', 'unauthorized'] : ['forbidden']
+    const closed =
+      actor.kind === 'own_agent' || actor.kind === 'chat' ? ['forbidden', 'unauthorized'] : ['forbidden']
     if (!known || !closed.includes(error.code)) throw error
     return noRight
   }

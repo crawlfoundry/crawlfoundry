@@ -1,11 +1,12 @@
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import { Cents, OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import { AgentModelPrice } from '@crawlfoundry/contracts/agent-model-catalog'
 import { PagePath, PublicHttpsOrigin } from '@crawlfoundry/contracts/fetch'
 import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
 import {
   AnalysisInput,
+  AnalysisPages,
   AnalysisRun,
   StatementArea,
   Statements,
@@ -93,7 +94,8 @@ export const Plan = z.strictObject({
   groups: AnalysisInput.shape.groups,
   audit: z.uuid(),
   origin: PublicHttpsOrigin,
-  paths: z.array(PagePath).min(1).max(100),
+  pages: AnalysisPages.optional(),
+  paths: z.array(PagePath).min(1).max(500),
   price: AgentModelPrice,
   rate: DecimalAmount,
   maximumCents: z.int().positive(),
@@ -127,10 +129,11 @@ export function queue(tx: Tx, s: Scope, id: string, plan: Plan) {
     sql`jobs.queue_knowledge(${s.site},${id}::uuid,${JSON.stringify(plan)}::jsonb)`,
   )
 }
+const StoredRun = AnalysisRun.extend({ maximumCents: Cents })
 export function status(tx: Tx, s: Scope, id?: string, ended = false) {
   return value(
     tx,
-    AnalysisRun.nullable(),
+    StoredRun.nullable(),
     sql`jobs.knowledge_status(${s.site},${id ?? null}::uuid,${ended})`,
   )
 }

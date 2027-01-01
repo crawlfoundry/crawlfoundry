@@ -1,14 +1,6 @@
 // AI answers from the balance at Crawl Foundry: a schedule of an installation buys at two suppliers
 // through one link. Two real databases, a relay on loopback, simulated suppliers, no purchases.
 import assert from 'node:assert/strict'
-import { priceProof } from '../../packages/core/src/agent-model-catalog.ts'
-import { installAgentCatalog } from './action-agent-fixture.ts'
-import type { OpenReply } from '@crawlfoundry/contracts/connect-link'
-import type { TextPreview } from '@crawlfoundry/contracts/connect-installation'
-import { companyBriefs } from '@crawlfoundry/core/company-brief'
-import { reviewAnswers } from '@crawlfoundry/core/review-answers'
-import { storeBusiness } from '../business-rows.ts'
-import { answer, auto, click, useful, written } from './company-brief-fixture.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
@@ -16,60 +8,43 @@ import { test } from 'node:test'
 import { serve } from '@hono/node-server'
 import { z } from 'zod'
 import { Cents } from '@crawlfoundry/contracts/access'
+import type { TextPreview } from '@crawlfoundry/contracts/connect-installation'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
 import { visibilityRunCents } from '@crawlfoundry/contracts/visibility'
-import { automationService, policy, storeDocument, visibilityService } from '@crawlfoundry/core'
-import { connectCloudService } from '@crawlfoundry/core/connect-cloud'
+import * as core from '@crawlfoundry/core'
 import { agentReadiness } from '@crawlfoundry/core/agents'
+import { companyBriefs } from '@crawlfoundry/core/company-brief'
+import { connectCloudService } from '@crawlfoundry/core/connect-cloud'
 import { agentLink, connectService, linkUpkeep } from '@crawlfoundry/core/connect-installation'
-import {
-  installationMeter,
-  installationVisibility,
-  providerHub,
-  providerKey,
-} from '@crawlfoundry/core/provider-settings'
+import { operatorBoardService } from '@crawlfoundry/core/operator-board'
+import * as supply from '@crawlfoundry/core/provider-settings'
 import { finishPurchases } from '@crawlfoundry/core/purchase-stop'
+import { reviewAnswers } from '@crawlfoundry/core/review-answers'
 import { reconcileAutomationCompletions, runAutomationPlannerTick } from '@crawlfoundry/core/worker'
-import {
-  readSpending,
-  agents,
-  organizations,
-  company,
-  connectLinks,
-  connectInstallation,
-  listScopes,
-  openDatabase,
-  type Database,
-} from '@crawlfoundry/database'
-import { invoiceEvidence } from '../../packages/database/src/maintenance-invoice.ts'
-import { relayPost } from '../../packages/core/src/connect-relay/endpoint.ts'
+import * as database from '@crawlfoundry/database'
+import { createRelay } from '../../apps/server/src/connect-relay.ts'
+import { priceProof } from '../../packages/core/src/agent-model-catalog.ts'
 import { relayConfig } from '../../packages/core/src/connect-relay/config.ts'
-import { exportKey, identity } from '../../packages/core/src/connect-relay/signature.ts'
+import { relayPost } from '../../packages/core/src/connect-relay/endpoint.ts'
 import { supplierAccount } from '../../packages/core/src/connect-relay/supplier.ts'
 import type { ProviderRequest } from '../../packages/core/src/providers/provider-http.ts'
-import { createRelay } from '../../apps/server/src/connect-relay.ts'
+import { invoiceEvidence } from '../../packages/database/src/maintenance-invoice.ts'
+import { storeBusiness } from '../business-rows.ts'
 import { priceReply } from '../dataforseo-rates.ts'
 import { setup } from '../setup.ts'
 import { distantTime, visibilityChat, visibilityOverview } from '../visibility-suppliers.ts'
+import { installAgentCatalog } from './action-agent-fixture.ts'
+import { answer, auto, click, useful, written } from './company-brief-fixture.ts'
 import { crashAfterAnswers } from './connect-answer-crash.ts'
 import { finishedCheck } from './connect-check-fixture.ts'
-import { connectCloud, releaseTexts, value } from './connect-link-fixture.ts'
-import { monthlyBill } from './connect-linked-fixture.ts'
-import { analysisSite, checkKnowledgeGroups, checkKnowledgeLimit } from './knowledge-analysis-fixture.ts'
+import { connectCloud, value } from './connect-link-fixture.ts'
+import { monthlyBill, relaySettings } from './connect-linked-fixture.ts'
+import { reviewReply } from './connect-text-fixture.ts'
+import { connectQuestions, questionAnswer } from './keyword-discovery-fixture.ts'
+import * as groups from './knowledge-analysis-fixture.ts'
 
 const signal = new AbortController().signal
-const secret = identity()
-const cloudOrigin = 'https://app.crawlfoundry.com'
-const config = relayConfig({
-  cloud: cloudOrigin,
-  key: exportKey(secret.privateKey),
-  nextPublicKey: null,
-  priceVersion: 2,
-  eurPerUsd: '0.9',
-  rateValidUntil: '2099-01-01',
-  dataforseo: { login: 'test@example.com', password: 'not-real' },
-  openrouter: { apiKey: 'simulated-simulated' },
-})
+const config = relayConfig({ ...relaySettings, openrouter: { apiKey: 'simulated-simulated' } })
 const Chat = z.object({ model: z.string(), messages: z.array(z.object({ content: z.string() })) })
 
 await test('AI answers through Connect', async (suite) => {
@@ -77,11 +52,11 @@ await test('AI answers through Connect', async (suite) => {
   const cloud = stack.use(await connectCloud())
   const own = stack.use(await setup())
   const { org, owner } = cloud.fixture
-  const cloudDb = await openDatabase({
+  const cloudDb = await database.openDatabase({
     url: cloud.urls.app,
     role: 'app',
     epoch: cloud.epoch,
-    policy,
+    policy: core.policy,
     serviceMode: 'cloud',
   })
   stack.defer(() => cloudDb.close())
@@ -90,7 +65,6 @@ await test('AI answers through Connect', async (suite) => {
     [org, owner.subject],
   )
   await cloud.admin.query('SELECT billing.set_connect_supply_limit(5000,$1)', ['test'])
-  // One agreement for each supplier. Only then may the installation keep the answers.
   for (const supplier of ['dataforseo', 'openrouter'] as const)
     await cloud.admin.query(
       `INSERT INTO billing.supplier_agreement(epoch,channel,supplier,account_hash,products,uses,reference,evidence_hash,starts_at,created_at)
@@ -98,8 +72,8 @@ await test('AI answers through Connect', async (suite) => {
       [cloud.epoch, supplier, config.accounts[supplier], 'e'.repeat(64)],
     )
 
-  // Both suppliers. Every paid request is one entry.
   const paid: string[] = []
+  const questions = { answer: '', calls: 0 }
   const textCalls: string[] = []
   let knowledge: ((body: string) => Promise<string>) | undefined
   let missingReceipt = false
@@ -110,6 +84,8 @@ await test('AI answers through Connect', async (suite) => {
     if (request.url.endsWith('user_data')) return Promise.resolve(priceReply(1000))
     const body: unknown = JSON.parse(request.body ?? 'null')
     if (request.url.endsWith('chat/completions')) {
+      if (request.body?.includes('Suggest up to ten short search queries'))
+        return questionAnswer(questions)
       if (knowledge && request.body?.includes('Collect facts about a company'))
         return knowledge(request.body)
       if (request.body?.includes('describe_company') || request.body?.includes('answer_review')) {
@@ -123,27 +99,7 @@ await test('AI answers through Connect', async (suite) => {
         textCalls.push(request.body)
         if (input.max_tokens === 1200) return Promise.resolve(answer(useful))
         assert.equal(input.max_tokens, 1000)
-        return Promise.resolve(
-          JSON.stringify({
-            id: 'sim-review-' + textCalls.length,
-            choices: [
-              {
-                message: {
-                  tool_calls: [
-                    {
-                      id: 'one',
-                      function: {
-                        name: 'answer_review',
-                        arguments: JSON.stringify({ usable: true, answer: reviewText }),
-                      },
-                    },
-                  ],
-                },
-              },
-            ],
-            usage: { prompt_tokens: 120, completion_tokens: 10, cost: 0.002 },
-          }),
-        )
+        return Promise.resolve(reviewReply('sim-review-' + textCalls.length, reviewText))
       }
       const { model, messages } = Chat.parse(body)
       paid.push(model + ' ' + messages.at(-1)!.content)
@@ -156,11 +112,12 @@ await test('AI answers through Connect', async (suite) => {
   const relay = createRelay({
     config,
     db: cloudDb,
-    store: connectLinks.relayStore(cloudDb),
+    store: database.connectLinks.relayStore(cloudDb),
     supplier: supplierAccount(config, supplier),
     patience: 400,
   })
   // Drops the reply of the next purchase after the relay has carried it out.
+  const legacy = { active: false }
   let lose = false
   let lost = 0
   let hold: ((reply: Response) => Promise<void>) | undefined
@@ -169,6 +126,7 @@ await test('AI answers through Connect', async (suite) => {
     hostname: '127.0.0.1',
     fetch: async (request: Request) => {
       const text = await request.clone().text()
+      if (legacy.active && text.includes('"knowledgeParts"')) return new Response(null, { status: 400 })
       const reply = await relay.app.fetch(request)
       if (hold) await hold(reply)
       if (!lose || !text.includes('"action":"send"')) return reply
@@ -182,7 +140,7 @@ await test('AI answers through Connect', async (suite) => {
   const address = 'http://127.0.0.1:' + String((server.address() as AddressInfo).port)
   const before = { relay: process.env.CF_CONNECT_RELAY, keys: process.env.CF_CONNECT_RELAY_KEYS }
   process.env.CF_CONNECT_RELAY = address
-  process.env.CF_CONNECT_RELAY_KEYS = secret.publicKey
+  process.env.CF_CONNECT_RELAY_KEYS = config.identity.publicKey
   stack.defer(() => {
     if (before.relay === undefined) delete process.env.CF_CONNECT_RELAY
     else process.env.CF_CONNECT_RELAY = before.relay
@@ -190,14 +148,13 @@ await test('AI answers through Connect', async (suite) => {
     else process.env.CF_CONNECT_RELAY_KEYS = before.keys
   })
 
-  // The installation.
   const { a, org: team, owner: operator } = own.fixture
   await own.admin.query('UPDATE app.installation SET operator_id=$1', [operator.subject])
   const worker = await own.worker()
   stack.defer(() => worker.close())
   const connectionKey = randomBytes(32)
-  const access = { keys: [secret.publicKey], cloud: cloudOrigin, post: relayPost(address) }
-  const hub = providerHub(own.app, connectionKey)
+  const access = { keys: [config.identity.publicKey], cloud: config.cloud, post: relayPost(address) }
+  const hub = supply.providerHub(own.app, connectionKey)
   const service = connectService(
     own.app,
     connectionKey,
@@ -205,16 +162,19 @@ await test('AI answers through Connect', async (suite) => {
     async () => void (await hub.refresh()),
     { access, ticket: undefined },
   )
-  const upkeep = linkUpkeep(worker, providerKey(connectionKey), access)
+  const upkeep = linkUpkeep(worker, supply.providerKey(connectionKey), access)
   const payer = connectCloudService(cloudDb)
-  const process1 = (db: Database) => {
-    const ai = visibilityService(db)
-    const apply = () => ai.configure(installationVisibility(hub.profile()), installationMeter(db))
+  const process1 = (db: database.Database) => {
+    const ai = core.visibilityService(db)
+    const apply = () =>
+      ai.configure(supply.installationVisibility(hub.profile()), supply.installationMeter(db))
     apply()
     return { ai, apply }
   }
   const { ai, apply } = process1(own.app)
-  const plans = automationService(own.app, undefined, undefined, undefined, ai.scheduleTerms)
+  const unsubscribe = hub.subscribe(apply)
+  stack.defer(() => void unsubscribe())
+  const plans = core.automationService(own.app, undefined, undefined, undefined, ai.scheduleTerms)
   const page = async () => {
     const view = await ai.schedulePage(operator, a)
     assert.ok(view)
@@ -230,7 +190,6 @@ await test('AI answers through Connect', async (suite) => {
     assert.fail('the run did not end')
   }
   const due = async () => {
-    // As in the worker: a schedule only goes on after its last run is closed.
     await reconcileAutomationCompletions(worker)
     await own.admin.query(
       "UPDATE jobs.automation_schedule SET next_run_at=(extract(epoch FROM clock_timestamp())*1000)::bigint-3600000 WHERE tool_kind='visibility'",
@@ -249,7 +208,7 @@ await test('AI answers through Connect', async (suite) => {
   const balance = () =>
     value<number>(cloud.admin, 'balance::int FROM billing.wallet WHERE organization_id=$1', [org])
   const ask = (text: string) =>
-    storeDocument(own.app, operator, a, {
+    core.storeDocument(own.app, operator, a, {
       id: DocumentId.parse(randomUUID()),
       version: null,
       maximumCents: 0,
@@ -257,8 +216,16 @@ await test('AI answers through Connect', async (suite) => {
       body: { kind: 'prompt', text, brand: 'GartenHaus', market: 'DE', language: 'de', tracked: true },
     })
 
+  const sources = () => core.guidedSetup(own.app, hub, service).sources(operator)
+  const funds = () =>
+    value(
+      cloud.admin,
+      'jsonb_build_array(balance,reserved) FROM billing.wallet WHERE organization_id=$1',
+      [org],
+    )
   let link = ''
   await suite.test('without own keys the answers come from the balance at once', async () => {
+    assert.partialDeepStrictEqual((await sources()).offers, { texts: false, agents: false })
     const started = await service.act(operator, { action: 'start' })
     const id = started.view.attempt?.url.slice(-36)
     assert.ok(id)
@@ -276,8 +243,11 @@ await test('AI answers through Connect', async (suite) => {
       ['connect', 'connect', false],
     )
     await hub.refresh()
-    assert.deepEqual([hub.linked(), hub.checkAccount(team)], [true, undefined])
-    apply()
+    assert.ok(hub.linked())
+    const checks = hub.checkAccount(team)
+    assert.ok(checks?.ai && checks.relay)
+    assert.equal(checks.links, false)
+    assert.equal(checks.send, undefined)
     const { offers, payer: pays } = await page()
     assert.equal(pays, 'operator')
     assert.deepEqual(offers.map((o) => [o.provider, o.via]).sort(), [
@@ -305,7 +275,7 @@ await test('AI answers through Connect', async (suite) => {
     assert.equal(shared.issue, null)
     const chosen = (await page()).offers.filter((o) => providers.some((p) => p === o.provider))
     const limit = visibilityRunCents(chosen, 2).advised
-    const [scope] = await own.app.read(operator, (tx) => listScopes(tx, a))
+    const [scope] = await own.app.read(operator, (tx) => database.listScopes(tx, a))
     assert.ok(scope)
     const day = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10)
     await plans.createSchedule({ ...operator, expectedAccess: scope.stamp }, a, {
@@ -322,8 +292,11 @@ await test('AI answers through Connect', async (suite) => {
       capPerRunCents: Cents.parse(limit),
       capPerMonthCents: Cents.parse(3000),
     })
+    assert.partialDeepStrictEqual((await page()).schedule, {
+      toolKind: 'visibility',
+      scope: { kind: 'visibility', prompts: 'tracked', providers: [...providers] },
+    })
     const start = await balance()
-    // The first reply never arrives. The same part is asked for again.
     lose = true
     await due()
     await finish()
@@ -345,10 +318,14 @@ await test('AI answers through Connect', async (suite) => {
     assert.ok(closed.every((o) => o.state === 'complete'))
     const charged = closed.reduce((sum, o) => sum + (o.charged ?? 0), 0)
     assert.equal(run.costCents, charged, 'both books show the same amount')
+    const period = { from: Date.now() - 86400000, until: Date.now() + 86400000 }
+    const report = await operatorBoardService(own.app).figures(operator, period)
+    const rows = report.products.map((r) => [r.channel, r.product, r.supplierCents, r.marginCents])
+    assert.deepEqual(rows, [['selfhost', 'connect', charged, -charged]])
+    assert.equal(report.total.supplierCents, charged)
     assert.equal(await balance(), start - charged)
     const view = await service.view(operator)
     assert.equal(view.organizations.find((o) => o.id === team)?.usedCents, charged)
-    // Two suppliers, one run on the bill of the month.
     const { lines, cents } = await monthlyBill(own)
     assert.partialDeepStrictEqual(lines, [{ service: 'visibility', basis: 'platform', count: 1 }])
     assert.deepEqual([lines.length, cents], [1, charged])
@@ -410,7 +387,6 @@ await test('AI answers through Connect', async (suite) => {
         )
         .filter((o) => o.source === source).length
     assert.equal(await report(), 0)
-    // The same answer from an own account is on the invoice of its supplier.
     await own.admin.query('BEGIN')
     try {
       // A domain check of the own account in the same period stays on that invoice.
@@ -423,10 +399,10 @@ await test('AI answers through Connect', async (suite) => {
     }
   })
 
-  await suite.test('the link never opens agent runs, they keep the own key', async () => {
+  await suite.test('without an agent agreement the link leaves agents on the own key', async () => {
     await own.admin.query(`SELECT set_config('cf.epoch',$1,false),set_config('cf.policy',$2,false)`, [
       own.epoch,
-      policy,
+      core.policy,
     ])
     const { rows } = await own.admin.query(
       `SELECT billing.connect_link_live(g) AS live,billing.connect_ceiling(g,$1) AS agents
@@ -434,7 +410,7 @@ await test('AI answers through Connect', async (suite) => {
       [team, link],
     )
     assert.deepEqual(rows, [{ live: true, agents: null }])
-    const source = await own.app.read(operator, (tx) => agents.readiness(tx, team))
+    const source = await own.app.read(operator, (tx) => database.agents.readiness(tx, team))
     assert.equal(source.source.kind, 'own_key')
   })
 
@@ -445,8 +421,7 @@ await test('AI answers through Connect', async (suite) => {
       const count = (state: string) =>
         value<number>(own.admin, 'count(*)::int FROM jobs.visibility_ask WHERE state=$1', [state])
       const [delivered, unresolved] = [await count('delivered'), await count('unresolved')]
-      // The same database under its own name, as in a process of its own.
-      const db = Object.create(own.app) as Database
+      const db = Object.create(own.app) as database.Database
       const first = process1(db)
       await due()
       let stopped: Promise<void> | undefined
@@ -489,9 +464,8 @@ await test('AI answers through Connect', async (suite) => {
     })
     const { sending } = interrupted
     assert.equal(paid.length, sending)
-    // Another process takes over after the lease expires, then looks for missing receipts.
     await own.admin.query(
-      'UPDATE data.visibility_run SET started_at=started_at-300000,sent_at=sent_at-300000 WHERE finished_at IS NULL',
+      'UPDATE data.visibility_run SET started_at=started_at-600000,sent_at=sent_at-600000 WHERE finished_at IS NULL',
     )
     await ai.runDue(signal)
     await own.admin.query('UPDATE jobs.supplier_lane SET paused_until=NULL,strikes=0')
@@ -531,22 +505,26 @@ await test('AI answers through Connect', async (suite) => {
   await suite.test('text purchases require a signed offer and a separate agreement', async (t) => {
     const briefs = companyBriefs(own.app, { hub, connect: service, automatic: true })
     const preview = () => briefs.read(operator, a, { selection: auto })
-    const before = await preview()
-    assert.equal(before.offer, null)
+    assert.equal((await preview()).offer, null)
     const client = await service.textClient(link)
     assert.ok(client)
     const price = await client.price(['0.01'])
     assert.ok('maximumCents' in price)
-    const open = () =>
+    assert.ok(!('knowledgeParts' in price))
+    const unit = price.maximumCents[0]!
+    const open = (operation: string = randomUUID(), usd = '0.01', maximumCents = unit) =>
       client.open({
-        operation: randomUUID(),
+        operation,
         product: 'text',
         supplier: 'openrouter',
-        usd: '0.01',
+        usd,
         priceVersion: price.priceVersion,
-        maximumCents: price.maximumCents[0]!,
+        maximumCents,
       })
+    const untouched = await funds()
     assert.deepEqual(await open(), { state: 'refused', reason: 'blocked' })
+    assert.deepEqual(await funds(), untouched)
+    assert.ok((await client.status()).rights.every(({ right }) => right.product !== 'text'))
     await cloud.admin.query(
       `INSERT INTO app.provider_setting(kind,settings,sealed,version,grant_id,updated_at,tested_at,test_outcome)
        VALUES('openrouter',$1,'simulation-only',1,gen_random_uuid(),1,2,'ok')`,
@@ -558,20 +536,16 @@ await test('AI answers through Connect', async (suite) => {
       VALUES($1,'connect','openrouter',$2,ARRAY['text'],ARRAY['wallet','connect','app','export'],'texts',$3,1,billing.now_ms())`,
       [cloud.epoch, config.accounts.openrouter, 'a'.repeat(64)],
     )
-    assert.deepEqual(await open(), { state: 'refused', reason: 'blocked' }, 'agreement alone')
-    assert.ok((await client.status()).rights.every(({ right }) => right.product !== 'text'))
-    await releaseTexts(cloud.admin)
-    await service.act(operator, { action: 'refresh' })
-    assert.equal((await preview()).offer, null, 'the installation also needs a release')
-    await releaseTexts(own.admin)
     const status = await client.status()
-    await connectInstallation.storeStatus(own.app, link, {
+    assert.ok(status.rights.some(({ right }) => right.product === 'text'))
+    await database.connectInstallation.storeStatus(own.app, link, {
       ...status,
       products: status.products.filter((p) => p.product !== 'text'),
       rights: status.rights.filter((r) => r.right.product !== 'text'),
     })
     assert.equal((await preview()).offer, null)
     await service.act(operator, { action: 'refresh' })
+    assert.partialDeepStrictEqual((await sources()).offers, { texts: true, agents: false })
     await t.test(
       'status, models and price share eight seconds even if the price never arrives',
       async (ctx) => {
@@ -628,15 +602,9 @@ await test('AI answers through Connect', async (suite) => {
     assert.equal((await blocked.read(operator, a, { selection: auto })).offer, null)
     const large = await client.price(['15'])
     assert.ok('maximumCents' in large)
+    assert.equal(large.priceVersion, price.priceVersion)
     assert.deepEqual(
-      await client.open({
-        operation: randomUUID(),
-        product: 'text',
-        supplier: 'openrouter',
-        usd: '15',
-        maximumCents: large.maximumCents[0]!,
-        priceVersion: large.priceVersion,
-      }),
+      await open(randomUUID(), '15', large.maximumCents[0]),
       { state: 'refused', reason: 'blocked' },
       'one link cannot reserve over a quarter of the shared limit',
     )
@@ -714,7 +682,7 @@ await test('AI answers through Connect', async (suite) => {
     const second = randomUUID()
     await cloud.admin.query("SELECT set_config('cf.epoch',$1,false),set_config('cf.policy',$2,false)", [
       cloud.epoch,
-      policy,
+      core.policy,
     ])
     await cloud.admin.query(
       `INSERT INTO billing.connect_grant(id,side,organization_id,approver,incarnation,epoch,installation,
@@ -736,21 +704,20 @@ await test('AI answers through Connect', async (suite) => {
     for (let n = 0; n < 3; n++) {
       const operation = randomUUID()
       missing.push(operation)
-      const ordered: z.infer<typeof OpenReply> = await client.open({
-        operation,
-        product: 'text',
-        supplier: 'openrouter',
-        usd,
-        maximumCents: terms.maximumCents,
-        priceVersion: price.priceVersion,
-      })
-      assert.equal(ordered.state, 'open')
+      assert.equal((await open(operation, usd, terms.maximumCents)).state, 'open')
       assert.equal(
         (await client.sendText(operation, 'text/brief', { ...body, priceHash: '0'.repeat(64) })).state,
         'refused',
       )
       assert.equal((await client.sendText(operation, 'text/brief', body)).state, 'pending')
     }
+    const ready = database.connectLinks.relayStore(cloudDb).ready
+    const sales = await value<string[]>(
+      cloud.admin,
+      'array_agg(id) FROM billing.connect_sale WHERE operation_id=ANY($1::uuid[])',
+      [missing],
+    )
+    for (const id of sales) assert.equal(await ready(id), true)
     await cloud.admin.query(
       `UPDATE billing.connect_part p SET review_at=1,sent_at=$1 FROM billing.connect_sale s
        WHERE s.id=p.sale_id AND s.operation_id=ANY($2::uuid[])`,
@@ -758,7 +725,12 @@ await test('AI answers through Connect', async (suite) => {
     )
     assert.equal(await lossesOk(second, day + 239999), true)
     assert.equal(await lossesOk(second, day + 240001), false)
+    const allowed = (product: string) =>
+      value(cloud.admin, 'billing.connect_losses_ok($1,$2,$3)', [second, day + 240001, product])
+    for (const product of ['visibility', 'visibility_app', 'marketLinks', 'text', 'agent'])
+      assert.equal(await allowed(product), product !== 'text' && product !== 'agent', product)
     await relay.sweep(day + 240001)
+    for (const id of sales) assert.equal(await ready(id), false)
     for (const operation of missing) {
       const closed = await client.close(operation)
       assert.ok(closed.state === 'unresolved' && closed.chargedCents === 0)
@@ -803,8 +775,14 @@ await test('AI answers through Connect', async (suite) => {
     assert.deepEqual(await write(), { status: 'failed', free: true })
     assert.equal(await balance(), initial - 1)
     await t.test('only costly unusable answers count, up to 20 across links in a UTC day', async () => {
+      // An answer above its maximum price counts only against its own connection.
+      const over = `count(*)::int FROM billing.connect_part WHERE state='failed' AND cost_usd>maximum_usd`
+      assert.equal(await value<number>(cloud.admin, over), 1)
       await cloud.admin.query('BEGIN')
       try {
+        await cloud.admin.query(
+          "UPDATE billing.connect_part SET cost_usd=maximum_usd WHERE state='failed'",
+        )
         await cloud.admin.query(`INSERT INTO billing.connect_part(sale_id,n,request_hash,path,tags,
           maximum_usd,state,sent_at,closed_at,cost_usd)
           SELECT p.sale_id,nr,p.request_hash,p.path,p.tags,p.maximum_usd,p.state,p.sent_at,p.closed_at,
@@ -813,7 +791,7 @@ await test('AI answers through Connect', async (suite) => {
           WHERE s.product='text' AND p.state='failed' AND p.cost_usd>0`)
         assert.equal(await lossesOk(second, Date.now()), true)
         await cloud.admin.query(
-          "UPDATE billing.connect_part SET cost_usd=0.002 WHERE n=20 AND path='text/review'",
+          "UPDATE billing.connect_part SET cost_usd=maximum_usd WHERE n=20 AND path='text/review'",
         )
         assert.equal(await lossesOk(second, Date.now()), false)
         assert.equal(await lossesOk(link, Date.now() + 86400000), true)
@@ -870,7 +848,7 @@ await test('AI answers through Connect', async (suite) => {
       "id FROM jobs.company_brief WHERE source='document' AND settled_at IS NULL",
     )
     assert.equal(
-      (await connectInstallation.due(worker)).some((o) => o.id === pending),
+      (await database.connectInstallation.due(worker)).some((o) => o.id === pending),
       false,
     )
     await cloud.admin.query('UPDATE billing.connect_sale SET touched_at=1 WHERE operation_id=$1', [
@@ -890,9 +868,11 @@ await test('AI answers through Connect', async (suite) => {
     await own.admin.query(
       'UPDATE jobs.company_brief SET created_at=created_at-610000 WHERE settled_at IS NULL',
     )
-    await company.closeBriefs(worker)
+    await database.company.closeBriefs(worker)
     assert.ok(
-      (await connectInstallation.due(worker)).some((o) => o.id === pending && o.text === 'brief'),
+      (await database.connectInstallation.due(worker)).some(
+        (o) => o.id === pending && o.text === 'brief',
+      ),
     )
     await Promise.all([upkeep(), upkeep()])
     await upkeep()
@@ -912,12 +892,14 @@ await test('AI answers through Connect', async (suite) => {
     assert.equal(await balance(), initial - 4)
     assert.equal(textCalls.length, 5)
     assert.equal(await direct(), prior)
+    const after = await funds()
     assert.deepEqual(await open(), { state: 'refused', reason: 'blocked' })
+    assert.deepEqual(await funds(), after)
   })
 
-  await suite.test('knowledge collects each group once and rounds the whole order once', async () => {
+  await suite.test('knowledge collects each group once and rounds the whole order once', async (t) => {
     const system = { app: own.app, admin: own.admin, worker, a, owner: operator }
-    const site = await analysisSite(system, { hub, connect: service })
+    const site = await groups.analysisSite(system, { hub, connect: service })
     knowledge = site.answer
     await site.pages(['/', ...Array.from({ length: 20 }, (_, i) => '/page-' + i)])
     assert.equal((await site.service.preview(operator, a, {})).offer, null)
@@ -927,24 +909,43 @@ await test('AI answers through Connect', async (suite) => {
       FROM billing.supplier_agreement WHERE reference='texts'`)
     await service.act(operator, { action: 'refresh' })
     const start = await balance()
-    const bad = await checkKnowledgeGroups(
-      site,
-      system,
-      own.fixture.b,
-      () => {
-        lose = true
-      },
-      cloud.admin,
-    )
+    await t.test('a comparison preview keeps the full balance available', async () => {
+      await groups.comparisonQuote(system, { hub, connect: service })
+      assert.equal(await balance(), start)
+    })
+    const interrupt = () => {
+      lose = true
+    }
+    const bad = await groups.checkKnowledgeGroups(site, system, own.fixture.b, interrupt, cloud.admin)
     assert.equal(await balance(), start - 3)
-    const view = await own.app.read(operator, (tx) => readSpending(tx, team, { zone: 'Europe/Berlin' }))
+    const view = await own.app.read(operator, (tx) =>
+      database.readSpending(tx, team, { zone: 'Europe/Berlin' }),
+    )
     assert.equal(view.tools.find(({ tool }) => tool === 'websiteAnalysis')?.cents, 3)
-    await checkKnowledgeLimit(cloud.admin, bad, link)
+    await groups.checkKnowledgeLimit(cloud.admin, bad, link)
     site.model.content = '{"items":[]}'
     assert.partialDeepStrictEqual(await site.run(), { state: 'completed', proposed: 0, chargedCents: 1 })
     assert.partialDeepStrictEqual(await site.run(), { reused: 21, chargedCents: 0 })
     assert.equal(await balance(), start - 4)
+
+    await groups.extendedKnowledge(site, system, balance, legacy)
+    await t.test('a price alone does not authorize fifty groups', () =>
+      groups.unconfirmedSize(site, system, hub, service),
+    )
+    for (const pages of [100, 500] as const)
+      await t.test(`Connect settles all ${pages} pages`, async () => {
+        legacy.active = pages === 100
+        try {
+          await groups.settlePages(site, system, own.fixture.reader, pages, balance)
+        } finally {
+          legacy.active = false
+        }
+      })
   })
+
+  await suite.test('research questions survive each interrupted handoff and settle once', () =>
+    connectQuestions(own, cloud, service, hub.profile, upkeep, balance, questions),
+  )
 
   await suite.test('agents need the shared link and a service that can open it', async () => {
     await cloud.admin.query(
@@ -953,19 +954,23 @@ await test('AI answers through Connect', async (suite) => {
       [cloud.epoch, config.accounts.openrouter, 'b'.repeat(64)],
     )
     await service.act(operator, { action: 'refresh' })
-    const info = await own.app.read(operator, (tx) => organizations.info(tx, team))
+    assert.partialDeepStrictEqual(await sources(), {
+      offers: { agents: true },
+      uses: { agents: 'connect' },
+    })
+    const info = await own.app.read(operator, (tx) => database.organizations.info(tx, team))
     const current = { ...operator, expectedAccess: info!.accessRevision }
     const ready = () => agentReadiness(own.app, current, team)
     const beat = { instance: randomUUID(), slots: 1, busy: 0, keyReady: true, stopping: false }
     assert.equal(await agentLink(worker, randomBytes(32), link, access), undefined)
-    await worker.process((tx) => agents.beat(tx, beat))
+    await worker.process((tx) => database.agents.beat(tx, beat))
     const blocked = await ready()
     assert.equal(blocked.source.kind, 'connect')
     assert.equal(blocked.ready, false)
     assert.deepEqual(blocked.place.blockedBy, ['service_key'])
-    const peer = await agentLink(worker, providerKey(connectionKey), link, access)
+    const peer = await agentLink(worker, supply.providerKey(connectionKey), link, access)
     assert.ok(peer && peer.grantId === link)
-    await worker.process((tx) => agents.beat(tx, { ...beat, link }))
+    await worker.process((tx) => database.agents.beat(tx, { ...beat, link }))
     assert.ok((await ready()).place.ready)
     assert.equal(await value(own.admin, '(jobs.agent_connect_grant($1)).id', [a]), link)
     assert.equal(await value(own.admin, '(jobs.agent_connect_grant($1)).id', [own.fixture.c]), null)
@@ -973,6 +978,8 @@ await test('AI answers through Connect', async (suite) => {
       "UPDATE billing.supplier_agreement SET revoked_at=billing.now_ms() WHERE reference='agents'",
     )
     await service.act(operator, { action: 'refresh' })
+    assert.equal(await value(own.admin, '(jobs.agent_connect_grant($1)).id', [a]), null)
+    assert.equal((await sources()).offers.agents, false)
   })
 
   await suite.test('the source changes, and without the link nothing is sent', async () => {
@@ -987,12 +994,10 @@ await test('AI answers through Connect', async (suite) => {
     assert.deepEqual([changed.issue, changed.view.sources.answers.source], [null, 'own_key'])
     assert.equal(changed.view.sources.data.source, 'connect', 'SEO data stays where it was')
     await hub.refresh()
-    apply()
     assert.deepEqual((await page()).offers.map((o) => o.provider).sort(), [
       'google_ai_mode',
       'google_ai_overview',
     ])
-    // Disconnected while this process still holds the former offers.
     await own.admin.query(
       "UPDATE jobs.supplier_lane SET paused_until=NULL,strikes=0 WHERE supplier='connect'",
     )
@@ -1009,7 +1014,6 @@ await test('AI answers through Connect', async (suite) => {
       'not for other roles',
     )
     await hub.refresh()
-    apply()
     assert.deepEqual((await page()).offers, [])
   })
 })

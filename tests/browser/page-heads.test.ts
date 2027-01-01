@@ -8,9 +8,10 @@ import { product } from './product.ts'
 
 // One rule for the head of every area: from tab to tab the title keeps its words and its place,
 // the tabs keep theirs, and a button that more than one tab has never moves. What only some
-// tabs need stands where nothing else has to give way.
+// tabs need stands where nothing else has to give way. How the head of a page is built:
+// tests/browser/head-pattern.test.ts.
 const widths = [1440, 1280] as const
-// Without the side bar the tabs have a row of their own right below the title.
+// Without the side bar the tabs have a row of their own right below the top bar.
 const small = [768, 390] as const
 
 interface Head {
@@ -27,14 +28,12 @@ const head = (page: Page) =>
       const box = part?.getBoundingClientRect()
       return box ? [box.left, box.top, box.width].map(Math.round) : []
     }
-    const title = bar.querySelector(':scope > h1')
+    const title = document.querySelector('.trail h1')
     const row = [...bar.querySelectorAll(':scope > .tabs > .btn')]
     const words = document.createRange()
     if (title) words.selectNodeContents(title)
     const whole =
-      !!title &&
-      getComputedStyle(title).position !== 'absolute' &&
-      words.getBoundingClientRect().width <= title.getBoundingClientRect().width + 1
+      !!title && words.getBoundingClientRect().width <= title.getBoundingClientRect().width + 1
     const named = [...bar.querySelectorAll('.page-actions :is(.btn, select)')].flatMap((part) => {
       const [left = 0, top = 0, width = 0] = place(part)
       if (!width || getComputedStyle(part).visibility === 'hidden' || part.closest('dialog')) return []
@@ -156,23 +155,24 @@ await test('on small screens title and tabs stand still, whatever the head holds
     page.locator('main .page-bar:visible').evaluate((bar) => {
       const box = (part: Element | null) => part?.getBoundingClientRect() ?? new DOMRect()
       const [title, tabs] = [
-        box(bar.querySelector(':scope > h1')),
+        box(document.querySelector('.trail')),
         box(bar.querySelector(':scope > .tabs')),
       ]
       const parts = [...bar.querySelectorAll('.page-actions :is(.btn, select)')]
         .filter((part) => getComputedStyle(part).visibility !== 'hidden' && !part.closest('dialog'))
-        .map((part) => ({ name: part.getAttribute('aria-label') ?? part.textContent, at: box(part) }))
+        .map((part) => ({
+          name:
+            (part.getAttribute('aria-label') ?? part.textContent) +
+            (part.matches(':disabled') ? ' (off)' : ''),
+          at: box(part),
+        }))
         .filter(({ at }) => at.width)
       return {
         places: [title.left, title.top, tabs.left, tabs.top].map(Math.round).join(),
-        gap: Math.round(tabs.top - title.top),
         names: parts.map(({ name }) => name),
-        // Beside the title or below the tabs, never between them and never out of the window.
+        // Below the tabs and never out of the window.
         wrong: parts
-          .filter(({ at }) => {
-            const beside = at.top >= title.top && at.bottom <= tabs.top
-            return (!beside && at.top < tabs.bottom) || at.left < 0 || at.right > innerWidth
-          })
+          .filter(({ at }) => at.top < tabs.bottom || at.left < 0 || at.right > innerWidth)
           .map(({ name }) => name),
       }
     })
@@ -201,7 +201,6 @@ await test('on small screens title and tabs stand still, whatever the head holds
         for (const button of now.names) names.add(tab + ': ' + button)
         if (before.places !== now.places)
           problems.add(`${before.name} ${before.places} > ${name} ${now.places}`)
-        if (now.gap !== 48) problems.add(`${name}: ${now.gap} px from title to tabs`)
         if (now.wrong.length) problems.add(`${name}: ${now.wrong.join()}`)
       }
     }
@@ -211,7 +210,7 @@ await test('on small screens title and tabs stand still, whatever the head holds
   for (const area of areas) buttons.set(area, await visit(area, 'empty'))
   assert.ok(seen.size >= 12 * small.length, [...seen.keys()].join(' '))
 
-  // The first data of an area brings more buttons, and still nothing moves.
+  // The first data of an area brings more buttons or turns them on, and still nothing moves.
   const owner = await featureClient(site, 'owner')
   const save = async (title: string, body: unknown) => {
     const id = randomUUID()

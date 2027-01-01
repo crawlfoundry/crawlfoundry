@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { OrganizationId, PackageId, Site, WorkspaceId } from '@crawlfoundry/contracts/access'
-import { AgentRunId, Instruction, ProposalId } from '@crawlfoundry/contracts/agents'
+import { AgentId, AgentRunId, Instruction, ProposalId } from '@crawlfoundry/contracts/agents'
 import {
   GithubAccounts,
   GithubGuest,
@@ -10,6 +10,7 @@ import {
   PublicationState,
   RepositoryConnection,
   RepositorySettings,
+  type ProjectHint,
   type GithubAccount,
 } from '@crawlfoundry/contracts/repository'
 import { RepositoryFiles } from '@crawlfoundry/contracts/repository-source'
@@ -31,6 +32,7 @@ const publication = z.strictObject({
   previewId: id.nullable(),
   mergeCommit: sha.nullable(),
   current: z.boolean(),
+  outdated: z.boolean().optional(),
   recoverable: z.boolean(),
 })
 const context = z.strictObject({
@@ -48,6 +50,7 @@ const context = z.strictObject({
     .optional(),
   // Why the previous approval of this proposal ended.
   last: PublicationReason.optional(),
+  previous: z.strictObject({ base: sha, head: sha, pullNumber: id.optional() }).optional(),
   publication: publication.nullable(),
 })
 const progress = z.strictObject({
@@ -70,7 +73,7 @@ export type RepositoryContext = z.infer<typeof context> & {
 }
 export type Publication = z.infer<typeof publication>
 export type Intent =
-  | { state: 'draft_pending' | 'draft'; ticketHash: string }
+  | { state: 'draft_pending' | 'draft'; ticketHash: string; override?: true }
   | { state: 'merge_pending'; previewId: number }
 export type Transition =
   | ({ state: 'review' } & Omit<
@@ -94,9 +97,10 @@ export async function change(
   s: Scope,
   revision: number,
   connection: RepositoryConnection | null,
+  projectHint?: ProjectHint | null,
 ) {
   const result = await tx.execute(sql`SELECT app.set_repository(${s.site},${revision},
-    ${connection ? JSON.stringify(connection) : null}::jsonb) AS value`)
+    ${connection ? JSON.stringify({ ...connection, projectHint: projectHint ?? undefined }) : null}::jsonb) AS value`)
   return RepositorySettings.nullable().parse(result.rows[0]?.value)
 }
 
@@ -126,10 +130,16 @@ export async function publications(tx: Tx, s: Scope, task?: PackageId) {
   return z.array(progress).parse(result.rows[0]?.value)
 }
 
-export async function move(tx: Tx, s: Scope, ctx: RepositoryContext, event: Transition) {
+export async function move(
+  tx: Tx,
+  s: Scope,
+  ctx: RepositoryContext,
+  event: Transition,
+  gate?: { seal: string; checksum: string },
+) {
   const p = ctx.publication
   const result = await tx.execute(sql`SELECT data.repository_move(${s.site},${ctx.packageId},
-    ${ctx.digest},${p?.operationKey ?? null},${p?.state ?? null},${JSON.stringify(event)}::jsonb) AS ok`)
+    ${ctx.digest},${p?.operationKey ?? null},${p?.state ?? null},${JSON.stringify({ ...event, ...gate })}::jsonb) AS ok`)
   return result.rows[0]?.ok === true
 }
 
@@ -208,6 +218,29 @@ export async function endingAccounts(tx: Tx) {
 // Agents ---------------------------------------------------------------------
 
 type Claim = { runId: string; generation: number; packageId: PackageId }
+export type ProjectProof = {
+  runId: AgentRunId
+  generation: number
+  packageId: PackageId
+  proof: string
+  organizationId: OrganizationId
+  workspaceId: WorkspaceId
+}
+export async function agentProject(tx: Tx, proof: ProjectProof, discovery = false) {
+  const result = await tx.execute(
+    sql`SELECT data.agent_project(${JSON.stringify({ ...proof, discovery })}::jsonb) AS value`,
+  )
+  return z
+    .strictObject({ agentId: AgentId, connection: RepositoryConnection })
+    .nullable()
+    .parse(result.rows[0]?.value)
+}
+export type AgentSubmission = {
+  proof: ProjectProof
+  connection: RepositoryConnection
+  summary: string
+  instruction: Instruction
+}
 export async function source(tx: Tx, site: WorkspaceId, claim: Claim) {
   const result = await tx.execute(sql`SELECT data.proposer_source(${site},${claim.runId},
     ${claim.generation}::integer,${claim.packageId}) AS value`)
@@ -224,11 +257,18 @@ export async function attach(
   site: WorkspaceId,
   claim: Claim & { proposalId: ProposalId; fresh: boolean },
   change: { repositoryId: number; base: string; files: RepositoryFiles },
+  agent?: AgentSubmission,
 ) {
   const files = JSON.stringify(RepositoryFiles.parse(change.files))
-  const result = await tx.execute(sql`SELECT data.attach_change(${site},${claim.runId},
+  const result = await tx.execute(
+    agent
+      ? sql`SELECT data.agent_change(${JSON.stringify(agent.proof)}::jsonb,
+        ${JSON.stringify(agent.connection)}::jsonb,${claim.proposalId},${agent.summary},
+        ${JSON.stringify(agent.instruction)}::jsonb,${change.base},${files}::jsonb) AS ok`
+      : sql`SELECT data.attach_change(${site},${claim.runId},
     ${claim.generation}::integer,${claim.packageId},${claim.proposalId},${claim.fresh},
-    ${change.repositoryId}::bigint,${change.base},${files}::jsonb) AS ok`)
+    ${change.repositoryId}::bigint,${change.base},${files}::jsonb) AS ok`,
+  )
   return result.rows[0]?.ok === true
 }
 

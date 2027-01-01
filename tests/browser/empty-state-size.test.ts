@@ -40,6 +40,7 @@ const pages = [
   '{ws}/domain/market',
   '{ws}/domain/history',
   '{ws}/keywords/library',
+  '{ws}/competitors',
   '{ws}/backlinks',
   '{ws}/audit',
   '{ws}/audit/findings',
@@ -59,7 +60,7 @@ const pages = [
   '{ws}/reports',
   '{ws}/knowledge',
 ]
-const cards = ['{ws}/keywords', '{ws}/competitors', '{ws}/actions/runs']
+const cards = ['{ws}/keywords', '{ws}/actions/runs']
 
 // The height as in empty-state.css: it follows from the window alone.
 const frameHeight = ({ width, height }: { width: number; height: number }) =>

@@ -1,3 +1,6 @@
+import { DiscoveryLanguage } from '@crawlfoundry/contracts/keyword-discovery'
+import { clean, questionOf } from './keyword-discovery-text.ts'
+import { supportsQuestions } from './providers/dataforseo-questions.ts'
 import { randomUUID } from 'node:crypto'
 import { MarketFailure } from '@crawlfoundry/contracts/backlinks'
 import { belongsTo } from '@crawlfoundry/contracts/documents'
@@ -7,6 +10,7 @@ import { firstMention } from '@crawlfoundry/contracts/ai-tools-report'
 import type { LinkReport } from '@crawlfoundry/contracts/link-report'
 import { domainChecks, type Database } from '@crawlfoundry/database'
 import { aiSteps, askedOf, type AiStep } from './ai-check-plan.ts'
+import { checkPart, checkRefusal } from './connect-relay/checks.ts'
 import { decimal, units } from './amount.ts'
 import { nextRequest, type CheckRequest, type HeldModules } from './domain-check-plan.ts'
 import { logError, logEvent, withLogContext } from './log.ts'
@@ -25,15 +29,16 @@ import {
 import { accountFunds, dataAccount } from './providers/dataforseo-client.ts'
 import { findReceipts } from './providers/dataforseo-lookup.ts'
 import { nativeMarket } from './providers/dataforseo-market.ts'
-import { products } from './providers/dataforseo-products.ts'
+import { organicLiveMs, products } from './providers/dataforseo-products.ts'
 import { purchasing, untilStop, type Purchase } from './purchase-stop.ts'
 
 // Fulfils bought checks (docs/domain-checks.md). Everything needed to go on lies in the
 // database, so a restart continues behind the last stored page. A request is recorded
 // before it leaves and never repeated, unless the supplier stated that it cost nothing.
 // A stopping service stores the answers under way (purchase-stop.ts) and sends nothing new.
-type Order = NonNullable<Awaited<ReturnType<typeof domainChecks.readOrder>>>
-type Call = Order['calls'][number]
+type StoredOrder = NonNullable<Awaited<ReturnType<typeof domainChecks.readOrder>>>
+type Call = StoredOrder['calls'][number]
+type Order = StoredOrder & { replay?: Call }
 type Outcome = Parameters<typeof domainChecks.settle>[2]
 type Gate = Awaited<ReturnType<typeof domainChecks.send>>
 // more: goes on at once in the next turn. rest: something has to happen elsewhere first.
@@ -81,8 +86,17 @@ export function checkRunner(db: Database, source: () => CheckAccount | undefined
       : settle(order, 'failed', reason ?? reasons.get(order.id) ?? 'rejected')
 
   // Records a request right before it leaves. The rules of the purchase can still refuse.
-  function gate(order: Order, purchase: Purchase, module: string, step: number, usd: string) {
-    const id = randomUUID()
+  function gate(
+    order: Order,
+    account: CheckAccount,
+    purchase: Purchase,
+    module: string,
+    step: number,
+    usd: string,
+    path: string,
+  ) {
+    const { replay } = order
+    const id = replay?.id ?? randomUUID()
     const state: { answer?: Gate } = {}
     let left = false
     const authorize = async () => {
@@ -90,13 +104,39 @@ export function checkRunner(db: Database, source: () => CheckAccount | undefined
       if (!state.answer) {
         if (stop.aborted || !purchase.leave()) return false
         left = true
-        state.answer = await db.process((tx) => domainChecks.send(tx, order.id, module, step, usd, id))
+        if (replay) {
+          if (module !== replay.module || step !== replay.step) return false
+          state.answer = { state: 'send', id, part: order.calls.length + 1 }
+        } else
+          state.answer = await db.process((tx) => domainChecks.send(tx, order.id, module, step, usd, id))
       }
       return state.answer.state === 'send'
     }
     // Null when the service stopped before the request left.
     const answered = <T>(work: Promise<T>) => untilStop(work, purchase.stop, null, () => left)
-    return { id, state, authorize, answered }
+    const part =
+      account.relay &&
+      checkPart(
+        account.relay,
+        order.id,
+        order.externalUsd,
+        path,
+        () => (state.answer?.state === 'send' ? state.answer.part : undefined),
+        !!replay,
+      )
+    const failure = async () => {
+      const reason = part?.failure()
+      if (!reason) return null
+      // Only a confirmed free refusal releases the step for a new part number.
+      await receive(id, reason === 'busy' ? '0' : null, null, null)
+      if (order.stopped) return stopped(order)
+      if (reason === 'busy' || reason === 'late' || reason === 'rejected') {
+        blame(order.id, reason)
+        return reason === 'busy' ? { rest: 60_000 } : ('more' as const)
+      }
+      return conclude(order, false, reason)
+    }
+    return { id, state, authorize, answered, send: part?.send ?? account.send, failure }
   }
   function refused(order: Order, answer: Exclude<Gate['state'], 'send'>): Promise<Turn> | Turn {
     if (answer === 'closed') return 'done'
@@ -107,8 +147,12 @@ export function checkRunner(db: Database, source: () => CheckAccount | undefined
   }
   const stopped = (order: Order) =>
     settle(order, order.pages.length ? 'partial' : 'cancelled', 'stopped')
-  const receive = (id: string, usd: string, task: string | null, page: domainChecks.StoredPage | null) =>
-    db.process((tx) => domainChecks.receive(tx, id, usd, task, page))
+  const receive = (
+    id: string,
+    usd: string | null,
+    task: string | null,
+    page: domainChecks.StoredPage | null,
+  ) => db.process((tx) => domainChecks.receive(tx, id, usd, task, page))
 
   // ---- Links ----
   const held = (order: Order): HeldModules => {
@@ -184,11 +228,22 @@ export function checkRunner(db: Database, source: () => CheckAccount | undefined
     purchase: Purchase,
   ): Promise<Turn> {
     const { module, page, maximumUsd } = request
-    const { id, state: asked, authorize, answered } = gate(order, purchase, module, page, maximumUsd)
-    const plan = linkPlan(order, request, account)
-    const result = await answered(
-      nativeMarket(account.config, id, plan, null, false, authorize, account.send),
-    )
+    const path = products[module === 'links' || module === 'lostLinks' ? 'marketLinks' : module].path
+    const {
+      id,
+      state: asked,
+      authorize,
+      answered,
+      send,
+      failure,
+    } = gate(order, account, purchase, module, page, maximumUsd, path)
+    // An open relay order uses its reservation until the check deadline.
+    const config =
+      order.connect && order.acceptedAt
+        ? { ...account.config, validUntil: order.acceptedAt + dayMs }
+        : account.config
+    const plan = linkPlan(order, request, { ...account, config })
+    const result = await answered(nativeMarket(config, id, plan, null, false, authorize, send))
     if (!result) return { rest: 0 }
     if (!asked.answer) {
       // Nothing left. A supplier that is only busy gets another try until the day is over.
@@ -196,7 +251,7 @@ export function checkRunner(db: Database, source: () => CheckAccount | undefined
       return conclude(order, false, result.reason)
     }
     if (asked.answer.state !== 'send') return refused(order, asked.answer.state)
-    if (result.state === 'pending') return { rest: answerMs }
+    if (result.state === 'pending') return (await failure()) ?? { rest: answerMs }
     if (result.state === 'unbilled' || !('externalUsd' in result)) {
       blame(order.id, 'rejected')
       await receive(id, '0', null, null)
@@ -241,8 +296,13 @@ export function checkRunner(db: Database, source: () => CheckAccount | undefined
       ...(figures && { figures }),
     })
     if (step.module === 'storedAnswers') {
-      const { report, unreadable } = readStoredAnswers(value, check.domain)
+      const filtered = check.kind === 'mentions' && !!(check.research || check.engine)
+      const { report, unreadable } = readStoredAnswers(value, check.domain, filtered)
       if (!report.rows.length && (unreadable || report.total)) return null
+      const selected =
+        check.kind === 'mentions' && (check.research || check.engine)
+          ? questionRows(report.rows, check.domain, step.request?.body[0].language_code)
+          : undefined
       const cited = report.rows.filter((row) =>
         row.sources.some((item) => check.domain && belongsTo(item.domain, check.domain)),
       ).length
@@ -250,7 +310,13 @@ export function checkRunner(db: Database, source: () => CheckAccount | undefined
         body: AiBody.parse({ ...about, kind: 'storedAnswers', stored: report }),
         rows: report.rows.length,
         total: report.total,
-        figures: { answers: report.rows.length, cited },
+        figures: {
+          answers: report.rows.length,
+          cited,
+          ...(report.skipped && { skipped: report.skipped }),
+          ...(selected && { rejected: selected.rejected }),
+        },
+        ...(selected && { questions: selected.questions }),
       }
     }
     if (step.module === 'webMood') return single({ ...about, kind: 'webMood', mood: readWebMood(value) })
@@ -285,12 +351,20 @@ export function checkRunner(db: Database, source: () => CheckAccount | undefined
     purchase: Purchase,
   ): Promise<Turn> {
     const { module, page: number, maximumUsd } = step
-    const { id, state, authorize, answered } = gate(order, purchase, module, number, maximumUsd)
-    const reply = await answered(askAi(account.config, request, id, authorize, account.send))
+    const { id, state, authorize, answered, send, failure } = gate(
+      order,
+      account,
+      purchase,
+      module,
+      number,
+      maximumUsd,
+      request.path,
+    )
+    const reply = await answered(askAi(account.config, request, id, authorize, send, !!account.relay))
     if (!reply) return { rest: 0 }
     if (!state.answer) return { rest: 60_000 }
     if (state.answer.state !== 'send') return refused(order, state.answer.state)
-    if (reply.state === 'unclear') return { rest: answerMs }
+    if (reply.state === 'unclear') return (await failure()) ?? { rest: answerMs }
     if (reply.state === 'unbilled') {
       blame(order.id, 'rejected')
       await receive(id, '0', null, null)
@@ -316,6 +390,13 @@ export function checkRunner(db: Database, source: () => CheckAccount | undefined
       finished(order.calls.filter((call) => call.module === step.module && call.step === step.page))
     const asked = steps.filter((step) => step.request !== null)
     const open = asked.filter((step) => state(step) === null)
+    // Only one Connect part may be in flight, including across workers.
+    // The full amount was reserved when the order opened.
+    const first = open[0]
+    if (first && !order.replay && !(await supportsQuestions(account, check, place).catch(() => false)))
+      return conclude(order, false, 'rejected')
+    if (first && account.relay)
+      return ask(order, account, first, first.request!, (value) => read(check, first, value))
     if (open.length) {
       const needed = decimal(open.reduce((sum, step) => sum + units(step.maximumUsd), 0n))
       const funds = accountFunds(account.config.dataforseo!, needed, account.send)
@@ -378,11 +459,22 @@ export function checkRunner(db: Database, source: () => CheckAccount | undefined
     )
   }
 
+  function answerPath(order: Order, call: Call) {
+    if (order.kind === 'links') return
+    const place = placeOf(String(order.input.market))
+    if (!place) return
+    return aiSteps(checkOf(order), place, order.id).find(
+      (item) => item.module === call.module && item.page === call.step,
+    )?.request?.path
+  }
+  const answerWait = (order: Order, call: Call) =>
+    answerPath(order, call) === products.liveSerp.path ? organicLiveMs + 60_000 : answerMs
+
   // ---- One order ----
   // An answer that never arrived. Its receipt says what it cost, not what it said.
   async function recover(order: Order, account: CheckAccount) {
     for (const call of order.calls) {
-      if (call.state !== 'sent' || Date.now() - call.sentAt < answerMs) continue
+      if (call.state !== 'sent' || Date.now() - call.sentAt < answerWait(order, call)) continue
       const authorize = () => Promise.resolve(!stop.aborted)
       let proof: { usd: string; task: string } | null | undefined
       if (order.kind === 'links') {
@@ -392,14 +484,8 @@ export function checkRunner(db: Database, source: () => CheckAccount | undefined
         const [row] = (await findReceipts(review, products[product].path, [call.id], call.sentAt)) ?? []
         proof = row && { usd: row.costUsd, task: row.id }
       } else {
-        const place = placeOf(String(order.input.market))
-        const step =
-          place &&
-          aiSteps(checkOf(order), place, order.id).find(
-            (item) => item.module === call.module && item.page === call.step,
-          )
         // Only the judgement has no request of its own here.
-        const path = step?.request?.path ?? 'ai_optimization/chat_gpt/llm_responses/live'
+        const path = answerPath(order, call) ?? 'ai_optimization/chat_gpt/llm_responses/live'
         proof = await findAiReceipt(account.config, path, call.id, call.sentAt, authorize, account.send)
       }
       if (!proof) continue
@@ -407,12 +493,53 @@ export function checkRunner(db: Database, source: () => CheckAccount | undefined
       await receive(call.id, proof.usd, proof.task, null)
     }
   }
+  async function throughLink(
+    order: Order,
+    account: CheckAccount | undefined,
+    expired: boolean,
+  ): Promise<Turn> {
+    const calls: Call[] = order.calls
+    const call = calls.find((item) => item.state === 'sent')
+    const cancelled = order.stopped || !order.check
+    if (call && Date.now() - call.sentAt < answerWait(order, call)) return { rest: answerMs }
+    if (expired) return cancelled ? stopped(order) : conclude(order, false, 'late')
+    if (!account && order.connect?.active && !cancelled) return { rest: 60_000 }
+    if (!account?.relay || account.scope !== order.scope) {
+      return cancelled ? stopped(order) : conclude(order, false, 'revoked')
+    }
+    if (call) {
+      // Rebuild exactly the pending step. The transport permits fetch only.
+      const replay = { ...order, replay: call, calls: calls.filter((item) => item.id !== call.id) }
+      return order.kind === 'links' ? links(replay, account) : ai(replay, account)
+    }
+    if (cancelled) return stopped(order)
+    if (!order.connect?.active) return conclude(order, false, 'revoked')
+    if (!order.calls.length) {
+      const opening = account.relay.open({
+        operation: order.id,
+        product: order.kind === 'links' ? 'marketLinks' : 'visibility',
+        supplier: 'dataforseo',
+        usd: order.externalUsd,
+        maximumCents: order.connect.maximumCents,
+        priceVersion: order.connect.priceVersion,
+      })
+      const reply = await untilStop(opening, stop, null)
+      if (!reply) return { rest: 0 }
+      if (reply.state === 'refused') {
+        const reason = checkRefusal(reply.reason)
+        return reason === 'busy' ? { rest: 60_000 } : conclude(order, false, reason)
+      }
+    }
+    return order.kind === 'links' ? links(order, account) : ai(order, account)
+  }
   async function turn(id: string): Promise<Turn> {
     const load = () => db.process((tx) => domainChecks.readOrder(tx, id))
     let order = await load()
     if (order?.state !== 'accepted') return 'done'
     const account = source()
     const expired = Date.now() - (order.acceptedAt ?? 0) >= dayMs
+    if (order.connect) return throughLink(order, account, expired)
+    if (account?.relay) return conclude(order, false, 'tariff')
     if (order.calls.some((call) => call.state === 'sent') && account?.scope === order.scope) {
       await recover(order, account)
       order = await load()
@@ -452,3 +579,23 @@ export function checkRunner(db: Database, source: () => CheckAccount | undefined
 }
 
 export const maintainChecks = (db: Database) => db.process((tx) => domainChecks.maintain(tx))
+
+// Only references to the checked page and the same keys used by discovery.
+function questionRows(
+  rows: ReturnType<typeof readStoredAnswers>['report']['rows'],
+  domain: string,
+  raw: unknown,
+) {
+  const language = DiscoveryLanguage.parse(raw)
+  const rejected: Record<string, number> = {}
+  const questions = rows.flatMap((row, index) => {
+    const text = clean(row.question, language)
+    if ('rejected' in text) {
+      rejected[text.rejected] = (rejected[text.rejected] ?? 0) + 1
+      return []
+    }
+    const place = row.sources.find((source) => belongsTo(source.domain, domain))?.place ?? null
+    return [{ idx: index, key: text.key, word: questionOf(text.phrase, language) ?? null, place }]
+  })
+  return { questions, rejected }
+}

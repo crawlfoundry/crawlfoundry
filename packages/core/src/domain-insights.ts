@@ -42,7 +42,7 @@ import {
 import {
   authorityGap,
   bands,
-  blockNames,
+  regularBlocks,
   blocks,
   brandSplit,
   buckets,
@@ -58,7 +58,6 @@ import {
   linkDayRows,
   linkHistoryRows,
   moduleDate,
-  monthsBack,
   movements,
   pageList,
   pageMoves,
@@ -80,7 +79,11 @@ import {
 } from '@crawlfoundry/contracts/domain-view'
 import { Market } from '@crawlfoundry/contracts/keywords'
 import { cut, sortBy, type InsightPart } from '@crawlfoundry/contracts/market-insights'
-import { DomainSnapshot } from '@crawlfoundry/contracts/market-snapshots'
+import {
+  DomainSnapshot,
+  sameSnapshotScope,
+  type SnapshotInfo,
+} from '@crawlfoundry/contracts/market-snapshots'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { periodWindow } from '@crawlfoundry/contracts/monitoring'
 import {
@@ -118,6 +121,11 @@ export async function marketOf(tx: Tx, s: Scope, wanted: Market | undefined): Pr
   return { market, language, device: 'desktop', engine: 'google', location: null }
 }
 
+export function savedDomain(rows: Parameters<typeof readDocs>[0], domain: string, market: Market) {
+  const docs = readDocs(rows, domain, market)
+  const ranked = rankedRows(docs.ranked)
+  return { docs, ranked, pages: pageList(docs, ranked) }
+}
 const kinds = ['domainReport', 'domainSnapshot', 'linkReport']
 async function view(tx: Tx, s: Reading, query: { domain: string; market?: Market | undefined }) {
   const market = await marketOf(tx, s, query.market)
@@ -126,13 +134,9 @@ async function view(tx: Tx, s: Reading, query: { domain: string; market?: Market
     s,
     await domainProfile.documents(tx, s, [query.domain], kinds, today(), 1),
   )
-  const docs = readDocs(rows, query.domain, market)
-  const ranked = rankedRows(docs.ranked)
   return {
     market,
-    docs,
-    ranked,
-    pages: pageList(docs, ranked),
+    ...savedDomain(rows, query.domain, market),
     head: { workspaceId: s.site, domain: query.domain, market: marketKey(market) },
   }
 }
@@ -173,9 +177,16 @@ const histogram = (values: (number | null)[], bounds: readonly number[], labels:
 const authority = (rank: number | undefined) => (rank === undefined ? null : Math.round(rank / 10))
 
 // One saved list of ranking keywords with all the pages that were read of it.
-type Stand = { day: string; rows: Ranked[]; total: number | null; whole: boolean }
+type Stand = {
+  day: string
+  scope: SnapshotInfo
+  rows: Ranked[]
+  total: number | null
+  whole: boolean
+  remaining: number
+}
 export async function stands(tx: Tx, s: Reading, domain: string, key: string, to: string, per: number) {
-  const lists = new Map<string, Stand>()
+  const lists = new Map<string, Stand & { stored: number }>()
   const saved = await domainProfile.documents(tx, s, [domain], ['domainSnapshot'], to, per, {
     depth: 10,
   })
@@ -183,15 +194,22 @@ export async function stands(tx: Tx, s: Reading, domain: string, key: string, to
     const body = DomainSnapshot.safeParse(row.body).data
     if (!body || marketKey(body.market) !== key) continue
     if (body.delivery === 'purchase' && body.source === 'Paid keywords') continue
-    const held = lists.get(row.list) ?? {
+    const held: Stand & { stored: number } = lists.get(row.list) ?? {
       day: row.day,
+      scope: body,
+      remaining: row.parts,
       rows: [],
       total: row.total,
+      stored: row.stored,
       whole: row.whole && (row.total === null || row.stored >= row.total),
     }
+    if (!sameSnapshotScope(held.scope, body)) held.whole = false
+    held.remaining--
     held.rows.push(...rankedRows(body))
     lists.set(row.list, held)
   }
+  for (const list of lists.values())
+    list.whole &&= list.remaining === 0 && list.rows.length >= list.stored
   return [...lists.values()].sort((a, b) => b.day.localeCompare(a.day))
 }
 const described = (stand: Stand | undefined) =>
@@ -240,7 +258,9 @@ async function selected(
       unknown: null,
     }
   }
-  const [latest, before] = await stands(tx, s, domain, marketKey(market), today(), 2)
+  const [latest, ...older] = await stands(tx, s, domain, marketKey(market), today(), 24)
+  const before =
+    latest && older.find((list) => list.day < latest.day && sameSnapshotScope(list.scope, latest.scope))
   const unknown = unproven(before, latest)
   const now = new Set(latest?.rows.map((row) => row.phrase.toLowerCase()))
   const rows: Found[] =
@@ -356,7 +376,7 @@ export function domainInsightService(db: Database, { file = false } = {}) {
         return {
           ...head,
           period,
-          ...covered(docs, blockNames),
+          ...covered(docs, [...regularBlocks, 'daily']),
           figures: figures.map(({ key, value, delta, series, grain, coarse }) => ({
             key,
             value,
@@ -488,19 +508,17 @@ export function domainInsightService(db: Database, { file = false } = {}) {
       return read(actor, id, DomainHistoryAnswer, async (tx, s) => {
         const { docs, head } = await view(tx, s, query)
         const period = query.period ?? defaultPeriod()
-        const span = daysOf(period)
-        const months = monthsBack(span)
-        const moves = dailyMoves(docs, span)
+        const moves = dailyMoves(docs, period)
         const links =
           query.interval === 'day'
-            ? withinDays(linkDayRows(docs), span)
-            : withinMonths(linkHistoryRows(docs), (row) => row.date, months)
+            ? withinDays(linkDayRows(docs), period)
+            : withinMonths(linkHistoryRows(docs), (row) => row.date, period)
         return {
           ...head,
           period,
           interval: query.interval,
           ...covered(docs, ['figures', 'links', 'daily']),
-          search: historySeries(docs, months).map((point) => ({
+          search: historySeries(docs, period).map((point) => ({
             day: point.day,
             traffic: point.traffic,
             keywords: point.keywords,
@@ -617,7 +635,12 @@ export function domainInsightService(db: Database, { file = false } = {}) {
       const query = DomainChangeQuery.parse(input)
       return read(actor, id, DomainChanges, async (tx, s) => {
         const key = marketKey(await marketOf(tx, s, query.market))
-        const upTo = async (to: string) => (await stands(tx, s, query.domain, key, to, 1))[0]
+        let scope: SnapshotInfo | undefined
+        const upTo = async (to: string) => {
+          const lists = await stands(tx, s, query.domain, key, to, scope ? 24 : 1)
+          scope ??= lists[0]?.scope
+          return lists.find((list) => scope && sameSnapshotScope(scope, list.scope))
+        }
         const { later, earlier } = await listPair(upTo, query, today())
         const unknown = unproven(earlier, later)
         const rows = earlier && later ? keywordChanges(earlier.rows, later.rows, !unknown) : []

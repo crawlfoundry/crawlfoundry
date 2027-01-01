@@ -346,7 +346,7 @@ export function FineRow(props: Fine) {
   const [open, setOpen] = useState(false)
   const changes = changeCount(choice)
   return (
-    <div className="va-row">
+    <div className="va-row va-fine-row">
       <OpenRow
         title={t('vaFine')}
         text={changes ? t('vaChanges', { count: changes }) : t('vaFineAbout')}
@@ -362,8 +362,7 @@ export function FineRow(props: Fine) {
     </div>
   )
 }
-// Nothing applies before "Apply". The window keeps its size on every section. It stands
-// outside the form that opened it, so Enter in a field never sends that form.
+// Standalone consent has its own form. Keep this editor outside it, too.
 function FineDialog({ close, ...props }: Fine & { close: () => void }) {
   const { t } = props.shell
   const [draft, edit] = useState(props.choice)

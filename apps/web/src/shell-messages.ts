@@ -1,5 +1,24 @@
 // Texts of the frame and of everything that has no file of its own.
 export const shellMessages = {
+  chatDisplayTitle: ['Anzeige im Chat', 'Chat display'],
+  chatDisplayReference: ['Kennung {id}', 'Reference {id}'],
+  chatDisplayLoading: ['Anzeige wird geladen …', 'Loading display…'],
+  chatDisplayEmpty: [
+    'Keine Daten für diese Auswahl. Prüfe den Zeitraum und die Filter.',
+    'No data for this selection. Check the date range and filters.',
+  ],
+  chatDisplayDenied: [
+    'Nicht freigegeben. Bitte die zuständige Person um Zugriff.',
+    'Access is restricted. Ask the site owner for access.',
+  ],
+  chatDisplayTimeout: [
+    'Die Anzeige braucht zu lange. Lade die Seite neu.',
+    'The display took too long to respond. Reload the page.',
+  ],
+  chatDisplayError: [
+    'Die Anzeige ist gerade nicht verfügbar. Lade die Seite neu.',
+    'The display is temporarily unavailable. Reload the page.',
+  ],
   dashboard: ['Dashboard', 'Dashboard'],
   jobs: ['Aufträge', 'Jobs'],
   allJobs: ['Alle Aufträge', 'All jobs'],
@@ -204,11 +223,13 @@ export const shellMessages = {
   pagerPrevious: ['Vorherige Seite', 'Previous page'],
   pagerNext: ['Nächste Seite', 'Next page'],
   gotIt: ['Verstanden', 'Got it'],
-  dark: ['Dunkle Darstellung', 'Dark theme'],
-  light: ['Helle Darstellung', 'Light theme'],
-  language: ['Sprache wechseln', 'Change language'],
+  system: ['Wie das Gerät', 'Use device settings'],
   close: ['Schließen', 'Close'],
   more: ['Mehr', 'More'],
+  moreTools: ['Weitere Werkzeuge', 'More tools'],
+  path: ['Pfad', 'Path'],
+  pathAbove: ['Darüber liegende Seiten', 'Pages above'],
+  pathBack: ['Zurück zu {place}', 'Back to {place}'],
   // Asked before a window with entries closes.
   dlDiscard: ['Eingaben verwerfen?', 'Discard your entries?'],
   dlDiscardText: ['Was du hier eingegeben hast, geht verloren.', 'What you entered here will be lost.'],
@@ -220,6 +241,20 @@ export const shellMessages = {
   content: ['Content', 'Content'],
   loading: ['Wird geladen …', 'Loading…'],
   retry: ['Erneut versuchen', 'Try again'],
+  badCharacters: [
+    'Entferne unsichtbare Zeichen aus deiner Eingabe.',
+    'Remove hidden characters from your entry.',
+  ],
+  pageBroken: ['Diese Seite konnte nicht angezeigt werden.', 'This page could not be displayed.'],
+  pageAgain: [
+    'Lade die Seite neu oder wähle einen anderen Menüpunkt.',
+    'Reload the page or choose another menu item.',
+  ],
+  sessionEnded: [
+    'Deine Anmeldung ist abgelaufen. Melde dich erneut an.',
+    'Your session expired. Sign in again.',
+  ],
+  writeFailed: ['Nicht gespeichert', 'Not saved'],
   unavailable: ['Daten konnten nicht geladen werden', 'Could not load data'],
   failed: ['Fehlgeschlagen', 'Failed'],
   loginError: ['Anmeldung fehlgeschlagen. Prüfe deine Angaben.', 'Sign-in failed. Check your details.'],
@@ -242,6 +277,10 @@ export const shellMessages = {
     'Connection interrupted. Checking access again.',
   ],
   offline: ['Verbindung wird wiederhergestellt', 'Reconnecting'],
+  contentConflict: [
+    'Der Text widerspricht einer bestätigten Angabe. Prüfe die Stelle und entscheide, ob du trotzdem freigibst.',
+    'The text conflicts with a confirmed fact. Review the passage and decide whether to approve it anyway.',
+  ],
   conflict: [
     'Die Daten haben sich inzwischen geändert. Lade neu und versuche es noch einmal.',
     'The data changed in the meantime. Reload and try again.',
@@ -253,6 +292,14 @@ export const shellMessages = {
   limit: [
     'Die Grenze ist erreicht. Entferne Einträge oder erhöhe die Grenze.',
     'The limit is reached. Remove entries or raise the limit.',
+  ],
+  aiDayLimit: [
+    'Der Auftrag überschreitet die Tagesgrenze für offene oder unbrauchbare KI-Texte. Verkleinere ihn oder warte.',
+    'This request exceeds the daily limit for pending or unusable AI texts. Reduce it or try later.',
+  ],
+  aiMonthLimit: [
+    'Das KI-Budget reicht diesen Monat nicht mehr. Ohne Aufladung gilt eine niedrigere Grenze. Versuche es nächsten Monat erneut.',
+    'The monthly AI budget is too low. A lower limit applies before your first top-up. Try again next month.',
   ],
   rateLimited: ['Zu viele Anfragen in kurzer Zeit.', 'Too many requests in a short time.'],
   mailUnavailable: ['Der E-Mail-Versand ist nicht eingerichtet.', 'Sending email is not set up.'],
@@ -348,8 +395,6 @@ export const shellMessages = {
   openRun: ['Lauf öffnen', 'View run'],
   job: ['Auftrag', 'Job'],
   back: ['Zurück', 'Back'],
-  backJobs: ['Zurück zu den Aufträgen', 'Back to jobs'],
-  backHistory: ['Zurück zu den Prüfläufen', 'Back to audit history'],
   completed: ['Erledigt', 'Completed'],
   cancelled: ['Abgebrochen', 'Cancelled'],
   cancelAudit: ['Prüfung abbrechen', 'Cancel audit'],
@@ -381,8 +426,8 @@ export const shellMessages = {
   firstStep: ['Website auswählen', 'Choose a website'],
   results: ['Ergebnis', 'Result'],
   worker: [
-    'Der Worker prüft die Seiten. Du kannst diese Ansicht verlassen und den Lauf später unter Aufträge öffnen.',
-    'The worker is checking the pages. You can leave this view and return to the run under Jobs.',
+    'Die Seiten werden geprüft. Du kannst diese Ansicht verlassen und den Lauf später unter Aufträge öffnen.',
+    'The page check is running. You can leave this view and return to the run under Jobs.',
   ],
   nextReview: [
     'Bearbeite zuerst die Fehler. Halte den Ausgangszustand in einem Arbeitspaket fest.',
@@ -592,20 +637,20 @@ export const shellMessages = {
     'The website DNS returns no public IPv4 address. Check the A record of the domain.',
   ],
   redirect_foreign: [
-    'Die Startseite leitet auf eine andere Domain weiter. Trage diese Domain als Website ein.',
-    'The home page redirects to another domain. Enter that domain as the website.',
+    'Die Weiterleitung der Startseite ließ sich nicht abschließen. Prüfe Ziel und Weiterleitungen.',
+    'The home page redirect could not be completed. Check the target and redirect chain.',
   ],
   robots: [
-    'Die robots.txt schließt die Startseite vom Abruf aus. Prüfe die Freigabe.',
-    'The robots.txt policy excludes the home page. Review the site policy.',
+    'Die robots.txt ist unlesbar oder sperrt die Startseite. Prüfe die Datei und ihre Regeln.',
+    'The robots.txt file is unreadable or blocks the home page. Check the file and its rules.',
   ],
   unreachable: [
     'Die Website oder der Abrufdienst antwortet nicht. Prüfe die Verbindung.',
     'The website or fetch service is unavailable. Check the connection.',
   ],
   oversize: [
-    'Die Seite überschreitet das Limit von 2 MiB oder 50.000 HTML-Knoten.',
-    'The page exceeded 2 MiB or 50,000 HTML nodes.',
+    'Die Seite ist zu groß für die Prüfung. Vereinfache sie und versuche es erneut.',
+    'The page is too large to check. Simplify it and try again.',
   ],
   unsupported: [
     'Der Abruf hat kein unterstütztes HTML geliefert. Prüfe den Inhaltstyp.',

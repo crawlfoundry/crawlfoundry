@@ -12,7 +12,7 @@ import {
   importKeywords,
   readBrief,
 } from '@crawlfoundry/core'
-import { createTask, finishTask, listTasks, readTask } from '@crawlfoundry/core/task-work'
+import { createTask, finishTask, listTasks, readTask, restoreTask } from '@crawlfoundry/core/task-work'
 import { removeTask } from '@crawlfoundry/core/tasks'
 import { listStatements, reviewStatements } from '@crawlfoundry/core/website-knowledge'
 import { company, keywordOrders } from '@crawlfoundry/database'
@@ -199,6 +199,15 @@ await test('a connection works through the content of one website', async (suite
         ({ fields, reason }) => fields.includes('items.openTasks') && reason === 'no_right',
       ),
     )
+    await removeTask(t.app, owner, a, task.taskId, {
+      code: 'wrong_finding',
+      note: 'This seasonal dip is expected.',
+      key: randomUUID(),
+    })
+    assert.deepEqual(await planned(args), [{ ...task, status: 'dismissed', openTasks: [number] }])
+    assert.equal((await beside()).page, undefined)
+    await restoreTask(t.app, owner, a, task.taskId)
+    assert.ok((await beside()).page)
     await removeTask(t.app, owner, a, other.packageId, { code: 'not_relevant', key: randomUUID() })
     await removeTask(t.app, owner, a, task.taskId, { code: 'not_relevant', key: randomUUID() })
     assert.deepEqual(await planned(args), [{ ...task, status: 'dismissed' }])

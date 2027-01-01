@@ -102,6 +102,7 @@ await test('header balance', async (suite) => {
         const first = HeaderBalance.parse(JSON.parse(raw)).balance
         assert.ok(first.source === 'supplier')
         assert.equal(first.amountUsd, '48.139')
+        assert.equal(first.eurPerUsd, '1')
         assert.ok(Math.abs(first.checkedAt - Date.now()) < 60_000)
         // Remembered: the next requests cause no further read.
         left = 1

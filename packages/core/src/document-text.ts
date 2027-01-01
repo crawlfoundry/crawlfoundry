@@ -1,4 +1,5 @@
 import { inflateRawSync } from 'node:zlib'
+import { Fault } from './fault.ts'
 import { pdfText, type DocumentRead } from './pdf-text.ts'
 
 // Text of a file somebody hands over: PDF, DOCX, plain text and Markdown. The content
@@ -26,7 +27,8 @@ function zipEntry(data: Buffer, name: string) {
     const nameLength = data.readUInt16LE(at + 28)
     const local = data.readUInt32LE(at + 42)
     if (data.toString('utf8', at + 46, at + 46 + nameLength) === name) {
-      if (size > xmlBytes || local + 30 > data.length) return undefined
+      if (size > xmlBytes) throw new Fault('too_large')
+      if (local + 30 > data.length) return undefined
       const from = local + 30 + data.readUInt16LE(local + 26) + data.readUInt16LE(local + 28)
       const bytes = data.subarray(from, from + packed)
       if (method === 0) return bytes
@@ -49,7 +51,9 @@ function docxText(data: Buffer): FileRead {
   let xml: string | undefined
   try {
     xml = zipEntry(data, 'word/document.xml')?.toString('utf8')
-  } catch {
+  } catch (error) {
+    if (error instanceof Fault || (error as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE')
+      throw new Fault('too_large')
     return { ok: false, reason: 'unreadable' }
   }
   if (xml === undefined) return { ok: false, reason: 'unsupported' }
@@ -65,13 +69,15 @@ function docxText(data: Buffer): FileRead {
     /<(\/?)([\w:]+)(?![\w:])([^<>]*)>|([^<]+)/g,
   )) {
     if (text !== undefined) {
+      if (inText && (size += text.length) > textChars) throw new Fault('too_large')
       if (inText) line += unescape(text)
-      if (inText && (size += text.length) > textChars) break
       continue
     }
     if (name === 'w:t') inText = !closing && !attributes?.endsWith('/')
-    else if (name === 'w:tab' || name === 'w:br') line += name === 'w:tab' ? ' ' : '\n'
-    else if (name === 'w:pStyle') {
+    else if (name === 'w:tab' || name === 'w:br') {
+      if (++size > textChars) throw new Fault('too_large')
+      line += name === 'w:tab' ? ' ' : '\n'
+    } else if (name === 'w:pStyle') {
       const level = /w:val="(?:heading|berschrift|Überschrift)\s?([1-6])"/i.exec(attributes ?? '')?.[1]
       if (level) prefix = '#'.repeat(Number(level)) + ' '
     } else if (name === 'w:numPr' && !closing) prefix ||= '- '
@@ -112,6 +118,11 @@ function plainFile(data: Buffer): FileRead {
 
 export function fileText(name: string, bytes: Uint8Array): FileRead {
   const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (
+    data.subarray(0, 8).equals(Buffer.from('d0cf11e0a1b11ae1', 'hex')) &&
+    data.includes(Buffer.from('EncryptedPackage', 'utf16le'))
+  )
+    return { ok: false, reason: 'encrypted' }
   const read =
     data.subarray(0, 1024).indexOf('%PDF-') >= 0
       ? pdfText(data)
@@ -121,6 +132,7 @@ export function fileText(name: string, bytes: Uint8Array): FileRead {
           ? plainFile(data)
           : { ok: false as const, reason: 'unsupported' as const }
   if (!read.ok) return read
+  if (read.text.length > textChars) throw new Fault('too_large')
   const text = read.text
     .replace(/\r\n?/g, '\n')
     .replace(/[^\P{Cc}\n\t]|\p{Cs}|\uFEFF/gu, '')

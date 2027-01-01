@@ -1,0 +1,26 @@
+/* The rows of the questions below the modules (module-settings.css). */
+.chat-options .module-rows > li {
+  & > div > strong {
+    font-size: 14px;
+    font-weight: 570;
+  }
+  & > .select {
+    flex: none;
+    width: 200px;
+    & select {
+      width: 100%;
+    }
+  }
+}
+@container (max-width: 49.3rem) {
+  .chat-options .module-rows > li:has(> .select) {
+    flex-wrap: wrap;
+    gap: 8px;
+    & > div {
+      flex-basis: 100%;
+    }
+    & > .select {
+      width: 100%;
+    }
+  }
+}

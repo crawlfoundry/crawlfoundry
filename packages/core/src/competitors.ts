@@ -22,7 +22,7 @@ import {
   poolHost,
   poolLimit,
   poolPageSize,
-  type PoolEntry,
+  PoolEntry,
 } from '@crawlfoundry/contracts/competitors'
 import {
   competitorAnalysis as analysis,
@@ -41,8 +41,8 @@ import { keywordOrderService, type KeywordPolicy } from './keyword-orders.ts'
 import { previewMarket, storedMonths } from './market-orders.ts'
 import type { StoredMonths } from './market-plan.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
-import { volumesFrom } from './rankings-depth.ts'
-import { supplierFor, type SupplierSource } from './providers/market-supplier.ts'
+import { requireIntent, volumesFrom } from './rankings-depth.ts'
+import { displayRate, type SupplierSource } from './providers/market-supplier.ts'
 
 // The competitor pool of a website (docs/competitors.md): readers of the
 // keyword module see it, editors change it. Row security repeats both in SQL.
@@ -71,12 +71,30 @@ export function poolEntry(row: competitors.PoolRow): PoolEntry {
   }
 }
 
+const PoolEntryVersion = PoolEntry.shape.updatedAt.nullable()
 export function competitorPoolService(db: Database) {
-  const result = (actor: Principal, id: WorkspaceId, host: string) =>
-    moduleQuery('keywords', db, actor, WorkspaceId.parse(id), PoolResult, async (tx, s) => {
-      const row = await competitors.entry(tx, s, host)
-      return { workspaceId: s.site, entry: row ? poolEntry(row) : null }
+  // Older clients have no version. At least protect the interval of their own request.
+  const current = (actor: Principal, id: WorkspaceId, host: string) =>
+    moduleQuery('keywords', db, actor, id, PoolEntryVersion, async (tx, s) => {
+      return (await competitors.entry(tx, s, host))?.updated_at ?? null
     })
+  async function edit(
+    actor: Principal,
+    id: WorkspaceId,
+    host: string,
+    apply: (tx: Tx, s: Scope) => Promise<void>,
+  ) {
+    const written = await moduleCommand('keywords', db, actor, id, async (tx, s) => {
+      await apply(tx, s)
+      const row = await competitors.entry(tx, s, host)
+      return { stamp: s.stamp, entry: row ? poolEntry(row) : null }
+    })
+    // Recheck access after commit. Undo must use this write's version, never a later editor's.
+    return moduleQuery('keywords', db, actor, id, PoolResult, (_, s) => {
+      if (s.stamp !== written.stamp) throw new Fault('forbidden')
+      return Promise.resolve({ workspaceId: s.site, entry: written.entry })
+    })
+  }
   return {
     list(actor: Principal, id: WorkspaceId, input: PoolQuery) {
       const q = PoolQuery.parse(input)
@@ -112,7 +130,11 @@ export function competitorPoolService(db: Database) {
     async change(actor: Principal, id: WorkspaceId, input: PoolChange) {
       const change = PoolChange.parse(input)
       const host = poolHost(change.domain)
-      await moduleCommand('keywords', db, actor, WorkspaceId.parse(id), async (tx, s) => {
+      const expected =
+        change.expectedUpdatedAt === undefined
+          ? await current(actor, id, host)
+          : change.expectedUpdatedAt
+      return edit(actor, id, host, async (tx, s) => {
         if (host === rankings.ownHost(s.domain) || host.endsWith('.' + rankings.ownHost(s.domain)))
           throw new Fault('invalid_request')
         const done = await competitors.change(
@@ -123,18 +145,23 @@ export function competitorPoolService(db: Database) {
           change.source,
           change.label,
           poolLimit,
+          expected,
         )
+        if (done === 'conflict') throw new Fault('conflict', { reason: 'changed_since' })
         if (done === 'limit') throw new Fault('limit_reached')
       })
-      return result(actor, id, host)
     },
 
     async remove(actor: Principal, id: WorkspaceId, input: PoolRemoval) {
-      const host = poolHost(PoolRemoval.parse(input).domain)
-      await moduleCommand('keywords', db, actor, WorkspaceId.parse(id), async (tx, s) => {
-        if (!(await competitors.remove(tx, s, host))) throw new Fault('not_found')
+      const { domain, expectedUpdatedAt } = PoolRemoval.parse(input)
+      const host = poolHost(domain)
+      const expected = expectedUpdatedAt ?? (await current(actor, id, host))
+      return edit(actor, id, host, async (tx, s) => {
+        if (expected === null) throw new Fault('not_found')
+        const done = await competitors.remove(tx, s, host, expected)
+        if (done === 'conflict') throw new Fault('conflict', { reason: 'changed_since' })
+        if (!done) throw new Fault('not_found')
       })
-      return result(actor, id, host)
     },
   }
 }
@@ -142,11 +169,6 @@ export function competitorPoolService(db: Database) {
 // The competitor analysis (docs/competitors.md, "Analysis"): readers of the
 // keyword module read the own measurement of the pool for free. Prices are
 // previews only, a purchase always takes its own quote and confirmation.
-// The operator rate for supplier values in US dollars, if the supplier states one.
-function rateOf(c: ReturnType<typeof supplierFor>) {
-  return c?.dataforseo?.eurPerUsd ?? c?.eurPerUsd ?? null
-}
-
 export function competitorAnalysisService(
   base: Database,
   supplier?: SupplierSource,
@@ -182,6 +204,7 @@ export function competitorAnalysisService(
     analysis(actor: Principal, id: WorkspaceId, input: AnalysisQuery) {
       const q = AnalysisQuery.parse(input)
       return read(actor, id, CompetitorAnalysis, async (tx, s) => {
+        await requireIntent(tx, s, actor, q.filter)
         const data = await analysis.standing(tx, s, q)
         const hosts = data.hosts.map((h) => ({
           host: h.host,
@@ -227,7 +250,7 @@ export function competitorAnalysisService(
               cited: m.cited,
             })),
           },
-          eurPerUsd: rateOf(supplierFor(supplier, s)),
+          eurPerUsd: displayRate(supplier, s) ?? null,
         }
       })
     },
@@ -235,13 +258,15 @@ export function competitorAnalysisService(
     // Every keyword of a duel, for a file.
     duelPoints(actor: Principal, id: WorkspaceId, input: DuelQuery, most: number) {
       const q = DuelQuery.parse(input)
-      return read(actor, id, z.custom<Pick<Compared, 'a' | 'b' | 'points'>>(), (tx, s) =>
-        compared(tx, s, q, most),
-      )
+      return read(actor, id, z.custom<Pick<Compared, 'a' | 'b' | 'points'>>(), async (tx, s) => {
+        await requireIntent(tx, s, actor, q.filter)
+        return compared(tx, s, q, most)
+      })
     },
     duel(actor: Principal, id: WorkspaceId, input: DuelQuery) {
       const q = DuelQuery.parse(input)
       return read(actor, id, CompetitorDuel, async (tx, s) => {
+        await requireIntent(tx, s, actor, q.filter)
         const data = await compared(tx, s, q, duelPointLimit)
         const from = await volumesFrom(tx, s, data.points)
         return {

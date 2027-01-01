@@ -1,18 +1,20 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AnalysisPreview, AnalysisRun, PageGroup } from '@crawlfoundry/contracts/website-knowledge'
 import { shortReference } from '@crawlfoundry/contracts/errors'
-import { Button, Check, EmptyState, GhostList, Icon, Loading, StepDialog } from '@crawlfoundry/ui'
+import { Button, Check, EmptyState, GhostList, Icon, Loading, Segments } from '@crawlfoundry/ui'
 import { RequestError } from './api.ts'
+import { useAi } from './ai-display.ts'
 import { usePage } from './context.ts'
-import { useExpired } from './evidence.tsx'
+import { LoadProblem, useExpired } from './evidence.tsx'
 import { useCommand } from './feature-state.tsx'
 import { ProviderSetUp } from './instance-providers.tsx'
-import { useKnowledgeRoute, useOffer } from './knowledge-brief-api.ts'
+import { reading, useKnowledgeRoute, useOffer } from './knowledge-brief-api.ts'
 import { Course } from './knowledge-brief-top.tsx'
 import { areaView } from './knowledge-brief-view.ts'
+import type { Way } from './knowledge-source.ts'
 import type { Label } from './messages.ts'
-import { euro, usdCeiling } from './order-money.tsx'
-import { PurchasePreview } from './purchase-preview.tsx'
+import { euro } from './order-money.tsx'
+import { PurchaseFacts } from './purchase-preview.tsx'
 import { TopUpButton } from './top-up.tsx'
 
 type Status = AnalysisPreview['status']
@@ -21,6 +23,7 @@ const reasons = {
   no_audit: 'kxNoAudit',
   no_pages: 'kxNoPages',
   unreachable: 'kxNoPrice',
+  ai_day: 'kxDay',
   limit: 'kxLimit',
   account: 'kxAccount',
   closed: 'kxClosed',
@@ -56,7 +59,7 @@ export function useObstacle(preview: AnalysisPreview | undefined, again: () => v
       </Button>
     )
   else if (status === 'balance' && team && !offer?.connectPayer)
-    action = <TopUpButton {...page} variant="primary" view={{ organization: team }} />
+    action = <TopUpButton {...page} variant="primary" view={{ organization: team }} renew={again} />
   return {
     status,
     text:
@@ -83,7 +86,9 @@ const groupNames = {
   guide: 'kxGroupGuide',
   other: 'kxGroupOther',
 } as const satisfies Record<PageGroup, Label>
-const mostPages = 100
+// A run reads a hundred pages unless somebody asks for more. The server takes five hundred.
+const usual = 100
+const most = 500
 
 function useAnalysisPrice(query: ReturnType<typeof useOffer>) {
   const offer = query.isPlaceholderData ? undefined : query.data?.offer
@@ -106,26 +111,160 @@ function useAnalysisPrice(query: ReturnType<typeof useOffer>) {
   return { offer, ready, renewed, refreshPrice, again, obstacle }
 }
 
-// Which pages, then what it costs. Only the last button buys, and it names the maximum.
-export function AnalysisWindow({ close, started }: { close: () => void; started: () => void }) {
+// How many pages there are, by group. An older relay sells no more than a hundred at a time, and
+// then the first hundred are all that can be offered.
+function useWebsitePages() {
+  const all = useOffer({ pages: most }, true)
+  const old = all.data?.status === 'closed'
+  const first = useOffer({}, old)
+  const query = old ? first : all
+  return { query, old, choices: query.data?.choices ?? [] }
+}
+
+// Which pages and what they cost, below each other. Only the last button buys, and it names the
+// maximum. It keeps its place at the lower edge, however long the choice above it is.
+export function WebsiteWay({ canBuy, started }: { canBuy: boolean; started: () => void }) {
+  const { t } = usePage()
+  if (canBuy) return <WebsiteOffer started={started} />
+  return (
+    <div className="kx-way">
+      <div className="kx-form">
+        <p className="sub">{t('kxRight')}</p>
+      </div>
+    </div>
+  )
+}
+function Stopped(props: { text: string; role: 'alert' | 'status'; children: ReactNode }) {
+  return (
+    <div className="kx-stop" role={props.role}>
+      <p>{props.text}</p>
+      {props.children}
+    </div>
+  )
+}
+function OfferFacts({ offer }: { offer: NonNullable<AnalysisPreview['offer']> }) {
   const { t, locale, site, data } = usePage()
+  const team = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
+  const own = offer.payer === 'supplier'
+  const { connectPayer } = offer
+  return (
+    <PurchaseFacts
+      currency={own ? 'USD' : 'EUR'}
+      lines={[
+        {
+          label: t('kxRequests'),
+          quantity: offer.groups,
+          unit: offer.unitPrice,
+          amount: euro(offer.maximumCents, locale),
+          usd: offer.supplierUsd ?? undefined,
+          hint: t('kxTenPages'),
+        },
+        { label: t('kxSame'), amount: t('ppFree'), hint: t('kxUnchanged') },
+      ]}
+      payer={
+        connectPayer
+          ? t('kxConnectPayer', { name: connectPayer })
+          : t(own ? 'ppOwnAccess' : 'ppBalanceOf', { name: team?.name ?? '' })
+      }
+      available={offer.availableCents}
+      expiresAt={offer.expiresAt}
+      note={connectPayer ? t('kxConnectTerms') : undefined}
+    />
+  )
+}
+function SizeChoice({
+  sizes,
+  size,
+  total,
+  want,
+}: {
+  sizes: number[]
+  size: number
+  total: number
+  want: (size: number) => void
+}) {
+  const { t } = usePage()
+  return (
+    <div className="kx-size">
+      <span>{t('kxHowMany')}</span>
+      <Segments
+        label={t('kxHowMany')}
+        value={String(size)}
+        options={[
+          ...sizes.map((size) => ({ value: String(size), label: String(size) })),
+          {
+            value: String(most),
+            label: total < most ? t('kxEvery', { count: total }) : String(most),
+          },
+        ]}
+        change={(value) => want(Number(value))}
+      />
+    </div>
+  )
+}
+function BuyPages({
+  offer,
+  none,
+  ready,
+  pending,
+  buy,
+}: {
+  offer: AnalysisPreview['offer'] | undefined
+  // Nobody picked a group.
+  none: boolean
+  ready: boolean
+  pending: boolean
+  buy: () => void
+}) {
+  const { t, locale } = usePage()
+  const price = offer ? euro(offer.maximumCents, locale) : ''
+  return (
+    <>
+      <span className="kx-sum">
+        <strong>
+          {offer ? t('kxGroupPages', { pages: offer.pages }) : t(none ? 'kxNoGroup' : 'loading')}
+        </strong>
+        {offer && <small className="sub">{t('ppAtMostPrice', { price })}</small>}
+      </span>
+      <Button
+        review={price}
+        variant="primary"
+        icon={pending ? 'loading' : 'book'}
+        disabled={!offer || !ready || pending}
+        onClick={buy}
+      >
+        {offer ? t(offer.connectPayer ? 'kxConnectStart' : 'kxStart', { price }) : t('kxStartBare')}
+      </Button>
+    </>
+  )
+}
+function WebsiteOffer({ started }: { started: () => void }) {
+  const { t } = usePage()
   const route = useKnowledgeRoute()
   const command = useCommand('website-analysis')
   const [left, leave] = useState<readonly PageGroup[]>([])
-  // Every group is known from the first answer, so the list never changes under the hand.
-  const all = useOffer(undefined, true)
-  const choices = all.data?.choices ?? []
+  const [wanted, want] = useState(usual)
+  const { query: pages, old, choices } = useWebsitePages()
   const chosen = choices.map(({ group }) => group).filter((group) => !left.includes(group))
-  const part = left.length > 0 && chosen.length > 0
-  const some = useOffer(part ? chosen : undefined, part)
-  const query = part ? some : all
+  const count = (groups: readonly PageGroup[]) =>
+    choices.reduce((n, row) => (groups.includes(row.group) ? n + row.pages : n), 0)
+  const every = count(choices.map(({ group }) => group))
+  const total = count(chosen)
+  const sizes = [usual, 250].filter((size) => size < total)
+  const size = sizes.find((size) => size === wanted) ?? most
+  const query = useOffer(
+    {
+      ...(left.length > 0 && { groups: chosen }),
+      // A hundred is what every relay understands.
+      ...(!old && total > usual && size !== usual && { pages: size }),
+    },
+    !left.length || chosen.length > 0,
+  )
   const { offer, ready, renewed, refreshPrice, again, obstacle } = useAnalysisPrice(query)
-  const pages = choices.reduce((n, row) => (chosen.includes(row.group) ? n + row.pages : n), 0)
-  const team = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
-  const price = offer ? euro(offer.maximumCents, locale) : ''
-  const own = offer?.payer === 'supplier'
+  // While the next price is on its way, the one before stays in place, but nobody can buy for it.
+  const shown = chosen.length > 0 ? query.data?.offer : undefined
   function buy() {
-    if (!offer || !ready) return
+    if (!offer || !ready || !chosen.length) return
     command.run(
       () =>
         route.start(offer.previewId, offer.maximumCents).catch((error: unknown) => {
@@ -139,127 +278,72 @@ export function AnalysisWindow({ close, started }: { close: () => void; started:
       },
     )
   }
+  const conflict = command.error instanceof RequestError && command.error.code === 'conflict'
   const trouble = query.isError ? (
-    <p className="kx-warn" role="alert">
-      <Icon name="warning" />
-      {t('kxNoPrice')}
-      <Button variant="link" onClick={again}>
+    <Stopped text={t('kxNoPrice')} role="alert">
+      <Button icon="refresh" onClick={again}>
         {t('retry')}
       </Button>
+    </Stopped>
+  ) : obstacle ? (
+    <Stopped text={obstacle.text} role="status">
+      {obstacle.action}
+    </Stopped>
+  ) : (conflict || renewed) && !command.pending ? (
+    <p className="kx-warn" role="status">
+      <Icon name="info" />
+      {t('kxNewPrice')}
     </p>
   ) : (
-    obstacle && (
-      <div className="kx-stop" role="status">
-        <p>{obstacle.text}</p>
-        {obstacle.action}
-      </div>
-    )
+    command.problem
   )
-  const conflict = command.error instanceof RequestError && command.error.code === 'conflict'
+  // Without a price there is nothing to press, only what helps.
+  const closed = query.isError || (!!obstacle && !query.data?.offer)
   return (
-    <>
-      <StepDialog
-        title={t('kxAnalyse')}
-        closeLabel={t('close')}
-        close={close}
-        busy={command.pending}
-        steps={[
-          {
-            id: 'pages',
-            label: t('kxStepPages'),
-            ready: chosen.length > 0 && !!query.data && (!obstacle || !!offer),
-            content: (
-              <>
-                {all.isPending ? (
-                  <Loading label={t('loading')} />
-                ) : (
-                  choices.length > 0 && (
-                    <div className="kx-pages">
-                      {choices.map(({ group, pages, maximumCents }) => (
-                        <Check
-                          key={group}
-                          label={t(groupNames[group])}
-                          note={
-                            maximumCents === null
-                              ? t('kxGroupPages', { pages })
-                              : t('kxGroupNote', { pages, price: euro(maximumCents, locale) })
-                          }
-                          checked={!left.includes(group)}
-                          change={(on) =>
-                            leave(on ? left.filter((other) => other !== group) : [...left, group])
-                          }
-                        />
-                      ))}
-                    </div>
-                  )
-                )}
-                {choices.length > 0 && (
-                  <p className="sub">
-                    {t('kxOutside')}
-                    {pages > mostPages && ' ' + t('kxMost', { count: mostPages })}
-                  </p>
-                )}
-                {trouble}
-              </>
-            ),
-          },
-          {
-            id: 'price',
-            label: t('kxStepPrice'),
-            content: offer ? (
-              <>
-                <PurchasePreview
-                  icon="book"
-                  title={t('kxOrder', { pages: offer.pages })}
-                  detail={site.domain}
-                  total={price}
-                  totalLabel={t('ppAtMost')}
-                  currency={own ? 'USD' : 'EUR'}
-                  lines={[
-                    {
-                      label: t('kxRequests'),
-                      quantity: offer.groups,
-                      unit: offer.unitPrice,
-                      amount: own ? usdCeiling(offer.supplierUsd ?? '0', locale) : price,
-                      note: t('kxTenPages'),
-                    },
-                  ]}
-                  payer={
-                    offer.connectPayer
-                      ? t('kxConnectPayer', { name: offer.connectPayer })
-                      : own
-                        ? t('ppOwnAccess')
-                        : t('ppBalanceOf', { name: team?.name ?? '' })
-                  }
-                  available={offer.availableCents}
-                  expiresAt={offer.expiresAt}
-                  blocked={query.data?.status !== 'ready'}
-                  note={offer.connectPayer ? t('kxConnectTerms') : t('kxUnchanged')}
-                />
-                {trouble}
-                {(conflict || renewed) && !command.pending ? (
-                  <p className="kx-warn" role="status">
-                    <Icon name="info" />
-                    {t('kxNewPrice')}
-                  </p>
-                ) : (
-                  command.problemIn(close)
-                )}
-              </>
-            ) : (
-              (trouble ?? <Loading label={t('loading')} />)
-            ),
-          },
-        ]}
-        finish={{
-          label: t(offer?.connectPayer ? 'kxConnectStart' : 'kxStart', { price }),
-          icon: 'book',
-          ready,
-          run: buy,
-        }}
-      />
+    <div className="kx-way">
+      {choices.length > 0 ? (
+        <div className="kx-form">
+          {every > usual && !old && <SizeChoice sizes={sizes} size={size} total={total} want={want} />}
+          <div className="kx-pages">
+            {choices.map(({ group, pages }) => (
+              <Check
+                key={group}
+                label={t(groupNames[group])}
+                note={t('kxGroupPages', { pages })}
+                checked={!left.includes(group)}
+                disabled={command.pending}
+                change={(on) => leave(on ? left.filter((other) => other !== group) : [...left, group])}
+              />
+            ))}
+          </div>
+          <p className="sub">
+            {total > (shown?.pages ?? total) && t('kxFirst') + ' '}
+            {t('kxOutside')}
+            {old && every >= usual && ' ' + t('kxMost', { count: usual })}
+          </p>
+          {shown && <OfferFacts offer={shown} />}
+        </div>
+      ) : (
+        !closed && (
+          <div className="kx-form">
+            {pages.isError ? <LoadProblem query={pages} /> : <Loading label={t('loading')} />}
+          </div>
+        )
+      )}
+      <footer className="kx-pay" data-closed={closed || undefined}>
+        {chosen.length > 0 || !choices.length ? trouble : null}
+        {!closed && (
+          <BuyPages
+            offer={shown}
+            none={choices.length > 0 && !chosen.length}
+            ready={ready}
+            pending={command.pending}
+            buy={buy}
+          />
+        )}
+      </footer>
       {obstacle?.dialog}
-    </>
+    </div>
   )
 }
 
@@ -267,6 +351,7 @@ const failures = {
   no_access: 'kxNoAccess',
   unreachable: 'kxUnreachable',
   no_text: 'kxNoText',
+  model_price: 'aiModelPriceChanged',
   invalid_response: 'kxBadAnswer',
   unknown_receipt: 'kxUnknown',
   interrupted: 'kxInterrupted',
@@ -276,6 +361,7 @@ export function useEnding() {
   const { t, locale } = usePage()
   return (run: AnalysisRun) => {
     const { reason, chargedCents: cents } = run
+    if (reason === 'model_price' && cents === 0) return t('aiModelPrice')
     return [
       reason && t(failures[reason]),
       cents === 0 ? t('kxFree') : cents !== null && t('kxCharged', { price: euro(cents, locale) }),
@@ -329,12 +415,12 @@ export function GhostBrief() {
   )
 }
 
-// Nothing is known yet: read the website, or start with what the person knows.
+// Nothing is known yet: let us read something, or start with what the person knows.
 export function EmptyBrief({
   run,
   cancel,
   canBuy,
-  analyse,
+  add,
   enter,
   ask,
 }: {
@@ -342,20 +428,17 @@ export function EmptyBrief({
   // Set while it reads.
   cancel: ReactNode
   canBuy: boolean
-  analyse: () => void
   // Undefined without the right to write.
-  enter: (() => void) | undefined
+  add: ((way: Way) => void) | undefined
+  enter: () => void
   ask: ReactNode
 }) {
-  const { t, locale } = usePage()
+  const { t } = usePage()
+  const ai = useAi()
   const ending = useEnding()
   const reference = useReference()
-  const busy = !!run && ['queued', 'running', 'cancelling'].includes(run.state)
-  const failed = run?.state === 'failed'
-  const query = useOffer(undefined, canBuy && !!enter && !busy)
-  const obstacle = useObstacle(query.data, () => void query.refetch().catch(() => undefined))
   const frame = { backdrop: <GhostBrief /> }
-  if (busy)
+  if (run && reading(run))
     return (
       <EmptyState
         {...frame}
@@ -370,8 +453,14 @@ export function EmptyBrief({
         cancel={cancel}
       />
     )
-  if (!enter) return <EmptyState {...frame} state="locked" title={t('kxEmpty')} ask={ask} />
-  if (failed)
+  if (!add) return <EmptyState {...frame} state="locked" title={t('kxEmpty')} ask={ask} />
+  const failed = run?.state === 'failed' && canBuy
+  const own = (
+    <Button variant="link" onClick={enter}>
+      {t('kxOwn')}
+    </Button>
+  )
+  if (run?.state === 'failed')
     return (
       <EmptyState
         {...frame}
@@ -379,66 +468,30 @@ export function EmptyBrief({
         title={t('kxFailed')}
         note={ending(run)}
         action={
-          canBuy && (
-            <Button variant="primary" icon="refresh" onClick={analyse}>
-              {t('retry')}
-            </Button>
-          )
-        }
-        fine={
-          <Button variant="link" onClick={enter}>
-            {t('kxOwn')}
+          <Button
+            variant="primary"
+            icon={failed ? 'refresh' : 'plus'}
+            onClick={() => add(failed ? 'website' : 'address')}
+          >
+            {t(failed ? (run.reason === 'model_price' ? 'aiPricePreview' : 'retry') : 'kxAdd')}
           </Button>
         }
+        fine={own}
         reference={reference(run)}
       />
     )
-  const offer = query.data?.offer
-  const blocked = obstacle && obstacle.status !== 'balance'
-  const own = (
-    <Button variant={obstacle?.action ? 'plain' : 'primary'} icon="plus" onClick={enter}>
-      {t('kxOwnFirst')}
-    </Button>
-  )
   return (
-    <>
-      <EmptyState
-        {...frame}
-        state="start"
-        title={t('kxEmpty')}
-        note={
-          !canBuy
-            ? t('kxRight')
-            : blocked
-              ? obstacle.text
-              : offer
-                ? t('kxEmptyPrice', { pages: offer.pages, price: euro(offer.maximumCents, locale) })
-                : t('kxEmptyHint')
-        }
-        action={
-          !canBuy ? (
-            own
-          ) : blocked ? (
-            <span className="kx-two">
-              {obstacle.action}
-              {own}
-            </span>
-          ) : (
-            <Button variant="primary" icon="book" onClick={analyse}>
-              {t('kxAnalyse')}
-            </Button>
-          )
-        }
-        fine={
-          canBuy &&
-          !blocked && (
-            <Button variant="link" onClick={enter}>
-              {t('kxOwn')}
-            </Button>
-          )
-        }
-      />
-      {obstacle?.dialog}
-    </>
+    <EmptyState
+      {...frame}
+      state="start"
+      title={t('kxEmpty')}
+      note={t(ai ? 'kxEmptyNote' : 'kxEmptyNotePlain')}
+      action={
+        <Button variant="primary" icon="plus" onClick={() => add('address')}>
+          {t('kxAdd')}
+        </Button>
+      }
+      fine={own}
+    />
   )
 }

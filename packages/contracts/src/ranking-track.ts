@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { WorkspaceId } from './access.ts'
 import {
   KeywordId,
+  KeywordInput,
   ListName,
   Market,
   normalize,
@@ -19,7 +20,7 @@ export const TrackKeywords = z
   .strictObject({
     markets: z.array(Market).min(1).max(4),
     phrases: z
-      .array(Phrase)
+      .array(KeywordInput.shape.phrase)
       .min(1)
       .refine((v) => new Set(v.map(normalize)).size === v.length),
     list: ListName.nullable().default(null),

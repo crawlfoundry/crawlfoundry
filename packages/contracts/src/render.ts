@@ -209,7 +209,8 @@ export const RenderReason = z.enum([
   'all',
 ])
 export type RenderReason = z.infer<typeof RenderReason>
-// Templates kept with their decision, largest first.
+// Templates kept with their decision, largest first. With more of them those whose HTML is
+// enough give way.
 export const renderGroupLimit = 40
 const pageCount = z.int().min(0).max(ownedPageLimit)
 // One template: pages sharing a path pattern and a markup skeleton. 'render': its
@@ -226,6 +227,9 @@ export const RenderGroup = z.strictObject({
   failed: pageCount,
   decision: z.enum(['render', 'html', 'failed', 'open']),
   reasons: z.array(RenderReason).max(RenderReason.options.length),
+  // A page of a template whose HTML is not enough, since several templates can share a
+  // pattern. Absent for older runs.
+  example: z.string().min(1).max(200).startsWith('/').optional(),
 })
 export type RenderGroup = z.infer<typeof RenderGroup>
 // The rendering of one run. 'partial' when the time, page or renderer budget ended

@@ -88,7 +88,7 @@ function Chances({ shared }: { shared: Shared }) {
   const fit = useFit(12)
   const { open } = useWindow()
   const all = chances(shared.ranked)
-  const columns = keywordColumns(shared, t, { gain: true }).filter((c) => c.id !== 'url')
+  const columns = keywordColumns(shared, t, { gain: true })
   return (
     <Card
       title={t('dvChances')}
@@ -119,6 +119,14 @@ function Chances({ shared }: { shared: Shared }) {
 function Potential({ shared }: { shared: Shared }) {
   const { t } = usePage()
   const rows = shared.ranked.filter((r) => r.position <= 50 && (r.volume ?? 0) > 0)
+  if (!rows.length)
+    return (
+      <Card title={t('dvPotential')} info={t('dvPotentialInfo')} span={8}>
+        <p role="status" className="sub">
+          {t('dvNoVolume')}
+        </p>
+      </Card>
+    )
   const maxTraffic = Math.max(1, ...rows.map((r) => r.traffic ?? 0))
   return (
     <Card
@@ -386,30 +394,36 @@ function Brand({ shared }: { shared: Shared }) {
   const { t } = usePage()
   const { open } = useWindow()
   const split = brandSplit(shared.ranked)
-  const share = (split.share ?? 0) * 100
+  const share = split.share === null ? null : split.share * 100
   return (
     <Card title={t('dvBrand')} info={t('dvBrandInfo')} span={4}>
       <div className="dv-lead">
-        <Num big text={shared.fmt.pct(share)} tone={share >= 60 ? 'warn' : 'neutral'} />
+        <Num
+          big
+          text={shared.fmt.pct(share)}
+          tone={share !== null && share >= 60 ? 'warn' : 'neutral'}
+        />
         <span className="sub">{t('dvBrandLead')}</span>
       </div>
-      <Stack
-        label={t('dvBrand')}
-        parts={[
-          {
-            key: 'b',
-            value: split.brand.traffic,
-            color: 'var(--viz-domain-2)',
-            title: t('dvBrandKeywords'),
-          },
-          {
-            key: 'o',
-            value: split.other.traffic,
-            color: 'var(--viz-info)',
-            title: t('dvOtherKeywords'),
-          },
-        ]}
-      />
+      {split.brand.traffic !== null && split.other.traffic !== null && (
+        <Stack
+          label={t('dvBrand')}
+          parts={[
+            {
+              key: 'b',
+              value: split.brand.traffic,
+              color: 'var(--viz-domain-2)',
+              title: t('dvBrandKeywords'),
+            },
+            {
+              key: 'o',
+              value: split.other.traffic,
+              color: 'var(--viz-info)',
+              title: t('dvOtherKeywords'),
+            },
+          ]}
+        />
+      )}
       <BarList
         rows={[
           {
@@ -420,7 +434,7 @@ function Brand({ shared }: { shared: Shared }) {
                 {t('dvBrandKeywords')}
               </>
             ),
-            value: split.brand.traffic,
+            value: split.brand.traffic ?? 0,
             text: shared.fmt.big(split.brand.traffic),
             sub: t('dvKeywordsShort', { count: shared.fmt.int(split.brand.keywords) }),
             color: 'var(--viz-domain-2)',
@@ -436,7 +450,7 @@ function Brand({ shared }: { shared: Shared }) {
                 {t('dvOtherKeywords')}
               </>
             ),
-            value: split.other.traffic,
+            value: split.other.traffic ?? 0,
             text: shared.fmt.big(split.other.traffic),
             sub: t('dvKeywordsShort', { count: shared.fmt.int(split.other.keywords) }),
             color: 'var(--viz-info)',

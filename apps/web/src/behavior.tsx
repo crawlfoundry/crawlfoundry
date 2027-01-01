@@ -76,6 +76,7 @@ function SiteBehavior({ id, data }: { id: string; data: Behavior }) {
         <Notice tone="amber" title={t('bhDailyLimit')} description={t('gsConnectLimit')} />
       )}
       <BehaviorPages
+        id={id}
         data={data}
         page={page}
         title={title}

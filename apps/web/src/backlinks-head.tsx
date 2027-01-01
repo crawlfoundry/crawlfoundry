@@ -1,26 +1,25 @@
 import { useState, type ReactNode } from 'react'
-import type { BacklinkCheck, BacklinkModule, BacklinkView } from '@crawlfoundry/contracts/backlinks'
-import { Button, Dialog, HeadRoom, Loading, PageHeader, Pager } from '@crawlfoundry/ui'
+import type { BacklinkModule, BacklinkView } from '@crawlfoundry/contracts/backlinks'
+import { Button, Dialog, PageHeader, Pager, ToolButton } from '@crawlfoundry/ui'
+import type { Market } from '@crawlfoundry/contracts/keywords'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
-import { AutomationHeadControl } from './automation-tool.tsx'
+import { AutomationHeadControl, useSchedulePlace } from './automation-tool.tsx'
 import { usePage, type Search } from './context.ts'
-import { LoadProblem } from './evidence.tsx'
-import { useCommand } from './feature-state.tsx'
+import { DomainChooser } from './domain-chooser.tsx'
 import { reportNames } from './market-report-data.ts'
-import { euro } from './order-money.tsx'
 import { pagerText } from './overview-pager.ts'
-import { TargetChip, TargetField } from './target-field.tsx'
-import { readEntry, targetSearch, type TargetEntry } from './target-search.ts'
-import { useBinned } from './trash-api.ts'
-import {
-  backlinkSearch,
-  longDay,
-  number,
-  scoreTone,
-  useBacklinkChecks,
-  useBacklinks,
-  type BacklinkTarget,
-} from './backlinks-state.ts'
+import { TargetChip } from './target-field.tsx'
+import { targetSearch } from './target-search.ts'
+import { backlinkSearch, longDay, number, type BacklinkTarget } from './backlinks-state.ts'
+
+// Links count for a domain, the same in every market. The request names one nevertheless.
+const linkMarket: Market = {
+  market: 'DE',
+  language: 'de',
+  device: 'desktop',
+  engine: 'google',
+  location: null,
+}
 
 export type AreaTab = 'overview' | 'links' | 'chances'
 export const areaTab = (search: Search): AreaTab =>
@@ -37,6 +36,7 @@ export function AreaHead({
   exporting,
   importing,
   looking,
+  fetching,
   children,
 }: {
   target: BacklinkTarget
@@ -45,25 +45,27 @@ export function AreaHead({
   exporting?: (() => void) | undefined
   importing?: (() => void) | undefined
   looking: () => void
+  // Fetches or renews the saved lists. The page of the schedule has none.
+  fetching?: ReactNode
   // The main button.
   children?: ReactNode
 }) {
   const { t, locale, site, search, go, href } = usePage()
   const views = { overview: undefined, links: 'links', chances: 'chances' } as const
   const address = (id: AreaTab) => backlinkSearch(search, { blView: views[id] })
-  const icon = (name: 'globe' | 'document' | 'download', label: string, run: () => void) => (
-    <Button
-      variant="ghost"
-      icon={name}
-      className="icon-only"
-      aria-label={label}
-      title={label}
-      onClick={run}
-    />
+  const place = useSchedulePlace(
+    t('blTitle'),
+    target.own ? (
+      t('blTitle')
+    ) : (
+      <>
+        {t('blTitle')} <bdi title={target.domain}>{target.domain}</bdi>
+      </>
+    ),
   )
   return (
     <PageHeader<AreaTab>
-      title={t('blTitle')}
+      {...place}
       tabs={{
         label: t('blTitle'),
         items: [
@@ -78,25 +80,6 @@ export function AreaHead({
       }}
       context={
         <>
-          {!target.own && (
-            <Button
-              icon="close"
-              className="bl2-at"
-              title={t('lnBackHome', { domain: site.domain })}
-              onClick={() =>
-                go(
-                  '/backlinks',
-                  backlinkSearch(search, {
-                    ...address('overview'),
-                    blDomain: undefined,
-                    blAt: undefined,
-                  }),
-                )
-              }
-            >
-              <bdi>{target.domain}</bdi>
-            </Button>
-          )}
           <TargetChip
             domain={target.domain}
             target={target.part}
@@ -114,153 +97,62 @@ export function AreaHead({
               {t('b2StandShort', { date: longDay(target.at, locale) })}
             </Button>
           )}
-          {site.canStart && (
-            <AutomationHeadControl tool="links" compactOnly activeView={shown === null} />
-          )}
         </>
       }
       actions={
         <>
-          {icon('globe', t('lnOther'), looking)}
-          {importing && icon('document', t('lnImport'), importing)}
-          <HeadRoom on={!!exporting}>
-            {icon('download', t('klExport'), exporting ?? (() => undefined))}
-          </HeadRoom>
-          {children}
+          {/* Without a list to save it stays in its place, so nothing beside it moves. */}
+          <ToolButton icon="download" label={t('klExport')} disabled={!exporting} onClick={exporting} />
+          {site.canStart && <AutomationHeadControl tool="links" activeView={shown === null} />}
+          {importing && <ToolButton icon="document" label={t('lnImport')} onClick={importing} />}
+          {!target.own && (
+            <ToolButton
+              icon="home"
+              label={t('lnBackHome', { domain: site.domain })}
+              onClick={() =>
+                go(
+                  '/backlinks',
+                  backlinkSearch(search, {
+                    ...address('overview'),
+                    blDomain: undefined,
+                    blAt: undefined,
+                  }),
+                )
+              }
+            />
+          )}
+          <ToolButton icon="globe" label={t('lnOther')} onClick={looking} />
+          {fetching}
         </>
       }
+      main={children}
     />
   )
 }
 
 // ---------------------------------------------------------------- another domain
 
-const checkPage = 5
-function EarlierChecks({ open }: { open: (check: BacklinkCheck) => void }) {
-  const { t, locale } = usePage()
-  const api = useBacklinks()
-  const checks = useBacklinkChecks()
-  const command = useCommand('backlinks-remove')
-  const binned = useBinned()
-  const [page, setPage] = useState(1)
-  if (checks.isError) return <LoadProblem query={checks} />
-  if (!checks.data) return <Loading label={t('loading')} />
-  const { checks: list, canManage } = checks.data
-  if (!list.length) return null
-  const last = Math.max(1, Math.ceil(list.length / checkPage))
-  const at = Math.min(page, last)
+export function OtherDomain({ target, close }: { target: BacklinkTarget; close: () => void }) {
+  const { site, search, go } = usePage()
   return (
-    <section className="ln-checks" aria-label={t('lnEarlier')}>
-      <h3>{t('lnEarlier')}</h3>
-      <ul>
-        {list.slice((at - 1) * checkPage, at * checkPage).map((check) => (
-          <li key={check.domain + check.date}>
-            <Button variant="link" onClick={() => open(check)}>
-              <bdi>{check.domain}</bdi>
-            </Button>
-            <span className="sub">
-              {[
-                longDay(check.date, locale),
-                check.domains !== null && t('lnDomainCount', { count: check.domains }),
-                check.costCents !== null && euro(check.costCents, locale),
-              ]
-                .filter(Boolean)
-                .join(', ')}
-            </span>
-            {check.score === null ? (
-              <span className="bl2-nil">–</span>
-            ) : (
-              <b className={'bl2-num ' + scoreTone(check.score)} title={t('b2Strength')}>
-                {check.score}
-              </b>
-            )}
-            {canManage && (
-              <Button
-                variant="ghost"
-                icon="trash"
-                className="icon-only"
-                disabled={command.pending}
-                title={t('lnRemoveCheck')}
-                aria-label={t('b3RemoveCheck', {
-                  domain: check.domain,
-                  date: longDay(check.date, locale),
-                })}
-                onClick={() =>
-                  command.run(
-                    () => api.removeCheck({ domain: check.domain, date: check.date }),
-                    ({ trash }) => {
-                      binned({
-                        kind: 'backlinks.snapshot',
-                        entries: trash,
-                        name: check.domain + ', ' + longDay(check.date, locale),
-                        count: 1,
-                      })
-                      checks.refetch().catch(() => undefined)
-                    },
-                  )
-                }
-              />
-            )}
-          </li>
-        ))}
-      </ul>
-      {list.length > checkPage && (
-        <Pager
-          page={at}
-          pageSize={checkPage}
-          total={list.length}
-          sizes={[checkPage]}
-          change={(next) => setPage(next.page)}
-          text={pagerText(t, locale)}
-        />
-      )}
-      {command.problem}
-    </section>
-  )
-}
-
-export function OtherDomain({ close }: { close: () => void }) {
-  const { t, site, search, go } = usePage()
-  const [entry, setEntry] = useState<TargetEntry>({ text: '' })
-  const read = readEntry(entry)
-  const show = (patch: Partial<Search>) => {
-    go('/backlinks', backlinkSearch(search, { blAt: undefined, ...patch }))
-    close()
-  }
-  return (
-    <Dialog title={t('lnOther')} close={close} closeLabel={t('close')} dismissible>
-      <form
-        className="stack compact ln-other"
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (!read || read.refused) return
-          const own = read.domain === marketDomain(site.domain)
-          show({
-            blDomain: own ? undefined : read.domain,
-            ...targetSearch(read.target),
+    <DomainChooser
+      kind="links"
+      current={{ domain: target.domain, part: target.part, market: linkMarket }}
+      close={close}
+      open={({ domain, part }) => {
+        go(
+          '/backlinks',
+          backlinkSearch(search, {
+            blAt: undefined,
+            blDomain: domain === marketDomain(site.domain) ? undefined : domain,
+            ...targetSearch(part),
             // The overview counts the whole domain, a part shows in its lists.
-            blView: read.target ? 'links' : undefined,
-          })
-        }}
-      >
-        <TargetField value={entry} change={setEntry} />
-        <EarlierChecks
-          open={(check) =>
-            show({
-              blDomain: check.own ? undefined : check.domain,
-              ...targetSearch(undefined),
-              blAt: check.latest ? undefined : check.date,
-            })
-          }
-        />
-        <div className="actions end">
-          <Button onClick={close}>{t('cancel')}</Button>
-          <Button type="submit" variant="primary" disabled={!read || read.refused}>
-            {t('lnLook')}
-          </Button>
-        </div>
-      </form>
-    </Dialog>
+            blView: part ? 'links' : undefined,
+          }),
+        )
+        close()
+      }}
+    />
   )
 }
 

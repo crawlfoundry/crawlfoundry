@@ -471,6 +471,8 @@ export const suggestBrand = capability({
   },
   input: SuggestInput,
   output: Suggestion,
+  // A redirect of the read website chooses the path.
+  untrusted: ['url'],
   rest: { method: 'POST', path: '/report-brand/suggestions' },
   example: {},
   run: async (call, { save = false }) => {

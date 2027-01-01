@@ -1,4 +1,10 @@
-import { GridPreview, sample, SearchPreview } from '@crawlfoundry/contracts/agent/local'
+import { reply } from './model-orders.ts'
+import {
+  GridPreview,
+  GridSchedulePreview,
+  sample,
+  SearchPreview,
+} from '@crawlfoundry/contracts/agent/local'
 import { PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
 import {
   BusinessSearchConfig,
@@ -86,6 +92,22 @@ const gridPreview = capability({
     return previewedWithin(call, 'local.grid', choices, maxCents)
   },
 })
+const schedulePreview = capability({
+  id: 'local.schedule_preview',
+  right: 'buy',
+  title: { de: 'Preis einer Messreihe', en: 'Price of a grid schedule' },
+  text: {
+    de: 'Zeigt den nächsten Termin und den Höchstbetrag je Messung und für alle ausstehenden Messungen. Erst die Bestätigung startet die Reihe.',
+    en: 'Shows the next date and the maximum per run and for all remaining runs. Only confirmation starts the schedule.',
+  },
+  input: GridSchedulePreview,
+  output: PurchasePreview,
+  rest: { method: 'POST', path: '/local/grids/{gridId}/preview' },
+  idempotent: true,
+  additive: true,
+  example: { gridId: sample.grid, version: 0 },
+  run: (call, input) => previewed(call, 'local.schedule', input),
+})
 const searchPreview = capability({
   id: 'local.search_preview',
   right: 'buy',
@@ -120,14 +142,14 @@ export const localPurchases = [
       name: 'local_preview',
       title: { de: 'Preise lokaler Daten', en: 'Prices of local data' },
       text: {
-        de: 'Zeigt vor dem Kauf, was lokale Daten kosten. grid: ein Raster über einem Ort einmal messen, gespeichert (gridId) oder neu mit center und für Google Maps zusätzlich businessId. search: ein Unternehmen nach Namen in einem Ort finden. profiles: Kategorien, Öffnungszeiten, Kontakt und Bewertung gespeicherter Unternehmen, eigener wie fremder. reviews: ihre neuesten Rezensionen mit Antwort. Messungen und Suchen, die jünger als ein Tag sind, und Profile und Rezensionen der letzten sieben Tage kosten nichts. maxCents findet das größte Raster für einen Betrag. Kauft nichts. Danach purchases_confirm. Lesen mit local_get oder local_businesses.',
-        en: 'Shows before buying what local data costs. grid: measure a grid over a town once, a saved one (gridId) or a new place with center and, for Google Maps, businessId. 5x5 points if left out, a new place is saved as a grid when bought. search: find a business by name in a town, when it is not saved yet. profiles: categories, opening hours, contact and rating of saved businesses on Google Maps, own ones and rivals. reviews: their newest reviews with the answers, ready after a few minutes. Measurements and searches less than a day old, profiles and reviews younger than seven days are reused for free. maxCents finds the largest grid for a given amount. Buys nothing. Then purchases_confirm with previewId within five minutes. The run appears in runs_get once it starts, a large grid may wait until midnight UTC. Read a grid with local_get, everything else with local_businesses.',
+        de: 'Zeigt vor dem Kauf, was lokale Daten kosten. schedule: Entwurf mit gridId und version starten oder mit resume eine Reihe fortsetzen. Lege Beginn, Rhythmus und Laufzahl in local_save fest. Jede Messung kostet erneut. grid: ein Raster über einem Ort einmal messen, gespeichert (gridId) oder neu mit center und für Google Maps zusätzlich businessId. search: ein Unternehmen nach Namen in einem Ort finden. profiles: Kategorien, Öffnungszeiten, Kontakt und Bewertung gespeicherter Unternehmen, eigener wie fremder. reviews: ihre neuesten Rezensionen mit Antwort. Mit reply kannst du einen Antwortentwurf anfragen. Messungen und Suchen, die jünger als ein Tag sind, und Profile und Rezensionen der letzten sieben Tage kosten nichts. maxCents findet das größte Raster für einen Betrag. Kauft nichts. Danach purchases_confirm. Lesen mit local_get oder local_businesses.',
+        en: 'Shows before buying what local data costs. schedule: start a saved draft with gridId and version, or resume a paused grid with resume true. Set cadence, maximumRuns and firstAt with local_save. Each date measures again. grid: measure a grid over a town once, a saved one (gridId) or a new place with center and, for Google Maps, businessId. 5x5 points if left out, a new place is saved as a grid when bought. search: find a business by name in a town, when it is not saved yet. profiles: categories, opening hours, contact and rating of saved businesses on Google Maps, own ones and rivals. reviews: their newest reviews with the answers, ready after a few minutes. Use reply to preview a reply draft. Measurements and searches less than a day old, profiles and reviews younger than seven days are reused for free. maxCents finds the largest grid for a given amount. Buys nothing. Then purchases_confirm with previewId within five minutes. The run appears in runs_get once it starts, a large grid may wait until midnight UTC. Read a grid with local_get, everything else with local_businesses.',
       },
     },
     {
       action: {
-        ...{ grid: gridPreview, search: searchPreview },
-        ...{ profiles: profilesPreview, reviews: reviewsPreview },
+        ...{ grid: gridPreview, schedule: schedulePreview, search: searchPreview },
+        ...{ profiles: profilesPreview, reviews: reviewsPreview, reply },
       },
     },
   ),

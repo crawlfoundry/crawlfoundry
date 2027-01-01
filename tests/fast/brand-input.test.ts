@@ -9,14 +9,14 @@ const sites = [
 
 await test('one field reads a brand, any website or an own website', () => {
   assert.equal(readBrandInput('  ', sites), null)
-  assert.deepEqual(readBrandInput('Dr. Oetker', sites), {
-    brand: 'Dr. Oetker',
+  assert.deepEqual(readBrandInput('Dr. Testkorn', sites), {
+    brand: 'Dr. Testkorn',
     domain: null,
     guessed: false,
   })
-  assert.deepEqual(readBrandInput('https://www.blatt-gold.de/ueber-uns', sites), {
+  assert.deepEqual(readBrandInput('https://www.blatt-gold.example/ueber-uns', sites), {
     brand: 'Blatt Gold',
-    domain: 'blatt-gold.de',
+    domain: 'blatt-gold.example',
     guessed: true,
   })
   const own = { brand: 'Gartenwerk GmbH', domain: 'gartenwerk.example', guessed: false }
@@ -29,5 +29,5 @@ await test('suggests own websites until one is entered', () => {
   assert.deepEqual(ownSites('', sites), ['gartenwerk.example', 'rad-haus.example'])
   assert.deepEqual(ownSites('GmbH', sites), ['gartenwerk.example'])
   assert.deepEqual(ownSites('rad-haus.example', sites), [])
-  assert.deepEqual(ownSites('fremd.de', sites), [])
+  assert.deepEqual(ownSites('fremd.example', sites), [])
 })

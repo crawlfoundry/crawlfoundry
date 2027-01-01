@@ -5,13 +5,15 @@ import { Stored } from '@crawlfoundry/contracts/documents'
 import { agentConnections, changeModule, trashService } from '@crawlfoundry/core'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
+import { back } from './shell.ts'
 
 await test('website knowledge preserves reviewed text, protects drafts and enforces document versions and roles', async () => {
   await using p = await product()
   const { site, page, click, visible, dialog, accept, context, screens } = p
   const root = site.origin + '/#/wissen?site=' + site.fixture.a
   const main = page.getByRole('main')
-  const heading = (name: string) => main.getByRole('heading', { name, level: 1, exact: true }).waitFor()
+  const heading = (name: string) => page.getByRole('heading', { name, level: 1, exact: true }).waitFor()
   const label = (name: string) => main.getByRole('textbox', { name, exact: true })
   const reviewed = main.getByRole('checkbox', { name: 'Ich habe den Inhalt geprüft.' })
   const action = (name: string) => main.getByRole('button', { name, exact: true })
@@ -24,13 +26,16 @@ await test('website knowledge preserves reviewed text, protects drafts and enfor
   await page.goto(root)
   await click('Erneut versuchen')
   await visible('Was macht dein Unternehmen aus?')
+  await click('Wissen hinzufügen')
+  await click('Website')
   await visible('Dafür braucht es zuerst ein Site Audit. Es zeigt, welche Seiten es gibt.')
+  await page.keyboard.press('Escape')
+  // Writing it down oneself happens right in the areas.
   await click('Selbst eintragen')
-  await dialog.getByLabel('Bereich').selectOption('locations')
-  await dialog.getByRole('textbox', { name: 'Text der Aussage' }).fill('Laden in Kiel')
+  await click('Zu „Orte“ hinzufügen')
+  await main.getByRole('textbox', { name: 'Text der Aussage' }).fill('Laden in Kiel')
   await screens('knowledge-first')
-  await accept('Speichern')
-  await dialog.waitFor({ state: 'detached' })
+  await click('Speichern')
   await visible('Laden in Kiel')
   await visible('Alles bestätigt')
   await click('Firmenprofil anlegen')
@@ -62,10 +67,12 @@ await test('website knowledge preserves reviewed text, protects drafts and enfor
   await action('Laden in Kiel').waitFor()
   assert.match(new URL(page.url()).pathname, /\/knowledge\/notes$/)
   assert.equal(await action('Garten Nord').count(), 0)
-  await click('Notiz oder Datei hinzufügen')
-  await heading('Notiz hinzufügen')
+  // A new one comes in beside the company page. What was read waits for one look.
+  await click('Hinzufügen')
+  assert.match(new URL(page.url()).pathname, /\/knowledge\/new$/)
+  await click('Datei')
   const input = main.locator('input[type=file]')
-  await input.setInputFiles({ name: 'invalid.txt', mimeType: 'text/plain', buffer: Buffer.from([255]) })
+  await input.setInputFiles({ name: 'invalid.txt', mimeType: 'text/plain', buffer: Buffer.from([0, 1]) })
   await main.getByRole('alert').waitFor()
   const original = 'Montag bis Freitag\n\n<script>untrusted()</script>'
   await input.setInputFiles({
@@ -73,9 +80,16 @@ await test('website knowledge preserves reviewed text, protects drafts and enfor
     mimeType: 'text/markdown',
     buffer: Buffer.from(original),
   })
-  await input.waitFor({ state: 'hidden' })
+  await input.waitFor({ state: 'detached' })
   assert.equal(await label('Titel').inputValue(), 'Sommerzeiten')
   assert.equal(await label('Inhalt').inputValue(), original)
+  await click('Später prüfen')
+  await visible('„Sommerzeiten“ liegt bei den Notizen, bis du es prüfst.')
+  await click('Ansehen')
+  await heading('Sommerzeiten')
+  await visible('Ungeprüft')
+  await click('Bearbeiten')
+  await heading('Notiz bearbeiten')
   assert.equal(await label('Quelle (optional)').inputValue(), 'Sommerzeiten.md')
   await label('Quelle (optional)').fill('/kontakt/')
   await label('Schlagwörter (optional, eins pro Zeile)').fill('Service\nÖffnungszeiten')
@@ -83,7 +97,7 @@ await test('website knowledge preserves reviewed text, protects drafts and enfor
   await page.getByRole('link', { name: 'Site Audit', exact: true }).first().click()
   await accept('Weiter bearbeiten')
   assert.equal(await label('Inhalt').inputValue(), original)
-  assert.equal(writes.length, 2)
+  assert.equal(writes.length, 3)
   await screens('knowledge-editor')
   const stored = page.waitForResponse((response) => response.url().endsWith('/documents/save'))
   await click('Speichern')
@@ -96,18 +110,18 @@ await test('website knowledge preserves reviewed text, protects drafts and enfor
   assert.match(new URL(detail).pathname, /\/knowledge\/\d+$/)
   assert.ok(id)
   await screens('knowledge-document')
-  await click('Zurück zu Wissen')
+  await back(page, 'Wissen')
   await main.getByRole('table').waitFor()
   await visible('/kontakt/')
   await screens('knowledge-list')
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await heading('Knowledge')
   await click('All 2')
   await visible('Reviewed')
   await screens('knowledge-dark')
-  await click('Light theme')
-  await click('Change language · DE')
+  await switchTheme(page, 'light')
+  await switchLanguage(page, 'DE')
   const search = main.getByRole('searchbox', { name: 'Nach Titel suchen' })
   await search.fill('Sommer')
   await action('Laden in Kiel').waitFor({ state: 'hidden' })
@@ -116,7 +130,7 @@ await test('website knowledge preserves reviewed text, protects drafts and enfor
     !(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).includes('Sommer'),
   )
   await click('Sommerzeiten')
-  await click('Zurück zu Wissen')
+  await back(page, 'Wissen')
   await search.waitFor()
   assert.equal(await search.inputValue(), 'Sommer')
   await click('Sommerzeiten')
@@ -168,7 +182,7 @@ await test('website knowledge preserves reviewed text, protects drafts and enfor
   // The profile belongs to whoever manages the website, other statements to every editor.
   await page.goto(root)
   await visible('Persönlich und direkt')
-  assert.equal(await main.getByRole('button', { name: /hinzufügen$|^Ändern/ }).count(), 0)
+  assert.equal(await main.getByRole('button', { name: /[hH]inzufügen$|^Ändern/ }).count(), 0)
   await screens('knowledge-reader')
   await visit('editor', root)
   await visible('Persönlich und direkt')

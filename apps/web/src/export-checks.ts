@@ -61,10 +61,12 @@ export function checkArea({ t, locale }: { t: Translate; locale: Locale }): Expo
     sources,
     content(given, limit) {
       const rows = [...given].sort(
-        (a, b) => Number(worthIt(b)) - Number(worthIt(a)) || (b.traffic ?? 0) - (a.traffic ?? 0),
+        (a, b) => Number(worthIt(b)) - Number(worthIt(a)) || (b.traffic ?? -1) - (a.traffic ?? -1),
       )
       const good = rows.filter(worthIt)
-      const most = [...rows].sort((a, b) => (b.traffic ?? 0) - (a.traffic ?? 0))
+      const most = rows
+        .flatMap(({ target, traffic }) => (traffic === null ? [] : [{ target, value: traffic }]))
+        .sort((a, b) => b.value - a.value)
       return {
         title: t('dcTitle'),
         scope: [...new Set(rows.flatMap(({ lists }) => lists))]
@@ -81,15 +83,13 @@ export function checkArea({ t, locale }: { t: Translate; locale: Locale }): Expo
             ...{ authority: n(row.authority ?? 0), traffic: n(row.traffic ?? 0) },
           }),
         })),
-        charts: most.some((row) => row.traffic)
+        charts: most.length
           ? [
               {
                 title: t('dcExportMost'),
                 unit: t('dcVisitors'),
                 kind: 'bars',
-                items: most
-                  .slice(0, 8)
-                  .map((row) => ({ label: cut(row.target), value: row.traffic ?? 0 })),
+                items: most.slice(0, 8).map(({ target, value }) => ({ label: cut(target), value })),
               },
             ]
           : [],

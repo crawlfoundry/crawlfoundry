@@ -2,6 +2,7 @@ import {
   AiProviderKind,
   AiSettings,
   GithubSetup,
+  GithubHookSetting,
   ProviderSetup,
   ProviderKind,
   SignInPreview,
@@ -11,6 +12,7 @@ import {
 } from '@crawlfoundry/contracts/provider-settings'
 import type { SetupStep } from '@crawlfoundry/contracts/setup'
 import { Fault } from './fault.ts'
+import { sealHook } from './github-hook.ts'
 import type { ProviderHub } from './provider-settings.ts'
 import { signInRequest, signInSetups } from './sign-in.ts'
 import { providerSettings as store, type Principal, type Database } from '@crawlfoundry/database'
@@ -107,13 +109,14 @@ function providerSetup(kind: Kind, data: Data): ProviderSetup {
 
 function githubSetup(
   state: 'ready' | 'off' | 'setup' | 'file',
-  installed: Awaited<ReturnType<typeof store.githubInstallation>>,
+  { installed, version }: Awaited<ReturnType<typeof store.githubInstallation>>,
 ) {
   const ready = state === 'ready' || state === 'file'
   const app = step('app', ready, null, state === 'off' ? 'unavailable' : null)
   app.copy.push({ id: 'source', value: ready ? (state === 'file' ? 'file' : 'stored') : 'none' })
   return GithubSetup.parse({
     provider: 'github',
+    hookVersion: version,
     steps: [
       app,
       step('key', ready, null, null),
@@ -125,7 +128,9 @@ function githubSetup(
         null,
         'https://github.com/settings/installations',
       ),
-      { ...step('webhook', false, null, null), state: 'skipped' },
+      version
+        ? step('webhook', true, null, null)
+        : { ...step('webhook', false, null, null), state: 'skipped' },
     ],
   })
 }
@@ -204,5 +209,10 @@ export function setupService(
     const { kind, clientId } = SignInPreview.parse(raw)
     return inspect(actor, kind, clientId)
   }
-  return { setup, setups, github, preview }
+  async function githubHook(actor: Principal, raw: unknown) {
+    const { version, secret } = GithubHookSetting.parse(raw)
+    const sealed = secret === null ? null : sealHook(connectionKey, secret)
+    if (!(await store.setGithubHook(db, operator(actor), version, sealed))) throw new Fault('conflict')
+  }
+  return { setup, setups, github, githubHook, preview }
 }

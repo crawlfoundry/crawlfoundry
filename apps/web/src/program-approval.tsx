@@ -11,11 +11,13 @@ import { displayDate, usePage } from './context.ts'
 import { useProgramCommand } from './program-command.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { ResultPanel } from './feature-state.tsx'
+import { useCrumb } from './page-path.ts'
 import type { Label } from './messages.ts'
 import { euro, shortPrice } from './order-money-data.ts'
 import { itemText, kindText, payerText } from './program-budget.tsx'
 import { approvalApi, approvalsApi } from './program-money-api.ts'
 import { PurchasePreview } from './purchase-preview.tsx'
+import { OwnLimit } from './team-spending-request.tsx'
 
 const reasons = {
   no_budget: 'vaWhy_no_budget',
@@ -102,7 +104,7 @@ const answers = {
 } as const satisfies Record<PurchaseApproval['state'], Label>
 
 function Question({ number }: { number: number }) {
-  const { t, site, go, href } = usePage()
+  const { t, site } = usePage()
   const { session, key } = usePlace()
   const api = approvalApi(session, site.workspaceId, number)
   const query = useQuery({
@@ -111,16 +113,8 @@ function Question({ number }: { number: number }) {
     gcTime: 0,
     refetchInterval: 15000,
   })
-  const list = { site: site.workspaceId }
-  const lead = (
-    <>
-      <Button variant="link" href={href('/freigaben', list)} onClick={() => go('/freigaben', list)}>
-        {t('vaApprovals')}
-      </Button>
-      <Icon name="next" />
-    </>
-  )
-  const head = <PageHeader title={t('vaQuestion1', { number })} lead={lead} />
+  const trail = [useCrumb()(t('vaApprovals'), '/freigaben', { site: site.workspaceId })]
+  const head = <PageHeader title={t('vaQuestion1', { number })} trail={trail} />
   return (
     <div className="stack">
       <ResultPanel query={query} head={head}>
@@ -131,7 +125,7 @@ function Question({ number }: { number: number }) {
                 program: question.connection.label,
                 kind: kindText(t, question.kind),
               })}
-              lead={lead}
+              trail={trail}
             />
             <Panel className="va-order">
               <About question={question} />
@@ -194,36 +188,60 @@ function Bill({
 }) {
   const { t, locale, site } = usePage()
   const own = preview.payer === 'supplier'
-  const { reused, newKeywords } = preview
+  const { reused, newKeywords, exploration } = preview
+  const schedule = preview.schedule
+  const grid = schedule?.grid
+  const cadence = { daily: 'vaGridDaily', weekly: 'vaGridWeekly', monthly: 'vaGridMonthly' } as const
+  const terms =
+    grid &&
+    schedule &&
+    t('vaGridTerms', {
+      cadence: t(cadence[grid.cadence]),
+      start: grid.firstAt ? displayDate(Date.parse(grid.firstAt), locale) : t('vaGridNow'),
+      count: grid.runs,
+      period: euro(schedule.perMonthCents, locale),
+      amount: euro(schedule.perRunCents, locale),
+    })
+  const subject =
+    exploration &&
+    t('vaExploration', {
+      brand: exploration.brand,
+      market: exploration.market,
+      language: exploration.language,
+    })
   const saved = newKeywords && t('vaNewKeywords', { count: newKeywords })
   return (
     <PurchasePreview
       icon="wallet"
       title={kindText(t, preview.kind)}
-      detail={site.domain}
+      detail={exploration?.text ?? grid?.location ?? site.domain}
       total={euro(preview.maximumCents, locale)}
       totalLabel={t('vaMost')}
       currency={own ? 'USD' : 'EUR'}
-      lines={preview.items.map((line) => ({
-        label: line.fee
-          ? t('vaFee', {
-              item: itemText(t, line.item),
-              fee: shortPrice(line.fee, locale, own ? 'USD' : 'EUR'),
-            })
-          : itemText(t, line.item),
+      rate={preview.eurPerUsd}
+      lines={preview.items.map((line, index) => ({
+        // The prices of an own account are dollars and stand in the tip of the amount.
+        label:
+          line.fee && !own
+            ? t('vaFee', { item: itemText(t, line.item), fee: shortPrice(line.fee, locale) })
+            : itemText(t, line.item),
+        base: own ? (line.fee ?? undefined) : undefined,
         quantity: line.quantity,
         unit: line.unitPrice,
         amount: euro(line.cents, locale),
+        ...(terms && { note: terms }),
+        ...(exploration && { note: exploration.models[index] }),
         ...(line.item === 'second_measurement' && { note: t('vaRecheckNote') }),
         ...(line.item === 'longer_answers' && { note: t('vaLongerNote') }),
       }))}
       reused={reused.count ? { label: t('vaReused', { count: reused.count }) } : undefined}
       payer={payerText(t, { payer: preview.payer, payerName: site.organization })}
       available={preview.availableCents}
+      limit={preview.limit}
       supplier={own && preview.supplierUsd ? { maximumUsd: preview.supplierUsd } : undefined}
       expiresAt={preview.expiresAt === null ? null : Date.parse(preview.expiresAt)}
       blocked={blocked}
-      note={[saved, note].filter(Boolean).join(' ') || undefined}
+      note={[subject, saved, note].filter(Boolean).join(' ') || undefined}
     />
   )
 }
@@ -297,6 +315,7 @@ function Decision({
     nothing_to_buy: 'vaStop_nothing',
   } as const
   const stop = preview.state in stops ? stops[preview.state as keyof typeof stops] : undefined
+  const limited = preview.state === 'limit_reached' ? preview.limit : undefined
   return (
     <div>
       {outdated && <Notice icon="refresh" tone="amber" title={t('vaNewPrice')} />}
@@ -305,17 +324,29 @@ function Decision({
         blocked={!!stop}
         note={stop ? undefined : t('vaOnce', { program: question.connection.label })}
       />
-      {stop && <Notice icon="warning" tone="amber" title={t(stop)} />}
+      <OwnLimit
+        needed={preview.schedule?.grid ? preview.schedule.perRunCents : preview.maximumCents}
+        available={preview.availableCents}
+        fits={!stop}
+        // Programs read the same price, so it never says what raising the limit takes.
+        limit={limited && { ...limited, unjudged: true }}
+        raised={again}
+      >
+        {stop && <Notice icon="warning" tone="amber" title={t(stop)} />}
+      </OwnLimit>
       {command.problem}
       <div className="va-choose">
         {offerId && !stop ? (
           <Button
+            review={preview.maximumCents}
             variant="primary"
             icon={command.pending ? 'loading' : undefined}
             disabled={command.pending || price.isPending}
             onClick={() => buy(found)}
           >
-            {t('vaBuyOnce', { amount: euro(preview.maximumCents, locale) })}
+            {t(preview.schedule?.grid ? 'vaGridAllow' : 'vaBuyOnce', {
+              amount: euro(preview.maximumCents, locale),
+            })}
           </Button>
         ) : (
           <Button icon="refresh" disabled={price.isPending} onClick={again}>

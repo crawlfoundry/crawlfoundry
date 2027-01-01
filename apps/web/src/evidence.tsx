@@ -100,6 +100,13 @@ export const observation = {
   device_structured_missing: 'auObsDeviceStructured',
   device_links_missing: 'auObsDeviceLinks',
   mobile_alternate_invalid: 'auObsMobileAlternate',
+  soft_404: 'auPossibleMissing',
+  asset_broken: 'auObsBrokenFiles',
+  asset_empty: 'auObsEmptyFiles',
+  asset_type: 'auObsWrongTypes',
+  asset_cache: 'auObsMissingCache',
+  asset_slow: 'auObsSlowFiles',
+  asset_large: 'auObsLargeFiles',
   viewport_fixed: 'auObsViewportFixed',
 } as const satisfies Record<Rule, Label>
 export const advice = (rule: Rule) => `fix_${rule}` as const
@@ -121,14 +128,26 @@ const yesNo = new Set<Rule>([
   'rendered_metadata_delta',
   'http_redirect_missing',
   'http_redirect_temporary',
+  'device_content_delta',
   'device_metadata_delta',
   'mobile_alternate_invalid',
   'viewport_fixed',
+  'soft_404',
 ])
+// The page has none of what the rule looks for. A zero would read like a measurement.
+const absent = new Set<Rule>(['title_missing', 'heading_missing', 'description_missing'])
 // Rule set 9 stores the time to the first byte as the count of a slow answer.
 const milliseconds = new Set<Rule>(['response_slow', 'response_very_slow'])
 export function measured({ rule, status, count }: Finding, t: Translate) {
   if (rule !== 'http_error' && status !== null && status !== 200) return '–'
+  if (
+    !count &&
+    (rule === 'rendered_content_delta' ||
+      rule === 'rendered_links_delta' ||
+      rule === 'device_structured_missing')
+  )
+    return '–'
+  if (!count && absent.has(rule)) return t('fdAbsent')
   if (milliseconds.has(rule)) return t('auMilliseconds', { count })
   return yesNo.has(rule) ? t(count ? 'yes' : 'no') : String(count)
 }
@@ -138,7 +157,10 @@ export function measured({ rule, status, count }: Finding, t: Translate) {
 export function missingSecurityHeaders(technical: Observations['technical']) {
   if (technical?.headers === undefined) return []
   const bits = technical.headers
-  const framed = !!(bits & 8) || /(?:^|;)\s*frame-ancestors\s/i.test(technical.response?.csp ?? '')
+  const framed =
+    !!(bits & 8) ||
+    (technical.response?.frameAncestors ??
+      /(?:^|;)\s*frame-ancestors\s/i.test(technical.response?.csp ?? ''))
   return [
     !(bits & 2) && 'Content-Security-Policy',
     !framed && 'X-Frame-Options',
@@ -171,9 +193,12 @@ function proofLines(item: Finding, t: Translate) {
     lines.push([t('linkedFrom'), item.from + ' · ' + t(`place_${item.placement}`)])
   return lines
 }
-export function instructions(item: Finding & { domain: string }, t: Translate) {
+export function instructions(
+  item: Finding & { domain: string; host?: string | undefined },
+  t: Translate,
+) {
   return [
-    item.domain + item.path,
+    (item.host ?? item.domain) + item.path,
     t(item.rule),
     t(observation[item.rule]) + ' · ' + measured(item, t),
     item.status === null ? t('exportSource') : item.rule !== 'http_error' && 'HTTP ' + item.status,
@@ -375,7 +400,7 @@ export function ProblemReference({ error }: { error: unknown }) {
 type LoadProblemProps =
   { error: unknown; retry?: () => void } | { query: { error: unknown; refetch: () => Promise<unknown> } }
 
-export function LoadProblem(props: LoadProblemProps) {
+export function LoadProblem(props: LoadProblemProps & { priceCheck?: boolean }) {
   const { error, retry } =
     'query' in props
       ? {
@@ -417,13 +442,13 @@ export function LoadProblem(props: LoadProblemProps) {
             <Button icon="refresh" onClick={reloadPage}>
               {t('reload')}
             </Button>
-          ) : rule === 'reload' && retry ? (
+          ) : rule === 'reload' && retry && !props.priceCheck ? (
             <Button icon="refresh" onClick={retry}>
               {t('reload')}
             </Button>
           ) : retry && !expired && rule !== 'no' ? (
             <Button icon="refresh" onClick={retry}>
-              {t('retry')}
+              {t(props.priceCheck ? 'ppRetryPrice' : 'retry')}
             </Button>
           ) : null
         }

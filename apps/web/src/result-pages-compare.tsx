@@ -16,6 +16,7 @@ import type { ResultComparison } from '@crawlfoundry/contracts/result-pages'
 import { displayDate, usePage } from './context.ts'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
 import { readTargetPage } from './keyword-target-page.ts'
+import { Paged } from './paged.tsx'
 import { PhraseHead } from './result-pages-course.tsx'
 import {
   placeText,
@@ -166,7 +167,7 @@ function Nothing({
       <EmptyState
         state="start"
         {...{ backdrop }}
-        title={t('srpCompareNoHits')}
+        title={t(source ? 'srpCompareNoHits' : 'srpCompareFirst')}
         note={t('srpCompareNoHitsHint')}
         action={
           <Button variant="primary" icon="search" {...{ disabled }} onClick={lookUp}>
@@ -393,15 +394,18 @@ function OwnPageDialog({
       <div className="stack">
         <Field type="search" label={t('srpFindPage')} value={text} change={setText} maxLength={1024} />
         {problem}
-        <ul className="srp-own-pages">
-          {free && entry(free, null)}
-          {pages.map(({ url, title }) => entry(url, title))}
-          {!pages.length && !free && (
-            <li className="srp-none">
-              {t(query.isPending ? 'loading' : search ? 'srpNoOwnPage' : 'srpNoOwnPages')}
-            </li>
+        <Paged items={free ? [{ url: free, title: null }, ...pages] : pages} most={5} of={search}>
+          {(shown) => (
+            <ul className="srp-own-pages">
+              {shown.map(({ url, title }) => entry(url, title))}
+              {!shown.length && (
+                <li className="srp-none">
+                  {t(query.isPending ? 'loading' : search ? 'srpNoOwnPage' : 'srpNoOwnPages')}
+                </li>
+              )}
+            </ul>
           )}
-        </ul>
+        </Paged>
       </div>
     </Dialog>
   )

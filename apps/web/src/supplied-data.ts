@@ -14,11 +14,15 @@ import {
   type SuppliedData,
   type SupplierOffer,
 } from '@crawlfoundry/contracts/data-suppliers'
-import { LinkData } from '@crawlfoundry/contracts/link-report'
+import { DomainKeywords } from '@crawlfoundry/contracts/domain-insights'
+import { z } from 'zod'
+import { ExportFile } from '@crawlfoundry/contracts/exports'
+import { LinkData, type SuppliedFile } from '@crawlfoundry/contracts/link-report'
 import type { Market } from '@crawlfoundry/contracts/keywords'
+import type { PurchaseLimit } from '@crawlfoundry/contracts/order-money'
 import type { SupplierDomainApi } from '@crawlfoundry/server/supplier-domains'
 import type { SupplierLinkApi } from '@crawlfoundry/server/supplier-links'
-import { read } from './api.ts'
+import { budgets, read } from './api-response.ts'
 import { usePage } from './context.ts'
 import { useDataSources } from './data-sources.tsx'
 
@@ -27,6 +31,7 @@ import { useDataSources } from './data-sources.tsx'
 export type SecondOffer = Omit<SupplierOffer, 'keywords' | 'supplier'> & {
   blocked: 'limit' | null
   remainingCents: number | null
+  limit?: PurchaseLimit | null | undefined
 }
 export type SecondTerms = {
   // Null: everything asked for is current.
@@ -46,7 +51,9 @@ export function useSuppliedApi() {
   const { session } = data.identity
   const { workspaceId, accessRevision } = site
   return useMemo(() => {
-    const options = { headers: { 'X-Crawl-Session': session, 'X-Crawl-Access': accessRevision } }
+    const options = {
+      headers: { ...budgets, 'X-Crawl-Session': session, 'X-Crawl-Access': accessRevision },
+    }
     const param = { workspaceId }
     const domains = hc<SupplierDomainApi>('/', options).api.v1.workspaces[':workspaceId'].domains
     const links = hc<SupplierLinkApi>('/', options).api.v1.workspaces[':workspaceId'].links
@@ -54,6 +61,10 @@ export function useSuppliedApi() {
     return {
       domain: (query: { domain: string; market: string }, signal: AbortSignal) =>
         read(domains.data.$get({ param, query }, { init: { signal } }), DomainData),
+      lostKeywords: (
+        json: { domain: string; market: Market; limit: number; cursor?: string },
+        signal: AbortSignal,
+      ) => read(domains['lost-keywords'].$post({ param, json }, { init: { signal } }), DomainKeywords),
       domainOrders: (signal: AbortSignal) =>
         read(domains.orders.data.$get({ param }, { init: { signal } }), DomainDataOrders),
       domainQuote: (json: { domain: string; market: Market['market']; parts: DomainPart[] }) =>
@@ -62,6 +73,13 @@ export function useSuppliedApi() {
         read(domains.orders.data.$post({ param, json }, once(key)), DomainDataOrder),
       links: (query: { domain: string; limit?: string; cursor?: string }, signal: AbortSignal) =>
         read(links.data.$get({ param, query }, { init: { signal } }), LinkData),
+      linkFile: async (json: SuppliedFile & { listId: string }, signal: AbortSignal) => {
+        const file = await read(links.export.$post({ param, json }, { init: { signal } }), ExportFile)
+        const pending = fetch(`/api/v1/sites/${workspaceId}/exports/${file.id}`, { ...options, signal })
+        const answer = await pending.catch(() => undefined)
+        if (!answer?.ok) return read(pending, z.never())
+        return { name: file.name, content: await answer.blob() }
+      },
       linkOrders: (signal: AbortSignal) =>
         read(links.orders.data.$get({ param }, { init: { signal } }), LinkDataOrders),
       linkQuote: (json: { domain: string; parts: LinkPart[]; limit: LinkDataQuote['limit'] }) =>

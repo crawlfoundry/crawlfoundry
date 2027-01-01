@@ -5,6 +5,12 @@ import { createContext, useContext } from 'react'
 export type SharedWords = {
   // Button that holds the tabs without room.
   more: string
+  // Button that holds the tools of a head without room.
+  tools: string
+  // The path in the top bar, the button for its hidden places and the way back on a phone.
+  path: string
+  above: string
+  back: (place: string) => string
   // Question before a window with entries closes.
   discard: { title: string; text: string; stay: string; leave: string }
   // Buttons of a window in steps.

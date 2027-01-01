@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { answerSizes, pageSizes } from '@crawlfoundry/contracts/agent/common'
 import { PageSection } from '@crawlfoundry/contracts/agent/page'
 import type { FetchPage } from '@crawlfoundry/contracts/fetch'
-import { getOperation, saveAuditExceptions } from '@crawlfoundry/core'
+import { getOperation, pageDetails, saveAuditExceptions } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { capabilities } from '@crawlfoundry/core/capabilities'
 import { samples } from '@crawlfoundry/worker/sample'
@@ -58,11 +58,20 @@ await test('tools answer briefly about a website with very long addresses', asyn
     assert.ok((await getOperation(t.app, owner, a, id)).auditId)
   }
   await worker.close()
-  await saveAuditExceptions(t.app, owner, a, {
+  const { ids } = await saveAuditExceptions(t.app, owner, a, {
     exceptions: paths
       .slice(0, 40)
       .map((one) => ({ rule: 'title_missing', scope: 'page', path: one, reason: slug.slice(0, 200) })),
   })
+  const details = await pageDetails(t.app, owner, a, { url: path(5) })
+  assert.equal(details.page.path, path(5))
+  const exceptionId = ids[4]
+  assert.ok(exceptionId)
+  const auditIds: Record<string, string> = {
+    auditId: details.run.auditId,
+    pageId: details.page.urlId,
+    exceptionId,
+  }
 
   const url = (one: string) => 'https://garten.auditfixture' + one
   const gsc = await connectSearch(t, a, owner.subject)
@@ -110,9 +119,12 @@ await test('tools answer briefly about a website with very long addresses', asyn
           if (use.area !== area || use.right !== 'read' || use.id === 'audit.progress') continue
           // Without the filters of the example, so that lists are as long as they get.
           const shape: Record<string, ZodType> = use.input.mcp.shape
-          const needed = Object.entries(use.example).filter(
-            ([name]) => name !== 'auditId' && !shape[name]?.safeParse(undefined).success,
-          )
+          const needed = Object.entries(use.example)
+            .filter(([field]) => !shape[field]?.safeParse(undefined).success)
+            .map(
+              ([field, value]) =>
+                [field, area === 'audit' ? (auditIds[field] ?? value) : value] as const,
+            )
           const args = {
             ...{ ...Object.fromEntries(needed), ...(choice && { [choice]: way }) },
             ...('url' in use.example && { url: path(5) }),
@@ -127,7 +139,8 @@ await test('tools answer briefly about a website with very long addresses', asyn
             let cursor: string | null = null
             for (const page of [1, 2, 3]) {
               if (page > 1 && !cursor) break
-              const { status, body, text } = await ask(program, name, {
+              const { status, body, text } = await server.call(program, name, {
+                ...(use.reach === 'site' && { site: a }),
                 ...input,
                 ...(cursor && { cursor }),
               })

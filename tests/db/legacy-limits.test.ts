@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { createDataWork, getSettings, updateSettings } from '@crawlfoundry/core'
+import {
+  createDataWork,
+  decideSuggestion,
+  reviewSuggestions,
+  getSettings,
+  updateSettings,
+} from '@crawlfoundry/core'
 import { setup, type TestSystem } from '../setup.ts'
 
 const day = 86400000
@@ -18,7 +24,7 @@ async function keyword(t: TestSystem, phrase: string) {
 async function reading(t: TestSystem, id: string, at: number, position: number) {
   await t.admin.query(
     `INSERT INTO data.keyword_reading(workspace_id,keyword_id,kind,observed_at,source,value,depth,position,landing)
-     VALUES ($1,$2,'serp',$3,'manual','{}'::jsonb,100,$4,'https://garten.example/rosen')`,
+     VALUES ($1,$2,'serp',$3,'manual','{}'::jsonb,100,$4,'https://garten.example/rosen/'||$4::integer)`,
     [t.fixture.a, id, at, position],
   )
 }
@@ -43,7 +49,23 @@ await test('legacy limits: open work, ranking history and measurement markets', 
     // 60 decided packages exceed the former lifetime cap together with 199 open ones.
     await packages(t, 60, 'applied')
     await packages(t, 199, null)
-    const first = await createDataWork(t.app, editor, a, {})
+    const preview = await createDataWork(t.app, editor, a, {})
+    const refs = preview.suggestions?.map((row) => row.ref)
+    assert.equal(refs?.length, 2)
+    assert.ok(refs)
+    await assert.rejects(createDataWork(t.app, editor, a, { refs }), { code: 'conflict' })
+    const review = await reviewSuggestions(t.app, editor, a)
+    assert.equal(review.items.length, 2)
+    assert.equal(review.held.find((row) => row.reason === 'unconfirmed')?.count, 1)
+    await assert.rejects(
+      decideSuggestion(t.app, editor, a, {
+        kind: 'plan',
+        refs: review.items.map((row) => row.ref),
+      }),
+      { code: 'limit_reached' },
+    )
+    assert.deepEqual((await reviewSuggestions(t.app, editor, a)).items, review.items)
+    const first = await createDataWork(t.app, editor, a, { refs: refs.slice(0, 1) })
     assert.equal(first.created, 1)
     assert.equal((await createDataWork(t.app, editor, a, {})).created, 0)
     await t.admin.query(
@@ -51,7 +73,7 @@ await test('legacy limits: open work, ranking history and measurement markets', 
        WHERE id=(SELECT id FROM data.work_package WHERE workspace_id=$1 AND creator='fixture' AND decision IS NULL LIMIT 1)`,
       [a],
     )
-    const next = await createDataWork(t.app, editor, a, {})
+    const next = await createDataWork(t.app, editor, a, { refs: refs.slice(1) })
     assert.equal(next.created, 1)
     const open = await t.admin.query<{ n: number }>(
       'SELECT count(*)::int AS n FROM data.work_package WHERE workspace_id=$1 AND decision IS NULL',
@@ -76,7 +98,7 @@ await test('legacy limits: open work, ranking history and measurement markets', 
       [a, id, old],
     )
     assert.deepEqual(archived.rows, [
-      { position: 12, depth: 100, landing: 'https://garten.example/rosen' },
+      { position: 12, depth: 100, landing: 'https://garten.example/rosen/12' },
     ])
   })
 

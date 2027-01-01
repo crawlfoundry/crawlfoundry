@@ -9,6 +9,7 @@ import { exampleRates } from '../keyword-orders.ts'
 import { fits, looks, program, still } from './agents.ts'
 import { guided } from './guide.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 const local = 'http://127.0.0.1:43123/return'
 const allow = 'Verbundene Programme dürfen gekaufte Daten lesen und einkaufen'
@@ -161,14 +162,14 @@ await test('the administrator allows it where somebody connects a program', asyn
     await guide.window.getByText('Dürfen nicht mitlesen').waitFor()
     await app.keyboard.press('Escape')
     // The log of the installation names the person.
-    await app.goto(site.origin + '/admin')
+    await app.goto(site.origin + '/admin/system')
     await main.getByText('Daten für Programme gesperrt, von Robin Keller', { exact: true }).waitFor()
     await looks(app, 'consent-log')
   })
 
   await suite.test('the same for a key, in English', async () => {
     await app.goto(site.origin + '/admin/providers')
-    await app.getByRole('button', { name: 'Sprache wechseln · EN' }).click()
+    await switchLanguage(app, 'EN')
     const guide = guided(app, 'dataforseo-en')
     const box = guide.window.getByRole('checkbox', {
       name: /^Connected programs may read purchased data and buy more/,

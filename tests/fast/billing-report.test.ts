@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { BillingReport, BillingRequest } from '@crawlfoundry/contracts/billing-report'
+import { CustomerMonth } from '@crawlfoundry/contracts/agent/team'
 import { Funds } from '@crawlfoundry/contracts/funds'
 import { dailyLimit, hundredths, statementRows } from '../../apps/web/src/billing-report-data.ts'
 import { csvCell } from '../../apps/web/src/delimited.ts'
@@ -82,6 +83,14 @@ await test('customer CSV preserves decimal receipts, excludes incomplete positio
   const request = { customerId: customer.id, month: '2024-02', markupBps: 0 }
   assert.ok(BillingRequest.safeParse(request).success)
   assert.equal(BillingRequest.safeParse({ ...request, price: 8 }).success, false)
+  const { organizationId, lines, ...summary } = report
+  const first = { ...summary, items: lines.slice(0, 1) }
+  assert.deepEqual(CustomerMonth.parse(first), first)
+  assert.equal(CustomerMonth.safeParse({ ...first, organizationId }).success, false)
+  assert.equal(
+    CustomerMonth.safeParse({ ...first, items: [{ ...line, actor: 'private' }] }).success,
+    false,
+  )
   for (const invalid of [
     { ...line, actor: 'secret' },
     { ...line, costEur: null },
@@ -96,6 +105,12 @@ await test('customer CSV preserves decimal receipts, excludes incomplete positio
   for (const locale of ['de', 'en'] as const) {
     const t = translator(locale)
     const rows = statementRows(report, t)
+    const comparison = statementRows(
+      { ...market, lines: [{ ...market.lines[0]!, service: 'comparison' }] },
+      t,
+    )
+    assert.equal(comparison[1]?.[4], locale === 'de' ? 'Content-Vergleich' : 'Content comparison')
+    assert.deepEqual(comparison[1]?.slice(5), statementRows(market, t)[1]?.slice(5))
     assert.equal(statementRows(market, t)[1]?.[4], locale === 'de' ? 'Marktdaten' : 'Market data')
     assert.equal(rows.length, 4)
     assert.ok(rows.every((row) => row.length === 11))

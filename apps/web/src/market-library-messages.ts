@@ -40,10 +40,6 @@ export const marketLibraryMessages = {
     'Up to {count, number} rows for {site}. No automatic refresh.',
   ],
   mlBalance: ['Heute verfügbar (UTC)', 'Available today (UTC)'],
-  mlBase: ['Grundpreis für einen Abruf', 'One request'],
-  mlPerRow: ['Zeilen × Einzelpreis', 'Rows × unit price'],
-  mlEstimatedTotal: ['Geschätzte Gesamtkosten', 'Estimated total'],
-  mlRate: ['Kurs des Betreibers', 'Operator exchange rate'],
   mlReserve: ['Reservierung im Tagesbudget', 'Daily budget reservation'],
   mlUsdBilling: [
     'Der Anbieter rechnet in USD direkt mit dir ab. Wir reservieren den Eurobetrag im Tagesbudget. Dein Guthaben bleibt unverändert.',
@@ -53,8 +49,6 @@ export const marketLibraryMessages = {
     'Mit der Bestätigung erlaubst du die Übermittlung der Domain und der benötigten Suchparameter an den Anbieter. Auch wenn sich die Daten nicht speichern lassen, können Kosten entstehen.',
     'By confirming, you agree to share the domain and required search parameters with the provider. Charges may apply even if the data cannot be saved.',
   ],
-  mlBuyUsd: ['Abruf für ca. {price} bestätigen', 'Confirm request for about {price}'],
-  mlReplayUsd: ['Bestätigung erneut senden · ca. {price}', 'Resend confirmation · about {price}'],
   mlCountryRanks: [
     'Der Abruf enthält nur landesweite organische Rankings.',
     'Only countrywide organic rankings are available.',
@@ -82,6 +76,10 @@ export const marketLibraryMessages = {
   mlTestBudget: [
     'Wir simulieren den Abruf bei {host}. Die Kosten zählen zum Tageslimit und werden vom Testguthaben abgezogen.',
     'We simulate the request to {host}. The charge counts towards the daily limit and comes out of your test balance.',
+  ],
+  mlCloudBilling: [
+    'Du zahlst aus dem Guthaben deiner Organisation, höchstens den genannten Betrag.',
+    'Your organization pays from its balance, up to the amount shown.',
   ],
   mlDirectBilling: [
     'Der Anbieter stellt dir den Abruf direkt in Rechnung. Dein Guthaben bleibt unverändert.',

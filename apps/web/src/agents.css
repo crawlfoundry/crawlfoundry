@@ -56,6 +56,10 @@
   gap: 0 14px;
   padding: 7px 14px;
 }
+.as-team > ul > li > label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .as-team > ul > li + li {
   border-top: 1px solid var(--line);
 }

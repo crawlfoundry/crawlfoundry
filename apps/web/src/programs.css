@@ -392,7 +392,11 @@
 
 /* Fine-tune: sections on the left, one of them on the right. All lie on one place, so the
    window keeps the height of its tallest section. */
-dialog:has(> .dialog-content > .va-finer) {
+dialog:has(.va-fine-row, .va-allow) {
+  min-height: min(620px, 88dvh);
+}
+dialog:has(> .dialog-content > .va-finer),
+dialog:has(> .dialog-content > .va-rights .va-fine-row) {
   width: min(760px, calc(100vw - 28px));
 }
 .va-finer {

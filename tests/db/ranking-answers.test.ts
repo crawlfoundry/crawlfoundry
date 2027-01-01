@@ -49,7 +49,7 @@ async function world(use: AsyncDisposableStack) {
 
 await test('the sentence about the rankings counts the same movements as the lists', async () => {
   await using use = new AsyncDisposableStack()
-  const { call, add, measure } = await world(use)
+  const { call, add, measure, server, t } = await world(use)
   // Everything moved within the period, nothing since the measurement before the newest.
   const courses = [
     [20, 5, 5],
@@ -62,6 +62,17 @@ await test('the sentence about the rankings counts the same movements as the lis
     for (const [i, day] of [today - 40, today - 5, today - 1].entries())
       await measure(ids[n]!, day, places[i]!)
 
+  const span = { from: '2025-03-26', to: '2025-03-28' }
+  const course = data(await call('rankings_get', { view: 'timeline', ...span }))
+  const api = await server.connect('api')
+  const path = `/api/v1/sites/${t.fixture.a}/rankings/timeline?from=${span.from}&to=${span.to}`
+  const web = data(await server.rest(api, 'GET', path))
+  assert.deepEqual(web.googleUpdates, course.googleUpdates)
+  assert.deepEqual(web.googleUpdateCoverage, course.googleUpdateCoverage)
+  assert.deepEqual(course.googleUpdateCoverage, { from: '2024-03-05', asOf: '2026-12-09' })
+  assert.partialDeepStrictEqual(course.googleUpdates, [
+    { name: 'March 2025 core update', from: '2025-03-13', to: '2025-03-27' },
+  ])
   const state = data(await call('rankings_get', { period: '1m' }))
   const movers = data(await call('rankings_get', { view: 'movers', period: '1m' }))
   assert.match(String(state.verdict), /2 keywords improved and 1 declined\.$/)
@@ -321,6 +332,13 @@ await test('a volume and a click price name who measured them, over both transpo
     // Nobody knows the other volume, so nobody measured it.
     assert.ok(row('Tulpen')?.volume === null && !('volumeMeasured' in row('Tulpen')!), path)
   }
+  for (const device of ['desktop', 'mobile']) {
+    const input = { view: 'keywords', device, market: 'DE', language: 'de', fields: ['all'] }
+    const told = data(await call('competitors_get', input))
+    const read = await rest(`competitors/keywords?fields=all&market=DE&language=de&device=${device}`)
+    assert.deepEqual(told, read)
+    assert.equal((read.items as Row[]).length, device === 'desktop' ? 2 : 0)
+  }
   const one = await rest('rankings/keywords/' + rosen)
   assert.deepEqual([one.volumeMeasured, one.cpcMeasured], [measured, measured])
   const other = await rest('rankings/keywords/' + tulpen)
@@ -404,7 +422,11 @@ await test('one keyword is named by its ID or by its phrase', async (suite) => {
       const [issue] = body.fields as Issue[]
       assert.deepEqual([issue?.path, issue?.issue], ['keywordId', 'ambiguous'])
       assert.deepEqual(issue?.matches?.map(({ id }) => id).sort(), [rosen, mobile].sort())
-      assert.match(text, new RegExp(`${mobile} is DE de mobile`))
+      assert.deepEqual(body.untrusted, ['fields.matches.name'])
+      assert.equal(issue?.matches?.find(({ id }) => id === rosen)?.name, 'DE de desktop')
+      assert.equal(issue?.matches?.find(({ id }) => id === mobile)?.name, 'DE de mobile')
+      const { content } = JSON.parse(text) as { content: { text: string }[] }
+      assert.ok(content[0]?.text.includes('untrusted matches: ' + JSON.stringify(issue?.matches)))
     }
     const answer = data(await call('rankings_keywords', { view: 'keyword', keywordId: mobile }))
     assert.equal(answer.device, 'mobile')

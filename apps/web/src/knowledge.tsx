@@ -1,47 +1,33 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { DocumentId, type Stored } from '@crawlfoundry/contracts/documents'
-import type { StatementArea } from '@crawlfoundry/contracts/website-knowledge'
-import {
-  Badge,
-  Button,
-  Dialog,
-  HeadRoom,
-  Notice,
-  PageHeader,
-  Panel,
-  Select,
-  type HeaderTabs,
-} from '@crawlfoundry/ui'
-import { AgentProblem } from './agent-problem.tsx'
+import type { Stored } from '@crawlfoundry/contracts/documents'
+import { Badge, Button, Notice, PageHeader, Panel, type Crumb, type HeaderTabs } from '@crawlfoundry/ui'
+import { useAi } from './ai-display.ts'
 import { displayDate, usePage } from './context.ts'
+import { focusTitle, useCrumb } from './page-path.ts'
 import { RemoveDocument, useDocument, useDocuments, useSave } from './documents.tsx'
-import { useCommand } from './evidence.tsx'
 import { ResultPanel } from './feature-state.tsx'
-import { AnalysisWindow } from './knowledge-analysis.tsx'
-import { areas, useKnowledgeRoute } from './knowledge-brief-api.ts'
-import { StatementForm } from './knowledge-brief-parts.tsx'
-import { areaView } from './knowledge-brief-view.ts'
 import { KnowledgeBrief } from './knowledge-brief.tsx'
 import { type NoteEntry } from './knowledge-data.ts'
 import { Review, useToday } from './knowledge-entries.tsx'
-import { KnowledgeEditor, type Editing } from './knowledge-editor.tsx'
+import { KnowledgeEditor } from './knowledge-editor.tsx'
 import { category, scopeLabel, status, validity } from './knowledge-index.ts'
 import { KnowledgeLibrary, libraryViews } from './knowledge-library.tsx'
 import { useSiteOptions } from './site-options.ts'
 
 const isNote = (record: Stored): record is NoteEntry => record.body.kind === 'note'
 
-type Edit = (target: Editing) => void
+type Edit = (note: NoteEntry) => void
 function Details({
   entry,
   manage,
   edit,
-  back,
+  area,
 }: {
   entry: NoteEntry
   manage: boolean
   edit: Edit
-  back: () => void
+  // The list this note comes from.
+  area: Crumb
 }) {
   const { t, locale, site } = usePage()
   const { body } = entry
@@ -50,36 +36,31 @@ function Details({
   const ready = status(body, day) === 'ready'
   const editable = site.canStart
   useEffect(() => {
-    document.querySelector<HTMLElement>('main h1')?.focus()
+    focusTitle()
   }, [])
   return (
     <>
       <PageHeader
-        title={
-          <bdi
-            title={
-              t('knUpdated', { date: displayDate(entry.updatedAt, locale) }) +
-              ' · ' +
-              t('docVersion', { number: entry.version + 1 })
-            }
-          >
-            {entry.title}
-          </bdi>
+        trail={[area]}
+        title={<span dir="auto">{entry.title}</span>}
+        filters={
+          <span className="sub">
+            {t('knUpdated', { date: displayDate(entry.updatedAt, locale) })} ·{' '}
+            {t('docVersion', { number: entry.version + 1 })}
+          </span>
         }
-        actions={
-          <>
-            {editable && manage && <RemoveDocument record={entry} done={back} />}
-            {editable && (
-              <Button
-                variant="primary"
-                icon="edit"
-                disabled={pending || retryable}
-                onClick={() => edit({ previous: entry })}
-              >
-                {t('docEdit')}
-              </Button>
-            )}
-          </>
+        actions={editable && manage && <RemoveDocument head record={entry} done={area.open} />}
+        main={
+          editable && (
+            <Button
+              variant="primary"
+              icon="edit"
+              disabled={pending || retryable}
+              onClick={() => edit(entry)}
+            >
+              {t('docEdit')}
+            </Button>
+          )
         }
       />
       <Panel
@@ -147,28 +128,26 @@ function Details({
 }
 
 function Read({ id, manage, edit }: { id: string; manage: boolean; edit: Edit }) {
-  const { t, site, go, search } = usePage()
+  const { t, site, search } = usePage()
   const query = useDocument('note', id)
-  const back = () =>
-    go('/wissen', {
-      site: site.workspaceId,
-      status: search.status,
-      page: search.page,
-      filter: search.filter,
-    })
+  const area = useCrumb()(t('knTitle'), '/wissen', {
+    site: site.workspaceId,
+    status: search.status,
+    page: search.page,
+    filter: search.filter,
+  })
+  const head = <PageHeader title={t('exdNote')} trail={[area]} />
   return (
     <div className="stack">
-      <div>
-        <Button variant="link" icon="left" onClick={back}>
-          {t('knBack')}
-        </Button>
-      </div>
-      <ResultPanel query={query}>
+      <ResultPanel query={query} head={head}>
         {(entry) =>
           entry.workspaceId === site.workspaceId && isNote(entry) ? (
-            <Details manage={manage} edit={edit} entry={entry} back={back} />
+            <Details manage={manage} edit={edit} entry={entry} area={area} />
           ) : (
-            <Notice title={t('notAvailable')} alert />
+            <>
+              {head}
+              <Notice title={t('notAvailable')} alert />
+            </>
           )
         }
       </ResultPanel>
@@ -183,18 +162,28 @@ function ToCompany() {
   return null
 }
 
-function Notes({ manage, edit, head }: { manage: boolean; edit: Edit; head: ReactNode }) {
+function Notes({
+  manage,
+  edit,
+  add,
+  head,
+}: {
+  manage: boolean
+  edit: Edit
+  add: () => void
+  head: (add: (() => void) | undefined) => ReactNode
+}) {
   const { search, site, t } = usePage()
   const profiles = useDocuments('profile')
   const id = search.entry?.toLowerCase()
   return (
-    <ResultPanel query={profiles} head={!id && head}>
+    <ResultPanel query={profiles} head={!id && head(add)}>
       {({ items, workspaceId }) =>
         workspaceId !== site.workspaceId ||
         items.some((item) => item.kind !== 'profile' || item.workspaceId !== site.workspaceId) ? (
           <Notice title={t('notAvailable')} alert />
         ) : !id ? (
-          <KnowledgeLibrary edit={edit} head={head} profile={items[0]} />
+          <KnowledgeLibrary add={add} head={head} profile={items[0]} />
         ) : items[0]?.id === id ? (
           <ToCompany />
         ) : (
@@ -205,65 +194,22 @@ function Notes({ manage, edit, head }: { manage: boolean; edit: Edit; head: Reac
   )
 }
 
-// The first statement before there is a page to write it on.
-function EnterWindow({ close }: { close: () => void }) {
-  const { t } = usePage()
-  const { add, refresh } = useKnowledgeRoute()
-  const command = useCommand('knowledge-statement')
-  const [area, choose] = useState<StatementArea>('offer')
-  const [id] = useState(() => DocumentId.parse(crypto.randomUUID()))
-  return (
-    <Dialog title={t('kxAddStatement')} closeLabel={t('close')} close={() => !command.busy && close()}>
-      <div className="stack compact">
-        <Select<StatementArea>
-          label={t('kxArea')}
-          value={area}
-          options={areas.map((value) => ({ value, label: t(areaView[value].name) }))}
-          change={choose}
-        />
-        <StatementForm
-          label={t('kxNoteText')}
-          hint={t(areaView[area].hint)}
-          busy={command.busy}
-          main
-          cancel={close}
-          save={(text) =>
-            command.run(async () => {
-              await add({ id, area, text })
-              await refresh()
-            }, close)
-          }
-        />
-        <AgentProblem error={command.error} />
-      </div>
-    </Dialog>
-  )
-}
-
 export function Knowledge() {
   const { t, site, search, go, href } = usePage()
   const options = useSiteOptions()
-  // An address of its own for a new note, so other pages can lead there.
-  const fresh = search.entry === 'new'
-  const [editing, edit] = useState<Editing | undefined>(fresh ? {} : undefined)
-  const [open, show] = useState<'analysis' | 'statement'>()
-  const close = () => show(undefined)
+  // Reading the whole website and its profile is the only purchase here, and an AI does it.
+  const ai = useAi()
+  const [editing, edit] = useState<NoteEntry>()
   if (editing && site.canStart)
-    return (
-      <KnowledgeEditor
-        target={editing}
-        close={() => {
-          edit(undefined)
-          if (fresh) go('/wissen', { site: site.workspaceId, status: 'note' }, true)
-        }}
-      />
-    )
+    return <KnowledgeEditor previous={editing} close={() => edit(undefined)} />
   const target = (tab: 'company' | 'notes') => ({
     site: site.workspaceId,
     ...(tab === 'notes' && { status: 'note' }),
   })
-  const proposal = search.entry === 'proposal'
-  const company = !libraryViews.some((view) => view === search.status) && (!search.entry || proposal)
+  // An address of its own for something new, so the notes and other pages can lead there.
+  const asked = search.entry === 'proposal' || search.entry === 'new' ? search.entry : undefined
+  const company = !libraryViews.some((view) => view === search.status) && (!search.entry || !!asked)
+  const add = () => go('/wissen', { site: site.workspaceId, entry: 'new' })
   const tabs: HeaderTabs<'company' | 'notes'> = {
     label: t('knTitle'),
     items: [
@@ -274,66 +220,28 @@ export function Knowledge() {
     change: (tab) => go('/wissen', target(tab)),
     href: (tab) => href('/wissen', target(tab)),
   }
-  const head = ({ empty = false, busy = false } = {}) => (
+  const head = (act: (() => void) | undefined) => (
     <PageHeader
       title={t('knTitle')}
       tabs={tabs}
-      actions={
+      main={
         site.canStart && (
-          <>
-            <Button
-              variant="ghost"
-              icon="document"
-              className="icon-only"
-              title={t('kxAddNote')}
-              aria-label={t('kxAddNote')}
-              onClick={() => edit({})}
-            />
-            {options.data?.canBuy !== false && (
-              <HeadRoom on={!!options.data && !empty}>
-                <Button
-                  icon="book"
-                  disabled={busy}
-                  title={busy ? t('kxRuns') : undefined}
-                  onClick={() => show('analysis')}
-                >
-                  {t('kxAnalyse')}
-                </Button>
-              </HeadRoom>
-            )}
-          </>
+          <Button icon="plus" disabled={!act} onClick={act}>
+            {t('kxAddShort')}
+          </Button>
         )
       }
     />
   )
   return (
-    <>
-      <ResultPanel query={options} head={head()}>
-        {({ canManage, canBuy }) =>
-          company ? (
-            <KnowledgeBrief
-              canManage={canManage}
-              canBuy={canBuy}
-              head={head}
-              analyse={() => show('analysis')}
-              enter={() => show('statement')}
-              asked={proposal}
-            />
-          ) : (
-            <Notes manage={canManage} edit={edit} head={head()} />
-          )
-        }
-      </ResultPanel>
-      {open === 'analysis' && (
-        <AnalysisWindow
-          close={close}
-          started={() => {
-            close()
-            if (!company) go('/wissen', target('company'))
-          }}
-        />
-      )}
-      {open === 'statement' && <EnterWindow close={close} />}
-    </>
+    <ResultPanel query={options} head={head(undefined)}>
+      {({ canManage, canBuy }) =>
+        company ? (
+          <KnowledgeBrief canManage={canManage} canBuy={canBuy && ai} head={head} asked={asked} />
+        ) : (
+          <Notes manage={canManage} edit={edit} add={add} head={head} />
+        )
+      }
+    </ResultPanel>
   )
 }

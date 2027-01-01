@@ -64,7 +64,7 @@ node dist/cf.mjs check-invoice --home "$HOME/crawl/instance" --email "$OPERATOR_
 ```
 
 - Ein Auftrag kann mehrere Antworten enthalten. Er erscheint einmal, mit einem Anbieterposten je Antwort und einem Preis, der erst für die Summe gerundet wird.
-- Lass Posten ohne Kosten weg. Antworten, die bezahlt, aber nicht ausgeliefert wurden, gehören hinein. Sie kosten dich etwas, den Käufer nicht.
+- Lass Posten ohne Kosten weg. Nimm alle Antworten auf, die dir der Anbieter berechnet hat. Bei Texten und Agentenläufen zahlt der Käufer auch bei einem frühen Abschluss nur für abgeholte Antworten.
 - Ein Auftrag mit unbekanntem Ausgang steht auf `pending`. Taucht dazu eine Zeile in der Rechnung auf, erscheint sie als `missing_receipt`, weil ihre Kennung nie angekommen ist.
 - Getrennte und erneuerte Verbindungen bleiben prüfbar, auch nach einem Schlüsselwechsel. Hat eine erneute Verbindung eine neue Kennung bekommen, nennt `connections` beide.
 
@@ -87,6 +87,8 @@ node dist/cf.mjs redeliver --home "$HOME/crawl/instance" --email "$OPERATOR_EMAI
 
 ## Einen offenen Agentenaufruf klären
 
+Stoppt die Cloud eine Agentenanfrage vor dem Versand und entstehen auf beiden Seiten keine Kosten, prüft der Abgleich die Freigabe des reservierten Guthabens. Er erwartet dafür keinen Anbieterbeleg. Jede Rechnungszeile ohne passenden Beleg erscheint weiterhin als `missing_receipt`.
+
 Ging die Antwort des Modellanbieters verloren, bleibt der Betrag reserviert. Liste bis zu 50 offene Läufe einer Website auf.
 
 ```sh
@@ -94,6 +96,8 @@ node dist/cf.mjs agent-receipts --home "$HOME/crawl/instance" --email "$OPERATOR
 ```
 
 Suche beim Anbieter genau einen Beleg, bei dem Konto, Modell, Zeit und Betrag passen. Eine passende Zeit allein genügt nicht. `externalIdSha256` ist der SHA-256-Wert der ursprünglichen Kennung, `reportedUsd` der gemeldete Betrag, beides soweit bekannt. Lass den Betrag im Zweifel reserviert. Speichere die Zuordnung als `match.json`.
+
+Bei `walletSale: true` gib zusätzlich das geprüfte Konto (`accountId`) und Modell (`model`) an. Nach 24 Stunden zahlt der Kunde 0 €. Der Betrag beim Betreiber bleibt reserviert.
 
 ```json
 {

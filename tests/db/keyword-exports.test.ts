@@ -9,7 +9,10 @@ import {
   library,
   modifyKeywords,
 } from '@crawlfoundry/core'
-import { BulkFilter, KeywordId } from '@crawlfoundry/contracts/keywords'
+import { sql } from 'drizzle-orm'
+import { keywords } from '@crawlfoundry/database'
+import { isQuestion, questionKey } from '@crawlfoundry/contracts/question-text'
+import { BulkFilter, KeywordId, normalize } from '@crawlfoundry/contracts/keywords'
 import type { Principal } from '@crawlfoundry/database'
 import { setup, type TestSystem } from '../setup.ts'
 import { code, denied, world } from './keyword-discovery-fixture.ts'
@@ -105,4 +108,84 @@ await test('a research is exported like the download of its page', async () => {
   assert.equal((await rows(t, reader, kind, { run: 1 })).length, all.length - 1)
   await withheld('false')
   assert.equal(await code(() => service(t).create(owner, a, { kind, filter: { run: 1 } })), 'forbidden')
+})
+
+await test('the SQL filter and the discovery rule agree in every language', async () => {
+  await using t = await setup()
+  const examples: [string, string, boolean][] = [
+    ['de', '', false],
+    ['de', 'Womit reinige ich Glas', true],
+    ['de', 'Womitglied', false],
+    ['de', 'Wasserkocher', false],
+    ['de', 'Ab wann blühen Rosen', true],
+    ['de', 'in welchem Monat', true],
+    ['de', 'Lohnt  sich Solar', true],
+    ['de', 'lohnt sich', false],
+    ['de', 'muss ich zahlen', true],
+    ['de', 'kann man', false],
+    ['de', 'Kanne für Tee', false],
+    ['de', 'Rosen?', true],
+    ['en', 'who', false],
+    ['en', 'WHO band', false],
+    ['en', 'The Who live', false],
+    ['en', 'who makes tea', true],
+    ['en', 'whoever makes tea', false],
+    ['en', 'does it work', true],
+    ['fr', 'Où planter des roses', true],
+    ['fr', 'commentaire', false],
+    ['fr', 'Qu’est-ce que ça coûte', true],
+    ['es', '¿Cómo plantar rosas', true],
+    ['es', 'por qué llueve', true],
+    ['es', 'queso', false],
+    ['it', 'come va', false],
+    ['it', 'come va？', true],
+    ['it', 'come va¿', true],
+    ['it', 'Come? va', false],
+  ]
+  const input = examples.map(([language, text], i) => ({ language, normalized: normalize(text), i }))
+  const { rows: found } = await t.app.read(t.fixture.reader, (tx) =>
+    tx.execute(sql`
+    SELECT ${keywords.questionSql} AS question FROM jsonb_to_recordset(${JSON.stringify(input)}::jsonb)
+    AS k(language text,normalized text,i integer) ORDER BY i`),
+  )
+  for (const [i, [language, text, expected]] of examples.entries()) {
+    assert.equal(isQuestion(text, language), expected, text)
+    assert.equal(found[i]?.question, expected, text)
+  }
+  assert.equal(questionKey('  ¿Qué  cuesta ？ '), questionKey('qué cuesta'))
+})
+
+await test('a list, a filter and an export classify previously saved keywords alike', async () => {
+  await using t = await setup()
+  const { a, owner, reader } = t.fixture
+  const phrases = ['Wasserkocher', 'Womit entkalken', 'Solar?']
+  await importKeywords(t.app, owner, a, {
+    market: 'DE',
+    language: 'de',
+    device: 'desktop',
+    engine: 'google',
+    location: null,
+    source: 'manual',
+    list: null,
+    tracked: false,
+    maximumCents: 0,
+    entries: phrases.map((phrase) => ({ phrase, topic: null })),
+  })
+  const { list } = await modifyKeywords(t.app, owner, a, {
+    kind: 'createList',
+    input: {
+      mode: 'smart',
+      name: 'Fragen',
+      rules: { match: 'all', conditions: [{ field: 'question', operator: 'yes' }] },
+    },
+  })
+  const matches = await rows(t, reader, 'keywords.list', { question: true })
+  assert.equal(matches.length, 2)
+  assert.ok(matches.every((row) => row.question === 'yes'))
+  assert.deepEqual(await rows(t, reader, 'keywords.list', { listId: list.id }), matches)
+  const rest = await rows(t, reader, 'keywords.list', { question: false })
+  assert.deepEqual(
+    rest.map((r) => [r.keyword, r.question]),
+    [['Wasserkocher', 'no']],
+  )
 })

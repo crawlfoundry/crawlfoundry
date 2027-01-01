@@ -129,7 +129,29 @@ function index(bytes: Buffer) {
       suggestion,
     }))
   }
-  return { search, byteLength: bytes.length + keys.byteLength + labels.byteLength }
+  function exact(name: string, country?: string) {
+    let found: number | undefined
+    for (const [lo, hi] of [
+      [0, cities],
+      [count, total],
+      [cities, count],
+    ] as const) {
+      for (let n = first(name, lo, hi); n < hi && key(n) === name; n++) {
+        const id = n < count ? n : alias(n - count)
+        if (country && bytes.toString('utf8', labels[id], labels[id]! + 2) !== country.toUpperCase())
+          continue
+        if (!country && found !== undefined && found !== id) return undefined
+        found ??= id
+      }
+    }
+    if (found === undefined) return
+    const [display, region] = bytes
+      .toString('utf8', labels[found], labels[found + 1])
+      .slice(2)
+      .split('\t')
+    return { name: display || key(found), region }
+  }
+  return { search, exact, byteLength: bytes.length + keys.byteLength + labels.byteLength }
 }
 
 function oneEdit(a: string, b: string) {

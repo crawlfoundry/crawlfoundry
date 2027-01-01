@@ -1,6 +1,8 @@
 // First of all: no module may build a schema before dynamic code is ruled out.
 import './validation.ts'
 import { invitationLink } from './invitation-link.ts'
+// Takes the answer of ChatGPT out of the address before the router reads it.
+import './ai-return.ts'
 import { emailLink, resetLink } from './link-token.ts'
 import { oauthConsentLink } from './oauth-consent.tsx'
 import { createRoot } from 'react-dom/client'
@@ -40,8 +42,11 @@ import {
   type Search,
   type Shell,
 } from './context.ts'
+import { focusTitle } from './page-path.ts'
+import { sharedWords } from './shared-words.ts'
 import { liveDashboard } from './live.ts'
 import { reloadPage } from './draft.ts'
+import { ContentBoundary, PageError } from './page-error.tsx'
 import type { EmailConfirmationPage } from './email-confirmation.tsx'
 import type { ConnectRequestPage } from './connect-request.tsx'
 import type { InvitationPage } from './invitation.tsx'
@@ -54,16 +59,8 @@ import { ArchivedSite, ClosureToast } from './closure-card.tsx'
 import { ConnectHost } from './connect-host.tsx'
 import { HandoverWindow } from './site-handover-window.tsx'
 import { Layout, AccountLayout } from './navigation.tsx'
-import {
-  available,
-  chosenLocale,
-  language,
-  loadAnyLanguage,
-  loadLanguage,
-  shownTheme,
-} from './language.ts'
+import { chosenLocale, language, loadAnyLanguage, loadLanguage, useAppearance } from './language.ts'
 import { LanguageMissing } from './language-missing.tsx'
-import type { Locale } from './messages.ts'
 import { currentPlace } from './organization-places.ts'
 import {
   connectFunds,
@@ -81,6 +78,7 @@ import { screenModule } from './screen-module.tsx'
 import { BinHead } from './trash-link.tsx'
 import { addressBook, addressStore, load } from './address-book.ts'
 import { keepPlaces } from './page-place.ts'
+import { noteVisit } from './return-page.ts'
 
 const DashboardPage = screenModule<{ organization?: boolean }>(() =>
   import('./dashboard.tsx').then((m) => m.DashboardPage),
@@ -113,6 +111,7 @@ const Rankings = screenModule(() => import('./rankings.tsx').then((m) => m.Ranki
 const Tools = screenModule(() => import('./tools.tsx').then((m) => m.Tools))
 const AreaTracking = screenModule(() => import('./area-tracking.tsx').then((m) => m.AreaTracking))
 const Account = screenModule(() => import('./account.tsx').then((m) => m.Account))
+const ChatPage = screenModule(() => import('./chat-page.tsx').then((m) => m.ChatPage))
 const TrashPage = screenModule(() => import('./trash.tsx').then((m) => m.TrashPage))
 const Settings = screenModule(() => import('./settings.tsx').then((m) => m.Settings))
 const OrganizationHub = screenModule<{ organization: Organization }>(() =>
@@ -170,6 +169,7 @@ const screens: Record<Route, { fetch: () => Promise<unknown> | undefined }> = {
   '/ergebnisse': ResultPages,
   '/rankings': Rankings,
   '/tools': Tools,
+  '/chat': ChatPage,
   '/papierkorb': TrashPage,
   '/gebiet': AreaTracking,
   '/backlinks': Backlinks,
@@ -216,49 +216,49 @@ const queries = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
 })
 const feed = liveDashboard(queries)
+const night = window.matchMedia('(prefers-color-scheme: dark)')
+const followDevice = (changed: () => void) => {
+  night.addEventListener('change', changed)
+  return () => night.removeEventListener('change', changed)
+}
 function useShell(data?: Dashboard): Shell {
-  const linked = data?.directory?.linked ?? false
-  const appearance = data?.appearance?.choice
-  const suffix = data ? '.' + data.identity.subject : ''
-  const scope = (data?.identity.session ?? 'login') + ':' + (data?.appearance?.version ?? 'local')
-  const [preview, setPreview] = useState<{ scope: string; locale: Locale; dark: boolean }>()
-  const defaults = useMemo(
-    () => ({
-      locale: available(chosenLocale(data)),
-      dark: shownTheme(data) === 'dark',
-    }),
-    [data],
-  )
-  const { locale, dark } = preview?.scope === scope ? preview : defaults
-  const t = language(locale, linked)
+  const { supply, appearance, suffix, scope, preview, setPreview, locale, theme } = useAppearance(data)
+  const device = useSyncExternalStore(followDevice, () => night.matches)
+  const dark = theme === 'system' ? device : theme === 'dark'
+  const t = language(locale, supply)
   useLayoutEffect(() => {
     document.documentElement.lang = locale
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
     try {
-      localStorage.setItem('cf.look', dark ? 'dark' : 'light')
+      localStorage.setItem('cf.look', theme)
+      localStorage.setItem('cf.words', locale)
     } catch {
-      // Without storage only the first picture after a reload may be light.
+      // Without storage the first picture after a reload follows the device.
     }
     if (!appearance && preview?.scope === scope) {
-      localStorage.setItem('cf.theme' + suffix, dark ? 'dark' : 'light')
+      localStorage.setItem('cf.theme' + suffix, theme)
       localStorage.setItem('cf.lang' + suffix, locale)
     }
-  }, [locale, dark, appearance, preview, scope, suffix])
+  }, [locale, theme, dark, appearance, preview, scope, suffix])
   return {
     t,
-    linked,
+    linked: supply === true,
     locale,
+    theme,
     dark,
-    toggleLocale: () => {
-      const next = locale === 'de' ? 'en' : 'de'
+    setLocale: (next) => {
       loadLanguage(next)
         .then(() =>
-          setPreview((now) => ({ scope, locale: next, dark: now?.scope === scope ? now.dark : dark })),
+          setPreview((now) => ({
+            scope,
+            locale: next,
+            theme: now?.scope === scope ? now.theme : theme,
+          })),
         )
         // Its file is gone, as after an update. Only a new page brings it back.
         .catch(() => feed.fail(new RequestError('update')))
     },
-    toggleTheme: () => setPreview({ scope, locale, dark: !dark }),
+    setTheme: (next) => setPreview({ scope, locale, theme: next }),
   }
 }
 
@@ -326,6 +326,8 @@ function SiteScreen({
       return <Rankings t={t} />
     case '/tools':
       return <Tools t={t} />
+    case '/chat':
+      return <ChatPage t={t} />
     case '/papierkorb':
       return <TrashPage t={t} />
     case '/konto':
@@ -460,6 +462,9 @@ function Personal({
   const destination = personalDestination(data, candidate)
   const { path } = destination
   const address = place?.search
+  useEffect(() => {
+    if (place) noteVisit(place.route, place.search)
+  }, [place, location.pathname, location.searchStr])
   // An address of an older version reads as the nearest of the six steps.
   const search = useMemo(() => pageSearch(address ?? {}), [address])
   const capabilities = useQuery({
@@ -611,7 +616,7 @@ function Personal({
   const pageTask = path === '/action' && search.action === 'plan' ? undefined : search.task
   useEffect(() => {
     document.title = t(forbidden ? 'notAvailable' : pageTitles[path]) + ' · Crawl Foundry'
-    document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
+    focusTitle()
   }, [path, forbidden, t, requested, pageTask])
   function openSite(selected: Page['site'], target: Route = '/uebersicht', options: Search = {}) {
     go(target, { ...options, site: selected.workspaceId })
@@ -632,7 +637,7 @@ function Personal({
     formerConnect: capabilities.data?.formerConnect ?? false,
     href,
   }
-  const screen = (
+  const content = (
     <Suspense fallback={<Loading label={t('loading')} />}>
       {organization ? (
         <OrganizationHub key={organization.organizationId} organization={organization} t={t} />
@@ -657,6 +662,11 @@ function Personal({
         </BinHead>
       )}
     </Suspense>
+  )
+  const screen = (
+    <ContentBoundary address={location.href} t={t}>
+      {content}
+    </ContentBoundary>
   )
   if (loading || (pending && !pending.stay))
     return (
@@ -691,7 +701,7 @@ function Personal({
   function unavailable() {
     const funds = connectFunds(location.pathname, location.searchStr)
     const signOut = () => {
-      api.logout(data.identity.session).then(feed.restart).catch(feed.fail)
+      feed.signOut(data.identity.session)
     }
     const empty = !data.sites.length
     return (
@@ -761,24 +771,7 @@ function App() {
   const state = useSyncExternalStore(feed.subscribe, feed.getSnapshot)
   const shell = useShell(state.phase === 'ready' ? state.data : undefined)
   const { t } = shell
-  const words = useMemo(
-    () => ({
-      more: t('more'),
-      discard: {
-        title: t('dlDiscard'),
-        text: t('dlDiscardText'),
-        stay: t('dlStay'),
-        leave: t('dlLeave'),
-      },
-      steps: {
-        back: t('back'),
-        next: t('next'),
-        cancel: t('cancel'),
-        at: (at: number, of: number) => t('dlStep', { at, of }),
-      },
-    }),
-    [t],
-  )
+  const words = useMemo(() => sharedWords(t), [t])
   return (
     <SharedWordsProvider value={words}>
       <View state={state} shell={shell} />
@@ -959,7 +952,12 @@ function translateLegacyHash() {
 }
 translateLegacyHash()
 window.addEventListener('hashchange', translateLegacyHash)
+function RouterFailure() {
+  const { t } = useShell()
+  return <PageError t={t} />
+}
 const router = createRouter({
+  defaultErrorComponent: RouterFailure,
   ...{ routeTree, history: createBrowserHistory(), defaultPreload: false },
   // The router would go to the top after every change of the address (page-place.ts).
   scrollRestoration: () => false,

@@ -703,10 +703,6 @@ html:has(.su-page) {
   .su[data-page='sources'] {
     grid-template-rows: 54px 27px 150px auto minmax(0, 1fr) 68px;
   }
-  /* Six accesses need more room than the picture leaves. */
-  .su:has(.su-ways.n6) {
-    grid-template-rows: 54px 27px 114px auto minmax(0, 1fr) 68px;
-  }
   .whole .su-do {
     align-content: start;
     padding-block: 12px;

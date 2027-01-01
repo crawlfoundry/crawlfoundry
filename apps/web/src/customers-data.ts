@@ -11,6 +11,7 @@ import {
   type Source,
   type Website as DashboardSite,
 } from './dashboard-data.ts'
+import type { Against } from './comparison.ts'
 import { isBlocked, jobCount, underway } from './context.ts'
 
 export type Customer = OrgView['customers'][number]
@@ -106,12 +107,15 @@ export function siteRows(
   period: Period,
   now: number,
   stored?: ReadonlyMap<string, SavedReadings>,
+  against: Against = 'previous',
 ) {
-  const visits = rows.some(
-    (row) =>
-      row.site.modules?.includes('monitoring') &&
-      needsDailyVisits(row.site.indicators?.traffic, period, stored?.get(row.site.workspaceId)),
-  )
+  const visits =
+    against === 'year' ||
+    rows.some(
+      (row) =>
+        row.site.modules?.includes('monitoring') &&
+        needsDailyVisits(row.site.indicators?.traffic, period, stored?.get(row.site.workspaceId)),
+    )
   const sites = rows.map(({ site, customer }, index): SiteRow => {
     const traffic = site.modules?.includes('monitoring') ? site.indicators?.traffic : undefined
     const search = site.modules?.includes('googleSearch') ? site.indicators?.search : undefined
@@ -123,6 +127,7 @@ export function siteRows(
       period,
       visits,
       extra,
+      against,
     )
     return {
       ...projected,

@@ -61,15 +61,17 @@ await test('market receipt recovery after restoring a pending invoice', async (s
     [a],
   )
   const quote = await quoteMarket(db.app, owner, a, request, config)
+  assert.equal(quote.payer, 'supplier')
   const { id, priceVersion, maximumCents } = quote
   assert.equal(maximumCents, 3)
-  await buyMarket(
+  const accepted = await buyMarket(
     db.app,
     owner,
     a,
     { id, priceVersion, maximumCents, confirmed: true, externalUsd: quote.pricing?.externalUsd },
     config,
   )
+  assert.equal(accepted.payer, 'supplier')
   const beforeCheck = await marketOrders.claim(db.worker, id, scope)
   assert.ok(beforeCheck && !beforeCheck.lookup)
   assert.equal(beforeCheck.sentAt, null)

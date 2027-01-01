@@ -272,7 +272,7 @@
 }
 .org-history .activity-day h3 {
   position: sticky;
-  top: calc(var(--header) + 8px);
+  top: calc(var(--header) - var(--clear, 0px) + 8px);
   display: grid;
   align-content: center;
   align-self: start;

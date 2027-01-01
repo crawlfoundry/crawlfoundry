@@ -63,7 +63,7 @@ Each host allows one active run and up to 100 public starts per UTC day, includi
 
 - **Click depth and paths** limits an audit. **Only pages under these paths** takes up to 50 entries, **Skip these paths** up to 100, one per line without domain, parameters or wildcards. Exclusions take precedence. `/blog` includes everything below it but not `/blogger`.
 - The sitemap is off by default. It adds addresses within the page limit and never raises it.
-- **Check resource status** requests the HTTP status of up to 500 images, style sheets and scripts within ten minutes. It adds no findings and changes no score. If there is no usable answer, the report shows **Status not measurable**.
+- **Check resource status** requests the HTTP status of up to 500 images, style sheets and scripts within ten minutes. The check is on by default for new HTML audits and new series. For a single audit with JavaScript or a recheck, the file check is unavailable. Existing series keep their approved scope. HTTP 401, 403, 429 and 503 leave the file unchecked. Other error responses produce a finding. A reported transfer size over 1 MB produces a warning. If there is no usable answer, the report shows **Status not measurable**.
 
 ### Check 5,001 to 10,000 pages in self-hosting
 
@@ -77,11 +77,11 @@ Only the installation operator who owns the organization can approve this single
 
 Regular crawls repeat with **Automate** in Site Audit. A series with proof of ownership needs its own approval. Add one of these options to the command.
 
-| Option            | Minutes     | Audits |
-| ----------------- | ----------- | ------ |
-| `--repeat hourly` | 70–1440     | 2–7    |
-| `--repeat daily`  | 1450–10080  | 2–7    |
-| `--repeat weekly` | 10090–40320 | 2–4    |
+| Option            | Minutes        | Audits |
+| ----------------- | -------------- | ------ |
+| `--repeat hourly` | 70 to 1440     | 2 to 7 |
+| `--repeat daily`  | 1450 to 10080  | 2 to 7 |
+| `--repeat weekly` | 10090 to 40320 | 2 to 4 |
 
 Transfer the new profile to the browser and open **Site Audit → Schedule audits**. Choose the first date in UTC, the number of dates and the **Page limit per audit** of up to 25 pages. The last date must be at least five minutes before expiry. The settings cannot be changed after saving. A series reads HTML without JavaScript.
 

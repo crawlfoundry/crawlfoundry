@@ -10,6 +10,7 @@ import { and, desc, eq, sql, inArray, ne, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import {
   Stored,
+  measuredPlace,
   SnapshotInfo,
   Index,
   LinkList,
@@ -344,6 +345,7 @@ export async function reportSource(tx: Tx, s: Scope, id: DocumentId) {
   return value ? described(Stored.parse({ ...value, workspaceId: s.site, kind: 'report' })) : undefined
 }
 function described(stored: Stored) {
+  if (stored.body.kind === 'mapsMeasurement') stored.body.places = stored.body.places.map(measuredPlace)
   if (stored.body.kind === 'domainSnapshot' || stored.body.kind === 'marketLinks')
     stored.snapshot = snapshotFields.parse(stored.body)
   if (
@@ -396,7 +398,9 @@ export async function save(tx: Tx, s: Scope, input: SaveDocument, hash: string) 
   const data = await tx.execute(
     sql`SELECT data.save_document(${s.site},${id},${body.kind},${title},${JSON.stringify(body)}::jsonb,${version},${hash}) AS result`,
   )
-  return z.enum(['saved', 'same', 'conflict', 'not_found']).parse(data.rows[0]?.result)
+  return z
+    .enum(['saved', 'same', 'conflict', 'not_found', 'prompt_answered'])
+    .parse(data.rows[0]?.result)
 }
 const Receipt = z.union([z.enum(['not_found', 'conflict']), z.string().regex(/^[a-f0-9]{64}$/)])
 export async function remove(tx: Tx, s: Scope, input: DeleteDocument) {
@@ -463,6 +467,8 @@ export async function visibility(tx: Tx, s: Scope, q: VisibilityQuery) {
   const filter = and(
     eq(d.workspaceId, s.site),
     eq(d.kind, 'answer'),
+    sql`NOT EXISTS(SELECT FROM data.visibility_answer a WHERE a.workspace_id=${s.site}
+      AND a.answer=${d.id} AND a.counted_at IS NOT NULL AND a.mentioned IS NULL)`,
     q.model ? sql`lower(${d.body}->>'model')=lower(${q.model})` : undefined,
     inArray(
       sql`${d.body}->>'prompt'`,
@@ -475,6 +481,7 @@ export async function visibility(tx: Tx, s: Scope, q: VisibilityQuery) {
       .select({
         ...info,
         body: d.body,
+        cut: sql<boolean>`data.visibility_answer_cut(${s.site},${d.id})`,
         origin: visibilityRuns
           ? sql<string | null>`data.visibility_origin(${s.site},${d.id})`
           : sql<null>`null`,
@@ -486,7 +493,8 @@ export async function visibility(tx: Tx, s: Scope, q: VisibilityQuery) {
       .orderBy(desc(sql`(${d.body}->>'observedAt')::bigint`), d.id)
       .limit(observationLimit)
       .offset(((q.historyPage ?? 1) - 1) * observationLimit)
-  ).map(({ origin, source, ...row }) => ({
+  ).map(({ origin, source, cut, ...row }) => ({
+    cut,
     ...Stored.parse(row),
     source: Observation.shape.origin.catch('unknown').parse(source),
     ...(origin !== null ? { localRun: Observation.shape.localRun.parse(origin) } : {}),

@@ -1,7 +1,13 @@
 // What a Google Maps grid says about one business, for the browser and the server alike.
 import type { Band, Share } from './area-figures.ts'
 import { areaCompetitorLimit, coordinateKey, projectPoint, type Coordinate } from './area-measurement.ts'
-import { findBusiness, listingKey, type MapsIdentity, type MapsPlace } from './local-business.ts'
+import {
+  findBusiness,
+  listingKey,
+  measuredPlace,
+  type MapsIdentity,
+  type MapsPlace,
+} from './local-business.ts'
 import { sameMapsScope, type MapsInfo, type MapsMeasurement } from './maps-measurement.ts'
 
 export type MapsPoint = Coordinate & {
@@ -22,7 +28,8 @@ type Reading = Pick<MapsPoint, 'checked' | 'rank'>
 
 // The places of one result in their order.
 export const listedAt = (body: MapsMeasurement, index: number): MapsPlace[] =>
-  body.points[index]?.result?.places.flatMap((place) => body.places[place] ?? []) ?? []
+  body.points[index]?.result?.places.flatMap((place) => body.places[place] ?? []).map(measuredPlace) ??
+  []
 
 function averageOf(ranks: number[]) {
   return ranks.length ? ranks.reduce((sum, rank) => sum + rank, 0) / ranks.length : null
@@ -90,7 +97,7 @@ export function mapsRivals(info: MapsInfo, body: MapsMeasurement) {
   for (const place of body.places) {
     const key = listingKey(place)
     if (key && place.name && findBusiness([place], body.business) < 0 && !seen.has(key))
-      seen.set(key, place)
+      seen.set(key, measuredPlace(place))
   }
   return Array.from(seen, ([key, place]) => ({
     key,

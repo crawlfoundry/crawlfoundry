@@ -22,6 +22,7 @@ const reasonLabel = {
   unconfirmed: 'dvReasonUnconfirmed',
   unknown: 'dvReasonUnknown',
   no_competitors: 'dvReasonNoCompetitors',
+  not_configured: 'mrLossesUnavailable',
 } as const satisfies Record<ModuleReason, Label>
 
 // Only a lasting link has a page that names why a purchase was declined. A former

@@ -19,7 +19,9 @@ await test('chances: missing, lost and own pages open beside the list and become
   await seedBacklinks(site.urls.migrate, ws, own.domain, [])
   await page.goto(start + '&blView=chances')
   await visible('Noch keine Wettbewerber')
-  assert.equal(await page.getByRole('button', { name: 'Daten holen' }).count(), 0)
+  // The tab leads with its own question, so the button in the head stays quiet.
+  await page.locator('.page-actions').getByRole('button', { name: 'Daten holen' }).waitFor()
+  assert.equal(await page.locator('.page-actions .btn.primary').count(), 0)
   const choose = page.locator('.ln-panel').getByRole('button', { name: 'Wettbewerber wählen' })
   await choose.waitFor()
   await verifyLayout(page, 'chances without competitors')
@@ -77,7 +79,12 @@ await test('chances: missing, lost and own pages open beside the list and become
   await page.getByRole('searchbox', { name: 'Suchen' }).fill('luecke-2')
   await page.waitForURL(/find=luecke-2/)
   await page.waitForFunction(() => document.querySelectorAll('.ln-panel tbody tr').length === 6)
-  await page.getByRole('searchbox', { name: 'Suchen' }).fill('gibtesnicht')
+  const search = page.getByRole('searchbox', { name: 'Suchen' })
+  await search.fill('x'.repeat(201))
+  await visible('Kürze die Suche auf 200 Zeichen.')
+  assert.equal(await search.inputValue(), 'x'.repeat(201))
+  assert.equal(new URL(page.url()).searchParams.get('find'), 'luecke-2')
+  await search.fill('gibtesnicht')
   await visible('Kein Treffer')
   await page.getByRole('button', { name: 'Filter löschen' }).click()
   await rows.nth(9).waitFor()
@@ -162,6 +169,37 @@ await test('chances: missing, lost and own pages open beside the list and become
   p.clean()
 })
 
+await test('an earlier day separates lost domains from current losses and competitor gaps', async () => {
+  await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
+  const { site, page, dialog } = p
+  const { ws, own, confirmRivals } = await backlinkWorkspace(p)
+  const rivals = ['gartenwelt.example', 'rosenhof.example']
+  await confirmRivals(rivals)
+  await seedBacklinks(site.urls.migrate, ws, own.domain, rivals, { gaps: true })
+  await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blView=chances')
+  const kinds = page.getByRole('group', { name: 'Art der Chance' })
+  const rows = page.locator('.ln-panel .ln-table tbody tr')
+  await rows.first().getByRole('checkbox').waitFor()
+  await kinds.getByRole('button', { name: /^Zurückholen/ }).click()
+  await page.waitForURL(/\/backlinks\/opportunities\/lost/)
+  await rows.first().getByRole('checkbox').waitFor()
+  await page.getByRole('button', { name: /Stände ansehen/ }).click()
+  const earlier = page.waitForResponse((response) => {
+    if (!response.url().endsWith('/backlinks/table') || !response.ok()) return false
+    const body = response.request().postDataJSON() as { at?: string; filter?: string }
+    return !!body.at && body.filter === 'lost'
+  })
+  await dialog.locator('.bl2-history li button').last().click()
+  await earlier
+  await page.getByText('Keine verlorenen Domains in dieser Liste').waitFor()
+  await kinds.getByRole('button', { name: /^Fehlende Domains/ }).click()
+  await page.getByText('Wechsle zum neuesten Stand, um fehlende Domains zu sehen.').waitFor()
+  assert.ok(await page.getByRole('button', { name: 'Exportieren' }).isDisabled())
+  await page.getByTitle('Zum neuesten Stand').click()
+  await rows.first().getByRole('checkbox').waitFor()
+  p.clean()
+})
+
 await test('own pages include all 101 broken targets in the count, search and file', async () => {
   await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
   const { site, page } = p
@@ -176,5 +214,10 @@ await test('own pages include all 101 broken targets in the count, search and fi
   assert.ok(csv.includes('/missing-100'))
   await page.getByRole('searchbox', { name: 'Suchen' }).fill('missing-100')
   await page.locator('.ln-table tbody').getByText('/missing-100', { exact: true }).waitFor()
+  const filtered = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Exportieren' }).click()
+  const lines = (await readFile(await (await filtered).path(), 'utf8')).trim().split(/\r?\n/)
+  assert.equal(lines.length, 2)
+  assert.match(lines[1]!, /\/missing-100/)
   p.clean()
 })

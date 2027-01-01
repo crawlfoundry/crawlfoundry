@@ -6,8 +6,9 @@ import { policy, startAudit } from '@crawlfoundry/core'
 import { openDatabase } from '@crawlfoundry/database'
 import { euro, standard } from '../setup.ts'
 import { completeBillingAudit } from '../billing-audit.ts'
-import { accessibility, verifyLayout } from './checks.ts'
+import { accessibility, verifyLayout, windowEverywhere } from './checks.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 await test('an owner limits daily spending, reviews the original customer and exports a spreadsheet-safe monthly simulation', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
@@ -42,6 +43,11 @@ await test('an owner limits daily spending, reviews the original customer and ex
   await completeBillingAudit(worker, operationId, 80)
   await page.goto(page.url())
   await page.getByText(/Mindestens 80 %/).waitFor()
+  const byClient = page.locator('details').filter({ hasText: 'Nach heutiger Kundenzuordnung' })
+  await byClient.locator('summary').click()
+  await byClient.getByText('=SUM(1,2)', { exact: true }).waitFor()
+  await byClient.getByText(/0,80\s*€/).waitFor()
+  await byClient.locator('summary').click()
   // Every website names its client. The statement opens on top.
   const clients = page.locator('.fd-clients')
   await clients.getByText('Beta', { exact: true }).waitFor()
@@ -52,7 +58,7 @@ await test('an owner limits daily spending, reviews the original customer and ex
   await panel.getByLabel('Aufschlag in %').fill('20')
   await click('Monat auswerten')
   await panel.getByText(/0,96\s*€/).waitFor()
-  await panel.locator('summary').click()
+  await windowEverywhere(page, 'kundenabrechnung')
   assert.equal(await panel.locator('tbody tr').count(), 1)
   for (const width of [1440, 768, 375]) {
     await page.setViewportSize({ width, height: 900 })
@@ -96,15 +102,41 @@ await test('an owner limits daily spending, reviews the original customer and ex
   await click('Monatsabrechnung als CSV')
   await visible('Die Abrechnung hat sich geändert. Prüfe die neuen Beträge vor dem Export.')
   assert.equal(downloaded, false)
+  // The markup is kept for the next statements of this client, and of no other one.
+  await accept('Zurück')
+  await click('Aufschlag merken')
+  const kept = page.getByRole('status').filter({ hasText: 'Aufschlag gemerkt' })
+  await kept.getByRole('button', { name: 'Schließen' }).click()
+  await panel.getByRole('button', { name: 'Aufschlag merken' }).waitFor({ state: 'detached' })
+  await customer.selectOption(customerB)
+  assert.equal(await panel.getByLabel('Aufschlag in %').inputValue(), '')
+  await customer.selectOption(customerA)
+  assert.equal(await panel.getByLabel('Aufschlag in %').inputValue(), '20')
+  await click('Monat auswerten')
+  await panel.getByText(/0,96\s*€/).waitFor()
+  await accept('Zurück')
   await customer.selectOption(customerB)
   assert.equal(await panel.getByText(/0,96/).count(), 0)
   assert.equal(await panel.getByLabel('Aufschlag in %').inputValue(), '')
   await click('Monat auswerten')
   await visible('Keine abgerechneten Aufträge in diesem Monat')
+  await accept('Zurück')
+  const markup = panel.getByLabel('Aufschlag in %')
+  for (const value of ['0', '']) {
+    await markup.fill(value)
+    await click('Aufschlag merken')
+    await kept.getByRole('button', { name: 'Schließen' }).click()
+    await customer.selectOption(customerA)
+    assert.equal(await markup.inputValue(), '20')
+    await customer.selectOption(customerB)
+    assert.equal(await markup.inputValue(), value)
+  }
+  await click('Monat auswerten')
+  await visible('Keine abgerechneten Aufträge in diesem Monat')
   await page.setViewportSize({ width: 1440, height: 940 })
   await accept('Schließen')
   await accept('Verwerfen')
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await visible('Client billing')
   await page.getByRole('button', { name: 'Change daily limit' }).waitFor()
   await verifyLayout(page, 'Client billing EN')

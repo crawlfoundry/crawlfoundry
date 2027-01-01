@@ -7,6 +7,8 @@ import { DocumentId, type Report } from '@crawlfoundry/contracts/documents'
 import { defaultReportSettings, TemplateId } from '@crawlfoundry/contracts/shared-reports'
 import {
   browseDocuments,
+  exportService,
+  exportSources,
   readDocument,
   reportDelivery,
   reportLinks,
@@ -18,8 +20,17 @@ import {
   updateService,
 } from '@crawlfoundry/core'
 import { reconcileAutomationCompletions, runAutomationPlannerTick } from '@crawlfoundry/core/worker'
-import { listScopes, type Principal } from '@crawlfoundry/database'
+import {
+  accessRequests,
+  exportFiles,
+  listScopes,
+  organizations,
+  type Principal,
+} from '@crawlfoundry/database'
+import { agentServer } from '../agent.ts'
+import { answeredReport } from '../capabilities/reports.ts'
 import { setup, type TestSystem } from '../setup.ts'
+import { handovers } from './handover.ts'
 
 const day = 86400000
 const iso = (time: number) => new Date(time).toISOString().slice(0, 10)
@@ -58,6 +69,176 @@ async function save(t: TestSystem, who: Principal, site: typeof t.fixture.a, dra
   await storeDocument(t.app, who, site, { ...saved, body: { ...body, draft } })
   return id
 }
+
+async function waitForBlock(t: TestSystem) {
+  const until = Date.now() + 10_000
+  while (
+    !(
+      await t.admin.query(
+        'SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))',
+      )
+    ).rowCount
+  ) {
+    assert.ok(Date.now() < until, 'Expected a waiting transaction')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+await test('only the customer answers, readers get a notice and MCP never gets the question', async () => {
+  await using t = await setup()
+  const { a, c, owner, reader, editor, org, foreignOrg, other } = t.fixture
+  const manager = await stamp(t, owner, a)
+  const viewer = await stamp(t, reader, a)
+  const id = await save(t, manager, a)
+  await t.admin.query(
+    "UPDATE app.membership SET level='customer',scope='all',billing=false WHERE organization_id=$1 AND user_id=$2",
+    [org, editor.subject],
+  )
+  const info = await t.app.read(editor, (tx) => organizations.info(tx, org))
+  assert.ok(info)
+  const client = { ...editor, expectedAccess: info.accessRevision }
+  async function release(action: 'release' | 'withdraw') {
+    const { version, siteRevision } = await sharedReports.state(t.app, manager, a, id)
+    await sharedReports.change(t.app, manager, a, { id, version, siteRevision, action, confirmed: true })
+  }
+  await release('release')
+  const entry = (await sharedReports.list(t.app, client, org, 1)).items.find(
+    (item) => item.title === 'October',
+  )
+  assert.ok(entry)
+  const question = { kind: 'question', text: 'Why did these numbers change?' } as const
+  await assert.rejects(sharedReports.reply(t.app, viewer, org, entry.key, question), fails('forbidden'))
+  await assert.rejects(
+    sharedReports.reply(t.app, client, foreignOrg, entry.key, question),
+    fails('forbidden'),
+  )
+  await sharedReports.reply(t.app, client, org, entry.key, question)
+  await release('withdraw')
+  await assert.rejects(sharedReports.reply(t.app, client, org, entry.key, question), fails('not_found'))
+  assert.equal((await sharedReports.answers(t.app, viewer, a, [id]))[0]?.text, question.text)
+  const foreign = await stamp(t, other, c)
+  assert.deepEqual(await sharedReports.answers(t.app, foreign, c, [id]), [])
+  const notices = await t.app.read(viewer, accessRequests.notices)
+  assert.equal(notices.reportsUnread, 1)
+  const notice = notices.reports?.find((item) => item.reportId === id)
+  assert.ok(notice && !notice.read)
+  assert.ok(!JSON.stringify(notices).includes(question.text))
+  assert.equal(await t.app.write(foreign, (tx) => accessRequests.markRead(tx, [notice.id])), 0)
+  assert.equal(await t.app.write(viewer, (tx) => accessRequests.markRead(tx, [notice.id])), 1)
+  assert.equal((await t.app.read(manager, accessRequests.notices)).reportsUnread, 1)
+  await release('release')
+  const next = (await sharedReports.list(t.app, client, org, 1)).items.find(
+    (item) => item.title === 'October',
+  )
+  assert.ok(next)
+  await sharedReports.reply(t.app, client, org, next.key, question)
+  // Account closure can end the session while a reply waits for the organization.
+  await t.admin.query('BEGIN')
+  await t.admin.query('SELECT FROM app.organization WHERE id=$1 FOR UPDATE', [org])
+  const pending = sharedReports.reply(t.app, client, org, next.key, { kind: 'approve' })
+  try {
+    await waitForBlock(t)
+    await t.admin.query('SELECT FROM auth.session WHERE "userId"=$1 FOR UPDATE NOWAIT', [editor.subject])
+    await t.admin.query('UPDATE auth.session SET "expiresAt"=clock_timestamp() WHERE "userId"=$1', [
+      editor.subject,
+    ])
+    await t.admin.query('COMMIT')
+  } catch (error) {
+    await t.admin.query('ROLLBACK')
+    await pending.catch(() => undefined)
+    throw error
+  }
+  await assert.rejects(pending, fails('forbidden'))
+  assert.equal((await sharedReports.answers(t.app, manager, a, [id])).length, 1)
+  const files = exportService(t.app, exportSources(t.app)).organization
+  const file = await files.create(owner, org, { kind: 'reports.list', format: 'json' })
+  const chunks: Uint8Array[] = []
+  for await (const part of (await files.open(owner, org, file.id)).body) chunks.push(part)
+  assert.ok(Buffer.concat(chunks).toString().includes(question.text))
+  await using server = await agentServer(t)
+  const mcp = await server.connect('mcp')
+  const result = await server.call(mcp, 'reports_get', { view: 'answers', reportId: id })
+  assert.equal(result.status, 200)
+  assert.ok(result.text.includes('question') && !result.text.includes(question.text))
+  const api = await server.connect('api')
+  const response = await server.rest(api, 'GET', '/api/v1/sites/' + a + '/reports/' + id + '/answers')
+  assert.equal(response.status, 200)
+  assert.ok(response.text.includes(question.text))
+  const log = await t.admin.query('SELECT to_jsonb(g)::text AS row FROM app.grant_call g')
+  assert.ok(!JSON.stringify(log.rows).includes(question.text))
+  const writing = await t.app.write(owner, (tx) =>
+    exportFiles.open(tx, { org }, { kind: 'reports.list', format: 'json', name: 'reports.json' }),
+  )
+  const add = (part: number) =>
+    t.app.write(owner, (tx) => exportFiles.add(tx, writing, part, Buffer.from(question.text)))
+  await add(1)
+  await t.admin.query('BEGIN')
+  await t.admin.query('DELETE FROM app.report_answer WHERE workspace_id=$1 AND document_id=$2', [a, id])
+  const during = files.create(owner, org, { kind: 'reports.list', format: 'json' })
+  try {
+    await waitForBlock(t)
+  } finally {
+    await t.admin.query('COMMIT')
+  }
+  const fresh: Uint8Array[] = []
+  for await (const part of (await files.open(owner, org, (await during).id)).body) fresh.push(part)
+  assert.ok(!Buffer.concat(fresh).toString().includes(question.text))
+  await assert.rejects(add(2), fails('forbidden'))
+  await assert.rejects(
+    t.app.write(owner, (tx) => exportFiles.close(tx, writing, 1)),
+    fails('forbidden'),
+  )
+  assert.equal(
+    (await t.admin.query('SELECT FROM app.export_part WHERE file_id=$1', [writing])).rowCount,
+    0,
+  )
+  await assert.rejects(files.open(owner, org, file.id), fails('not_found'))
+  assert.equal((await t.app.read(manager, accessRequests.notices)).reportsUnread, 0)
+})
+
+await test('two different questions racing for the last slot keep exactly one answer', async () => {
+  await using t = await setup()
+  const { a, org, owner } = t.fixture
+  const { id, customer, key, question } = await answeredReport(t)
+  const ask = (text: string) =>
+    sharedReports.reply(t.app, customer, org, key, { kind: 'question', text })
+  await ask('Wann?')
+  const choices = ['Wo?', 'Wie?']
+  const results = await Promise.allSettled(choices.map(ask))
+  const accepted = results.findIndex((r) => r.status === 'fulfilled')
+  const refused = results.find((r) => r.status === 'rejected')
+  assert.ok(accepted >= 0 && refused)
+  assert.ok(fails('limit_reached')(refused.reason))
+  const winner = choices[accepted]!
+  assert.deepEqual(await ask(winner), { approved: true, questions: 3 })
+  const rows = await sharedReports.answers(t.app, await stamp(t, owner, a), a, [id])
+  assert.deepEqual(
+    rows.flatMap((r) => (r.text ? [r.text] : [])).sort(),
+    [question, 'Wann?', winner].sort(),
+  )
+})
+
+await test('a handover ends customer access and leaves answers with the original team', async () => {
+  await using t = await setup()
+  const { a, org, owner, other, foreignOrg, reader } = t.fixture
+  const { id, key, question } = await answeredReport(t)
+  const moved = await handovers(t).move([owner, org], [other, foreignOrg], a)
+  const info = await t.app.read(reader, (tx) => organizations.info(tx, org))
+  assert.ok(info)
+  const customer = { ...reader, expectedAccess: info.accessRevision }
+  await assert.rejects(sharedReports.detail(t.app, customer, org, key), fails('not_found'))
+  await assert.rejects(
+    sharedReports.reply(t.app, customer, org, key, { kind: 'question', text: 'Noch da?' }),
+    fails('not_found'),
+  )
+  const kept = await sharedReports.answers(t.app, await stamp(t, owner, a), a, [id])
+  assert.equal(kept.length, 2)
+  assert.ok(kept.some((row) => row.text === question))
+  const recipient = await stamp(t, other, moved)
+  assert.deepEqual(await sharedReports.answers(t.app, recipient, moved, [id]), [])
+  assert.equal((await t.app.read(other, accessRequests.notices)).reportsUnread, 0)
+  assert.deepEqual((await reportTemplates.directory(t.app, recipient, foreignOrg)).items, [])
+})
 
 await test('templates belong to the organization and start reports', async () => {
   await using t = await setup()
@@ -113,13 +294,21 @@ await test('templates belong to the organization and start reports', async () =>
   )
 
   // From a saved report: look, chapters and introduction, never its figures or comments.
-  const report = await save(t, manager, a)
+  const report = DocumentId.parse(randomUUID())
+  await storeDocument(t.app, manager, a, {
+    id: report,
+    title: 'October',
+    version: null,
+    maximumCents: 0,
+    body: { ...body, draft: false, compare: 'year' },
+  })
   const copy = await reportTemplates.templateFromReport(t.app, manager, a, {
     id: TemplateId.parse(randomUUID()),
     name: 'From October',
     report,
   })
   assert.deepEqual(copy.settings.chapters, ['search', 'visitors'])
+  assert.equal(copy.settings.compare, 'year')
   assert.deepEqual(
     [copy.settings.layout, copy.settings.depth, copy.intro],
     ['ledger', 'changes', 'Every month.'],

@@ -414,6 +414,7 @@ export const visibilityRuns = data
     'visibility_run',
     {
       id: uuid().primaryKey().defaultRandom(),
+      customerId: uuid('customer_id'),
       workspaceId: workspace(),
       prompt: uuid().notNull(),
       request: uuid(),
@@ -472,6 +473,50 @@ export const reportReleases = app
     ],
   )
   .enableRLS()
+export const reportAnswers = app
+  .table(
+    'report_answer',
+    {
+      id: uuid().primaryKey().defaultRandom(),
+      organizationId: organization(),
+      workspaceId: workspace(),
+      documentId: uuid('document_id').notNull(),
+      revision: integer().notNull(),
+      releaseKey: text('release_key').notNull(),
+      userId: text('user_id')
+        .notNull()
+        .references(() => users.id, { onDelete: 'cascade' }),
+      kind: text().notNull(),
+      slot: integer().notNull(),
+      question: text(),
+      at: millis('at').notNull(),
+      seen: uuid()
+        .array()
+        .notNull()
+        .default(sql`'{}'::uuid[]`),
+    },
+    (t) => [
+      foreignKey({
+        name: 'answered_document',
+        columns: [t.workspaceId, t.documentId],
+        foreignColumns: [documents.workspaceId, documents.id],
+      }).onDelete('cascade'),
+      unique('report_answer_slot').on(
+        t.organizationId,
+        t.workspaceId,
+        t.documentId,
+        t.revision,
+        t.userId,
+        t.slot,
+      ),
+      index('report_answer_recent').on(t.workspaceId, t.at),
+      check(
+        'report_answer_content',
+        sql`(${t.kind}='approve' and ${t.slot}=0 and ${t.question} is null) or (${t.kind}='question' and ${t.slot} between 1 and 3 and ${t.question} is not null and length(${t.question}) between 1 and 1000 and ${t.question} ~ '[^[:space:]]')`,
+      ),
+    ],
+  )
+  .enableRLS()
 export const keywords = data
   .table(
     'keyword',
@@ -507,7 +552,7 @@ export const keywords = data
       ),
       check(
         'keyword_values',
-        sql`length(${t.phrase}) between 1 and 180 and length(${t.normalized}) between 1 and 512 and ${t.source} in ('csv','manual','autocomplete','search_console','audit','domains','ideas') and (${t.adoptedAt} is not null or ${t.source} in ('csv','manual')) and ${t.market} ~ '^[A-Z]{2}$' and ${t.language} in ('de','en') and ${t.device} in ('mobile','desktop') and ${t.engine}='google' and length(${t.location})<=64 and cardinality(${t.lists})<=20`,
+        sql`length(${t.phrase}) between 1 and 180 and length(${t.normalized}) between 1 and 512 and ${t.source} in ('csv','manual','autocomplete','search_console','audit','domains','ideas','ai_answers') and (${t.adoptedAt} is not null or ${t.source} in ('csv','manual')) and ${t.market} ~ '^[A-Z]{2}$' and ${t.language} in ('de','en') and ${t.device} in ('mobile','desktop') and ${t.engine}='google' and length(${t.location})<=64 and cardinality(${t.lists})<=20`,
       ),
     ],
   )

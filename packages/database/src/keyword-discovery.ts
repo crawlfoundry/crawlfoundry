@@ -1,4 +1,7 @@
-import { researchDevice } from '@crawlfoundry/contracts/keyword-discovery'
+import { demandFor, demandColumns } from './question-demand.ts'
+import { questionMarks, questionPatterns } from '@crawlfoundry/contracts/question-text'
+import { trackingDefaults } from './settings.ts'
+import { excludes, researchDevice } from '@crawlfoundry/contracts/keyword-discovery'
 import { rankingSeries } from './keyword-library.ts'
 import { searchPosition } from './search-position.ts'
 import { sql, type SQL } from 'drizzle-orm'
@@ -6,10 +9,15 @@ import { z } from 'zod'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 import { DataSupplier } from '@crawlfoundry/contracts/data-suppliers'
-import { KeywordLocal, type LinkStrength, MetricDetails } from '@crawlfoundry/contracts/keywords'
-import { ofRun } from './discovery-tasks.ts'
+import {
+  questionMeasures,
+  KeywordLocal,
+  type LinkStrength,
+  MetricDetails,
+} from '@crawlfoundry/contracts/keywords'
+import { fanoutCells, ofRun, sharedSearches } from './discovery-tasks.ts'
 import { researched } from './supplier-ideas.ts'
-import { candidateState, localRow } from './keyword-local.ts'
+import { candidateState, localRow, localTrend } from './keyword-local.ts'
 
 export * from './discovery-sources.ts'
 export * from './discovery-tasks.ts'
@@ -80,22 +88,33 @@ export async function createRun(
 }
 
 const runMarket = { market: sql`r.market`, language: sql`r.language` }
-const runColumns = sql`r.id,r.number,r.name,r.pinned,r.note,r.seeds,r.market,r.language,r.groups,r.sources,r.created_at,r.updated_at,r.enriched_at,
-  (SELECT count(*) FROM data.discovery_candidate c WHERE c.workspace_id=r.workspace_id AND c.run_id=r.id AND NOT c.hidden) AS candidates,
-  (SELECT count(*) FROM data.discovery_candidate c WHERE c.workspace_id=r.workspace_id AND c.run_id=r.id AND c.hidden) AS hidden,
-  (SELECT count(*) FROM data.discovery_candidate c CROSS JOIN LATERAL (${researched(sql`c.workspace_id`, runMarket, sql`c.key`)}) m
-    WHERE c.workspace_id=r.workspace_id AND c.run_id=r.id AND NOT c.hidden) AS measured,
-  (SELECT count(*) FROM data.discovery_candidate c CROSS JOIN LATERAL (${researched(sql`c.workspace_id`, runMarket, sql`c.key`)}) m
-    WHERE c.workspace_id=r.workspace_id AND c.run_id=r.id AND NOT c.hidden AND m.volume IS NOT NULL) AS with_volume`
-export async function runByNumber(tx: Tx, site: string, number: number) {
+const runInfo = sql`r.id,r.number,r.name,r.pinned,r.note,r.seeds,r.market,r.language,r.groups,
+  CASE WHEN (SELECT data.discovery_question_rights()) ? ('q:'||(r.sources#>>'{ai_answers,last}'))
+    THEN r.sources||jsonb_build_object('rejected',(SELECT coalesce(jsonb_object_agg(k,n),'{}'::jsonb) FROM (
+      SELECT k,sum(v::bigint) AS n FROM (
+        SELECT * FROM jsonb_each_text(r.sources->'rejected')
+        UNION ALL SELECT * FROM jsonb_each_text(r.sources#>'{ai_answers,rejected}')
+      ) counts(k,v) GROUP BY k
+    ) totals)) ELSE r.sources-'ai_answers' END AS sources,r.created_at,r.updated_at,r.enriched_at`
+// Count each candidate once. Workers only count bought figures.
+const runCounts = (site: string, worker = false) => sql`CROSS JOIN LATERAL (
+  SELECT count(*) FILTER (WHERE NOT c.hidden) AS candidates,count(*) FILTER (WHERE c.hidden) AS hidden,
+    count(m.measured_at) FILTER (WHERE NOT c.hidden) AS measured,
+    count(m.volume) FILTER (WHERE NOT c.hidden) AS with_volume
+  FROM data.discovery_candidate c ${worker ? boughtJoin(runMarket) : metricJoin(runMarket, site)}
+  WHERE c.workspace_id=r.workspace_id AND c.run_id=r.id
+) counts`
+export async function runByNumber(tx: Tx, site: string, number: number, totals = true) {
   const result = await tx.execute(
-    sql`SELECT ${runColumns} FROM data.discovery_run r WHERE r.workspace_id=${site} AND r.number=${number}`,
+    sql`SELECT ${runInfo}${totals ? sql`,counts.*` : sql``} FROM data.discovery_run r
+      ${totals ? runCounts(site) : sql``} WHERE r.workspace_id=${site} AND r.number=${number}`,
   )
   return result.rows[0] ? Run.parse(result.rows[0]) : undefined
 }
-export async function runById(tx: Tx, site: string, id: string) {
+export async function runById(tx: Tx, site: string, id: string, worker = false) {
   const result = await tx.execute(
-    sql`SELECT ${runColumns} FROM data.discovery_run r WHERE r.workspace_id=${site} AND r.id=${id}`,
+    sql`SELECT ${runInfo},counts.* FROM data.discovery_run r ${runCounts(site, worker)}
+      WHERE r.workspace_id=${site} AND r.id=${id}`,
   )
   return result.rows[0] ? Run.parse(result.rows[0]) : undefined
 }
@@ -112,7 +131,7 @@ export async function listRuns(tx: Tx, site: string, page = 1, pageSize = 100, t
         OR EXISTS(SELECT FROM jsonb_array_elements_text(r.seeds) x WHERE ${searchPosition(sql`x`, text)}>0))`
     : sql`r.workspace_id=${site}`
   const result = await tx.execute(
-    sql`SELECT ${runColumns},
+    sql`SELECT ${runInfo},counts.*,
       (SELECT coalesce(sum(t.charged_cents),0) FROM data.discovery_task t
         WHERE t.workspace_id=r.workspace_id AND ${ofRun(sql`r.id`)} AND t.kind<>'collect') AS spent_cents,
       ARRAY(SELECT DISTINCT CASE t.kind WHEN 'supplier_ideas' THEN 'related' ELSE t.kind END AS kind FROM data.discovery_task t
@@ -121,8 +140,10 @@ export async function listRuns(tx: Tx, site: string, page = 1, pageSize = 100, t
       (SELECT coalesce(jsonb_agg(jsonb_build_object('source',x.s,'found',x.n) ORDER BY x.n DESC,x.s),'[]'::jsonb)
         FROM (SELECT s,count(*) AS n FROM data.discovery_item c,unnest(c.sources) s
           WHERE c.workspace_id=r.workspace_id AND c.run_id=r.id AND NOT c.hidden GROUP BY s) x) AS found
-    FROM data.discovery_run r WHERE ${wanted}
-    ORDER BY r.pinned DESC,r.number DESC LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
+    FROM (SELECT r.id,r.workspace_id,r.number,r.name,r.pinned,r.note,r.seeds,r.market,r.language,
+        r.groups,r.sources,r.created_at,r.updated_at,r.enriched_at FROM data.discovery_run r WHERE ${wanted}
+      ORDER BY r.pinned DESC,r.number DESC LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}) r
+    ${runCounts(site)} ORDER BY r.pinned DESC,r.number DESC`,
   )
   const total = await tx.execute(sql`SELECT count(*) AS n FROM data.discovery_run r WHERE ${wanted}`)
   return {
@@ -182,6 +203,36 @@ export type CandidateInput = {
   sources: string[]
   provenance: object[]
 }
+export async function googleQuestionTerms(tx: Tx, s: Scope, link: string) {
+  const result = await tx.execute(
+    sql`SELECT data.google_question_terms(${s.site},${link}::uuid) AS terms`,
+  )
+  return z
+    .strictObject({
+      payer: z.string().min(1),
+      availableCents: z.int().nonnegative(),
+    })
+    .nullable()
+    .parse(result.rows[0]?.terms)
+}
+
+// Counters contain no rejected text. Increment in the same transaction as the rows.
+export async function countRejected(
+  tx: Tx,
+  site: string,
+  run: string,
+  counts: Record<string, number | undefined>,
+) {
+  const values = Object.entries(counts).filter(([, n]) => n !== undefined && n > 0)
+  if (!values.length) return
+  const delta = JSON.stringify(Object.fromEntries(values))
+  await tx.execute(sql`UPDATE data.discovery_run r SET sources=jsonb_set(r.sources,'{rejected}',
+      coalesce(r.sources->'rejected','{}'::jsonb) || (
+        SELECT jsonb_object_agg(k,coalesce((r.sources->'rejected'->>k)::bigint,0)+v::bigint)
+        FROM jsonb_each_text(${delta}::jsonb) AS additions(k,v)))
+    WHERE workspace_id=${site} AND id=${run}`)
+}
+
 // Adds new rows and merges sources and provenance into existing ones.
 export async function upsertCandidates(
   tx: Tx,
@@ -191,42 +242,37 @@ export async function upsertCandidates(
   now: number,
   limit: number,
 ) {
+  // Serialize the initial insert too, before merging a parallel delivery of the same key.
+  await tx.execute(
+    sql`SELECT id FROM data.discovery_run WHERE workspace_id=${site} AND id=${run} FOR NO KEY UPDATE`,
+  )
   let inserted = 0
+  let omitted = 0
   let changed = false
-  const sources = sql`ARRAY(SELECT DISTINCT v FROM unnest(c.sources||i.sources) v ORDER BY v)`
-  // Reserve space for every origin before fitting optional competitor pages into 8 KiB.
-  const origins = (
-    input: SQL,
-  ) => sql`(SELECT coalesce(jsonb_agg(DISTINCT value ORDER BY value),'[]'::jsonb)
-    FROM (SELECT CASE WHEN sum(octet_length(base::text)+2) OVER ()
-        + sum(octet_length(e::text)-octet_length(base::text)) OVER (ORDER BY first_seen) <= 8192
-      THEN e ELSE base END AS value
-      FROM (SELECT e,min(n) AS first_seen,
-        CASE WHEN e->>'source'='competitor' THEN e-'page'-'position' ELSE e END AS base
-        FROM jsonb_array_elements(${input}) WITH ORDINALITY AS p(e,n)
-        GROUP BY e ORDER BY min(n) LIMIT 12) limited) bounded)`
-  const provenance = origins(sql`c.provenance||i.provenance`)
   for (let i = 0; i < rows.length; i += 500) {
     const batch = rows.slice(i, i + 500)
+    const merged = await tx.execute(sql`SELECT data.merge_discovery_candidates(
+      ${site},${run},${JSON.stringify(batch)}::jsonb) AS changed`)
+    changed ||= merged.rows[0]?.changed === true
     const result = await tx.execute(sql`WITH input AS (
       SELECT * FROM jsonb_to_recordset(${JSON.stringify(batch)}::jsonb)
         AS x(key text,phrase text,words int,question text,sources text[],provenance jsonb)),
     room AS (SELECT greatest(0,${limit}-data.discovery_size(${run})) AS n),
-    fresh AS (SELECT i.* FROM input i WHERE NOT EXISTS(SELECT FROM data.discovery_candidate c
-      WHERE c.workspace_id=${site} AND c.run_id=${run} AND c.key=i.key) ORDER BY i.key LIMIT (SELECT n FROM room)),
-    merged AS (UPDATE data.discovery_candidate c SET sources=${sources},provenance=${provenance}
-      FROM input i WHERE c.workspace_id=${site} AND c.run_id=${run} AND c.key=i.key
-        AND (c.sources,c.provenance) IS DISTINCT FROM (${sources},${provenance}) RETURNING 1),
+    missing AS (SELECT i.* FROM input i WHERE NOT EXISTS(SELECT FROM data.discovery_candidate c
+      WHERE c.workspace_id=${site} AND c.run_id=${run} AND c.key=i.key)),
+    fresh AS (SELECT * FROM missing ORDER BY key LIMIT (SELECT n FROM room)),
     added AS (
     INSERT INTO data.discovery_candidate(run_id,workspace_id,key,phrase,words,question,sources,provenance,created_at)
     SELECT ${run},${site},key,phrase,words,question,
       ARRAY(SELECT DISTINCT v FROM unnest(sources) v ORDER BY v),
-      ${origins(sql`provenance`)},
+      data.discovery_origins(provenance),
       ${now} FROM fresh ON CONFLICT DO NOTHING RETURNING 1)
-    SELECT count(*)::int AS inserted,EXISTS(SELECT FROM merged) AS merged FROM added`)
-    inserted += z.int().parse(result.rows[0]?.inserted)
-    changed ||= result.rows[0]?.merged === true
+    SELECT count(*)::int AS inserted, ((SELECT count(*) FROM missing)-(SELECT count(*) FROM fresh))::int AS overflow FROM added`)
+    const added = z.int().parse(result.rows[0]?.inserted)
+    inserted += added
+    omitted += z.int().parse(result.rows[0]?.overflow)
   }
+  if (omitted) await countRejected(tx, site, run, { run: omitted })
   return { inserted, changed: changed || inserted > 0 }
 }
 
@@ -253,8 +299,18 @@ const metricColumns = sql`m.volume,m.difficulty,m.competition,m.cpc_minor,m.cpc_
 // A lookup by the full key for every candidate. A fresh run has no planner
 // statistics yet, and a plain join then scans all metrics of the market per
 // candidate. LIMIT 1 keeps the lookup from being flattened into that join.
-const metricJoin = (run: RunRow) =>
+const boughtJoin = (run: Parameters<typeof researched>[1]) =>
   sql`LEFT JOIN LATERAL (${researched(sql`c.workspace_id`, run, sql`c.key`)}) m ON true`
+// A constant site lets PostgreSQL resolve the leading supplier once per statement.
+function metricJoin(run: Parameters<typeof researched>[1], site: string) {
+  return sql`CROSS JOIN LATERAL (${demandFor(sql`c.workspace_id`, run.market, run.language, sql`c.key`)}) qdm
+  LEFT JOIN LATERAL (${researched(site, run, sql`c.key`)}) base ON true
+  CROSS JOIN LATERAL (SELECT coalesce(base.volume,qdm.searches) AS volume,
+    base.volume IS NULL AND qdm.searches IS NOT NULL AS from_answer,
+    base.difficulty,base.competition,base.cpc_minor,base.cpc_currency,base.intent,base.trend,
+    coalesce(base.measured_at,qdm.searched_at) AS measured_at,base.fetched_at,base.supplier,
+    base.serp_links,base.additional_intents) m`
+}
 // The town of a query. The stored key is the form of a saved keyword, not the folded one.
 const localJoin = (run: RunRow, { place }: CandidateFilter) =>
   place === undefined
@@ -280,12 +336,16 @@ export const opportunityOf = (
 const opportunitySql = opportunityOf(sql`m.volume`, sql`m.difficulty`, sql`c.position`)
 
 const CandidateRow = z.object({
+  ...questionMeasures,
+  from_answer: z.boolean().optional(),
   key: z.string(),
   phrase: z.string(),
   words: z.coerce.number().int(),
   question: z.string().nullable(),
   sources: z.array(z.string()),
-  provenance: z.array(z.record(z.string(), z.unknown())),
+  origins: z.array(z.object({ supplier: DataSupplier, at: z.number() })).nullish(),
+  sharedSearch: z.object({ models: z.number(), prompt: z.string() }).optional(),
+  provenance: z.array(z.record(z.string(), z.unknown())).transform((rows) => rows.slice(0, 12)),
   created_at: z.coerce.number(),
   saved: z.boolean(),
   hidden: z.boolean(),
@@ -309,11 +369,21 @@ const CandidateRow = z.object({
   local: KeywordLocal.optional(),
 })
 export type CandidateRow = z.infer<typeof CandidateRow>
-const candidateColumns = sql`c.key,c.phrase,c.words,c.question,c.sources,c.provenance,c.created_at,c.saved,c.hidden,
-  c.position,c.position_url,c.position_source,c.topic,${metricColumns},${opportunitySql} AS opportunity`
+// Use only visible order references. A compacted origin may have lost its supplier field.
+const origins = sql`CASE WHEN 'related'=ANY(c.sources) THEN (
+ SELECT jsonb_agg(x ORDER BY x.supplier) FROM (
+ SELECT CASE t.kind WHEN 'supplier_ideas' THEN 'seranking' ELSE 'dataforseo' END AS supplier,
+ max(coalesce(t.finished_at,t.accepted_at)) AS at
+ FROM jsonb_array_elements(c.provenance) e JOIN data.discovery_task t ON t.id=(e->>'order')::uuid
+ WHERE e->>'source'='related' AND t.workspace_id=c.workspace_id AND t.accepted_at IS NOT NULL
+ AND ((t.kind='related' AND t.run_id=c.run_id) OR (t.kind='supplier_ideas' AND t.plan->>'run'=c.run_id::text))
+ GROUP BY t.kind) x) END AS origins`
+const candidateColumns = sql`c.key,c.phrase,c.words,c.question,c.sources,c.provenance,${origins},c.created_at,c.saved,c.hidden,
+  c.position,c.position_url,c.position_source,c.topic,${metricColumns},${demandColumns},m.from_answer,${opportunitySql} AS opportunity`
 
 type Range = { min?: number | undefined; max?: number | undefined } | undefined
 export type CandidateFilter = {
+  multipleModels?: true | undefined
   tab: 'all' | 'questions' | 'fanout' | 'new' | 'easy' | 'volume' | 'chances'
   sort: keyof typeof sorts
   desc: boolean
@@ -332,11 +402,12 @@ export type CandidateFilter = {
   onlyNew?: boolean | undefined
   // Only the hidden rows. Otherwise they are left out, unless one phrase is asked for.
   hidden?: boolean | undefined
+  groupedQuestions?: true | undefined
   onlyQuestions?: boolean | undefined
   // Question words such as "wie". A row matches one of them.
   questions?: string[] | undefined
   topic?: string | undefined
-  topics?: string[] | undefined
+  topics?: (string | null)[] | undefined
   // Folded text the key begins with, or equals.
   starts?: string | undefined
   exact?: string | undefined
@@ -354,7 +425,7 @@ function within(column: SQL, range: Range) {
 // Match trendChange before paging, including Math.round for negative halves.
 function trendJoin(q: CandidateFilter) {
   if (!q.trend && q.sort !== 'trend') return sql``
-  const series = q.place === undefined ? sql`m.trend` : sql`lv.trend`
+  const series = q.place === undefined ? sql`m.trend` : localTrend
   return sql` LEFT JOIN LATERAL (
     SELECT floor((last_volume-first_volume)/nullif(first_volume,0)*100+0.5) AS change
     FROM (SELECT (${series} -> -1->>'volume')::float8 AS last_volume,
@@ -367,7 +438,7 @@ function trendJoin(q: CandidateFilter) {
 function trendColumn(q: CandidateFilter) {
   return q.sort === 'trend' ? sql`,yoy.change AS trend_change` : sql``
 }
-function filters(q: CandidateFilter) {
+function filters(q: CandidateFilter, run: RunRow) {
   const parts: SQL[] = [
     within(sql`m.volume`, q.volume),
     within(sql`yoy.change`, q.trend),
@@ -377,16 +448,22 @@ function filters(q: CandidateFilter) {
   ]
   if (q.intent?.length) parts.push(sql`m.intent=ANY(${sql.param(q.intent)}::text[])`)
   for (const term of q.include ?? []) parts.push(sql`strpos(c.key,${term})>0`)
-  for (const term of q.exclude ?? []) parts.push(sql`strpos(c.key,${term})=0`)
   if (q.sources?.length) parts.push(sql`c.sources&&${sql.param(q.sources)}::text[]`)
   if (q.order) parts.push(sql`c.provenance @> ${JSON.stringify([{ order: q.order }])}::jsonb`)
   if (q.hidden) parts.push(sql`c.hidden`)
   else if (!q.exact) parts.push(sql`NOT c.hidden`)
   if (q.onlyNew) parts.push(sql`NOT c.saved`)
-  if (q.onlyQuestions) parts.push(sql`c.question IS NOT NULL`)
+  if (q.groupedQuestions) {
+    const phrase = sql`lower(normalize(c.phrase, NFKC))`
+    parts.push(sql`(c.question IS NOT NULL OR strpos(${questionMarks},right(${phrase},1))>0
+      OR ${phrase} ~ ${questionPatterns[run.language]})`)
+  } else if (q.onlyQuestions) parts.push(sql`c.question IS NOT NULL`)
   if (q.questions?.length) parts.push(sql`c.question=ANY(${sql.param(q.questions)}::text[])`)
   if (q.topic) parts.push(sql`c.topic=${q.topic}`)
-  if (q.topics?.length) parts.push(sql`c.topic=ANY(${sql.param(q.topics)}::text[])`)
+  if (q.topics?.length)
+    parts.push(
+      sql`(c.topic=ANY(${sql.param(q.topics)}::text[])${q.topics.includes(null) ? sql` OR c.topic IS NULL` : sql``})`,
+    )
   if (q.starts) parts.push(sql`starts_with(c.key,${q.starts})`)
   if (q.exact) parts.push(sql`c.key=${q.exact}`)
   if (q.except?.length) parts.push(sql`NOT c.key=ANY(${sql.param(q.except)}::text[])`)
@@ -422,15 +499,52 @@ const sorts = {
 // Rows without a value always come last. Ties fall back to the key.
 function order(q: CandidateFilter) {
   const column = sorts[q.sort]
-  return sql`(${column}) IS NULL,${column} ${q.desc ? sql`DESC` : sql`ASC`},f.key COLLATE "C"`
+  const models = q.multipleModels ? sql`f.models DESC,` : sql``
+  return sql`${models}(${column}) IS NULL,${column} ${q.desc ? sql`DESC` : sql`ASC`},f.key COLLATE "C"`
 }
-function filtered(site: string, run: RunRow, q: CandidateFilter) {
-  return sql`SELECT ${candidateColumns},${ownClicks}${trendColumn(q)}${localColumns(q)}${localRow(q, candidateState)}
-    FROM data.discovery_item c ${metricJoin(run)}${localJoin(run, q)}${trendJoin(q)}
-    WHERE c.workspace_id=${site} AND c.run_id=${run.id} AND ${filters(q)}`
+// Match only the bounded candidate set. Identity keys have lost punctuation.
+async function excluded(tx: Tx, site: string, run: RunRow, q: CandidateFilter) {
+  if (q.exact || q.order || q.hidden) return sql`false`
+  const terms = q.exclude ?? (await trackingDefaults(tx, site)).excludeTerms
+  if (!terms.length) return sql`false`
+  const matches = excludes(terms)
+  const result = await tx.execute(sql`SELECT key,phrase FROM data.discovery_item
+    WHERE workspace_id=${site} AND run_id=${run.id} AND NOT hidden AND NOT saved`)
+  const keys = z
+    .array(Basic)
+    .parse(result.rows)
+    .filter((row) => matches(row.phrase))
+    .map((row) => row.key)
+  if (!keys.length) return sql`false`
+  return sql`(c.key=ANY(${sql.param(keys)}::text[]) AND NOT c.saved AND m.measured_at IS NULL
+    AND NOT jsonb_path_exists(c.provenance,'$[*].order')
+    AND NOT EXISTS(SELECT FROM data.keyword k WHERE k.workspace_id=c.workspace_id
+      AND k.market=${run.market} AND k.language=${run.language} AND k.normalized=data.volume_key(c.phrase))
+    AND NOT EXISTS(SELECT FROM data.local_volume v WHERE v.workspace_id=c.workspace_id
+      AND v.market=${run.market} AND v.language=${run.language} AND v.key=data.volume_key(c.phrase)))`
+}
+async function matrixJoin(tx: Tx, site: string, run: RunRow, q: CandidateFilter) {
+  if (!q.multipleModels) return { join: sql``, columns: sql`` }
+  const shared = sharedSearches(await fanoutCells(tx, site, run.id))
+  return {
+    join: sql` JOIN jsonb_to_recordset(${JSON.stringify(shared)}::jsonb) AS searches(key text,models int,prompt text) ON searches.key=c.key AND 'fanout'=ANY(c.sources)`,
+    columns: sql`,searches.models,searches.prompt`,
+  }
+}
+function filtered(
+  site: string,
+  run: RunRow,
+  q: CandidateFilter,
+  omit: SQL,
+  matrix: Awaited<ReturnType<typeof matrixJoin>>,
+) {
+  return sql`SELECT ${candidateColumns}${matrix.columns},${ownClicks}${trendColumn(q)}${localColumns(q)}${localRow(q, candidateState)}
+    FROM data.discovery_item c ${metricJoin(run, site)}${localJoin(run, q)}${trendJoin(q)}${matrix.join}
+    WHERE c.workspace_id=${site} AND c.run_id=${run.id} AND ${filters(q, run)} AND NOT ${omit}`
 }
 
 const Facets = z.object({
+  excluded: z.coerce.number().int(),
   total: z.coerce.number().int(),
   rows: z.array(CandidateRow),
   tabs: z.object({
@@ -457,21 +571,26 @@ export async function candidatePage(
   run: RunRow,
   q: CandidateFilter & { page: number; pageSize: number; offset?: number | undefined },
 ) {
+  const matrix = await matrixJoin(tx, site, run, q)
+  const omit = await excluded(tx, site, run, q)
   const offset = q.offset ?? (q.page - 1) * q.pageSize
   // f holds only the narrow columns that filters, sorts and facets need. The
   // full rows are read for the keys of the page alone.
-  const result = await tx.execute(sql`WITH f AS MATERIALIZED (SELECT c.key,c.phrase,c.words,c.question,
+  const result =
+    await tx.execute(sql`WITH matches AS MATERIALIZED (SELECT ${omit} AS omitted,c.key,c.phrase,c.words,c.question,
       c.sources,c.saved,c.terms,c.created_at,c.position,m.volume,m.difficulty,m.cpc_minor,m.intent,
       ${opportunitySql} AS opportunity,${ownClicks}${trendColumn(q)},
-      ARRAY(SELECT DISTINCT e->>'order' FROM jsonb_array_elements(c.provenance) e WHERE e ? 'order') AS orders${localColumns(q)}
-      FROM data.discovery_item c ${metricJoin(run)}${localJoin(run, q)}${trendJoin(q)}
-      WHERE c.workspace_id=${site} AND c.run_id=${run.id} AND ${filters(q)}),
-    p AS (SELECT f.key,row_number() OVER (ORDER BY ${order(q)}) AS ord FROM f WHERE ${tabs[q.tab]}
+      ARRAY(SELECT DISTINCT e->>'order' FROM jsonb_array_elements(c.provenance) e WHERE e ? 'order') AS orders${localColumns(q)}${matrix.columns}
+      FROM data.discovery_item c ${metricJoin(run, site)}${localJoin(run, q)}${trendJoin(q)}${matrix.join}
+      WHERE c.workspace_id=${site} AND c.run_id=${run.id} AND ${filters(q, run)}),
+    f AS MATERIALIZED (SELECT * FROM matches WHERE NOT omitted),
+    p AS (SELECT f.key${q.multipleModels ? sql`,jsonb_build_object('models',f.models,'prompt',f.prompt) AS "sharedSearch"` : sql``},row_number() OVER (ORDER BY ${order(q)}) AS ord FROM f WHERE ${tabs[q.tab]}
       ORDER BY ord LIMIT ${q.pageSize} OFFSET ${offset})
-    SELECT (SELECT count(*) FROM f WHERE ${tabs[q.tab]}) AS total,
+    SELECT (SELECT count(*) FROM matches f WHERE omitted AND ${tabs[q.tab]}) AS excluded,
+      (SELECT count(*) FROM f WHERE ${tabs[q.tab]}) AS total,
       (SELECT coalesce(jsonb_agg(to_jsonb(r)-'ord' ORDER BY r.ord),'[]'::jsonb) FROM
-        (SELECT ${candidateColumns}${localRow(q, candidateState)},p.ord FROM p CROSS JOIN LATERAL (SELECT * FROM data.discovery_item c
-          WHERE c.run_id=${run.id} AND c.key=p.key AND c.workspace_id=${site} LIMIT 1) c ${metricJoin(run)}${localJoin(run, q)}) r) AS rows,
+        (SELECT ${candidateColumns}${localRow(q, candidateState)}${q.multipleModels ? sql`,p."sharedSearch"` : sql``},p.ord FROM p CROSS JOIN LATERAL (SELECT * FROM data.discovery_item c
+          WHERE c.run_id=${run.id} AND c.key=p.key AND c.workspace_id=${site} LIMIT 1) c ${metricJoin(run, site)}${localJoin(run, q)}) r) AS rows,
       ${
         q.place === undefined
           ? sql`NULL::jsonb`
@@ -498,7 +617,8 @@ export async function candidatePage(
 }
 // Every filtered row of a run in the chosen order, for the export.
 export async function candidateList(tx: Tx, site: string, run: RunRow, q: CandidateFilter) {
-  const result = await tx.execute(sql`WITH f AS (${filtered(site, run, q)})
+  const result =
+    await tx.execute(sql`WITH f AS (${filtered(site, run, q, await excluded(tx, site, run, q), await matrixJoin(tx, site, run, q))})
     SELECT * FROM f WHERE ${tabs[q.tab]} ORDER BY ${order(q)} LIMIT ${candidateLimit}`)
   return z.array(CandidateRow).parse(result.rows)
 }
@@ -506,7 +626,7 @@ export async function candidateList(tx: Tx, site: string, run: RunRow, q: Candid
 export async function candidatesByKey(tx: Tx, site: string, run: RunRow, keys: readonly string[]) {
   if (!keys.length) return []
   const result =
-    await tx.execute(sql`SELECT ${candidateColumns} FROM data.discovery_item c ${metricJoin(run)}
+    await tx.execute(sql`SELECT ${candidateColumns} FROM data.discovery_item c ${metricJoin(run, site)}
     WHERE c.workspace_id=${site} AND c.run_id=${run.id} AND c.key=ANY(${sql.param([...keys])}::text[])
     ORDER BY c.key LIMIT ${candidateLimit}`)
   return z.array(CandidateRow).parse(result.rows)
@@ -533,7 +653,7 @@ export async function relatedCandidates(
       CASE WHEN c.provenance @> ${JSON.stringify([{ seed: row.phrase }])}::jsonb THEN 'seed'
         WHEN lower(c.phrase)=ANY(${sql.param(seeds.map((x) => x.toLowerCase()))}::text[]) THEN 'origin'
         ELSE 'topic' END AS via
-    FROM data.discovery_item c ${metricJoin(run)}
+    FROM data.discovery_item c ${metricJoin(run, site)}
     WHERE c.workspace_id=${site} AND c.run_id=${run.id} AND c.key<>${row.key} AND NOT c.hidden
       AND (c.provenance @> ${JSON.stringify([{ seed: row.phrase }])}::jsonb
         OR lower(c.phrase)=ANY(${sql.param(seeds.map((x) => x.toLowerCase()))}::text[])
@@ -614,7 +734,7 @@ export async function topics(tx: Tx, site: string, run: RunRow) {
         FILTER (WHERE c.key IS NOT NULL))[1:5],'{}') AS examples
     FROM t LEFT JOIN data.discovery_item c
       ON c.workspace_id=${site} AND c.run_id=${run.id} AND c.topic=t.id AND NOT c.hidden
-    ${metricJoin(run)}
+    ${metricJoin(run, site)}
     GROUP BY t.id,t.name,t.own,t.rank HAVING t.own OR count(c.key)>0 ORDER BY t.own DESC,t.rank LIMIT 500`)
   const unassigned = await tx.execute(sql`SELECT count(*) AS n FROM data.discovery_item
     WHERE workspace_id=${site} AND run_id=${run.id} AND topic IS NULL AND NOT hidden`)
@@ -645,7 +765,7 @@ export async function questionWords(tx: Tx, site: string, run: RunRow) {
   const { rows } = await tx.execute(sql`SELECT c.question AS word,count(*)::int AS count,
       sum(m.volume)::bigint AS volume,count(m.volume)::int AS measured,max(m.measured_at) AS at,
       (array_agg(c.phrase ORDER BY m.volume DESC NULLS LAST,c.key COLLATE "C"))[1:5] AS examples
-    FROM data.discovery_candidate c ${metricJoin(run)}
+    FROM data.discovery_candidate c ${metricJoin(run, site)}
     WHERE c.workspace_id=${site} AND c.run_id=${run.id} AND c.question IS NOT NULL AND NOT c.hidden
     GROUP BY c.question ORDER BY 2 DESC,c.question COLLATE "C" LIMIT 1000`)
   return z
@@ -677,7 +797,7 @@ export async function heldFigures(tx: Tx, market: string, language: string, keys
 }
 export async function measuredState(tx: Tx, site: string, run: RunRow) {
   const { rows } = await tx.execute(sql`SELECT count(*)::int AS total,count(m.volume)::int AS known,
-      max(m.measured_at) AS at FROM data.discovery_candidate c ${metricJoin(run)}
+      max(m.measured_at) AS at FROM data.discovery_candidate c ${metricJoin(run, site)}
     WHERE c.workspace_id=${site} AND c.run_id=${run.id} AND NOT c.hidden`)
   return z.object({ total: z.int(), known: z.int(), at: z.coerce.number().nullable() }).parse(rows[0])
 }
@@ -713,7 +833,7 @@ export async function comparedRuns(
       FROM a FULL JOIN b ON b.key=a.key WHERE a.hidden IS NOT TRUE AND b.hidden IS NOT TRUE),
     c AS MATERIALIZED (SELECT ${site}::uuid AS workspace_id,pair.* FROM pair WHERE ${sql.raw('is_' + q.side)}),
     r AS MATERIALIZED (SELECT c.key,c.phrase,c.saved,m.volume,m.difficulty,m.measured_at,
-        ${opportunitySql} AS opportunity FROM c ${metricJoin(run)})
+        ${opportunitySql} AS opportunity FROM c ${metricJoin(run, site)})
     SELECT (SELECT jsonb_build_object('new',count(*) FILTER (WHERE is_new),'gone',count(*) FILTER (WHERE is_gone),
         'both',count(*) FILTER (WHERE is_both)) FROM pair) AS sides,
       (SELECT jsonb_build_object('known',count(volume),'at',max(measured_at)) FROM r) AS state,

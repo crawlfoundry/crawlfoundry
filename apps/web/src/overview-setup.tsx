@@ -6,7 +6,7 @@ import type { Label } from './messages.ts'
 import { DomainEditor } from './domains-editor.tsx'
 import { useCrawlPrice, useLocked } from './empty-state-owner.tsx'
 import { AuditStart } from './first-audit-crawl.tsx'
-import { AddKeywords } from './keyword-dialogs.tsx'
+import { AddKeywords } from './keyword-add.tsx'
 import { useCommand } from './feature-state.tsx'
 import { useConnect } from './connect-visit.ts'
 import { HideAllDialog } from './overview-hidden.tsx'
@@ -66,7 +66,7 @@ export function OverviewSetup({ tiles, data, used }: { tiles: Tiles; data: Data;
   useEffect(() => {
     if (hiding.current && missing.length < left.current) {
       hiding.current = false
-      const next = list.current ?? document.querySelector<HTMLElement>('main h1')
+      const next = list.current ?? document.querySelector<HTMLElement>('.trail h1')
       next?.focus({ preventScroll: true })
     }
     left.current = missing.length

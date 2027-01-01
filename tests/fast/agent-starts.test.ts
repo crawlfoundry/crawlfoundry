@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { WorkspaceId } from '@crawlfoundry/contracts/access'
-import { AgentId, type StartOutcome } from '@crawlfoundry/contracts/agents'
+import { PackageId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import { AgentId, StartTask, StartQuote, Wake, type StartOutcome } from '@crawlfoundry/contracts/agents'
+import { defaultAgentModel, schedulePass } from '@crawlfoundry/core/agent-loop'
 import { dueStarts, retryMs, spreadMs } from '@crawlfoundry/core/agent-starts'
 
 const row = (slot: number | null = null, outcome: StartOutcome | null = null, checkedAt = slot) => ({
@@ -18,6 +19,76 @@ const row = (slot: number | null = null, outcome: StartOutcome | null = null, ch
 // A Wednesday, 12:00 in Berlin. The planned hour is 8:00.
 const now = Date.parse('2026-03-18T11:00:00Z')
 const eight = Date.parse('2026-03-18T07:00:00Z')
+
+await test('wallet confirmation binds the offer and cannot combine payers or exceed five euros', () => {
+  const approval = { expiresAt: now + 300000, proof: 'a'.repeat(64) }
+  const input = { key: randomUUID(), maximumCents: 500, wallet: approval }
+  assert.deepEqual(StartTask.parse(input), input)
+  for (const extra of [
+    { maximumCents: 501 },
+    { maximumCents: 0 },
+    { connect: approval },
+    { direct: approval },
+    { wallet: { expiresAt: now } },
+    { wallet: { ...approval, payer: 'wallet' } },
+    { wallet: { ...approval, proof: 'changed' } },
+  ])
+    assert.equal(StartTask.safeParse({ ...input, ...extra }).success, false)
+  const rates = {
+    eurPerUsd: '1',
+    inputUsdPer1M: '2',
+    outputUsdPer1M: '6',
+    fetchedAt: now,
+    tariff: 'b'.repeat(64),
+  }
+  const quote = { agentId: row().agentId, maximumCents: 500, availableCents: 500, plannedAt: null }
+  const wallet = { ...approval, payer: 'wallet', model: 'test/model', markupPercent: 50, rates }
+  assert.deepEqual(StartQuote.parse({ ...quote, wallet }).wallet, wallet)
+  for (const patch of [{ rates: undefined }, { payer: 'connect' }, { privateAccount: 'hidden' }])
+    assert.equal(StartQuote.safeParse({ ...quote, wallet: { ...wallet, ...patch } }).success, false)
+  assert.deepEqual(StartQuote.parse(quote), quote)
+  assert.equal(
+    StartQuote.safeParse({ ...quote, wallet: { ...wallet, markupPercent: 40 } }).success,
+    false,
+  )
+  const connect = { ...approval, model: 'test/model', markupPercent: 40 }
+  assert.deepEqual(StartQuote.parse({ ...quote, connect }), { ...quote, connect })
+})
+
+await test('an instruction keeps its own price beside a pending wallet run', async () => {
+  const { workspaceId, agentId } = row()
+  const wake = Wake.parse({
+    wakeId: randomUUID(),
+    packageId: PackageId.parse(randomUUID()),
+    targetAgent: agentId,
+    reason: 'user_start_now',
+    byActor: 'user:fixture',
+    maximumCents: 50,
+    requestedAt: now,
+    note: null,
+    runId: null,
+    state: 'open',
+  })
+  const admitted: (number | null)[] = []
+  await schedulePass({
+    store: {
+      schedule: () => Promise.resolve([]),
+      openWakes: () =>
+        Promise.resolve([
+          { ...wake, workspaceId, instructionVersion: 3, legacyModel: defaultAgentModel },
+        ]),
+      price: () => Promise.resolve({ billed: true, channel: 'cloud', priceVersion: 4 } as const),
+      admit: (run) => {
+        admitted.push(run.priceVersion)
+        return Promise.resolve('admitted' as const)
+      },
+    },
+    models: { available: () => [], open: () => null },
+    clock: () => now,
+    knowledgeVersion: 'fixture',
+  })
+  assert.deepEqual(admitted, [3])
+})
 
 await test('agents of many websites spread over the window and keep their minute', () => {
   const rows = Array.from({ length: 400 }, () => row())

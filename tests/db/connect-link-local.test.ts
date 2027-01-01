@@ -1,5 +1,6 @@
 // The side of the installation of a lasting Connect link.
 import assert from 'node:assert/strict'
+import { connectShop } from './domain-checks-shop.ts'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { organizationService, policy } from '@crawlfoundry/core'
@@ -286,5 +287,33 @@ await test('Installation: shares per organization, data rights and source', asyn
     links.rows,
     [{ id: old, term: 2, org: null }],
     'the old ID lives on and the other link ends',
+  )
+})
+
+await test('a link offering only backlinks cannot reserve an AI check', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await connectShop(resources, false)
+  const account = t.hub.checkAccount(t.team)
+  assert.ok(account?.links && !account.ai)
+  assert.equal((await t.checks.terms(t.actor, t.team, 'prompt')).blocked, 'offline')
+  assert.equal((await t.checks.terms(t.actor, t.team, 'links')).blocked, null)
+  const price = await t.quoteCheck()
+  const app = await role(resources, t.own.urls.app, t.own.epoch)
+  const share = await t.own.admin.query<{ revision: number }>(
+    'SELECT revision FROM billing.connect_share WHERE grant_id=$1 AND organization_id=$2',
+    [t.link, t.team],
+  )
+  assert.equal(
+    await app(t.own.fixture.owner, 'billing.connect_share_set($1,$2,0,$3)', [
+      t.link,
+      t.team,
+      share.rows[0]!.revision,
+    ]),
+    'changed',
+  )
+  await assert.rejects(t.buyCheck(price), { code: 'conflict' })
+  assert.equal(
+    (await t.own.admin.query('SELECT id FROM billing.connect_order WHERE id=$1', [price.id])).rowCount,
+    0,
   )
 })

@@ -190,22 +190,69 @@
 .su-card.solo.some {
   flex-basis: 390px;
 }
-.su-do:has(> .solo) > .su-more {
-  align-self: flex-start;
+.su-below {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+.su-below .su-small {
+  min-height: 44px;
+}
+.su-below .su-small span {
+  flex: none;
+}
+.su-below .su-small small {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 420;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.su-below .su-small > svg:last-child {
+  margin-left: auto;
+}
+.su-below .su-source {
+  min-height: 58px;
+}
+.su-card.solo[data-tiles='0'] {
+  flex: 0 1 auto;
+}
+.su-card.solo .su-intro {
+  line-height: 1.5;
+  margin: 0;
+  color: var(--sub);
 }
 .su-card.solo ul {
   flex: 1;
   min-height: 0;
   grid-auto-rows: minmax(0, 1fr);
 }
-.su-card.all ul {
+.su-card[data-tiles='3'] li:last-child {
+  grid-column: 1 / -1;
+}
+.su-card[data-tiles='5'] ul {
   grid-template: minmax(0, 1fr) minmax(0, 1fr) / repeat(6, minmax(0, 1fr));
 }
-.su-card.all li {
+.su-card[data-tiles='5'] li {
   grid-column: span 2;
 }
-.su-card.all li:is([data-use='seo'], [data-use='answers']) {
+.su-card[data-tiles='5'] li:is([data-use='seo'], [data-use='answers']) {
   grid-column: span 3;
+}
+/* Nothing here is confirmed yet, so the pictures stay in the background. */
+.su-card.preview li > div > svg {
+  color: var(--sub);
+}
+.su-card.preview .su-art:not(:has(.sp-mails)),
+.su-card.preview .sp-mails svg {
+  opacity: 0.45;
+}
+.su-card footer .su-refused {
+  color: var(--viz-bad-text);
 }
 .su-card li {
   display: flex;
@@ -342,6 +389,10 @@
   text-overflow: ellipsis;
   font-weight: 600;
 }
+.su-card.preview .su-art .sp-mails b {
+  color: var(--sub);
+  font-weight: 500;
+}
 .su-tip {
   display: inline-grid;
   margin-left: 8px;
@@ -429,22 +480,8 @@
 [data-page='providers'] .su-source.tall {
   min-height: 84px;
 }
-[data-page='providers'] :is(.n3, .n4) .su-source.tall:not(.mini) {
+[data-page='providers'] :is(.n3, .n4) .su-source.tall {
   min-height: 96px;
-}
-[data-page='providers'] .su-source.mini {
-  min-height: 58px;
-  border: 1px solid var(--line);
-}
-.su-source.mini .su-mark {
-  border-color: transparent;
-  background: none;
-}
-.su-source.mini strong {
-  font-size: 14.5px;
-}
-.su-source.mini small {
-  font-size: 13px;
 }
 /* A flat picture shows less instead of being cut off. */
 @container (max-height: 74px) {
@@ -523,15 +560,8 @@
   [data-page='sources'] .su-more {
     min-height: 32px;
   }
-  [data-page='providers'] .su-source.tall:not(.mini) {
+  [data-page='providers'] .su-source.tall {
     min-height: 78px;
-  }
-  [data-page='providers'] .su-ways.n6 {
-    gap: 10px;
-  }
-  [data-page='providers'] .n6 .su-source.tall:not(.mini) {
-    min-height: 64px;
-    padding-block: 6px;
   }
   .su-ways {
     gap: 12px;
@@ -579,7 +609,7 @@
   .su-art > :not(.sp-curve) {
     padding: 4px 11px 8px;
   }
-  .su-card.all ul {
+  .su-card.all ul:nth-child(n) {
     grid-template: none / minmax(0, 1fr);
     grid-auto-rows: auto;
     gap: 0;
@@ -587,7 +617,7 @@
     border-radius: 13px;
     background: var(--surface);
   }
-  .su-card.all li[data-use] {
+  .su-card.all li:nth-child(n) {
     grid-column: 1;
     display: grid;
     grid-template-columns: minmax(0, 1fr) 62px;
@@ -599,7 +629,7 @@
     border-radius: 0;
     background: none;
   }
-  .su-card.all li + li[data-use] {
+  .su-card.all li + li:nth-child(n) {
     border-top: 1px solid var(--line);
   }
   .su-card.all li > div {
@@ -684,7 +714,7 @@
     width: 10px;
     height: 10px;
   }
-  :is(.n5, .n6) .su-mark {
+  .n5 .su-mark {
     display: none;
   }
   [data-page='providers'] .n5 .su-source.tall {
@@ -765,11 +795,8 @@
   [data-page='providers'] .su-ways {
     gap: 8px;
   }
-  [data-page='providers'] .su-source.tall:not(.mini) {
-    min-height: 76px;
-  }
-  [data-page='providers'] .n6 .su-source.tall:not(.mini) {
-    min-height: 68px;
+  [data-page='providers'] .su-source.tall {
+    min-height: 73px;
   }
   .su-ways {
     gap: 10px;
@@ -789,6 +816,18 @@
   }
   .su-small > svg:first-child,
   .su-small:not(.on) > svg {
+    display: none;
+  }
+  .su-below:has(.su-source) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .su-below .su-source {
+    padding-block: 3px;
+  }
+  .su-below .su-small {
+    min-height: 40px;
+  }
+  .su-below .su-small small {
     display: none;
   }
   .su-small {

@@ -14,10 +14,21 @@ export function noteTags(value: string) {
   return parsed.data
 }
 
-// Read only plain UTF-8 text. The user can inspect and edit it before anything is sent.
+export function knowledgeFileKind(file: File) {
+  if (file.size > 5_000_000) return 'kxFileBig'
+  if (!file.size) return 'knSourceNoText'
+  if (/\.(pdf|docx)$/i.test(file.name)) return 'document'
+  if (/\.(txt|md)$/i.test(file.name)) return 'text'
+  return 'knSourceUnsupported'
+}
+
+// Read only plain text in UTF-8, or in UTF-16 as Windows marks it. The user can inspect and edit it before anything is sent.
 export async function readKnowledgeFile(file: File) {
-  if (file.size > 600000 || !/\.(txt|md)$/i.test(file.name)) return undefined
-  const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
+  if (file.size > 600000 || knowledgeFileKind(file) !== 'text') return undefined
+  const data = await file.arrayBuffer()
+  const mark = [...new Uint8Array(data.slice(0, 2))].join()
+  const encoding = { '255,254': 'utf-16le', '254,255': 'utf-16be' }[mark] ?? 'utf-8'
+  const text = new TextDecoder(encoding, { fatal: true }).decode(data)
   const content = Note.shape.content.safeParse(text)
   if (!content.success) return undefined
   const name = file.name.split(/[/\\]/).at(-1) ?? ''

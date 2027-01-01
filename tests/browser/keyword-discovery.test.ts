@@ -5,10 +5,15 @@
 // three widths.
 // CF_WEB_DIST serves a separately built web bundle (the shared dist stays untouched).
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { Dashboard } from '@crawlfoundry/contracts/audit'
 import type { Page, Request } from 'playwright'
 import { CandidateDetail, CandidatePage } from '@crawlfoundry/contracts/keyword-discovery'
+import { featureClient, ok } from '../features.ts'
+import { compareOpened } from './content-comparison-fixture.ts'
 import { product } from './product.ts'
+import { back } from './shell.ts'
 import { verifyLayout, accessibility } from './checks.ts'
 import { discovery, seed, topicIds, topicNames } from './keyword-discovery-fixture.ts'
 
@@ -30,6 +35,8 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   const release = await page.locator('meta[name=cf-release]').getAttribute('content')
   assert.ok(release)
   const fake = discovery(site.fixture.a, release)
+  const owner = await featureClient(site, 'owner')
+  await ok(await owner.call('keywords/lists', { mode: 'manual', name: 'new' }))
   await context.route('**/api/v1/workspaces/*/keyword-discovery/**', fake.handle)
   await page.goto(site.origin + '/')
   const nav = page.getByRole('navigation', { name: 'Navigation' }).first()
@@ -40,10 +47,11 @@ await test('keyword research: start page, one table, filters, purchases, detail 
 
   // Start: cards with free sources and prices, one search line, no budget in the head.
   await page.goto(base)
-  await main.getByRole('heading', { name: 'Keyword-Recherche', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Keyword-Recherche', exact: true }).waitFor()
   const cards = main.locator('.kd-card')
-  assert.equal(await cards.count(), 5)
-  // Five cards in one row. Narrower windows fold them into full rows: every row
+  await cards.nth(5).waitFor()
+  assert.equal(await cards.count(), 6)
+  // Six cards in one row. Narrower windows fold them into full rows: every row
   // of cards is as wide as the panel, so no card ever stands beside a hole.
   const cardRows = async (label: string) => {
     const rows = await main.locator('.kd-cards').evaluate((grid) => {
@@ -71,15 +79,15 @@ await test('keyword research: start page, one table, filters, purchases, detail 
     )
     return rows.map((row) => row.count)
   }
-  assert.deepEqual(await cardRows('cards 1440'), [5])
+  assert.deepEqual(await cardRows('cards 1440'), [6])
   const heights = await cards.evaluateAll((all) =>
     all.map((c) => Math.round(c.getBoundingClientRect().height)),
   )
   assert.equal(new Set(heights).size, 1, 'cards share one height')
   for (const [width, expected] of [
-    [1480, [5]],
-    [1100, [3, 2]],
-    [375, [1, 1, 1, 1, 1]],
+    [1480, [6]],
+    [1100, [3, 3]],
+    [375, [1, 1, 1, 1, 1, 1]],
   ] as const) {
     await page.setViewportSize({ width, height: 940 })
     assert.deepEqual(await cardRows('cards ' + String(width)), expected)
@@ -87,7 +95,7 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   await page.setViewportSize({ width: 1440, height: 940 })
   assert.equal(
     await main
-      .locator('.page-heading')
+      .locator('.page-head')
       .getByText(/Budget/)
       .count(),
     0,
@@ -165,6 +173,11 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   await basis.getByRole('button', { name: /Als Basis recherchieren/ }).click()
   await page.waitForURL((url) => url.pathname.endsWith('/keywords/r/7'))
   assert.deepEqual(fake.started, [['e-bike leasing', 'e-bike leasing rechner']])
+  // It opens with its topics (keyword-topics.test.ts), its keywords are one click away.
+  const looks = main.getByRole('group', { name: 'Ansicht' })
+  await main.locator('.kd-topics table tbody tr').first().waitFor()
+  await looks.getByRole('button', { name: /^Keywords/ }).click()
+  await page.waitForURL((url) => url.searchParams.get('results') === 'keywords')
   // An open research rests: the chosen phrases started exactly one run, and five
   // idle seconds bring no further run, address change or reload.
   const moves: string[] = []
@@ -194,8 +207,8 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   assert.equal((await link.innerText()).trim(), '/leasing/')
   // The cards stay open in a run in one row, the head keeps icons only. Its tabs lead to the
   // other pages of the research, a run has none of its own.
-  assert.equal(await main.locator('.kd-card').count(), 5)
-  assert.deepEqual(await cardRows('run cards'), [5])
+  assert.equal(await main.locator('.kd-card').count(), 6)
+  assert.deepEqual(await cardRows('run cards'), [6])
   assert.deepEqual(await main.locator('nav.tabs').getByRole('link').allInnerTexts(), [
     'Ideen',
     'Ergebnisseiten',
@@ -207,8 +220,10 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   assert.equal(await head.getByRole('combobox').count(), 0)
   assert.equal(await head.getByText('Keyword-Liste prüfen').count(), 0)
   assert.deepEqual(
-    await head.locator('.btn').evaluateAll((all) => all.map((b) => b.getAttribute('aria-label'))),
-    ['Recherche #7 löschen', 'Papierkorb', 'Datenbank öffnen'],
+    await head
+      .locator('.btn:not([role=menuitem]):visible')
+      .evaluateAll((all) => all.map((b) => b.getAttribute('aria-label'))),
+    ['Weitere Aktionen', 'Datenbank öffnen', 'Papierkorb'],
   )
   await shot(page, 'results-light')
 
@@ -271,6 +286,13 @@ await test('keyword research: start page, one table, filters, purchases, detail 
       ...['Leicht 180', '100+ Suchen 600'],
     ],
   )
+  // Beside the switch the counts need a wide screen to show. They always belong to the name.
+  const count = filters.locator('.table-chip b').nth(1)
+  await filters.getByRole('button', { name: /^Schnelle Chancen\s*81$/ }).waitFor()
+  await page.setViewportSize({ width: 1760, height: 940 })
+  await single('wide tools')
+  assert.ok(((await count.boundingBox())?.width ?? 0) > 10, 'the count shows on a wide screen')
+  await page.setViewportSize({ width: 1440, height: 940 })
   const search = filters.getByRole('searchbox', { name: 'Keyword suchen' })
   assert.equal(await search.getAttribute('placeholder'), 'Keyword suchen')
   await search.fill('rechner')
@@ -316,6 +338,10 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   // The origin names the models that ran or only named the search.
   const marks = table.locator('tbody tr').first().locator('.kd-sources')
   assert.match((await marks.getAttribute('title')) ?? '', /gpt-5-mini · Suche beobachtet/)
+  await main.getByRole('checkbox', { name: 'Von mehreren KI-Modellen gesucht' }).check()
+  await page.waitForURL((url) => url.searchParams.get('quick') === 'shared')
+  await main.getByRole('checkbox', { name: 'Von mehreren KI-Modellen gesucht' }).uncheck()
+  await page.waitForURL((url) => url.searchParams.get('quick') === 'ai')
   await shot(page, 'ai-light')
   // Old addresses of the removed views open the matching quick filter.
   await page.goto(base + '/r/7?list=ai')
@@ -391,7 +417,7 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   await tag.getByRole('button').click()
   await page.waitForURL((url) => !url.searchParams.has('cpc'))
   // Topic is a column: a click on a topic narrows the table to it.
-  await page.goto(base + '/r/7')
+  await page.goto(base + '/r/7?results=keywords')
   await table.locator('tbody tr').nth(10).waitFor()
   await table.locator('tbody tr').first().getByRole('button', { name: topicNames[0]! }).click()
   await page.waitForURL((url) => url.searchParams.get('topic') === topicIds[0])
@@ -452,12 +478,17 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   await actions.getByRole('button', { name: 'Liste', exact: true }).click()
   await dialog.getByRole('heading', { name: 'In Liste speichern' }).waitFor()
   await shot(page, 'save-light')
+  // An existing list called "new" is distinct from the create option.
+  await dialog.getByRole('combobox', { name: 'Liste' }).selectOption({ label: 'new' })
+  assert.equal(await dialog.getByLabel('Name der neuen Liste').count(), 0)
+  assert.ok(await dialog.getByRole('button', { name: '2 speichern', exact: true }).isEnabled())
   await dialog
     .getByRole('button', { name: /speichern/ })
     .last()
     .click()
   await main.getByText(/2 Keywords gespeichert/).waitFor()
   assert.equal(fake.saved.length, 1)
+  assert.equal((fake.saved[0] as { list: string }).list, 'new')
   assert.equal(await main.locator('.table-filters').count(), 1)
 
   // The whole page is ticked, then every match of the filter. One is taken out again.
@@ -549,6 +580,25 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   await dialog.getByRole('heading', { name: phrase }).waitFor({ state: 'detached' })
   await page.keyboard.press('ArrowLeft')
   await dialog.getByRole('heading', { name: phrase }).waitFor()
+  // The same failed price cannot be used by reopening the keyword.
+  const headers = { 'X-Crawl-Release': release }
+  await page.route(
+    '**/keyword-discovery/runs/7/quotes',
+    (route) =>
+      route.fulfill({ status: 503, headers, json: { error: 'unavailable', requestId: randomUUID() } }),
+    { times: 1 },
+  )
+  const loadOne = dialog.getByRole('button', { name: /Kennzahlen laden · 0,04 €/ })
+  await loadOne.click()
+  const recheck = page.getByRole('button', { name: 'Preis kostenlos erneut prüfen' })
+  await recheck.waitFor()
+  await unmeasured.locator('button.kd-phrase').click()
+  await loadOne.waitFor()
+  assert.ok(await loadOne.isDisabled())
+  assert.equal(fake.posted.length, 1)
+  await page.keyboard.press('Escape')
+  await recheck.click()
+  await unmeasured.locator('button.kd-phrase').click()
   await dialog.getByRole('button', { name: /Kennzahlen laden · 0,04 €/ }).click()
   // The provider gave no receipt: the order is unresolved and its maximum stays held.
   const toast = main.locator('.kd-status[data-state="unresolved"]')
@@ -573,7 +623,7 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   const candidatesApi = '**/keyword-discovery/runs/7/candidates'
   const firstPage = page.waitForResponse(candidatesApi)
   const firstDetail = page.waitForResponse(detailApi)
-  await page.goto(base + '/r/7')
+  await page.goto(base + '/r/7?results=keywords')
   await table.locator('tbody tr').first().locator('button.kd-phrase').click()
   await dialog.locator('.kd-curve.position').waitFor()
   await dialog.locator('a.url-link').waitFor()
@@ -586,7 +636,6 @@ await test('keyword research: start page, one table, filters, purchases, detail 
 
   const knownPage = CandidatePage.parse(await (await firstPage).json())
   const knownDetail = CandidateDetail.parse(await (await firstDetail).json())
-  const headers = { 'X-Crawl-Release': release }
   const metrics = knownDetail.candidate.metrics
   assert.ok(metrics)
   metrics.volume = null
@@ -600,7 +649,7 @@ await test('keyword research: start page, one table, filters, purchases, detail 
       }),
     { times: 1 },
   )
-  await page.goto(base + '/r/7?page=2')
+  await page.goto(base + '/r/7?results=keywords&page=2')
   await page.waitForURL((url) => !url.searchParams.has('page'))
   await table.locator('tbody tr').first().waitFor()
   await page.route(detailApi, (route) => route.fulfill({ headers, json: knownDetail }), { times: 1 })
@@ -613,6 +662,15 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   await dialog.getByRole('button', { name: /Kennzahlen erneuern · .*€/ }).waitFor()
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'detached' })
+
+  // The comparison takes the keyword along.
+  const word = table.locator('tbody tr').first().locator('button.kd-phrase')
+  const taken = (await word.innerText()).trim()
+  await word.click()
+  await dialog.getByRole('button', { name: 'Frage vergleichen' }).click()
+  await compareOpened(page, taken)
+  await page.goto(base + '/r/7?results=keywords')
+  await table.locator('tbody tr').first().waitFor()
 
   // Layout and accessibility at three widths, light and dark. The tools stay
   // one row down to the tablet width and wrap below the search on a phone.
@@ -635,6 +693,12 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   await accessibility(page)
 
   // A blocking monthly limit is raised in place by an owner, then the purchase goes on.
+  const { directory } = Dashboard.parse(
+    await (await page.request.get(site.origin + '/api/v1/dashboard')).json(),
+  )
+  const team = directory?.organizations.find((o) => o.organizationId === site.fixture.org)
+  assert.ok(team)
+  fake.limit.raise = { target: team.organizationId, revision: team.revision }
   fake.limit.tight = true
   const changes: unknown[] = []
   await context.route('**/api/v1/organizations/*/change', async (route) => {
@@ -647,40 +711,51 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   await rival.fill('velo')
   await dialog.getByRole('radio', { name: /velo-leasing\.example/ }).check()
   assert.equal(await rival.inputValue(), 'velo-leasing.example')
-  await dialog.getByText(/Es greift die Monatsgrenze der Organisation/).waitFor()
+  await dialog.getByRole('button', { name: 'Weiter', exact: true }).click()
+  await dialog.getByText(/^Im Monatslimit der Organisation fehlen 0,50\s€$/).waitFor()
+  await dialog.getByText(/^Noch 1,00\s€ frei bis zum 1\. /).waitFor()
   await dialog.locator('.kd-order').getByText('Anbieterkosten, eigener Zugang').waitFor()
   await shot(page, 'limit-light')
-  await dialog.getByRole('button', { name: 'Grenze erhöhen' }).click()
-  const amount = dialog.getByLabel('Neue Grenze in Euro')
+  const purchase = dialog.getByRole('button', { name: /Für 1,50\s€ laden/ })
+  assert.ok(await purchase.isDisabled())
+  const amount = dialog.getByLabel('Neues Limit')
   assert.equal(await amount.inputValue(), '51')
+  await amount.fill('50')
+  await dialog.getByText(/^Mindestens 50,50\s€/).waitFor()
   await amount.fill('80')
-  await dialog.getByText(/Damit ist der Kauf über 1,50\s€ gedeckt/).waitFor()
+  await dialog.getByText(/^Bisher 50,00\s€ im Monat/).waitFor()
   await shot(page, 'raise-light')
-  await dialog.getByRole('button', { name: 'Grenze speichern' }).click()
-  await dialog.getByRole('button', { name: /Für 1,50\s€ laden/ }).waitFor()
+  await dialog.getByRole('button', { name: 'Anheben', exact: true }).click()
+  // Raised, not bought: the button waits for a click of its own.
+  await dialog.getByText('Das Budget reicht jetzt').waitFor()
+  // A purchase opens half a second after its price is visible.
+  await dialog.getByRole('button', { name: /Für 1,50\s€ laden/, disabled: false }).waitFor()
+  await shot(page, 'raised-light')
   assert.deepEqual(changes, [
     {
       revision: changes.length ? (changes[0] as { revision: number }).revision : 0,
       change: { action: 'monthlyLimit', maximumCents: 8000 },
     },
   ])
+  // The limit is saved. The domain somebody typed would still be lost, so the window asks.
   await page.keyboard.press('Escape')
+  await dialog.getByRole('button', { name: 'Verwerfen' }).click()
   await dialog.waitFor({ state: 'detached' })
 
   // The start page lists earlier runs, a row opens its run, the head leads back.
-  await main.getByRole('link', { name: 'Alle Recherchen' }).click()
+  await back(page, 'Keyword-Recherche')
   await page.waitForURL((url) => url.pathname.endsWith('/keywords'))
-  await earlier.getByText('#7', { exact: false }).waitFor()
-  // Amount, purchase kinds and sources per row, the running one marked, paged on the server.
+  const seventh = earlier.getByRole('button', { name: 'Recherche #7 bearbeiten' })
+  await seventh.waitFor()
+  // The amount per row, the running one marked, paged on the server.
   await earlier.getByText('1,82 €').waitFor()
-  await earlier.getByRole('img', { name: 'Gekauft: Verwandte' }).first().waitFor()
   await earlier.getByText('läuft').waitFor()
   assert.equal(await earlier.locator('.kd-run-list li').count(), 10)
   await earlier.getByRole('button', { name: /Nächste|Weiter/ }).click()
   await earlier.getByText('dienstrad 11').waitFor()
   assert.equal(await earlier.locator('.kd-run-list li').count(), 2)
   await earlier.getByRole('button', { name: /Vorherige|Zurück/ }).click()
-  await earlier.getByText('#7', { exact: false }).waitFor()
+  await seventh.waitFor()
   await level('runs')
   await shot(page, 'runs-light')
   // Fewer runs: the Search Console card shows as many rows (six at least), so
@@ -726,8 +801,18 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   await earlier.getByRole('link').first().click()
   await page.waitForURL((url) => url.pathname.endsWith('/keywords/r/7'))
 
+  // A topic draft belongs to this visit, even if the run is already cached.
+  await main.getByRole('button', { name: 'Eigenes Thema' }).click()
+  await dialog.getByRole('textbox', { name: 'Name' }).waitFor()
+  await page.goBack()
+  await earlier.getByText('Sortiment Frühjahr', { exact: true }).waitFor()
+  await page.goForward()
+  await main.locator('.kd-topics table tbody tr').first().waitFor()
+  assert.equal(await dialog.count(), 0)
+
   // Deleting a run asks in a modal and returns to a new search.
-  await main.getByRole('button', { name: 'Recherche #7 löschen' }).click()
+  await main.locator('.page-actions').getByRole('button', { name: 'Weitere Aktionen' }).click()
+  await page.getByRole('menuitem', { name: 'Recherche #7 löschen' }).click()
   await dialog.getByRole('heading', { name: 'Recherche #7 löschen?' }).waitFor()
   await shot(page, 'delete-light')
   await dialog.getByRole('button', { name: 'Löschen', exact: true }).click()
@@ -762,14 +847,39 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   fake.limit.noModels = true
   await page.goto(page.url())
   await byAi.getByText('Nicht verfügbar').waitFor()
-  await byAi.getByText('Diese Installation bietet dafür derzeit keine KI-Modelle').waitFor()
+  await byAi.getByText('Der KI-Zugang fehlt. Bitte den Betreiber, OpenRouter einzurichten.').waitFor()
   await choice.filter({ hasText: 'Verwandte' }).waitFor()
   assert.equal(await choice.filter({ hasText: 'KI-Suchanfragen' }).count(), 0)
   await verifyLayout(page, 'without models')
   fake.limit.noModels = false
 
+  // Two reviewed prices, one accepted order when the second price changes.
+  fake.limit.both = true
+  const sent = () => fake.posted.length
+  const already = sent()
+  const compare = async () => {
+    await page.goto(base + '/r/7?results=keywords')
+    await choice.filter({ hasText: 'Verwandte' }).click()
+    await dialog.getByRole('button', { name: 'SE Ranking', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Beide', exact: true }).click()
+    await dialog.getByText(/Zusammen höchstens/).waitFor()
+  }
+  fake.limit.pairTight = true
+  await compare()
+  await dialog.getByText(/reicht eine Grenze nicht/).waitFor()
+  assert.equal(await dialog.getByRole('button', { name: /Für .* laden/ }).count(), 0)
+  assert.equal(sent(), already)
+  fake.limit.pairTight = false
+  await compare()
+  await verifyLayout(page, 'two suppliers')
+  await dialog.getByRole('button', { name: /Für .* laden/ }).click()
+  await dialog.getByText(/Der erste Auftrag gilt/).waitFor()
+  assert.equal(sent(), already + 1)
+  await page.keyboard.press('Escape')
+  fake.limit.both = false
+
   // Leaving while a search still starts: the answer must not pull the app back.
-  await page.getByRole('link', { name: 'Alle Recherchen' }).click()
+  await back(page, 'Keyword-Recherche')
   await page.waitForURL((url) => url.pathname.endsWith('/keywords'))
   fake.limit.slow = 1500
   const startedBefore = fake.started.length
@@ -781,7 +891,7 @@ await test('keyword research: start page, one table, filters, purchases, detail 
     page.waitForEvent('requestfailed', starting),
   ])
   await page.keyboard.press('Enter')
-  // The breadcrumb leads to the dashboard as well, so this uses the navigation.
+  // The path leads to the dashboard as well, so this uses the navigation.
   await nav.getByRole('link', { name: 'Dashboard', exact: true }).click()
   await page.waitForURL((url) => !url.pathname.includes('/keywords'))
   const away = page.url()

@@ -35,6 +35,7 @@ export const LibraryColumn = z.enum([
   'cpc',
   'competition',
   'potential',
+  'aiRequests',
   'position',
   'movement',
   'ranks',
@@ -55,6 +56,8 @@ export const LibraryColumn = z.enum([
 ])
 export type LibraryColumn = z.infer<typeof LibraryColumn>
 export const SavedViewState = z.strictObject({
+  question: FilterFields.shape.question,
+  serp: FilterFields.shape.serp,
   supplier: FilterFields.shape.supplier,
   focus: FilterFields.shape.focus.optional(),
   url: FilterFields.shape.url.optional(),
@@ -94,6 +97,8 @@ export const SavedViewState = z.strictObject({
   momentumMax: FilterFields.shape.momentumMax,
   competitionMin: FilterFields.shape.competitionMin,
   competitionMax: FilterFields.shape.competitionMax,
+  aiRequestsMin: FilterFields.shape.aiRequestsMin,
+  aiRequestsMax: FilterFields.shape.aiRequestsMax,
   order: Criterion,
   desc: z.boolean(),
   columns: ViewColumns,

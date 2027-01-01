@@ -1,8 +1,18 @@
 // Sales over a lasting link. No network, no purchases.
 import assert from 'node:assert/strict'
+import { OperatorFigures } from '@crawlfoundry/contracts/operator-board'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { access, connectCloud, hash, key, refused, role, type Run } from './connect-link-fixture.ts'
+import {
+  access,
+  connectCloud,
+  hash,
+  key,
+  refused,
+  role,
+  value,
+  type Run,
+} from './connect-link-fixture.ts'
 
 await test('Sales: purchase limit of the operator, limits and settlement', async (suite) => {
   await using stack = new AsyncDisposableStack()
@@ -133,7 +143,7 @@ await test('Sales: purchase limit of the operator, limits and settlement', async
         ])
       for (const result of [await order(125, 90), await order(126, 89), await order(126, 90, 125)])
         assert.deepEqual(result, { state: 'refused', reason: 'price' })
-      assert.deepEqual(await order(126, 90), { state: 'refused', reason: 'closed' })
+      assert.deepEqual(await order(126, 90), { state: 'refused', reason: 'agreement' })
       assert.deepEqual(await wallet(), start)
     },
   )
@@ -156,6 +166,15 @@ await test('Sales: purchase limit of the operator, limits and settlement', async
       refused,
     )
     await assert.rejects(app(fixture.owner, '(SELECT cents FROM billing.connect_supply_limit)'), refused)
+    await assert.rejects(app(fixture.owner, 'billing.operator_totals(0,1,true)'), refused)
+    await assert.rejects(
+      app(fixture.owner, '(SELECT count(*) FROM billing.operator_proof_gaps)'),
+      refused,
+    )
+    await assert.rejects(
+      app(fixture.owner, '(SELECT count(*) FROM jobs.operator_entries(0,true))'),
+      refused,
+    )
     await assert.rejects(
       admin.query('INSERT INTO billing.connect_supply_limit VALUES(gen_random_uuid(),0,1,$1)', ['zero']),
       { code: '23514' },
@@ -188,12 +207,93 @@ await test('Sales: purchase limit of the operator, limits and settlement', async
     assert.equal(await used(), 100)
     assert.equal((await wallet()).reserved, start.reserved + 140)
   })
+  await suite.test(
+    'paid visibility failures within the ceiling count once per part across links of one payer',
+    async () => {
+      const now = Date.now()
+      const allowed = async () => {
+        const result = await admin.query<{ ok: boolean }>(
+          "SELECT billing.connect_losses_ok($1,$2,'visibility') AS ok",
+          [b.gid, now],
+        )
+        return result.rows[0]!.ok
+      }
+      await admin.query('BEGIN')
+      try {
+        const sale = await admin.query<{ id: string }>(
+          `UPDATE billing.connect_sale SET product='visibility'
+        WHERE id=(SELECT id FROM billing.connect_sale WHERE grant_id=$1 LIMIT 1) RETURNING id`,
+          [a.gid],
+        )
+        const id = sale.rows[0]!.id
+        const deliver = (n: number) =>
+          admin.query(
+            `INSERT INTO billing.connect_part
+        (sale_id,n,request_hash,path,tags,maximum_usd,state,sent_at,closed_at,cost_usd)
+        SELECT $1,i,repeat('a',64),'ai_optimization/llm_mentions/search_mentions/live','{}',
+          0.35,'failed',$2,$2,CASE WHEN i=21 THEN 0 ELSE 0.2 END FROM generate_series(1,$3::int) i
+        ON CONFLICT (sale_id,n) DO NOTHING`,
+            [id, now, n],
+          )
+        await deliver(1)
+        assert.equal(await allowed(), true)
+        await deliver(19)
+        await deliver(19)
+        assert.equal(await allowed(), true)
+        await deliver(21)
+        assert.equal(await allowed(), false)
+        const changeCost = (cost: number) =>
+          admin.query('UPDATE billing.connect_part SET cost_usd=$2 WHERE sale_id=$1 AND n=20', [
+            id,
+            cost,
+          ])
+        await changeCost(0.351)
+        assert.equal(await allowed(), true)
+        await changeCost(0.35)
+        assert.equal(await allowed(), false)
+        await admin.query("UPDATE billing.connect_sale SET product='visibility_app' WHERE id=$1", [id])
+        assert.equal(await allowed(), false, 'paid app failures also count across links')
+        await admin.query('UPDATE billing.connect_part SET cost_usd=0.36 WHERE sale_id=$1 AND n=1', [id])
+        assert.equal(await allowed(), true, 'an overrun counts only against its own link')
+        await admin.query('UPDATE billing.connect_part SET cost_usd=0.2 WHERE sale_id=$1 AND n=1', [id])
+        await admin.query("UPDATE billing.connect_sale SET product='visibility' WHERE id=$1", [id])
+        await admin.query('UPDATE billing.connect_grant SET organization_id=$2 WHERE id=$1', [
+          b.gid,
+          fixture.foreignOrg,
+        ])
+        assert.equal(await allowed(), true)
+      } finally {
+        await admin.query('ROLLBACK')
+      }
+    },
+  )
   await suite.test('the real cost counts after the receipt and the rest is released', async () => {
     const { rows } = await admin.query<{ id: string }>('SELECT id FROM billing.connect_sale ORDER BY id')
     assert.equal(await close(rows[0]!.id, 'completed', 6, 4), true)
     assert.equal(await close(rows[0]!.id, 'completed', 6, 4), false, 'delivered twice')
     await assert.rejects(close(rows[0]!.id, 'completed', 7, 4), { code: '23505' })
     assert.equal(await used(), 94)
+    await admin.query('UPDATE app.installation SET operator_id=$1', [fixture.owner.subject])
+    await admin.query('UPDATE auth."user" SET "twoFactorEnabled"=true WHERE id=$1', [
+      fixture.owner.subject,
+    ])
+    const figures = OperatorFigures.parse(
+      await app(fixture.owner, 'billing.operator_month($1,$2)', [
+        Date.now() - 86400000,
+        Date.now() + 86400000,
+      ]),
+    )
+    assert.partialDeepStrictEqual(
+      figures.products.find((row) => row.channel === 'connect'),
+      {
+        product: 'organic',
+        supplierCents: 4,
+        openMaximumCents: 90,
+        revenueCents: 6,
+        marginCents: 2,
+      },
+    )
+    assert.equal(await value(admin, "app.provider_spent('dataforseo',0)"), '0')
     assert.equal((await wallet()).balance, start.balance - 6)
     assert.deepEqual(
       await buy(app, a, 14, 7),
@@ -225,6 +325,19 @@ await test('Sales: purchase limit of the operator, limits and settlement', async
     )
     assert.equal(await close(rows[0]!.id, 'completed', maximum, 3), false)
     assert.equal(await used(), spent - exposure + 3)
+    const late = OperatorFigures.parse(
+      await app(fixture.owner, 'billing.operator_month($1,$2)', [
+        Date.now() - 86400000,
+        Date.now() + 86400000,
+      ]),
+    )
+    assert.partialDeepStrictEqual(late.total, {
+      revenueCents: 6,
+      supplierCents: 7,
+      lostCents: 3,
+      marginCents: -1,
+      openMaximumCents: spent - exposure - 4,
+    })
     assert.equal((await wallet()).balance, before.balance, 'no later charge')
   })
   await suite.test('a lower limit stops new purchases and settles running ones', async () => {
@@ -288,6 +401,48 @@ await test('Sales: purchase limit of the operator, limits and settlement', async
       'also right before sending',
     )
     assert.equal(await close(first.saleId, 'failed', 0, 0), true, 'settled anyway')
+  })
+  await suite.test('stop all serializes with admission and leaves settlement available', async () => {
+    const operator = await role(stack, cloud.urls.app, epoch)
+    const stop = () => operator(fixture.owner, 'billing.operator_stop_all()')
+    await admin.query(
+      `SELECT billing.set_purchase_channel(c,s,s<>'seranking','test')
+       FROM unnest(ARRAY['cloud','connect']) c CROSS JOIN unnest(ARRAY['dataforseo','seranking','openrouter']) s`,
+    )
+    const before = await wallet()
+    const [sale, result] = await Promise.all([buy(app, a, 14, 10), stop()])
+    assert.deepEqual(result, { closed: 4 })
+    assert.deepEqual(await stop(), { closed: 0 })
+    assert.deepEqual(await buy(app, a, 14, 10), { state: 'refused', reason: 'closed' })
+    if (sale.state === 'open') {
+      assert.equal(await app(undefined, 'billing.connect_sale_ready($1)', [sale.saleId]), false)
+      assert.equal(await close(sale.saleId, 'failed', 0, 0), true)
+    } else {
+      assert.deepEqual(sale, { state: 'refused', reason: 'closed' })
+    }
+    assert.deepEqual(await wallet(), before)
+    const events = await admin.query<{ event: string }>(
+      "SELECT event FROM app.system_event WHERE actor=$1 AND event LIKE 'sales_stopped:%' ORDER BY event",
+      [fixture.owner.subject],
+    )
+    assert.deepEqual(
+      events.rows.map((r) => r.event),
+      [
+        'sales_stopped:cloud:dataforseo',
+        'sales_stopped:cloud:openrouter',
+        'sales_stopped:connect:dataforseo',
+        'sales_stopped:connect:openrouter',
+      ],
+    )
+    await admin.query(
+      "DELETE FROM billing.purchase_channel WHERE channel='cloud' AND supplier='openrouter'",
+    )
+    assert.deepEqual(await stop(), { closed: 1 })
+    assert.deepEqual(await stop(), { closed: 0 })
+    const resultAfterStop = await admin.query<{ closed: boolean }>(
+      "SELECT billing.channel_closed('cloud','openrouter') AS closed",
+    )
+    assert.equal(resultAfterStop.rows[0]?.closed, true)
   })
   await suite.test('one warning at 80 percent and one at the first refusal', async () => {
     await admin.query('DELETE FROM billing.purchase_channel')
@@ -364,12 +519,50 @@ await test('Sales: purchase limit of the operator, limits and settlement', async
         maximumCents: 14,
         agentHash: hash('agent'),
       }
+      await admin.query(
+        `INSERT INTO app.provider_setting(kind,settings,sealed,version,updated_at)
+         VALUES('openrouter','{"monthlyLimitCents":12}','simulated',1,1)`,
+      )
+      const spent = async () => Number(await value(admin, "app.provider_spent('openrouter',0)"))
+      await admin.query(
+        `INSERT INTO app.provider_usage(id,kind,maximum_cents,created_at)
+         VALUES(gen_random_uuid(),'openrouter',2,1)`,
+      )
       const sale = await app<{ saleId: string }>(
         undefined,
         'billing.connect_sale_open($1,$2,$3,$4,$5,$6,$7,$8,$9,14,10)',
         [...caller, hash('order'), 'agent', 'openrouter', hash('account'), offer],
       )
       assert.ok(sale.saleId)
+      assert.equal(await spent(), 12)
+      assert.equal(await value(admin, 'billing.trial_ai_spent(billing.now_ms())'), '0')
+      await assert.rejects(
+        app(undefined, 'billing.reserve_trial_ai($1,$2,1,1)', [fixture.org, randomUUID()]),
+        refused,
+      )
+      const held = await wallet()
+      assert.deepEqual(
+        await app(undefined, 'billing.connect_sale_open($1,$2,$3,$4,$5,$6,$7,$8,$9,14,10)', [
+          a.gid,
+          a.installation,
+          a.key,
+          randomUUID(),
+          hash('other-agent'),
+          'agent',
+          'openrouter',
+          hash('account'),
+          offer,
+        ]),
+        { state: 'refused', reason: 'supply' },
+      )
+      assert.deepEqual(await wallet(), held)
+      const alert = await app<{ openRouterRefused: boolean }>(
+        fixture.owner,
+        'app.operator_attention()',
+        [],
+      )
+      assert.equal(alert.openRouterRefused, true)
+      assert.equal(await spent(), 12)
       await app(undefined, "billing.connect_part_open($1,$2,$3,$4,1,$5,'agent/turn','{}',0.1)", [
         ...caller,
         hash('turn'),
@@ -398,6 +591,8 @@ await test('Sales: purchase limit of the operator, limits and settlement', async
         'billing.connect_sale_state($1,$2,$3,$4)',
         caller,
       )
+      assert.equal(await spent(), 3)
+      assert.equal((await wallet()).balance, held.balance - 2)
       assert.partialDeepStrictEqual(result.agent, { inputTokens: 30, outputTokens: 5, chargedCents: 2 })
     },
   )

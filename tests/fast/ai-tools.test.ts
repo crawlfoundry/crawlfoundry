@@ -1,3 +1,7 @@
+import { validQuestions } from '../../packages/core/src/providers/question-delivery.ts'
+import { supportsQuestions } from '../../packages/core/src/providers/dataforseo-questions.ts'
+import type { CheckAccount } from '../../packages/core/src/providers/check-account.ts'
+import { aiSteps } from '../../packages/core/src/ai-check-plan.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { StoredAnswers, type LiveAnswer, type BrandAnswers } from '@crawlfoundry/contracts/ai-tools'
@@ -6,6 +10,11 @@ import {
   brandReport,
   brandTable,
   firstMention,
+  matchesQuestion,
+  questionCitation,
+  questionFinding,
+  requests,
+  searches,
   sourceMap,
   verifiedJudgement,
 } from '@crawlfoundry/contracts/ai-tools-report'
@@ -154,6 +163,11 @@ await test('late citations keep the original position and all own pages', () => 
 
 await test('answers keep their structure without source marks', () => {
   assert.equal(
+    answerText('![Cover](cover.png?size[w]=42) [Books](https://shop.example/a_(b)?f[color]=red)'),
+    'Books',
+  )
+  assert.equal(answerText('![Logo](logo.png) [Books](https://books.example)  .'), 'Books.')
+  assert.equal(
     answerText(
       '## Tools\\.\n\n- **Ahrefs** ist gut.[ahrefs.com](https://ahrefs.com/a_(b)) [[3]](x) [1, 2] [0.1].\n\n\n\n[Mehr dazu](https://x.example)',
     ),
@@ -163,7 +177,10 @@ await test('answers keep their structure without source marks', () => {
 
 await test('requests name their highest price and escape supplier syntax', () => {
   assert.equal(storedAnswersRequest({ topic: 'seo' }, place, 100, 't').maximumUsd, '0.200')
-  assert.throws(() => storedAnswersRequest({ topic: 'seo' }, place, 101, 't'))
+  for (const rows of [101, 250])
+    assert.throws(() => storedAnswersRequest({ topic: 'seo' }, place, rows, 't'), {
+      code: 'invalid_request',
+    })
   assert.throws(() => storedAnswersRequest({ topic: ' ' }, place, 10, 't'))
   const [body] = liveAnswerRequest('chatgpt', '100 % C++?', place, 't').body
   assert.equal(body.keyword, '100 %25 C%2B%2B?')
@@ -173,10 +190,13 @@ await test('requests name their highest price and escape supplier syntax', () =>
   // Claude is asked with the model the rest of the product uses, at the same highest price.
   const claude = liveAnswerRequest('claude', 'seo', place, 't')
   assert.equal(claude.body[0].model_name, VISIBILITY_MODEL_DEFAULTS.anthropic.defaultModel)
-  assert.equal(claude.maximumUsd, '0.100')
+  assert.equal(claude.maximumUsd, '0.12')
+  assert.equal(claude.maximumUsd, VISIBILITY_MODEL_DEFAULTS.anthropic.maximumUsd)
   // Without it the supplier adds a paid check that the highest price above does not contain.
   const overview = liveAnswerRequest('aiOverview', 'seo', place, 't')
   assert.equal(overview.body[0].resolve_poisoned_results, false)
+  assert.equal(overview.body[0].resolve_goto_urls, true)
+  assert.equal('resolve_goto_urls' in body, false)
   assert.equal(overview.maximumUsd, '0.004')
   assert.equal('resolve_poisoned_results' in body, false)
 })
@@ -236,6 +256,84 @@ await test('mentions are whole words and ignore addresses', () => {
   assert.equal(firstMention('Siehe https://moz.com/x und Mozart', 'Moz'), -1)
   assert.ok(firstMention('Gut ist Moz.', 'moz') > 0)
   assert.equal(firstMention('text', ''), -1)
+  assert.equal(firstMention('GÄRTEN und Ga\u0308rten', 'Gärten'), 0)
+  assert.equal(firstMention('Ga\u0308rten', { names: ['Gärten'], excludes: ['Gärten'] }), -1)
+})
+
+await test('topic questions compare only stored text, independently of citations and demand', () => {
+  const domain = 'garten.example'
+  const watched = {
+    own: { names: ['Blumen Garten', 'Garten'], excludes: ['im Garten'] },
+    rivals: [
+      { domain: 'beet.example', names: ['Beet & Blatt', 'Blatt'] },
+      { domain: 'rose.example', names: ['Rose'] },
+    ],
+  }
+  const row = {
+    engine: 'google' as const,
+    question: 'Garten und Rose?',
+    months: [],
+    volume: 0,
+    answer: 'GARTEN, Blatt und Beet & Blatt. Rosen.',
+    sources: [{ domain: 'shop.garten.example', place: 1 }],
+  }
+  const cut = (answer: string) =>
+    questionFinding({ ...row, answer, answerTruncated: true }, domain, watched)
+  assert.equal(cut('Ein Garten').brandReason, 'short_answer')
+  assert.equal(cut('Garten und Rose').competitors, null)
+  assert.equal(cut('Garten und Rose.').mentioned, true)
+  assert.deepEqual(cut('Garten und Rose.').competitors, ['rose.example'])
+  const found = questionFinding(row, domain, watched)
+  assert.deepEqual(found, {
+    brandStatus: 'with_link',
+    brandReason: null,
+    mentioned: true,
+    competitors: ['beet.example'],
+  })
+  assert.ok(matchesQuestion(found, { brandStatus: 'with_link', competitor: 'beet.example' }))
+  assert.ok(!matchesQuestion(found, { brandStatus: 'without_link', competitor: 'beet.example' }))
+  assert.ok(!matchesQuestion(found, { competitor: 'rose.example' }))
+  const other = { ...row, sources: [{ domain: 'notgarten.example', place: 1 }] }
+  assert.equal(questionFinding(other, domain, watched).brandStatus, 'without_link')
+  const text = { ...row, answer: 'Im Garten https://garten.example/Rose' }
+  assert.deepEqual(questionFinding(text, domain, watched), {
+    brandStatus: 'not_mentioned',
+    brandReason: null,
+    mentioned: false,
+    competitors: [],
+  })
+  assert.equal(questionCitation(text, domain), true)
+  assert.equal(
+    questionFinding({ ...text, answerTruncated: true }, domain, watched).brandReason,
+    'short_answer',
+  )
+  assert.equal(questionFinding(row, domain).brandReason, 'no_site')
+  assert.deepEqual(questionFinding({ ...row, answer: '  ' }, domain, watched), {
+    brandStatus: 'unknown',
+    brandReason: 'no_answer',
+    mentioned: null,
+    competitors: null,
+  })
+  const bare = { ...row, sources: [] }
+  assert.equal(questionCitation(bare, domain), null)
+  assert.deepEqual(questionFinding(bare, domain, watched), {
+    brandStatus: 'unknown',
+    brandReason: 'no_sources',
+    mentioned: true,
+    competitors: ['beet.example'],
+  })
+  const ai = { ...row, engine: 'chatgpt' as const, volume: 800 }
+  assert.deepEqual([searches(ai), requests(ai), searches(row), requests(row)], [null, 800, 0, null])
+  const demand = sourceMap(
+    [ai, { ...other, volume: 10 }, { ...other, question: 'Noch eine Frage?', volume: 10 }],
+    domain,
+  )
+  assert.equal(demand.own.reach, 0.5)
+  assert.equal(sourceMap([ai], domain).own.reach, null)
+  assert.deepEqual(demand.platforms, [
+    { engine: 'google', count: 2, cited: 0 },
+    { engine: 'chatgpt', count: 1, cited: 1 },
+  ])
 })
 
 await test('brand places follow the first mention in each answer', () => {
@@ -398,4 +496,172 @@ await test('lists the websites several engines rely on first', () => {
       ['a.example', 1],
     ],
   )
+})
+
+await test('250 question rows fit storage even with wide text and late citations', () => {
+  const send = (size: number) =>
+    storedAnswersRequest({ topic: 'Rosen' }, place, size, 'topic', { onlyWithRequests: true })
+  assert.equal(send(250).maximumUsd, '0.350')
+  assert.throws(() => send(251))
+  const sources = Array.from({ length: 10 }, (_, i) => ({
+    domain: String(i) + 'a'.repeat(60) + ('.' + 'b'.repeat(61)).repeat(3) + '.de',
+  }))
+  sources.push({ domain: 'own.example' })
+  const monthly_searches = Array.from({ length: 24 }, (_, i) => ({
+    year: 2022 + Math.floor(i / 12),
+    month: 1 + (i % 12),
+    search_volume: 10000000000,
+  }))
+  const items = Array.from({ length: 250 }, (_, i) => ({
+    platform: 'chat_gpt',
+    question: String(i).padStart(700, '界'),
+    answer: '界'.repeat(3100),
+    ai_search_volume: 10000000000,
+    monthly_searches,
+    sources,
+  }))
+  const value = { total_count: 250, items }
+  const request = send(250)
+  const task = {
+    id: '00000000-0000-4000-8000-000000000001',
+    status_code: 20000,
+    cost: 0.35,
+    data: { tag: 'topic' },
+    path: ['v3', ...request.path.split('/')],
+    result: [value],
+  }
+  const raw = JSON.stringify({ status_code: 20000, cost: 0.35, tasks: [task] })
+  assert.ok(Buffer.byteLength(raw) < 4 * 1024 * 1024)
+  assert.ok(validQuestions(request.body, raw))
+  const { report } = readStoredAnswers(value, 'own.example', true)
+  assert.equal(report.rows.length, 250)
+  assert.ok(Buffer.byteLength(JSON.stringify(report)) < 2800000)
+  assert.equal(report.rows[0]?.sources.length, 8)
+  assert.deepEqual(report.rows[0]?.sources.at(-1), { domain: 'own.example', place: 11 })
+  assert.equal(report.rows[0]?.answer.length, 1500)
+  assert.partialDeepStrictEqual(report.rows[0], { answerTruncated: true, sourcesTruncated: true })
+  const exactly = {
+    ...items[0],
+    answer: 'a'.repeat(1500) + ' [[1]]',
+    sources: [...sources.slice(0, 8), sources[0]],
+  }
+  const row = readStoredAnswers({ items: [exactly] }, null, true).report.rows[0]
+  assert.equal(row?.answer.length, 1500)
+  assert.equal(row?.sources.length, 8)
+  assert.equal(row?.answerTruncated, undefined)
+  assert.equal(row?.sourcesTruncated, undefined)
+})
+
+await test('one filtered call, explicit empty proof, strict invoice and row bounds', async () => {
+  const check = {
+    kind: 'mentions',
+    domain: 'garten.example',
+    topic: 'Rosen',
+    rows: 2,
+    research: 1,
+  } as const
+  const tag = 'topic'
+  const steps = aiSteps(check, place, tag)
+  assert.equal(steps.length, 1)
+  const request = steps[0]!.request!
+  assert.equal(request.maximumUsd, '0.102')
+  assert.equal(request.body[0].platform, undefined)
+  assert.deepEqual(request.body[0].filters, ['ai_search_volume', '>', 0])
+  assert.equal(
+    aiSteps({ ...check, engine: 'chatgpt' }, place, tag)[0]?.request?.body[0].platform,
+    'chat_gpt',
+  )
+  const valid = (result: unknown, cost = 0.1, order = request.body, task = {}) =>
+    validQuestions(
+      order,
+      JSON.stringify({
+        status_code: 20000,
+        cost,
+        tasks: [
+          {
+            status_code: 20000,
+            id: '00000000-0000-4000-8000-000000000001',
+            cost,
+            path: ['v3', ...request.path.split('/')],
+            data: { tag },
+            result: [result],
+            ...task,
+          },
+        ],
+      }),
+    )
+  const row = {
+    question: 'Wie pflegt man Rosen?',
+    answer: 'Mit Wasser.',
+    platform: 'google',
+    ai_search_volume: 0,
+  }
+  const both = [row, { ...row, platform: 'chat_gpt', ai_search_volume: 17 }]
+  const sources = [{ url: 'https://example.org/private', title: 'Private' }]
+  const { report } = readStoredAnswers(
+    { total_count: 2, items: both.map((item) => ({ ...item, sources })) },
+    null,
+    true,
+  )
+  const [google, chat] = report.rows
+  assert.equal(google?.volume, 0)
+  assert.equal(chat?.volume, null)
+  assert.equal(chat?.aiRequests?.estimate, 17)
+  assert.deepEqual(chat?.sources, [{ domain: 'example.org', place: 1 }])
+  const missing = readStoredAnswers(
+    { total_count: 1, items: [{ ...row, platform: 'chat_gpt', ai_search_volume: null }] },
+    null,
+    true,
+  )
+  assert.equal(missing.report.rows[0]?.aiRequests, null)
+  assert.equal(missing.report.rows[0]?.aiRequestsReason, 'not_reported')
+  assert.equal(valid({ total_count: 2, items: both }, 0.102), true)
+  assert.equal(valid({ total_count: 2, items: both }, 0.103), false)
+  const delivered = { total_count: 2, items: both }
+  assert.equal(valid(delivered, 0.102, [{ ...request.body[0], tag: 'other' }]), false)
+  assert.equal(valid(delivered, 0.102, [{ ...request.body[0], platform: 'google' }]), false)
+  for (const total_count of [null, undefined]) {
+    assert.equal(valid({ total_count, items_count: 0, items: null }), true)
+    assert.equal(valid({ total_count, items_count: 2, items: both }, 0.102), true)
+    assert.equal(valid({ total_count, items_count: 1, items: both }, 0.102), false)
+    assert.equal(valid({ total_count, items_count: 0, items: null }, 0.101), false)
+    assert.equal(readStoredAnswers({ total_count, items: both }, null, true).report.rows.length, 2)
+  }
+  for (const result of [null, [], undefined]) {
+    const task = { result_count: 0, result }
+    assert.equal(valid(null, 0.1, request.body, task), true)
+    assert.equal(valid(null, 0.101, request.body, task), false)
+    assert.equal(valid(null, 0.1, request.body, { ...task, result_count: 1 }), false)
+  }
+  assert.equal(valid({ total_count: 0, items: null }), true)
+  assert.equal(valid({ total_count: 0, items_count: 1, items: null }), false)
+  assert.equal(valid({ total_count: 1, items: null }), false)
+  assert.equal(valid({ total_count: 0, items: [] }, 0.101), false)
+  for (const item of [
+    {},
+    null,
+    { ...row, question: 'x'.repeat(701) },
+    { ...row, question: 'bad\u0000text' },
+    { ...row, platform: 'unknown' },
+    { ...row, ai_search_volume: -1 },
+    { ...row, ai_search_volume: 2.5 },
+    { ...row, answer: '' },
+    { ...row, answer: 'bad\uFFFDtext' },
+  ]) {
+    assert.equal(valid({ total_count: 1, items: [item] }), false)
+    const mixed = { total_count: 2, items: [item, row] }
+    assert.equal(valid(mixed, 0.102), true)
+    const read = readStoredAnswers(mixed, null, true)
+    assert.equal(read.report.skipped, 1)
+    assert.equal(read.unreadable, 1)
+    assert.equal(read.report.rows[0]?.answer, row.answer)
+  }
+  assert.equal(valid({ total_count: 3, items: [...both, row] }), false)
+  assert.equal(valid({}), false)
+  const partial = <T>(value: Partial<T>) => value as T
+  const relay = partial<NonNullable<CheckAccount['relay']>>({
+    questionSources: () => Promise.resolve(null),
+  })
+  const old = partial<CheckAccount>({ relay })
+  assert.equal(await supportsQuestions(old, check, place), false)
 })

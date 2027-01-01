@@ -64,7 +64,7 @@ node dist/cf.mjs check-invoice --home "$HOME/crawl/instance" --email "$OPERATOR_
 ```
 
 - An order can contain several answers. It appears once, with one provider line per answer and one price that is rounded for the total only.
-- Leave out lines without a cost. Answers that were paid for but not delivered belong in the file. They cost you something, not the buyer.
+- Leave out lines without a cost. Include every answer the provider charged for. For texts and agent runs, the buyer pays only for collected answers, even if the order closed early.
 - An order with an unknown outcome is `pending`. If the invoice has a line for it, that line appears as `missing_receipt`, because its ID never arrived.
 - Ended and renewed connections can still be checked, also after a change of keys. If a new connection received a new ID, `connections` lists both.
 
@@ -87,6 +87,8 @@ node dist/cf.mjs redeliver --home "$HOME/crawl/instance" --email "$OPERATOR_EMAI
 
 ## Settle an open agent call
 
+If Cloud stops an agent request before sending it and neither side incurs a charge, the check verifies the release of the reserved credit. It expects no provider receipt. Any invoice line without a matching receipt still appears as `missing_receipt`.
+
 If the answer of the model provider was lost, the amount stays reserved. List up to 50 open runs of a website.
 
 ```sh
@@ -94,6 +96,8 @@ node dist/cf.mjs agent-receipts --home "$HOME/crawl/instance" --email "$OPERATOR
 ```
 
 Find exactly one receipt at the provider that matches account, model, time and amount. A matching time alone is not enough. `externalIdSha256` is the SHA-256 value of the original ID, `reportedUsd` the reported amount, both if known. If in doubt, leave the amount reserved. Save the match as `match.json`.
+
+For `walletSale: true`, also include the verified `accountId` and `model` in the match. After 24 hours the customer pays €0 and the operator reservation stays open.
 
 ```json
 {

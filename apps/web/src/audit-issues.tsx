@@ -18,7 +18,16 @@ import {
 import { Rule } from '@crawlfoundry/contracts/evidence'
 import { ruleLimits } from '@crawlfoundry/contracts/audit-export'
 import type { AuditId } from '@crawlfoundry/contracts/access'
-import { findingMove, FindingMove, goneRules, rankRules } from '@crawlfoundry/contracts/audit-stats'
+import {
+  fileRule,
+  findingDelta,
+  findingMove,
+  FindingMove,
+  goneRules,
+  rankRules,
+  unpairedFindings,
+} from '@crawlfoundry/contracts/audit-stats'
+import { useAuditStats } from './audit-statistics-data.tsx'
 import { usePage } from './context.ts'
 import { trendBaseline, useInsights, type Insight } from './audit-state.tsx'
 import { csvCell, downloadText } from './delimited.ts'
@@ -48,12 +57,12 @@ export function Delta({ value, positive = false }: { value: number; positive?: b
   )
 }
 
+export function auditCsv(rows: (string | number | null)[][]) {
+  return '\uFEFF' + rows.map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n'
+}
+
 export function exportAuditCsv(name: string, rows: (string | number | null)[][]) {
-  downloadText(
-    name + '.csv',
-    '\uFEFF' + rows.map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n',
-    'text/csv;charset=utf-8',
-  )
+  downloadText(name + '.csv', auditCsv(rows), 'text/csv;charset=utf-8')
 }
 
 export function IssueTable({
@@ -223,22 +232,33 @@ export function PriorGroups({
   prior: AuditId
   overview?: boolean
 }) {
-  const previous = useInsights(prior, { part: 'overview' })
-  const rules = previous.data?.totals.rules
-  const compared = rows.map((row) =>
-    rules ? { ...row, delta: row.count - (rules[row.rule] ?? 0) } : row,
-  )
-  // Rules of the previous run without a current finding.
+  const { t } = usePage()
+  const pair = useAuditStats({ part: 'compare', before: prior, after: report }).data
+  const rules = pair?.before.stats?.rules
+  const changes = pair?.pages
+  const gap = pair && changes && unpairedFindings(pair)
+  const difference = (row: IssueRow) => {
+    const delta = rules && findingDelta(row.rule, rules[row.rule] ?? 0, row.count, changes)
+    return delta === undefined ? row : { ...row, delta }
+  }
+  const compared = rows.map(difference)
   const gone =
     overview || !rules
       ? []
-      : goneRules(Object.fromEntries(rows.map((row) => [row.rule, row.count])), rules).map(
-          ({ rule, delta }) => ({ ...auditRule(rule, 0), delta }),
-        )
+      : goneRules(Object.fromEntries(rows.map((row) => [row.rule, row.count])), rules)
+          .map(({ rule }) => difference(auditRule(rule, 0)))
+          .filter((row) => row.delta !== undefined)
+  if (gap?.before && !compared.length && !gone.length)
+    return <p className="audit-foot sub">{t('axUnpaired', gap)}</p>
   return overview ? (
     <IssueTable rows={compared} report={report} overview />
   ) : (
-    <IssueGroups rows={[...compared, ...gone]} report={report} />
+    <>
+      {gap && (gap.before > 0 || gap.after > 0) && (
+        <p className="audit-foot sub">{t('axUnpaired', gap)}</p>
+      )}
+      <IssueGroups rows={[...compared, ...gone]} report={report} />
+    </>
   )
 }
 
@@ -466,10 +486,12 @@ function IssueGroups({ rows, report }: { rows: IssueRow[]; report: AuditId }) {
 
 function PreviousOccurrence({ run, rule }: { run: Insight<'overview'>['prior'][number]; rule: Rule }) {
   const { t, site, openSite, locale } = usePage()
-  const entry = useInsights(run.auditId, { part: 'overview' })
+  const entry = useAuditStats({ part: 'run', auditId: run.auditId })
   if (!entry.data) return entry.status
-  const count = entry.data.totals.rules[rule] ?? 0
-  const label = t('auRulePeriod', { count, total: entry.data.totals.checked })
+  const { stats } = entry.data.run
+  if (!stats || (fileRule(rule) && !stats.assets?.checked)) return '–'
+  const count = stats.rules[rule] ?? 0
+  const label = t('auRulePeriod', { count, total: stats.checked })
   if (!count) return label
   return (
     <Button
@@ -515,29 +537,35 @@ export function UrlIssues({ rows, report }: { rows: IssueRow[]; report?: AuditId
   )
 }
 
-function PreviousDelta({ report, rule, current }: { report: AuditId; rule: Rule; current: number }) {
-  const { t } = usePage()
-  const data = useInsights(report, { part: 'overview' }).data
-  return data ? (
-    <>
-      <Delta value={current - (data.totals.rules[rule] ?? 0)} />
-      {t('auChange')}
-    </>
-  ) : null
+function PreviousDelta({ before, after, row }: { before: AuditId; after: AuditId; row: IssueRow }) {
+  const pair = useAuditStats({ part: 'compare', before, after }).data
+  const rules = pair?.before.stats?.rules
+  const delta = rules && findingDelta(row.rule, rules[row.rule] ?? 0, row.count, pair?.pages)
+  return delta === undefined ? '–' : <Delta value={delta} />
 }
 
-function IssueHeading({ row, run, actions }: { row: IssueRow; run?: AuditSummary; actions: ReactNode }) {
+function IssueHeading({
+  row,
+  run,
+  actions,
+  main,
+}: {
+  row: IssueRow
+  run?: AuditSummary
+  actions: ReactNode
+  main?: ReactNode
+}) {
   const { t } = usePage()
   return (
     <DetailHeading
       parent={{
         name: t('findings'),
-        label: t('auBackFindings'),
         to: { ansicht: 'findings', report: run?.auditId },
       }}
       title={t(row.title)}
       run={run}
       actions={actions}
+      main={main}
     />
   )
 }
@@ -582,12 +610,14 @@ export function RuleHeading({
   row,
   rule,
   actions,
+  main,
   facts,
 }: {
   run: AuditSummary
   row: IssueRow
   rule: Rule
   actions: ReactNode
+  main?: ReactNode
   // Hands the ranked row and the change since the last run to the page body.
   facts?: (row: IssueRow, comparison: ReactNode) => ReactNode
 }) {
@@ -599,6 +629,7 @@ export function RuleHeading({
       <IssueHeading
         row={ranked ?? row}
         run={run}
+        main={main}
         actions={
           <>
             <RuleExceptions rule={rule} />
@@ -608,55 +639,57 @@ export function RuleHeading({
       />
       {facts?.(
         ranked ?? row,
-        prior && <PreviousDelta current={row.count} rule={rule} report={prior.auditId} />,
+        prior && <PreviousDelta before={prior.auditId} after={run.auditId} row={ranked ?? row} />,
       )}
     </>
   )
 }
 
-function RuleActions({ report, rule }: { report: AuditId; rule: Rule }) {
+// The same rule in the earlier runs, below its pages.
+export function RuleHistory({ report, rule }: { report: AuditId; rule: Rule }) {
   const { t, site, openSite, locale } = usePage()
   const data = useInsights(report, { part: 'overview' }).data
   const previous = data?.prior[0]
+  if (!data || !previous) return null
+  const comparable = !!trendBaseline(data)
   return (
-    <>
-      {previous && (
-        <div className="audit-explain-section actions">
-          <Button
-            variant="link"
-            onClick={() =>
-              openSite(site, '/audit', { ansicht: 'history', entry: previous.auditId, report, rule })
-            }
-          >
-            {t('auCompare')}
-          </Button>
-        </div>
+    <Panel
+      className="af-board"
+      title={t('auRuleOccurred')}
+      tools={
+        <Button
+          icon="compare"
+          onClick={() =>
+            openSite(site, '/audit', { ansicht: 'vergleich', entry: previous.auditId, report, rule })
+          }
+        >
+          {t('auCompare')}
+        </Button>
+      }
+    >
+      {comparable ? (
+        <dl
+          className="audit-rule-trend"
+          title={t(previous.coverage === 'partial' ? 'auSelectionTrend' : 'auRuleTrendNote')}
+        >
+          {data.prior.map((run) => (
+            <div key={run.auditId}>
+              <dt>{auditTime(run.checkedAt, locale)}</dt>
+              <dd>
+                <PreviousOccurrence run={run} rule={rule} />
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p className="audit-rule-trend sub">{t('fdWhyPages')}</p>
       )}
-      {data && previous && trendBaseline(data) && (
-        <div className="audit-explain-section">
-          <h3>{t('auRuleOccurred')}</h3>
-          <p className="sub">
-            {t(previous.coverage === 'partial' ? 'auSelectionTrend' : 'auRuleTrendNote')}
-          </p>
-          <dl className="audit-rule-trend">
-            {data.prior.map((run) => (
-              <div key={run.auditId}>
-                <dt>{auditTime(run.checkedAt, locale)}</dt>
-                <dd>
-                  <PreviousOccurrence run={run} rule={rule} />
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      )}
-    </>
+    </Panel>
   )
 }
 
 export function IssueExplanation({
   row,
-  report,
   standalone = false,
   guide,
   facts,
@@ -664,17 +697,38 @@ export function IssueExplanation({
   guide?: ReactNode
   facts?: ReactNode
   row: IssueRow
-  report?: AuditId
   standalone?: boolean
 }) {
   const { t } = usePage()
   return (
     <Panel
-      className="audit-explanation"
-      title={standalone ? t(row.title) : null}
+      className={'audit-explanation' + (standalone ? '' : ' af-board')}
+      title={t(standalone ? row.title : 'fdNext')}
       tools={standalone ? <Badge tone={tones[row.severity]}>{t(level[row.severity])}</Badge> : null}
     >
-      {facts}
+      <div className="audit-explain-section audit-explain-core">
+        <h3>{t('auFix')}</h3>
+        {row.rule ? (
+          <ol>
+            <li>
+              <b>1</b>
+              <span>{t(row.fix)}</span>
+            </li>
+            <li>
+              <b>2</b>
+              <span>{t(row.rule === 'http_error' ? 'verifyLink' : 'fdCheckAgain')}</span>
+            </li>
+          </ol>
+        ) : row.key === 'Meta' ? (
+          <ol className="audit-repair">
+            <li>{t('auMetaStep1')}</li>
+            <li>{t('auMetaStep2')}</li>
+            <li>{t('auMetaStep3')}</li>
+          </ol>
+        ) : (
+          <p>{t(row.fix)}</p>
+        )}
+      </div>
       <div className="audit-explain-section audit-explain-core">
         <h3>{t('auWhat')}</h3>
         <p>
@@ -687,25 +741,8 @@ export function IssueExplanation({
         <h3>{t('auWhy')}</h3>
         <p>{t(row.why)}</p>
       </div>
-      <div className="audit-explain-section audit-explain-core">
-        <h3>{t('auFix')}</h3>
-        {row.rule ? (
-          <ol className="audit-repair">
-            <li>{t(row.fix)}</li>
-            <li>{t(row.rule === 'http_error' ? 'verifyLink' : 'auConfirmFix')}</li>
-          </ol>
-        ) : row.key === 'Meta' ? (
-          <ol className="audit-repair">
-            <li>{t('auMetaStep1')}</li>
-            <li>{t('auMetaStep2')}</li>
-            <li>{t('auMetaStep3')}</li>
-          </ol>
-        ) : (
-          <p>{t(row.fix)}</p>
-        )}
-      </div>
+      {facts}
       {guide}
-      {row.rule && report && <RuleActions report={report} rule={row.rule} />}
     </Panel>
   )
 }

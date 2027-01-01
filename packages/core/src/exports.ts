@@ -32,9 +32,10 @@ export type ExportColumn<R> = {
   value: (row: R) => Cell
   shown?: (row: R, locale: ExportLocale) => Cell
 }
-export type ExportTable<R> = {
+export type ExportTable<R> = Pick<ExportFile, 'missingLists'> & {
   // Start of the file name, the kind without it. Letters, digits, dashes.
   file?: string
+  supplierList?: string
   columns: ExportColumn<R>[]
   // Read page by page and only when the page before is stored. Every page checks access itself,
   // as each workspaceQuery and moduleQuery does.
@@ -50,7 +51,8 @@ type Request<F> = {
   filter: F
   locale: ExportLocale
 }
-type Written = {
+type Written = Pick<ExportFile, 'missingLists'> & {
+  supplierList?: string | undefined
   file: string
   body: AsyncIterable<Uint8Array>
   rows: () => number
@@ -63,6 +65,7 @@ export type ExportSource = {
   // What narrows its rows. Programs read its JSON Schema.
   filter: z.ZodType
   open: (request: Request<unknown>, format: ExportFormat) => Promise<Written>
+  markdown?: (request: Request<unknown>) => Promise<Written>
 }
 export const siteOf = (owner: Owner) => {
   if (!('site' in owner)) throw new Error('A website is required')
@@ -73,12 +76,13 @@ export const organizationOf = (owner: Owner) => {
   return owner.org as OrganizationId
 }
 
-const types: Record<ExportFormat, string> = {
+const types: Record<ExportFile['format'], string> = {
   csv: 'text/csv; charset=utf-8',
   xlsx: xlsxType,
   json: 'application/json; charset=utf-8',
   html: 'text/html; charset=utf-8',
   pdf: 'application/pdf',
+  markdown: 'text/markdown; charset=utf-8',
 }
 const encoder = new TextEncoder()
 async function* csv<R>({ columns }: ExportTable<R>, pages: AsyncIterable<R[]>) {
@@ -117,12 +121,14 @@ export function exportSource<R, F extends z.ZodType>(source: {
   kind: string
   level?: 'site' | 'organization'
   filter: F
+  markdown?: ExportSource['markdown']
   open: (request: Request<z.output<F>>) => ExportTable<R> | Promise<ExportTable<R>>
 }): ExportSource {
   return {
     kind: source.kind,
     level: source.level ?? 'site',
     filter: source.filter,
+    ...(source.markdown && { markdown: source.markdown }),
     async open(request, format) {
       const filter = source.filter.safeParse(request.filter)
       if (!filter.success)
@@ -149,7 +155,13 @@ export function exportSource<R, F extends z.ZodType>(source: {
           : format === 'json'
             ? json(table, pages())
             : xlsx(table, pages(), file, request.locale)
-      return { file, body, rows: () => count }
+      return {
+        file,
+        body,
+        rows: () => count,
+        missingLists: table.missingLists,
+        supplierList: table.supplierList,
+      }
     },
   }
 }
@@ -202,16 +214,21 @@ export function exportService(
       return run(tx)
     })
   async function create(actor: Principal, owner: Owner, input: ExportCreate): Promise<ExportFile> {
-    if (actor.kind === 'own_agent') throw new Fault('forbidden')
+    if (actor.kind === 'own_agent' || actor.kind === 'chat') throw new Fault('forbidden')
     const { kind, format, locale, filter } = ExportCreate.parse(input)
     const source = byKind.get(kind)
     if (!source || (source.level === 'site') !== 'site' in owner) throw new Fault('not_found')
-    const { file, body, rows, print } = await source.open(
-      { actor, owner, filter, locale, missing },
-      format,
+    const request = { actor, owner, filter, locale, missing }
+    const written =
+      format === 'markdown' ? await source.markdown?.(request) : await source.open(request, format)
+    if (!written)
+      throw new Fault('invalid_request', { fields: [{ path: 'format', issue: 'invalid_value' }] })
+    const { file, body, rows, print, missingLists, supplierList } = written
+    const extension = format === 'markdown' ? 'md' : format
+    const name = `${file}-${new Date().toISOString().slice(0, 10)}.${extension}`
+    const id = await write(actor, owner, (tx) =>
+      exportFiles.open(tx, owner, { kind, format, name, supplierList }),
     )
-    const name = `${file}-${new Date().toISOString().slice(0, 10)}.${format}`
-    const id = await write(actor, owner, (tx) => exportFiles.open(tx, owner, { kind, format, name }))
     if (print) {
       const chunks: Uint8Array[] = []
       for await (const chunk of body) chunks.push(chunk)
@@ -225,7 +242,8 @@ export function exportService(
       if (++part > maximumParts) throw new Fault('too_large')
       await write(actor, owner, (tx) => exportFiles.add(tx, id, part, content))
     }
-    return write(actor, owner, (tx) => exportFiles.close(tx, id, rows()))
+    const saved = await write(actor, owner, (tx) => exportFiles.close(tx, id, rows()))
+    return missingLists?.length ? { ...saved, missingLists } : saved
   }
   // Printing takes a second or two. Whoever asked waits for the finished file.
   async function printed(actor: Principal, owner: Owner, id: string): Promise<ExportFile> {
@@ -240,13 +258,16 @@ export function exportService(
     throw new Fault('unavailable')
   }
   async function open(actor: Principal, owner: Owner, id: string) {
-    if (actor.kind === 'own_agent') throw new Fault('forbidden')
+    if (actor.kind === 'own_agent' || actor.kind === 'chat') throw new Fault('forbidden')
     const file = await read(actor, owner, (tx) => exportFiles.find(tx, owner, id))
     if (!file) throw new Fault('not_found')
+    const { bytes } = file
     async function* body() {
-      for (let part = 1; ; part++) {
+      let left = bytes
+      for (let part = 1; left > 0; part++) {
         const content = await read(actor, owner, (tx) => exportFiles.content(tx, owner, id, part))
-        if (!content) return
+        if (!content || content.length > left) throw new Fault('not_found')
+        left -= content.length
         yield content
       }
     }

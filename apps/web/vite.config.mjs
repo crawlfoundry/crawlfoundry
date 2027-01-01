@@ -23,7 +23,24 @@ export function buildPredecessor(outDir) {
   })
 }
 export default defineConfig({
-  plugins: [react(), browserBoundary(), lazySchemas(), texts(), firstLook(), reportPage(), displays()],
+  plugins: [
+    react(),
+    browserBoundary(),
+    lazySchemas(),
+    texts(),
+    firstLook(),
+    reportPage(),
+    displays(),
+    {
+      name: 'starter',
+      apply: 'build',
+      async generateBundle() {
+        const url = new URL('../external-agent/src/starter/build.mjs', import.meta.url)
+        const { buildStarter } = await import(url.href)
+        this.emitFile({ type: 'asset', ...(await buildStarter()) })
+      },
+    },
+  ],
   ...(local ? { cacheDir: 'node_modules/.vite-developer' } : {}),
   build: {
     rolldownOptions: {
@@ -53,7 +70,7 @@ export default defineConfig({
     fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.agent-work/**', '**/.local/**'] },
     strictPort: true,
     proxy: {
-      '^/(api|mcp|health)(/|$)': {
+      '^/((api|mcp|health)(/|$)|starter-)': {
         target: backend,
         changeOrigin: true,
         configure(proxy) {

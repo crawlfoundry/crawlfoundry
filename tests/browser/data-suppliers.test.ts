@@ -17,6 +17,7 @@ import { folder } from './agents.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { supplied } from './guide.ts'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 const day = 86400000
 const months = Array.from({ length: 12 }, (_, i) => {
@@ -384,7 +385,7 @@ await test('both suppliers from the setup to the comparison', async (suite) => {
 
   await suite.test('paid from a balance, the price and the receipt say so', async () => {
     const [quotes, orders] = ['**/quotes/data', '**/orders/data']
-    type Quote = { second: object }
+    type Quote = { second: object | null }
     for (const [channel, markupPercent, payer] of [
       ['cloud', 50, /^Guthaben von /],
       ['connect', 40, 'Guthaben bei Crawl Foundry'],
@@ -392,7 +393,8 @@ await test('both suppliers from the setup to the comparison', async (suite) => {
       await page.route(quotes, async (route) => {
         const response = await route.fetch()
         const quote = (await response.json()) as Quote
-        const second = { ...quote.second, channel, markupPercent }
+        // The page also asks for the price of the first supplier, which has no second part.
+        const second = quote.second && { ...quote.second, channel, markupPercent }
         await route.fulfill({ response, json: { ...quote, second, remainingCents: 1234 } })
       })
       await page.route(orders, async (route) => {
@@ -425,12 +427,12 @@ await test('both suppliers from the setup to the comparison', async (suite) => {
   })
 
   await suite.test('English and the other scheme', async () => {
-    await page.getByRole('button', { name: 'Sprache wechseln · EN' }).click()
+    await switchLanguage(page, 'EN')
     await page.goto(site.origin + '/#/datenbank?site=' + a)
     await main.getByText('27,100 to 33,100').waitFor()
     await main.getByText('35, other scale').waitFor()
     await shots(page, 'tabelle-en')
-    await page.getByRole('button', { name: 'Dark theme' }).click()
+    await switchTheme(page, 'dark')
     await page.goto(`${site.origin}/#/keyword?site=${a}&term=${id('hochbeet kaufen')}`)
     await main.getByRole('button', { name: 'Both', exact: true }).click()
     await shots(page, 'keyword-beide-en-dunkel')

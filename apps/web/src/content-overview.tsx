@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type {
   Opportunities,
   Opportunity,
@@ -23,6 +23,7 @@ import {
   Tap,
   urlPath,
   usePageFit,
+  pageScroller,
 } from '@crawlfoundry/ui'
 import {
   plannable,
@@ -66,14 +67,30 @@ export const rowId = (row: Opportunity) => row.pageId ?? row.url ?? 'keyword ' +
 
 // What the address and the typed text say about the list, as the question for the server.
 // The text itself stays out of the address: it can be somebody's search.
-export function listInput(search: Search, text: string): OpportunityInput {
-  const sort = search.coSort ?? '-potential'
+export function listInput(search: Search, text: string, early: boolean): OpportunityInput {
+  const map = !early && search.coLook === 'map'
+  const sort = map ? '-potential' : (search.coSort ?? '-potential')
   const descending = sort.startsWith('-')
+  const reason = early ? undefined : search.coWhy
   return {
-    ...(search.coWhy ? { reason: search.coWhy } : { scope: search.coAll ? 'all' : 'worth' }),
+    ...(reason && { reason }),
+    ...((!reason || map) && { scope: early || map || search.coAll ? 'all' : 'worth' }),
     ...(text.trim() && { search: text.trim() }),
     sort: (descending ? sort.slice(1) : sort) as SortKey,
     direction: descending ? 'desc' : 'asc',
+  }
+}
+
+// Restore only on return to a list or on a change between list and map.
+function useViewPosition(view: 'list' | 'map' | undefined) {
+  const top = useRef<number | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (!view || top.current === undefined) return
+    pageScroller().scrollTo({ top: top.current, behavior: 'instant' })
+    top.current = undefined
+  }, [view])
+  return () => {
+    top.current = pageScroller().scrollTop
   }
 }
 
@@ -93,12 +110,16 @@ export function Overview({
   const size = search.coSize ?? fit.rows ?? 25
   const page = search.page ?? 1
   // The rows that fit are known after the first drawing, so the read has a fixed size.
-  const wanted = listInput(early ? { ...search, coAll: '1', coWhy: undefined } : search, text)
+  const wanted = listInput(search, text, !!early)
   const input: OpportunityInput = map
-    ? { ...wanted, scope: 'all', sort: 'potential', direction: 'desc', limit: 500 }
+    ? { ...wanted, limit: 500 }
     : { ...wanted, offset: (page - 1) * size, limit: size }
   const query = useOpportunities(input)
-  const change = (next: Search) => go(path, { ...search, page: undefined, ...next })
+  const remember = useViewPosition(!query.data ? undefined : map ? 'map' : 'list')
+  const change = (next: Search) => {
+    if ('coLook' in next) remember()
+    go(path, { ...search, page: undefined, ...next })
+  }
   return (
     <ResultPanel query={query}>
       {(data) => (
@@ -274,7 +295,7 @@ function Kpis({ data, source }: { data: Opportunities; source: SearchSource }) {
   )
 }
 
-// The six reasons as filters: how many pages, and what they could bring.
+// The reasons as filters: how many pages, and what they could bring.
 function Reasons({ data, change }: { data: Opportunities; change: (next: Search) => void }) {
   const { t, search } = usePage()
   const { number, signed } = useFigures()
@@ -391,7 +412,7 @@ function useColumns(
   select: (rows: Opportunity[], on: boolean) => void,
   rows: Opportunity[],
 ): Column<Opportunity>[] {
-  const { t } = usePage()
+  const { t, site, openSite } = usePage()
   const { number, signed } = useFigures()
   const { writes, tasks } = useContentRights()
   const pages = rows.filter((row) => row.pageId)
@@ -405,13 +426,23 @@ function useColumns(
       icon: row.url ? 'eye' : 'pages',
       act: () => open(row),
     },
+    ...(writes && row.pageId && !unseen(row)
+      ? [
+          {
+            id: 'compare',
+            label: t('cmOpen'),
+            icon: 'checked' as const,
+            act: () => row.pageId && openSite(site, '/content', { coView: 'compare', url: row.pageId }),
+          },
+        ]
+      : []),
     ...(tasks && plannable(row) && row.pageId && !row.left
       ? [
           {
             id: 'plan',
             label: t('coPlan'),
             icon: 'plus' as const,
-            act: () => row.pageId && actions.plan(row.pageId),
+            act: () => row.pageId && actions.plan(row.pageId, row.careAction),
           },
         ]
       : []),
@@ -593,7 +624,11 @@ function List({
     setSelected(next)
   }
   const row = data.items.find((item) => rowId(item) === shown)
-  const look = (next: Opportunity) => show(rowId(next) === shown ? undefined : rowId(next))
+  const remember = useViewPosition(shown ? undefined : 'list')
+  const look = (next: Opportunity) => {
+    if (!shown) remember()
+    show(rowId(next) === shown ? undefined : rowId(next))
+  }
   const columns = useColumns(actions, open, look, selected, select, data.items)
   const sort = search.coSort ?? '-potential'
   const descending = sort.startsWith('-')
@@ -602,18 +637,25 @@ function List({
   useEffect(() => {
     if (page > last) change({ page: last > 1 ? last : undefined })
   }, [page, last])
-  const picked = [...selected.values()].flatMap((item) => (item.pageId ? [item.pageId] : []))
-  const planned = [...selected.values()].filter(plannable)
-  const done = () => setSelected(new Map())
+  const visible = new Map(data.items.map((item) => [rowId(item), item]))
+  const selection = [...selected].map(([id, item]) => visible.get(id) ?? item)
+  const picked = selection.flatMap((item) => (item.pageId ? [item.pageId] : []))
+  const planned = selection.filter(plannable)
+  // Only clear rows that were submitted and are still selected.
+  const done = (failed: Opportunity[] = []) => {
+    const keep = new Set(failed.map(rowId))
+    setSelected((now) => {
+      const next = new Map(now)
+      for (const [id, item] of selected) if (next.get(id) === item && !keep.has(id)) next.delete(id)
+      return next
+    })
+  }
   const only = planned.length === 1 && picked.length === 1 ? planned[0] : undefined
-  const plan = () =>
-    actions.planMany([...selected.values()], (failed) =>
-      setSelected(new Map(failed.map((item) => [rowId(item), item]))),
-    )
+  const plan = () => actions.planMany(selection, done)
   return (
     <section className="panel cx-list-card" ref={fit} aria-label={t('coChances')}>
       <Tools change={change} early={early} />
-      {actions.command.problem}
+      {!row && actions.command.problem}
       {agent.problem}
       <div className={'cx-split' + (row ? ' open' : '')}>
         <div className="cx-table">
@@ -654,7 +696,7 @@ function List({
               row={row}
               open={() => open(row)}
               actions={actions}
-              close={() => show(undefined)}
+              close={() => show((now) => (now === shown ? undefined : now))}
             />
           </aside>
         )}
@@ -683,9 +725,9 @@ function List({
           count={t('coSelected', { count: selected.size })}
           closeLabel={t('coDeselect')}
           moreLabel={t('coMore')}
-          close={done}
+          close={() => setSelected(new Map())}
           actions={[
-            ...(tasks && only?.pageId && agent.allowed
+            ...(tasks && only?.pageId && !only.careAction && agent.allowed
               ? [
                   {
                     id: 'agent',

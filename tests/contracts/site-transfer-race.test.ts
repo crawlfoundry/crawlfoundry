@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { OrganizationResult, TeamView } from '@crawlfoundry/contracts/organization'
 import { local } from '../../tools/local.ts'
+import { secret } from '../../tools/postgres.ts'
 import { expectProblem } from '../client.ts'
 import { featureClient, ok } from '../features.ts'
 import { account, claimed, inspect, move } from '../site-transfer.ts'
@@ -81,9 +83,12 @@ await test('open invitations stay with the former organization and never open th
       email,
       permission: { role: 'member', scope: 'site', level: 'read', billing: false, targets },
     })
-  await invite('mixed@example.test', [a, b])
+  const { invitation } = await invite('mixed@example.test', [a, b])
+  assert.ok(invitation)
+  await invite('only@example.test', [a])
   await invite('second@example.test', [b])
   const { site } = await move(source, target)
+  assert.notEqual(site, a)
   assert.deepEqual((await team(source)).invitations.map((i) => i.email).sort(), [
     'mixed@example.test',
     'second@example.test',
@@ -94,6 +99,7 @@ await test('open invitations stay with the former organization and never open th
   )
   assert.equal(rows.length, 2)
   assert.ok(rows.every(({ targets }) => !targets.includes(site)))
+  for (const row of rows) assert.deepEqual(row.targets, [b])
   // The former organization cannot arrange anything on the website any more.
   const group = await change({ action: 'addCustomer', name: 'Gärtnerei' })
   await expectProblem(
@@ -101,5 +107,27 @@ await test('open invitations stay with the former organization and never open th
       await source.current()
     ).request({ action: 'assign', workspaceId: site, customerId: group.customerId }, '/change'),
     404,
+  )
+
+  // The original link still works after restoration, only for the other website.
+  await ok(
+    await (await source.current()).request({ action: 'restore', kind: 'site', target: a }, '/closures'),
+  )
+  const joined = await fetch(t.origin + '/api/v1/invitations/register', {
+    method: 'POST',
+    headers: { origin: t.origin, 'content-type': 'application/json' },
+    body: JSON.stringify({ token: invitation.token, name: 'Greta', password: secret() }),
+  })
+  assert.deepEqual(await ok(joined), { organizationId: t.fixture.org })
+  const cookie = joined.headers
+    .getSetCookie()
+    .map((entry) => entry.split(';')[0])
+    .join('; ')
+  const dashboard = Dashboard.parse(
+    await ok(await fetch(t.origin + '/api/v1/dashboard', { headers: { cookie } })),
+  )
+  assert.deepEqual(
+    dashboard.sites.map((s) => s.workspaceId),
+    [b],
   )
 })

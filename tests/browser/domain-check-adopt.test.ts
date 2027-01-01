@@ -155,6 +155,8 @@ await test('taking over a domain promises stored lists only and names what is mi
   await promise.waitFor()
   await save.click()
   await visible('Nicht alles wurde übernommen')
+  assert.equal(await dialog.count(), 1)
+  await dialog.getByRole('status').waitFor()
   for (const [reason, rows] of [
     ['Auf der Website gelöscht', '2.000'],
     ['Einzelne Zeilen nicht mehr gespeichert', '1.000'],

@@ -29,6 +29,26 @@ await test('a page that turned noindex is not fixed and the series carries rule 
       assert.equal(matches, ruleComparable(earlier, later, rule), `${rule} ${earlier}→${later}`)
   })
 
+  await suite.test('missing inputs cannot clear a finding', async () => {
+    const { rows } = await t.admin.query<{ measured: boolean }>(
+      `SELECT data.rule_measured(k,f) AS measured FROM (VALUES
+         ('title_missing',NULL::jsonb),
+         ('security_headers','{"technical":{}}'::jsonb),
+         ('device_content_delta','{}'::jsonb),
+         ('render_script_error','{}'::jsonb),
+         ('render_script_error','{"render":{"why":"all","failure":"timeout"}}'::jsonb),
+         ('links_orphan','{"links":{}}'::jsonb)
+       ) checks(k,f)`,
+    )
+    assert.deepEqual(
+      rows.map((row) => row.measured),
+      Array(6).fill(false),
+    )
+    const clean = await t.admin.query<{ ok: boolean }>(
+      `SELECT data.rule_measured('render_script_error','{"render":{"why":"all","ms":0}}') AS ok`,
+    )
+    assert.equal(clean.rows[0]?.ok, true)
+  })
   const { a, owner } = t.fixture
   await using resources = new AsyncDisposableStack()
   const worker = await t.worker()
@@ -93,8 +113,14 @@ await test('a page that turned noindex is not fixed and the series carries rule 
   }
 })
 
-await test('the cloud quota counts planned audits of every website of the organization', async () => {
+await test('the cloud quota counts planned audits of every website of the organization', async (suite) => {
   await using t = await setup()
+  // On the last day of a month a daily audit has no run left in it.
+  const today = new Date()
+  suite.mock.timers.enable({
+    apis: ['Date'],
+    now: Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 15),
+  })
   const { a, b, owner } = t.fixture
   const svc = automationService(t.app)
   const same = await t.admin.query<{ same: boolean }>(

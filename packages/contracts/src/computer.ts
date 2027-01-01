@@ -69,6 +69,7 @@ export type ComputerView = z.infer<typeof ComputerView>
 export const IssueComputerCode = z.strictObject({
   program: ComputerProgram,
   language: ComputerLanguage,
+  allowScheduled: z.boolean().optional(),
 })
 export type IssueComputerCode = z.infer<typeof IssueComputerCode>
 // The command holds the one-time code. It is never stored or logged.
@@ -168,3 +169,99 @@ export type ComputerResult = z.infer<typeof ComputerResult>
 export const EndComputerRun = ComputerResult.extend({ generation: RunRef.shape.generation })
 export type EndComputerRun = z.infer<typeof EndComputerRun>
 export const ComputerEnded = z.strictObject({ ended: z.literal(true) })
+
+// The personal starter has no access to organization computers. Without a code the command opens it again.
+// The version of package.json, checked by tests/fast/ai-connect.test.ts.
+export const starterPath = '/starter-0.0.7.tgz'
+export function starterCommand(origin: string) {
+  return `npx --yes --allow-remote=all ${origin}${starterPath}`
+}
+export const StarterProblem = z.enum(['signed_out', 'limit', 'outdated', 'blocked', 'error'])
+export type StarterProblem = z.infer<typeof StarterProblem>
+export const StarterRef = z.strictObject({ id: z.uuid(), generation: z.int().positive() })
+export const StarterCode = z.strictObject({})
+// The pairing command includes the installation address twice.
+export const StarterPairing = ComputerCode.extend({ command: z.string().min(1).max(700) })
+export const StarterPair = z.strictObject({
+  keyHash: z.hex().length(64),
+  platform: ComputerPlatform,
+  release: z.literal(1),
+})
+export const StarterKey = z.strictObject({
+  expiresAt: at,
+  displayName: z
+    .string()
+    .max(400)
+    .regex(/^[^@]*$/)
+    .nullable(),
+})
+export const StarterView = z.strictObject({
+  reopenCommand: command.nullable(),
+  failures: z.array(
+    z.strictObject({
+      id: z.uuid(),
+      workspaceId: z.uuid(),
+      reason: z.enum(['cancelled', 'expired', 'interrupted', 'unavailable']),
+    }),
+  ),
+  enabled: z.boolean(),
+  device: z
+    .strictObject({
+      id: z.uuid(),
+      platform: ComputerPlatform,
+      seenAt: at,
+      expiresAt: at,
+      state: z.enum(['ready', 'working', 'offline', 'expired', ...StarterProblem.options]),
+    })
+    .nullable(),
+  orders: z.array(
+    StarterRef.extend({
+      organizationId: OrganizationId,
+      workspaceId: z.uuid(),
+      kind: z.enum(['chat', 'text']),
+      state: z.enum(['waiting', 'running']),
+      expiresAt: at,
+    }),
+  ),
+})
+export const StarterControl = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('remove'), id: z.uuid() }),
+  StarterRef.extend({ action: z.literal('cancel') }),
+])
+export const StarterTask = StarterRef.extend({
+  expiresAt: at,
+  system: ComputerOrder.shape.system,
+  input: ComputerOrder.shape.input,
+  request: z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('chat'), tools: ComputerOrder.shape.tools }),
+    z.strictObject({
+      kind: z.literal('text'),
+      schema: z.record(z.string(), z.unknown()),
+      tokens: z.int().min(1).max(2048),
+    }),
+  ]),
+})
+export type StarterTask = z.infer<typeof StarterTask>
+export const StarterEvent = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('chunk'), text: z.string().min(1).max(8000) }),
+  z.strictObject({
+    kind: z.literal('tool'),
+    name: ComputerCall.shape.name,
+    arguments: ComputerCall.shape.arguments,
+  }),
+  z.strictObject({ kind: z.literal('done'), result: z.record(z.string(), z.unknown()).nullable() }),
+  z.strictObject({ kind: z.literal('failed'), reason: StarterProblem }),
+])
+export type StarterEvent = z.infer<typeof StarterEvent>
+export const StarterMessage = z.discriminatedUnion('op', [
+  z.strictObject({ op: z.literal('wait'), problem: StarterProblem.nullable() }),
+  StarterRef.extend({ op: z.literal('check') }),
+  StarterRef.extend({ op: z.literal('event'), seq: z.int().positive().max(512), event: StarterEvent }),
+])
+export type StarterMessage = z.infer<typeof StarterMessage>
+export const StarterResponse = z.discriminatedUnion('op', [
+  z.strictObject({ op: z.literal('task'), task: StarterTask.nullable() }),
+  z.strictObject({ op: z.literal('stop') }),
+  z.strictObject({ op: z.literal('ack'), reply: ComputerReply.nullable() }),
+])
+export type StarterResponse = z.infer<typeof StarterResponse>

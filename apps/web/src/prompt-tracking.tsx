@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import { belongsTo } from '@crawlfoundry/contracts/documents'
 import { useSessionPage } from './context.ts'
 import type { Campaign } from './visibility-data.ts'
@@ -14,7 +15,7 @@ type Asked = {
 }
 type View = { asked: Asked; children: (track: Track) => ReactNode }
 
-function Adding({ asked, global = false, children }: View & { global?: boolean }) {
+function Adding({ asked, sites, children }: View & { sites?: WorkspaceOverview[] }) {
   const [open, setOpen] = useState(false)
   const { question, brand, market, language } = asked
   return (
@@ -22,7 +23,7 @@ function Adding({ asked, global = false, children }: View & { global?: boolean }
       {children(() => setOpen(true))}
       {open && (
         <AddPrompt
-          global={global}
+          sites={sites}
           text={question}
           preset={{ market, language, ...(brand && { brand }) }}
           close={() => setOpen(false)}
@@ -33,11 +34,14 @@ function Adding({ asked, global = false, children }: View & { global?: boolean }
 }
 
 function SiteTracking({ asked, writable, children }: View & { writable: boolean }) {
-  // The server searches for a part of the text, so the whole question is compared here.
+  // Match the whole question and its campaign, as when adding it.
   const known = useVisibility({ text: asked.question.slice(0, 200), tracked: true, page: 1 })
   const tracked = known.data?.questions.some(
     ({ body }) =>
-      body.text === asked.question && body.market === asked.market && body.language === asked.language,
+      body.text.trim().toLowerCase() === asked.question.trim().toLowerCase() &&
+      (!asked.brand || body.brand.trim().toLowerCase() === asked.brand.trim().toLowerCase()) &&
+      body.market === asked.market &&
+      body.language === asked.language,
   )
   if (tracked) return children('done')
   // Offered only once it is clear that the question is not tracked yet.
@@ -51,24 +55,21 @@ export function PromptTracking({
   asked,
   domain,
   tied,
+  sites,
   children,
-}: View & { domain: string | null; tied: boolean }) {
-  const { site, data } = useSessionPage()
+}: View & { domain: string | null; tied: boolean; sites: WorkspaceOverview[] }) {
+  const { site } = useSessionPage()
   if (tied)
     return site?.modules?.includes('visibility') ? (
-      <SiteTracking asked={asked} writable={site.canStart}>
+      <SiteTracking asked={asked} writable={sites.some((row) => row.workspaceId === site.workspaceId)}>
         {children}
       </SiteTracking>
     ) : (
       children(undefined)
     )
-  const own =
-    domain !== null &&
-    data.sites.some(
-      (row) => row.canStart && row.modules?.includes('visibility') && belongsTo(domain, row.domain),
-    )
-  return own ? (
-    <Adding asked={asked} global>
+  const own = sites.filter((row) => domain !== null && belongsTo(domain, row.domain))
+  return own.length ? (
+    <Adding asked={asked} sites={own}>
       {children}
     </Adding>
   ) : (

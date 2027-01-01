@@ -1,0 +1,321 @@
+/* The field in the top bar with its list. On a small screen a button opens both over the whole
+   screen, the field in the place of the top bar. */
+.search-bar {
+  position: relative;
+  width: 260px;
+  margin-inline: 4px;
+}
+.search-box {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 36px;
+  padding: 0 4px 0 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  background: var(--inset);
+  color: var(--sub);
+  cursor: text;
+  & > svg {
+    flex: none;
+    width: 16px;
+    height: 16px;
+  }
+  & > input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    min-height: 0;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: none;
+    box-shadow: none;
+    color: var(--fg);
+    font-size: 13.5px;
+    font-weight: 440;
+    text-overflow: ellipsis;
+  }
+  & > input::placeholder {
+    color: var(--sub);
+    opacity: 1;
+  }
+  & > .btn.icon-only {
+    width: 28px;
+    min-height: 28px;
+    color: var(--sub);
+  }
+  & > kbd {
+    flex: none;
+    margin-inline-end: 3px;
+    padding: 1px 6px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    font: inherit;
+    font-size: 11px;
+    line-height: 1.5;
+  }
+}
+.top-search:is(.open, :focus-within) .search-box {
+  border-color: var(--primary);
+  background: var(--surface);
+}
+.search-list {
+  position: absolute;
+  z-index: 1;
+  inset-inline-end: 0;
+  top: calc(100% + 8px);
+  width: 440px;
+  /* All rows fit every usual window. A very low one still reaches the last. */
+  max-height: calc(100dvh - var(--header));
+  padding: 6px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 16px 40px #0f1c3329;
+  & .nav-label {
+    padding: 9px 10px 4px;
+  }
+  & > p {
+    margin: 0;
+    padding: 9px 10px;
+    color: var(--sub);
+    font-size: 13.5px;
+    line-height: 1.45;
+  }
+  & > p .btn.link {
+    min-height: 0;
+    padding: 0;
+    font-size: inherit;
+  }
+  & > .loading {
+    justify-content: flex-start;
+    min-height: 38px;
+    padding-inline: 10px;
+    font-size: 13.5px;
+  }
+  /* The frame of the list is the frame of the problem. */
+  & > .panel {
+    border: 0;
+    background: none;
+    box-shadow: none;
+  }
+}
+[data-theme='dark'] .search-list {
+  box-shadow: 0 16px 40px #0009;
+}
+.btn.link.search-clear {
+  position: absolute;
+  top: 9px;
+  inset-inline-end: 16px;
+  min-height: 24px;
+  padding: 0;
+  color: var(--sub);
+  font-size: 12.5px;
+  &:hover:not(:disabled) {
+    color: var(--fg);
+  }
+}
+.search-ask {
+  margin-bottom: 2px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+  & svg,
+  & .search-verb {
+    color: var(--primary);
+  }
+  /* The verb follows the typed text. What is missing stands at the end of the row. */
+  & a:has(.search-verb) bdi {
+    flex: 0 1 auto;
+  }
+  & .search-detail {
+    flex: none;
+    margin-inline-start: auto;
+  }
+}
+.search-all {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  color: var(--sub);
+}
+.search-row {
+  position: relative;
+  & > a {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-height: 36px;
+    padding: 0 10px;
+    border-radius: 8px;
+    color: inherit;
+    font-size: 13.5px;
+    line-height: 1.4;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  & > a[aria-selected='true'] {
+    background: var(--hover);
+  }
+  & svg {
+    flex: none;
+    color: var(--sub);
+  }
+  & bdi {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  & b {
+    font-weight: 680;
+  }
+  /* Takes the place of the day while its row is chosen, so nothing moves. The day stays for a
+     screen reader. */
+  & > .btn.icon-only {
+    position: absolute;
+    top: 4px;
+    inset-inline-end: 4px;
+    width: 28px;
+    min-height: 28px;
+    opacity: 0;
+  }
+  &:has(> a[aria-selected='true']) > .btn {
+    opacity: 1;
+  }
+  &:has(> .btn):has(> a[aria-selected='true']) .search-detail {
+    opacity: 0;
+  }
+}
+.search-verb {
+  flex: none;
+  margin-inline-start: -7px;
+  font-weight: 560;
+}
+.search-detail {
+  flex: 0 1 auto;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--sub);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@container (max-width: 1199px) {
+  .search-bar {
+    width: 200px;
+  }
+  /* The longer words of the field need the room of its keys. */
+  .top-search[data-ask] kbd {
+    display: none;
+  }
+}
+/* What the top bar gives to the title of the page when it has no room, step by step (trail.tsx).
+   In use the field has its whole width again and covers what stands before it. */
+.top[data-tight] {
+  & .search-bar {
+    width: 156px;
+    height: 36px;
+  }
+  & [data-ask] .search-bar {
+    width: 172px;
+  }
+  & .top-search:is(.open, :focus-within) .search-box {
+    position: absolute;
+    z-index: 1;
+    inset: 0 0 auto auto;
+    width: 260px;
+  }
+  &:not([data-tight='1']) kbd {
+    display: none;
+  }
+  &:is([data-tight='2'], [data-tight='3']) .top-search:not([data-ask]) .search-bar {
+    width: 112px;
+  }
+  &:is([data-tight='3'], [data-tight='4']) .utilities > .desktop:first-child {
+    display: none;
+  }
+  &[data-tight='4'] {
+    & .top-search .search-bar {
+      width: 36px;
+    }
+    & .top-search:not(.open, :focus-within) .search-box {
+      justify-content: center;
+      padding: 0;
+      cursor: pointer;
+      & > input {
+        position: absolute;
+        inset: 0;
+        opacity: 0;
+        cursor: inherit;
+      }
+    }
+  }
+}
+@container (max-width: 1008px) {
+  .search-bar {
+    display: none;
+  }
+  .top-search.open > .search-bar {
+    position: absolute;
+    z-index: 1;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    width: auto;
+    margin: 0;
+    padding: 0 12px;
+    background: var(--surface);
+  }
+  .search-box {
+    flex: 1;
+    height: 40px;
+    & > input {
+      font-size: 16px;
+    }
+    & > .btn.icon-only {
+      width: 34px;
+      min-height: 34px;
+    }
+    & > kbd {
+      display: none;
+    }
+  }
+  /* Down to the lower edge of the screen, so nothing of the page shows through. */
+  .search-list {
+    top: calc(100% + 1px);
+    width: 100%;
+    height: calc(100dvh - var(--header) - 1px);
+    max-height: none;
+    padding: 6px 6px calc(82px + env(safe-area-inset-bottom));
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    overscroll-behavior: contain;
+  }
+  .search-row {
+    & > a {
+      min-height: 46px;
+      font-size: 14.5px;
+    }
+    & bdi {
+      padding-block: 5px;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+    &:has(> .btn) > a {
+      padding-inline-end: 48px;
+    }
+    & > .btn.icon-only {
+      top: 5px;
+      width: 36px;
+      min-height: 36px;
+      opacity: 1;
+    }
+    &:has(> .btn):has(> a[aria-selected='true']) .search-detail {
+      opacity: 1;
+    }
+  }
+}

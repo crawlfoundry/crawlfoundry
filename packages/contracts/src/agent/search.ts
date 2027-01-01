@@ -9,7 +9,7 @@ import {
 import { RuleLocale } from '../audit-export.ts'
 import { SavedInspection } from '../google.ts'
 import { IndexPageDetail } from '../index-monitor.ts'
-import { SearchDaily, Sitemap } from '../monitoring.ts'
+import { SearchAiPage, SearchAiSummary, SearchDaily, Sitemap } from '../monitoring.ts'
 import { ListRange, listOf, SearchTerm } from './common.ts'
 import { MeasuredSource, MeasuredSpan, performanceOf, Unmeasured } from './measurement.ts'
 
@@ -28,7 +28,10 @@ const Change = z.strictObject({
   ctr: z.number().nullable(),
   position: z.number().nullable(),
 })
-export const SearchPerformance = z.union([performanceOf(Figures, Change), Unmeasured])
+export const SearchPerformance = z.union([
+  performanceOf(Figures, Change).extend({ searchAi: SearchAiSummary.optional() }),
+  Unmeasured,
+])
 export type SearchPerformance = z.infer<typeof SearchPerformance>
 
 const last = { last: MeasuredSpan.optional() }
@@ -42,6 +45,7 @@ const about = {
   limited: z.boolean(),
 }
 const Row = Figures.extend({
+  searchAi: SearchAiPage.optional(),
   query: z.string().nullable(),
   page: z.string().nullable(),
   before: Figures.nullable(),
@@ -197,6 +201,7 @@ export type SearchByPage = z.infer<typeof SearchByPage>
 
 // What one page earns in search and with which queries, the most clicked first.
 export const PageSearch = z.strictObject({
+  searchAi: SearchAiPage.optional(),
   source: MeasuredSource,
   period: Window,
   ...Figures.shape,

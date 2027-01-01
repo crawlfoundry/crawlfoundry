@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { KeywordLink } from './keywords.ts'
 import { Revision, WorkspaceId } from './access.ts'
 import { Answer, DocumentId, Prompt } from './documents.ts'
 import {
@@ -44,7 +45,7 @@ export const MeasuredAssistant = z.strictObject({
   answers: count,
 })
 export type MeasuredAssistant = z.infer<typeof MeasuredAssistant>
-const assistants = z.array(MeasuredAssistant).max(100)
+const assistants = z.array(MeasuredAssistant)
 
 const { shape } = Measurements
 export const measuredHead = {
@@ -165,9 +166,9 @@ export const MeasuredSource = z.strictObject({
         question: Prompt.shape.text.nullable(),
         // Answers to it in this measurement.
         of: count,
-        answers: z
-          .array(z.strictObject({ id: DocumentId, assistant: AssistantKey, cited: z.boolean() }))
-          .max(100),
+        answers: z.array(
+          z.strictObject({ id: DocumentId, assistant: AssistantKey, cited: z.boolean() }),
+        ),
       }),
     )
     .max(100),
@@ -301,6 +302,7 @@ export const MeasuredCell = z.strictObject({
 })
 export type MeasuredCell = z.infer<typeof MeasuredCell>
 export const MeasuredQuestion = z.strictObject({
+  keyword: KeywordLink.optional(),
   prompt: DocumentId,
   version: Revision,
   question: Prompt.shape.text,
@@ -315,7 +317,7 @@ export const MeasuredQuestion = z.strictObject({
   mentionedPercent: percent.nullable(),
   // In percentage points against the comparison.
   change: points,
-  cells: z.array(MeasuredCell).max(100),
+  cells: z.array(MeasuredCell),
   points: z.array(z.strictObject({ ...step, mentioned: count })).max(measurementLimit),
 })
 export type MeasuredQuestion = z.infer<typeof MeasuredQuestion>
@@ -333,7 +335,7 @@ export const MeasuredQuestions = z.strictObject({
       z.strictObject({
         id: MeasurementId,
         at: time,
-        answers: z.array(z.strictObject({ assistant: AssistantKey, ...place })).max(100),
+        answers: z.array(z.strictObject({ assistant: AssistantKey, ...place })),
       }),
     )
     .max(measurementLimit)

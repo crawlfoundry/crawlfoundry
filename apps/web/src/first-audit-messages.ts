@@ -93,8 +93,8 @@ export const firstAuditMessages = {
     'We verify ownership before each audit. The schedule continues after sign-out. Missed slots expire after five minutes. Revocation stops the entire series.',
   ],
   faPlanConfirm: [
-    'Ich bin Inhaber dieser Website und erlaube die öffentlichen Abrufe für alle hier geplanten Termine.',
-    'I own this site and authorize public requests for all audits in this schedule.',
+    'Ich bin Inhaber dieser Website und erlaube die öffentlichen Abrufe für alle hier geplanten Termine, einschließlich bis zu {limit} Dateiabrufen je Termin.',
+    'I own this site and authorize public requests for all audits in this schedule, including up to {limit} file requests per audit.',
   ],
   faPlanGuide: [
     'Für wiederkehrende Prüfungen wähle mit {option} einen Rhythmus. Die Freigabe gilt stündlich bis zu einem Tag, täglich bis zu sieben Tage und wöchentlich bis zu 28 Tage. Bestätige danach die Termine hier.',
@@ -151,20 +151,20 @@ export const firstAuditMessages = {
   ],
   faSitemap: ['Bei Bedarf Seiten aus /sitemap.xml ergänzen', 'Use pages from /sitemap.xml if needed'],
   faSitemapInfo: [
-    'Wenn die Startseite zu wenige interne Links enthält, lesen wir die Sitemap und bis zu zwei darin genannte XML-Dateien derselben Website. Das Seitenlimit bleibt gleich.',
-    'If the homepage has too few internal links, we read the sitemap and up to two XML files it lists on this site. The page limit stays the same.',
+    'Nach der Startseite haben interne Links Vorrang. Wir ergänzen Seiten aus den Sitemaps der Website und lesen je nach Seitenlimit bis zu 500 untergeordnete Sitemaps.',
+    'After the homepage, internal links take priority. We add sitemap pages and read up to 500 child sitemaps depending on the page limit.',
   ],
   faCrawlMode: ['Seiten finden über', 'Find pages through'],
   faCrawlLinks: ['Interne Links', 'Internal links'],
   faCrawlSitemap: ['Nur die Sitemap', 'Sitemap only'],
   faCrawlList: ['Eigene URL-Liste', 'Your own URL list'],
   faCrawlLinksHint: [
-    'Wir folgen internen Links ab der Startseite. Bremst die Website stark, prüfen wir langsamer, dann nur noch Sitemap-Seiten, und nennen den Grund für fehlende Seiten.',
-    'We follow internal links from the homepage. If the site slows us down, we check more slowly, then only sitemap pages, and name the reason for any missing pages.',
+    'Ab der Startseite haben interne Links Vorrang. Wir ergänzen Seiten aus Sitemaps und lesen je nach Seitenlimit bis zu 500 untergeordnete Sitemaps. Bremst die Website stark, prüfen wir nur noch gelistete Seiten.',
+    'From the homepage, internal links take priority. We add sitemap pages and read up to 500 child sitemaps depending on the page limit. If the site keeps slowing us down, we check only listed pages.',
   ],
   faCrawlSitemapHint: [
-    'Wir prüfen nur Seiten aus /sitemap.xml und bis zu zwei darin genannten XML-Dateien dieser Website, ohne Links zu folgen. Gut für Websites, die schnelle Abrufe begrenzen.',
-    'We check only pages from /sitemap.xml and up to two XML files it lists on this site, without following links. Useful for sites that limit fast requests.',
+    'Wir prüfen die Startseite und danach nur Seiten aus den Sitemaps der Website. Je nach Seitenlimit lesen wir bis zu 500 untergeordnete Sitemaps.',
+    'We check the homepage and then only pages from its sitemaps. We read up to 500 child sitemaps depending on the page limit.',
   ],
   faCrawlListHint: [
     'Eine URL oder ein Pfad pro Zeile, höchstens {limit}. Nur Adressen dieser Website. Wir prüfen genau diese Seiten und folgen keinen Links.',
@@ -200,8 +200,8 @@ export const firstAuditMessages = {
     '{limit, plural, one {Up to # additional file request} other {Up to # additional file requests}} · €0',
   ],
   faAssetsInfo: [
-    'Nur für diesen Lauf prüfen wir für bis zu {limit} ausgewählte lokale Bild-, CSS- und JavaScript-Pfade dieser Website den HTTP-Status mit je einem GET-Abruf. Weiterleitungen verfolgen wir nicht und Inhalte speichern wir nicht. Dafür können zusätzliche Abgleiche mit der robots.txt nötig sein. Es werden keine Fremdanbieter genutzt und nichts gekauft.',
-    'For this run only, we check the HTTP status of up to {limit} selected local image, CSS and JavaScript paths on this site with one GET request each. We do not follow redirects or store contents. This may require additional robots.txt checks. No third-party services or purchases are involved.',
+    'In diesem Lauf prüfen wir die Erreichbarkeit und gemeldete Größe von bis zu {limit} Bildern, Stilvorlagen und Skripten dieser Website. Weiterleitungen verfolgen wir nicht und Inhalte speichern wir nicht. Dafür können zusätzliche Abgleiche mit der robots.txt nötig sein. Es werden keine Fremdanbieter genutzt und nichts gekauft.',
+    'For this run, we check availability and reported size for up to {limit} images, stylesheets and scripts on this website. We do not follow redirects or store contents. This may require additional robots.txt checks. No third-party services or purchases are involved.',
   ],
   faAssetsConfirm: [
     'Ich bin Inhaber dieser Website und erlaube den öffentlichen Abruf und bis zu {limit} zusätzliche Dateiabrufe für diese Prüfung.',

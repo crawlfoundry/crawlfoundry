@@ -2,12 +2,89 @@
 // zone of the schedule, wherever the browser is.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { SaveSchedule } from '@crawlfoundry/contracts/schedules'
-import { accessibility, stepsFit, verifyLayout } from './checks.ts'
+import { Client } from 'pg'
+import { SaveSchedule, SchedulePreviewInput } from '@crawlfoundry/contracts/schedules'
+import { accessibility, stepsFit, verifyLayout, windowEverywhere } from './checks.ts'
 import { product } from './product.ts'
 
 // Written only with CF_SHOTS.
 const folder = '.agent-work/staging/browser/'
+
+await test('a scheduled list needs valid paths and the saved list matches the preview', async () => {
+  await using p = await product()
+  const { page, site, dialog, accept, click, clean } = p
+  const db = new Client({ connectionString: site.urls.migrate })
+  await db.connect()
+  try {
+    await db.query(
+      "UPDATE app.workspace SET offline=true,origin=NULL,domain='garten.auditfixture' WHERE id=$1",
+      [site.fixture.a],
+    )
+  } finally {
+    await db.end()
+  }
+  await page.goto(site.origin + '/jobs/schedules')
+  await click('Neuer Zeitplan')
+  await dialog.getByRole('combobox', { name: 'Website', exact: true }).selectOption(site.fixture.a)
+  await dialog
+    .getByRole('combobox', { name: 'Werkzeug', exact: true })
+    .selectOption({ label: 'Site Audit' })
+  await dialog.getByLabel('Name des Zeitplans').fill('Meine Liste')
+  await accept('Weiter')
+  await windowEverywhere(page, 'zeitplan-ordner')
+  await dialog.getByRole('combobox', { name: 'Prüfmodus' }).selectOption('list')
+  await dialog.getByLabel('Seitenlimit', { exact: true }).fill('2')
+  const urls = dialog.getByLabel('Bis zu 200 Pfade, einer pro Zeile')
+  await urls.fill('/eins\n/zwei\n/drei')
+  await dialog.getByRole('button', { name: 'Weiter', disabled: true }).waitFor()
+  // The list takes the whole width of its window.
+  const wide = await dialog.locator('.auto-fields', { has: page.locator('textarea') }).boundingBox()
+  assert.equal((await urls.boundingBox())?.width, wide?.width)
+  await windowEverywhere(page, 'zeitplan-liste-limit')
+  await urls.fill('/eins\n/zwei')
+  await accessibility(page)
+  const preview = page.waitForRequest((request) => {
+    if (!request.url().endsWith('/automation/preview')) return false
+    const { scope } = SchedulePreviewInput.parse(request.postDataJSON())
+    return scope?.kind === 'audit' && scope.mode === 'list' && scope.assets === false
+  })
+  await dialog.getByLabel('Bis zu 500 Dateien je Lauf prüfen').uncheck()
+  const choice = SchedulePreviewInput.parse((await preview).postDataJSON()).scope
+  assert.deepEqual(choice, {
+    kind: 'audit',
+    mode: 'list',
+    urls: ['/eins', '/zwei'],
+    maxPages: 2,
+    assets: false,
+  })
+  await accept('Weiter')
+  const sent = page.waitForRequest((request) => request.url().endsWith('/automation/save'))
+  await dialog.getByRole('button', { name: /^Zeitplan aktivieren/, disabled: false }).click()
+  assert.partialDeepStrictEqual(SaveSchedule.parse((await sent).postDataJSON()), { scope: choice })
+  await dialog.waitFor({ state: 'detached' })
+
+  // Earlier clients could store the default sitemap choice explicitly.
+  const legacy = new Client({ connectionString: site.urls.migrate })
+  await legacy.connect()
+  try {
+    await legacy.query(
+      `UPDATE jobs.automation_schedule
+       SET scope='{"kind":"audit","mode":"standard","maxPages":2,"sitemap":true,"assets":false}'
+       WHERE workspace_id=$1 AND name='Meine Liste'`,
+      [site.fixture.a],
+    )
+  } finally {
+    await legacy.end()
+  }
+  await page.reload()
+  const row = page.getByRole('row').filter({ hasText: 'Meine Liste' })
+  await row.getByRole('button', { name: 'Zeitplan bearbeiten' }).click()
+  await accept('Weiter')
+  await dialog.getByLabel('Seitenlimit', { exact: true }).fill('1')
+  await accept('Weiter')
+  await dialog.getByLabel('Seitenlimit', { exact: true }).waitFor({ state: 'hidden' })
+  clean()
+})
 
 await test('watching is set up with its limits and costs nothing', async () => {
   await using p = await product()

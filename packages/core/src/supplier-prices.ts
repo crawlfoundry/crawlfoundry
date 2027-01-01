@@ -91,15 +91,23 @@ type DiscoveryPrices = Pick<DiscoveryQuote, 'lines' | 'externalUsd' | 'eurPerUsd
 // These name the euros already.
 export function balanceMarket(quote: MarketQuote): MarketQuote {
   const shown = { ...quote }
+  if (quote.maximumCents && !quote.simulated && quote.payer !== 'wallet') shown.payer = 'connect'
   delete shown.pricing
   return shown
 }
 export const balanceDiscovery = <T extends DiscoveryPrices>(quote: T): T => ({
   ...quote,
+  ...('payer' in quote &&
+    quote.payer === 'operator' &&
+    'kind' in quote &&
+    quote.kind !== 'fanout' && {
+      payer: 'connect',
+    }),
   ...(quote.externalUsd !== null && { lines: [], externalUsd: null, eurPerUsd: null }),
 })
 export const balanceArea = (quote: AreaQuote): AreaQuote => ({
   ...quote,
+  channel: quote.channel === 'selfhost' && !quote.simulated ? 'connect' : quote.channel,
   ...{ externalUsd: null, totalExternalUsd: null, breakdown: null },
 })
 

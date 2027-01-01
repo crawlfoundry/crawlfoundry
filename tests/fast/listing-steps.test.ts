@@ -103,6 +103,7 @@ await test('only stated attributes and distinct open minutes enter the compariso
       { day: 'monday', open: '01:00', close: '03:00' },
     ],
   }
+  assert.deepEqual(openDays({ ...late, hours: late.hours.slice(0, 1) }), ['monday', 'sunday'])
   assert.equal(profileDetails(late).weeklyHours, 4.5)
   assert.deepEqual(comparedAttributes([late, null, full, late]), ['parking'])
 })

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Page } from 'playwright'
 import { product } from './product.ts'
-import { accessibility, verifyLayout } from './checks.ts'
+import { accessibility, verifyLayout, windowEverywhere } from './checks.ts'
 import { resultPages } from './result-pages-fixture.ts'
 
 const shots = '.agent-work/staging/result-pages/'
@@ -197,8 +197,11 @@ await test('result pages: the own page beside the first ten results', async () =
   await page.goto(base + '/hochbeet%20bausatz/compare' + place)
   await main.getByText('Welche Seite vergleichen?').waitFor()
   await main.getByRole('button', { name: 'Seite wählen' }).click()
-  await dialog.getByRole('button', { name: 'Vergleichen · /hochbeete/', exact: true }).click()
-  await main.getByText('Deine Seite, nicht unter den Treffern').waitFor()
+  const own = dialog.getByRole('button', { name: 'Vergleichen · /hochbeete/', exact: true })
+  await own.waitFor()
+  await windowEverywhere(page, 'own page')
+  await own.click()
+  await main.getByText('Deine Seite, kein Platz gefunden').waitFor()
   assert.equal(await table.locator('tbody tr').last().getAttribute('class'), 'row-marked')
 
   // Nothing looked up yet: the purchase with its price comes first.

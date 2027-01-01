@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { ReportRecipients, SendReport } from '@crawlfoundry/contracts/shared-reports'
 import { ConnectResult } from '@crawlfoundry/contracts/sources'
+import { createTask } from '@crawlfoundry/core/task-work'
 import { Client } from 'pg'
 import { featureClient, ok } from '../features.ts'
 import { analyticsFixture } from '../tracking.ts'
 import { verifyLayout, windowFits, windowSizes } from './checks.ts'
+import { catchPrint } from './export-pages.ts'
 import { product } from './product.ts'
 
 const folder = '.agent-work/staging/browser'
@@ -26,11 +29,20 @@ await test('a report is created from stored data and opens through its public li
   )
 
   await page.setViewportSize({ width: 1568, height: 782 })
+  // PDF attachments require the site's own mail server.
+  await page.route('**/report-builder/recipients', async (route) => {
+    const response = await route.fetch()
+    const recipients = ReportRecipients.parse(await response.json())
+    await route.fulfill({ response, json: { ...recipients, way: 'smtp' } })
+  })
   await page.goto(root)
   const board = page.getByRole('list', { name: 'Datenstand der Quellen' })
   await board.waitFor()
   assert.equal(await board.getByRole('listitem').count(), 8)
 
+  await page.route('**/report-builder/files', async (route) =>
+    route.fulfill({ response: await route.fetch(), json: { formats: ['pdf', 'html'] } }),
+  )
   await page.getByRole('button', { name: 'Bericht erstellen', exact: true }).first().click()
   const dialog = page.getByRole('dialog')
   await dialog.waitFor()
@@ -71,20 +83,32 @@ await test('a report is created from stored data and opens through its public li
   await seen('bericht-2-abschnitte')
   await next.click()
   await dialog.getByLabel('E-Mail-Adresse').waitFor()
+  const pdf = dialog.getByLabel('PDF anhängen')
+  assert.equal(await pdf.isChecked(), false)
+  await pdf.check()
   await seen('bericht-3-versand')
   // Once saved, a failed mail must not reopen editable choices for the frozen report.
   await page.route('**/report-delivery/send/*', (route) => route.abort(), { times: 1 })
   await dialog.getByLabel('E-Mail-Adresse').fill('report@kunde.example')
   await dialog.getByLabel('E-Mail-Adresse').press('Enter')
+  const request = page.waitForRequest('**/report-delivery/send/*')
   await dialog.getByRole('button', { name: 'Erstellen und an 1 senden' }).click()
+  assert.equal(SendReport.parse((await request).postDataJSON()).pdf, true)
   await dialog.getByRole('button', { name: 'Erneut versuchen' }).waitFor()
   assert.equal(await dialog.getByRole('button', { name: 'Zurück', exact: true }).count(), 0)
   await dialog.getByRole('button', { name: 'Nur Link', exact: true }).click()
+  assert.equal(await pdf.count(), 0)
   await dialog.getByRole('button', { name: 'Bericht erstellen', exact: true }).click()
   await visible('Bericht erstellt')
   await seen('bericht-erstellt')
   const link = await page.getByLabel('Berichtslink', { exact: true }).inputValue()
   assert.match(link, /\/r\/[\w-]+#[\w-]+$/)
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined })
+  })
+  await dialog.getByRole('button', { name: 'Kopieren', exact: true }).click()
+  await dialog.getByText('Bitte von Hand kopieren').waitFor()
+  assert.equal(await dialog.getByLabel('Berichtslink', { exact: true }).inputValue(), link)
 
   await click('Bericht öffnen')
   await page.getByRole('main').getByRole('article').waitFor()
@@ -200,5 +224,87 @@ await test('a site audit alone is enough for a report, and the window names what
   await dialog.getByRole('button', { name: 'Bericht erstellen', exact: true }).click()
   await dialog.waitFor({ state: 'detached' })
   await preview.getByRole('heading', { name: 'Site Audit' }).waitFor()
+  await page.evaluate(catchPrint)
+  await page.getByRole('button', { name: 'Mit internen Quellen drucken' }).click()
+  await page.locator('html[data-printed]').waitFor()
+  await page.emulateMedia({ media: 'print' })
+  await preview.getByRole('heading', { name: 'Site Audit' }).waitFor()
+  const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true })
+  assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
+  assert.match(pdf.toString('latin1'), /\/Type\s*\/Page\b/)
   p.clean()
+})
+
+await test('mail setup keeps the report layout and returns to delivery in the same window', async () => {
+  const { providers } = analyticsFixture()
+  await using p = await product(providers, undefined, undefined, { open: false })
+  const { site, page } = p
+  const owner = await featureClient(site, 'owner')
+  ConnectResult.parse(
+    await ok(
+      await owner.call('sources/connect', { request: randomUUID(), input: { provider: 'tracking' } }),
+    ),
+  )
+  await using resources = new AsyncDisposableStack()
+  const admin = new Client({ connectionString: site.urls.migrate })
+  await admin.connect()
+  resources.defer(() => admin.end())
+  await admin.query('UPDATE app.installation SET operator_id=$1', [site.fixture.owner.subject])
+  await page.goto(site.origin + '/#/berichte?site=' + site.fixture.a)
+  await page.getByRole('button', { name: 'Bericht erstellen', exact: true }).first().click()
+  const box = page.getByRole('dialog')
+  const button = (name: string) => box.getByRole('button', { name, exact: true })
+  await box.locator('.rs-preview').getByRole('article').waitFor()
+  await button('Karten').click()
+  const frame = await box.elementHandle()
+  await button('Weiter').click()
+  await button('Weiter').click()
+  await button('Eigener Mailserver').waitFor()
+  const size = await box.boundingBox()
+  await button('Eigener Mailserver').click()
+  await box.locator('.dialog-page.guide').waitFor()
+  assert.equal(await page.locator('dialog[open]').count(), 1)
+  assert.deepEqual(await box.boundingBox(), size)
+  await page.keyboard.press('Escape')
+  await button('Eigener Mailserver').waitFor()
+  assert.ok(await frame.evaluate((node) => node === document.querySelector('dialog[open]')))
+  await button('Zurück').click()
+  await button('Zurück').click()
+  assert.equal(await button('Karten').getAttribute('aria-pressed'), 'true')
+  p.clean()
+})
+
+await test('work can be removed and restored in the create dialog', async () => {
+  await using p = await product(undefined, undefined, undefined, { open: false })
+  const { site, page, screens } = p
+  const { a, editor } = site.fixture
+  await createTask(site.db, editor, a, {
+    from: 'free',
+    task: {
+      goal: 'Private Alice',
+      rationale: 'Agent Bob 45 EUR',
+      pages: ['https://garten.example/garten/'],
+    },
+  })
+  await page.goto(site.origin + '/#/berichte?site=' + a)
+  const main = page.getByRole('main')
+  const article = main.getByRole('article')
+  await article.getByRole('heading', { name: 'Erledigte Arbeit', exact: true }).waitFor()
+  await article.getByText('/garten/', { exact: true }).first().waitFor()
+  assert.doesNotMatch(await article.innerText(), /Alice|Bob|EUR/)
+  await main.getByRole('button', { name: 'Bericht erstellen', exact: true }).last().click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Weiter', exact: true }).click()
+  const choice = dialog.getByRole('checkbox', { name: 'Erledigte Arbeit', exact: true })
+  await choice.uncheck()
+  assert.equal(await choice.isChecked(), false)
+  const back = dialog.getByRole('button', { name: 'Zurück', exact: true })
+  await back.click()
+  await dialog.getByText('/garten/', { exact: true }).waitFor({ state: 'detached' })
+  await dialog.getByRole('button', { name: 'Weiter', exact: true }).click()
+  await choice.check()
+  await screens('reports-work')
+  await windowFits(page, 'work')
+  await back.click()
+  await dialog.getByRole('article').getByText('Nächster Schritt', { exact: true }).first().waitFor()
 })

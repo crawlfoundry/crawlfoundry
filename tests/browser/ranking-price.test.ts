@@ -98,7 +98,13 @@ await test('ranking purchases need the displayed preview or explicit confirmatio
       })
     assert.equal(await outcome(), 'review')
     const facts = (await dialog.innerText()).replace(/\s+/g, ' ')
-    for (const text of ['Messung · 1 × 0,0331 €', '0,04 €', 'höchstens', 'Guthaben von', '48,20 €'])
+    for (const text of [
+      'Messung · 1 zu 33,10 € je 1.000',
+      '0,04 €',
+      'höchstens',
+      'Guthaben von',
+      '48,20 €',
+    ])
       assert.ok(facts.includes(text), text)
     assert.ok(!facts.includes('USD'))
   })

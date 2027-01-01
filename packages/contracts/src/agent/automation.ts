@@ -4,6 +4,7 @@ import {
   AutomationRunStatus,
   MetricsScopeConfig,
   NotificationBundling,
+  GivenRhythmChange,
   NotificationChannel,
   NotificationThreshold,
   RhythmChange,
@@ -56,6 +57,7 @@ const ids = z.array(Id).min(1).max(100)
 // One flat choice instead of one shape per kind. A field of another kind is refused. Every
 // character here is read by a model in each conversation, so only what a name leaves open is told.
 const paidScope = {
+  lostLinks: z.boolean().optional().describe('Buy lost links only if the referring list is cut.'),
   keywords: z
     .enum(['all', 'starred', 'tag', 'selected'])
     .optional()
@@ -73,7 +75,7 @@ const paidScope = {
   providers: z.array(VisibilityProvider).min(1).max(runProviderLimit).optional(),
 }
 const paidFields =
-  'rankings: keywords, tag, keywordIds, depth, device, market. keywords: olderThanDays, market. ai_visibility: questionIds, providers.'
+  'backlinks: lostLinks. rankings: keywords, tag, keywordIds, depth, device, market. keywords: olderThanDays, market. ai_visibility: questionIds, providers.'
 const PaidScope = z.strictObject(paidScope).describe(`Fields by kind. ${paidFields}`)
 export const ScheduleScope = z
   .strictObject({
@@ -81,15 +83,24 @@ export const ScheduleScope = z
     mode: z
       .enum(['standard', 'render', 'sitemap', 'list', 'sample'])
       .optional()
-      .describe('render runs scripts, list crawls urls.'),
+      .describe(
+        'standard follows links, sitemap uses the homepage and sitemap, list only urls. render and sample cannot be scheduled.',
+      ),
+    sitemap: z.boolean().optional().describe('Must agree with mode and maxPages.'),
+    render: z.boolean().optional().describe('Only false is supported. Omit for automatic sampling.'),
     maxPages: z.int().min(1).max(5000).optional(),
+    assets: z.boolean().optional().describe('Check up to 500 local files per audit.'),
     include: z.array(text.trim().min(1).max(200)).max(20).optional().describe('Only these paths.'),
     exclude: z.array(text.trim().min(1).max(200)).max(20).optional(),
-    urls: z.array(text.trim().min(1).max(500)).max(200).optional(),
+    urls: z
+      .array(text.trim().min(1).max(500))
+      .max(200)
+      .optional()
+      .describe('Distinct local paths for list only. No include or exclude. At most maxPages.'),
     reportId: Id.optional(),
   })
   .describe(
-    `Fields by kind. audit: mode, maxPages, include, exclude, urls. reports: reportId, required. ${paidFields}`,
+    `Fields by kind. audit: mode, maxPages, assets, include, exclude, urls, sitemap, render. reports: reportId, required. ${paidFields}`,
   )
 export type ScheduleScope = z.infer<typeof ScheduleScope>
 
@@ -99,7 +110,7 @@ export type AlertOn = z.infer<typeof AlertOn>
 export const AlertMetric = Metric
 const alert = {
   on: AlertOn.describe(
-    'finished, failed, budget_low (80% of a limit used), or with value a change since the run before. rankings: rank_drop (places of one keyword), top10_lost, target_changed (keywords showing another page than chosen), visibility_drop (percentage points). backlinks: links_lost (strong domains). audit: errors_min, score_drop. search_console: index_dropped (pages). ai_visibility: mentions_drop, voice_drop (percentage points), citations_lost (own pages). watch: clicks_drop, visits_drop (percent in 7 days), measurement_stopped (days), local_found_drop, local_top3_drop (percentage points), tasks_waiting.',
+    'finished, failed, budget_low (80% of a limit used), or with value a change since the run before. rankings: rank_drop (places of one keyword), top10_lost, target_changed (keywords showing another page than chosen), visibility_drop (percentage points). backlinks: links_lost, links_gained (important referring domains, gains need two complete lists). audit: errors_min, score_drop. search_console: index_dropped (pages). ai_visibility: mentions_drop, voice_drop (percentage points), citations_lost (own pages). watch: clicks_drop, visits_drop (percent in 7 days), measurement_stopped (days), local_found_drop, local_top3_drop (percentage points), tasks_waiting.',
   ),
   value: z
     .number()
@@ -121,9 +132,16 @@ export type NewAlert = z.infer<typeof NewAlert>
 // What the paid kinds can tell. Each call costs a model every character, so the others stay out.
 const PaidAlertOn = AlertOn.extract([
   ...(['finished', 'failed', 'budget_low', 'rank_drop', 'top10_lost', 'target_changed'] as const),
-  ...(['visibility_drop', 'links_lost', 'mentions_drop', 'voice_drop', 'citations_lost'] as const),
+  ...([
+    'visibility_drop',
+    'links_lost',
+    'links_gained',
+    'mentions_drop',
+    'voice_drop',
+    'citations_lost',
+  ] as const),
 ]).describe(
-  'finished, failed, budget_low, or with value a change since the run before. rankings: rank_drop (places of one keyword), top10_lost, target_changed (keywords showing another page than chosen), visibility_drop (percentage points). backlinks: links_lost (strong domains). ai_visibility: mentions_drop, voice_drop (percentage points), citations_lost (own pages).',
+  'finished, failed, budget_low, or with value a change since the run before. rankings: rank_drop (places of one keyword), top10_lost, target_changed (keywords showing another page than chosen), visibility_drop (percentage points). backlinks: links_lost, links_gained (important referring domains, gains need two complete lists). ai_visibility: mentions_drop, voice_drop (percentage points), citations_lost (own pages).',
 )
 // One list for both, so a tool describes it once.
 const AlertEdit = NewAlert.partial().extend({
@@ -141,7 +159,7 @@ export const ScheduleAlert = z.strictObject({
 })
 export type ScheduleAlert = z.infer<typeof ScheduleAlert>
 
-const rhythm = describedBy(RhythmChange, 'schedules_save', 'rhythm').describe(
+const rhythm = describedBy(GivenRhythmChange, 'schedules_save', 'rhythm').describe(
   'Only what differs. Usual: Mondays (1) at 06:00 Europe/Berlin, watch daily, keywords monthly.',
 )
 const Limits = z.strictObject({
@@ -175,7 +193,7 @@ const row = {
   nextAt: Instant.nullable(),
   expectedRunCents: Cents.nullable(),
   missing: Schedule.shape.missing,
-  spentMonthCents: Cents,
+  spentMonthCents: Cents.nullable(),
   limits: Limits,
   // Null without the right to read the area it measures.
   last: z
@@ -246,18 +264,18 @@ const date = {
   kind: ScheduleKind,
   name: text,
   state: z.enum(['planned', 'completed', 'failed', 'blocked', 'paused']),
-  expectedCents: Cents,
+  expectedCents: Cents.nullable(),
 }
 export const ScheduleCalendar = z.strictObject({
   from: Day,
   to: Day,
-  expectedCents: Cents,
+  expectedCents: Cents.nullable(),
   items: z.array(z.strictObject(date)),
 })
 export const OrganizationScheduleCalendar = z.strictObject({
   from: Day,
   to: Day,
-  expectedCents: Cents,
+  expectedCents: Cents.nullable(),
   items: z.array(z.strictObject({ siteId: Id, domain: text, ...date })),
 })
 
@@ -266,9 +284,9 @@ export const ScheduleBudgetInput = z.strictObject({
 })
 const amounts = {
   schedules: count,
-  spentCents: Cents,
+  spentCents: Cents.nullable(),
   // Dates still to come this month at the expected price.
-  plannedCents: Cents,
+  plannedCents: Cents.nullable(),
   // Null as soon as one of them has no limit.
   limitCents: Cents.nullable(),
   freeCents: Cents.nullable(),
@@ -369,6 +387,7 @@ export const PreviewedSchedule = z.strictObject({
     runs: count.nullable(),
     // Keywords, questions or domains of one run.
     items: count,
+    linkLists: SchedulePreview.shape.expected.shape.linkLists,
     // Without a second measurement, which a run holds back but rarely needs.
     expectedRunCents: Cents,
     expectedThisMonthCents: Cents,

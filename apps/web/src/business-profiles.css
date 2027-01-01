@@ -254,12 +254,10 @@ dialog:has(.lp-answer) {
 }
 .lp-answer {
   display: grid;
-  gap: 16px;
+  gap: 12px;
   & > section {
     display: grid;
     gap: 10px;
-    max-height: 200px;
-    overflow-y: auto;
     padding: 14px;
     border: 1px solid var(--line);
     border-radius: var(--control);
@@ -332,6 +330,11 @@ dialog:has(.lp-answer) {
   & .btn {
     flex: none;
   }
+  & .lp-suggest-ways {
+    display: flex;
+    flex: none;
+    gap: 8px;
+  }
   /* The reference of an error stands in the line, not as a row of its own. */
   & p .btn {
     display: inline;
@@ -340,25 +343,24 @@ dialog:has(.lp-answer) {
     line-height: inherit;
   }
 }
-.lp-answer-end {
+.lp-answer-note {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 16px;
-  align-items: center;
-  /* What copying led to has two lines at most. */
-  & > div:first-child {
-    display: grid;
-    align-content: center;
-    min-height: 44px;
+  & > * {
+    grid-area: 1 / 1;
+    margin: 0;
+  }
+  & > [hidden] {
+    display: block;
+    visibility: hidden;
   }
   & .bad {
     color: var(--viz-bad-text);
   }
-  /* Room for the longer of the two labels. */
-  & .actions > .btn {
-    justify-content: center;
-    min-width: 250px;
-  }
+}
+/* Room for the longer of the two labels. */
+.lp-answer > .actions .btn {
+  justify-content: center;
+  min-width: 250px;
 }
 .lp-amount,
 .lp-buy-list {
@@ -375,16 +377,10 @@ dialog:has(.lp-answer) {
     gap: 6px;
   }
 }
-.lp-buy-list {
-  flex: 1;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  min-height: 0;
-}
 .lp-buy-list ul,
 .lp-choose ul {
   margin: 0;
   padding: 0;
-  overflow-y: auto;
   border: 1px solid var(--line);
   border-radius: var(--control);
   list-style: none;
@@ -399,9 +395,8 @@ dialog:has(.lp-answer) {
   }
 }
 .lp-choose {
-  & ul,
   & .lp-none {
-    height: 320px;
+    min-height: 120px;
   }
   & p {
     margin: 0;
@@ -411,7 +406,7 @@ dialog:has(.lp-answer) {
   justify-content: space-between;
   padding-top: 8px;
 }
-@media (max-width: 1100px) {
+@container page (max-width: 1085px) {
   .lp-top,
   .lp-middle {
     grid-template-columns: minmax(0, 1fr);
@@ -493,8 +488,12 @@ dialog:has(.lp-answer) {
     align-content: start;
     min-height: 80px;
   }
-  .lp-answer-end {
-    grid-template-columns: minmax(0, 1fr);
+  .lp-answer {
+    gap: 6px;
+    & > section {
+      gap: 6px;
+      padding: 10px;
+    }
   }
 }
 /* The figures behind a next step. */

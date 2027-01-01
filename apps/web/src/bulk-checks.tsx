@@ -26,14 +26,19 @@ import type {
   CheckTarget,
 } from '@crawlfoundry/contracts/evaluations'
 import { CheckQuery as Query } from '@crawlfoundry/contracts/evaluations'
+import { errorLabel } from './api.ts'
 import { managesSite } from './automation-api.ts'
 import { CheckCloud } from './bulk-checks-cloud.tsx'
 import {
   asOfText,
   authorityTone,
+  commonMarket,
   dayOf,
   domainsOf,
   listName,
+  placeText,
+  savedName,
+  selectedList,
   shownLists,
   spamTone,
 } from './bulk-checks-data.ts'
@@ -47,6 +52,7 @@ import { checkArea } from './export-checks.ts'
 import { ExportDialog } from './export-dialog.tsx'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
 import { filterText, pagerText } from './keyword-discovery-table.tsx'
+import { filterPages } from './paged.tsx'
 
 const kinds = ['domains.check'] as const
 const usual = '-traffic' as const
@@ -84,14 +90,14 @@ export function BulkChecks() {
   const load = useCommand('bulk-check-targets')
   const { data } = result
   const none = !!data && data.all === 0
-  const list = data?.lists.find(({ name }) => name === search.dcList)
+  const list = data && selectedList(data.lists, search.dcList)
   // The same figures for the same country, so the numbers stay comparable.
   const like = list ?? data?.lists[0]
   const again = (targets: string[], from = list) =>
     want({
       targets,
       ...(like && { figures: like.figures, market: like.market, language: like.language }),
-      name: from ? (/^#\d+$/.test(from.name) ? '' : from.name) : t('dcAgainName'),
+      name: from ? savedName(from.name) : t('dcAgainName'),
     })
   const change = (patch: Partial<Search>) => go(path, { ...search, page: undefined, ...patch })
   const start = (
@@ -103,7 +109,12 @@ export function BulkChecks() {
     <div className="stack kd-area dc">
       {load.problem}
       {result.isError ? (
-        <LoadProblem query={result} />
+        <>
+          <LoadProblem query={result} />
+          {errorLabel(result.error) === 'dcChooseList' && (
+            <Button onClick={() => change({ dcList: undefined })}>{t('dcAllLists')}</Button>
+          )}
+        </>
       ) : !data ? (
         <Loading label={t('loading')} />
       ) : none ? (
@@ -265,11 +276,12 @@ function Checks({
     return () => window.clearTimeout(timer)
   })
   const { rows, lists } = data
+  const market = cloud ? undefined : commonMarket(rows)
   const picked = new Set(chosen)
   const onPage = rows.filter(({ target }) => picked.has(target))
   const marked = onPage.length > 0 && onPage.every((row) => row.marked)
   const n = (value: number) => value.toLocaleString(locale)
-  const list = lists.find(({ name }) => name === query.list)
+  const list = selectedList(lists, query.list)
   const manages = managesSite(account, site)
 
   const sortable = (column: string, hint?: string) => ({
@@ -338,7 +350,14 @@ function Checks({
     {
       ...{ id: 'traffic', numeric: true, mobile: true },
       ...sortable(t('dcVisitors'), t('dcVisitorsHint')),
-      display: (row) => value(row, row.traffic),
+      display: (row) => (
+        <>
+          {value(row, row.traffic)}
+          {!market && row.traffic !== null && (
+            <small className="sub"> · {placeText(row, t, locale)}</small>
+          )}
+        </>
+      ),
     },
     {
       ...{ id: 'authority', numeric: true, mobile: true },
@@ -404,9 +423,14 @@ function Checks({
         { value: 'page', label: t('dcKindPage') },
       ],
     },
-    { ...{ id: 'authority', label: t('dcAuthority'), kind: 'range', min: 0, max: 100, step: 1 } },
-    { ...{ id: 'traffic', label: t('dcVisitors'), kind: 'range', min: 0, step: 1 } },
-    { ...{ id: 'spam', label: t('dcSpam'), kind: 'range', min: 0, max: 100, step: 1 } },
+    {
+      ...{ id: 'authority', label: t('dcAuthority'), kind: 'range', only: 'from' },
+      min: 0,
+      max: 100,
+      step: 1,
+    },
+    { id: 'traffic', label: t('dcVisitors'), kind: 'range', only: 'from', min: 0, step: 1 },
+    { id: 'spam', label: t('dcSpam'), kind: 'range', only: 'to', min: 0, max: 100, step: 1 },
   ]
   const values: FilterValues = {
     ...(query.kind && { kind: { kind: 'choice', values: [query.kind] } }),
@@ -447,7 +471,7 @@ function Checks({
     }
   }
   const pager = pagerText(t, locale)
-  const asOf = asOfText(data, t, locale)
+  const asOf = asOfText(data, market, t, locale)
   const filter = filterOf(search)
   const actions: SelectionAction[] = [
     ...(again
@@ -478,6 +502,7 @@ function Checks({
   return (
     <section className="panel bl2-table kl-table dc-table" aria-label={t('dcTitle')}>
       <TableFilters
+        pages={filterPages}
         compact
         inlineTags={1}
         lead={
@@ -486,7 +511,7 @@ function Checks({
           )
         }
         quick={quick}
-        quickValue={query.list === undefined ? 'all' : 'list:' + query.list}
+        quickValue={query.list === undefined ? 'all' : 'list:' + (list?.name ?? query.list)}
         quickChange={(id) => change({ dcList: id === 'all' ? undefined : id.slice(5) })}
         fields={fields}
         values={values}

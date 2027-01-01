@@ -34,6 +34,7 @@ export async function getAuditCrawlLog(
         const [key, ordinal] = query.cursor?.split('-').map(Number) ?? []
         const page = await auditCrawlLog.pages(tx, s, query.auditId, {
           newest: query.order === 'desc',
+          size: query.size === undefined ? undefined : Number(query.size),
           after: key === undefined || ordinal === undefined ? undefined : { key, ordinal },
         })
         if (!page) return expired(tx, s, query.auditId)

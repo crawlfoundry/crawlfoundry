@@ -135,7 +135,7 @@ await test('one sign-in connects both services, and nothing is asked twice', asy
   await guide.looks('aendern')
   await guide.press('Nicht ändern')
   await guide.press('Trennen')
-  const drop = page.locator('dialog[open]').last()
+  const drop = page.locator('dialog[open] > .dialog-page')
   await drop.getByText('Google Search Console und Google Analytics 4').waitFor()
   await drop.getByRole('button', { name: 'Google trennen', exact: true }).click()
   await guide.window.waitFor({ state: 'hidden' })
@@ -181,7 +181,7 @@ await test('every view gets its window back after the sign-in and after a reload
   for (const [name, path, start] of places)
     await suite.test(name, async () => {
       await page.goto(g.at(path))
-      await main.getByRole('heading', { level: 1 }).waitFor()
+      await page.getByRole('heading', { level: 1 }).waitFor()
       const asked = g.asked.length
       await start()
       await guide.title('Bei Google anmelden')
@@ -196,7 +196,7 @@ await test('every view gets its window back after the sign-in and after a reload
       await guide.window.waitFor({ state: 'hidden' })
       // Closed is closed, also after another reload.
       await page.reload()
-      await main.getByRole('heading', { level: 1 }).waitFor()
+      await page.getByRole('heading', { level: 1 }).waitFor()
       assert.equal(await guide.window.count(), 0)
     })
   g.clean()

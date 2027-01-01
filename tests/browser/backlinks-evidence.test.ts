@@ -12,6 +12,7 @@ import type { Link } from '@crawlfoundry/contracts/documents'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 import { periodPicker } from './period.ts'
+import { switchLanguage } from './language.ts'
 
 await test('saved backlinks reveal only comparable URL changes and exact HTTP audit targets', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
@@ -168,7 +169,7 @@ await test('saved backlinks reveal only comparable URL changes and exact HTTP au
   await visible('https://archiv.example/rosen')
   await page.goto(route)
   await visible('Spätere Liste')
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await visible('2 of 3 active link targets checked')
   await click('Top-level domains')
   await visible('.example')

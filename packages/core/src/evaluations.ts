@@ -25,7 +25,7 @@ import {
   type TrendPage,
   type TrendQuery,
 } from '@crawlfoundry/contracts/evaluations'
-import { bulkLimit, type BulkSave } from '@crawlfoundry/contracts/agent/bulk-checks'
+import { bulkLimit, checkNumber, type BulkSave } from '@crawlfoundry/contracts/agent/bulk-checks'
 import { LocalBusinessId } from '@crawlfoundry/contracts/documents'
 import { KeywordId } from '@crawlfoundry/contracts/keywords'
 import {
@@ -55,7 +55,7 @@ import { release } from './purchase-release.ts'
 import { sold } from './purchases/data.ts'
 import { evaluationOrders, evaluationSpecs } from './purchases/evaluations.ts'
 import { searchTrend, searchTrends, type SearchTrend } from './search-trends.ts'
-import { checkedTargets, saveCheck } from './target-checks.ts'
+import { checkedTargets, resolveCheckList, saveCheck } from './target-checks.ts'
 import { trashService } from './trash.ts'
 
 // Market data without a research, bought and read by a person in the browser.
@@ -184,7 +184,7 @@ export function evaluationService(db: Database, deps: DiscoveryDeps) {
         },
         offer: offer && {
           ...{ id: offer.id, maximumCents: offer.maximumCents, priceVersion: offer.priceVersion },
-          ...{ expiresAt: offer.expiresAt, usd: offer.usd, blocked: offer.blocked },
+          ...{ expiresAt: offer.expiresAt, usd: offer.usd, limit: offer.limit, blocked: offer.blocked },
           lines: linesOf(offer),
         },
       })
@@ -329,7 +329,12 @@ export function evaluationService(db: Database, deps: DiscoveryDeps) {
         input.kind === 'research.trend'
           ? await trash.put(actor, site, input)
           : await trash.putFound(actor, site, input.kind, async (tx, s) => {
-              const numbers = await targetChecks.ofList(tx, s, input.list)
+              let key = input.list
+              if (checkNumber.test(key)) {
+                const { lists } = await targetChecks.lists(tx, s)
+                key = resolveCheckList(key, new Set(lists.map(({ name }) => name)))
+              }
+              const numbers = await targetChecks.ofList(tx, s, key)
               if (!numbers.length) throw new Fault('not_found')
               return numbers.map(String)
             })

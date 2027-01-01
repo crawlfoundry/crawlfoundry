@@ -1,10 +1,11 @@
 {
   "name": "@crawlfoundry/server",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
   "exports": {
+    "./chats": "./src/routes/chats.ts",
     "./agent-catalog": "./src/agent-catalog.ts",
     "./shared-reports": "./src/routes/shared-reports.ts",
     "./addresses": "./src/routes/addresses.ts",
@@ -34,6 +35,7 @@
     "./local-volume": "./src/routes/local-volume.ts",
     "./evaluations": "./src/routes/evaluations.ts",
     "./result-pages": "./src/routes/result-pages.ts",
+    "./search": "./src/routes/search.ts",
     "./keyword-discovery": "./src/routes/keyword-discovery.ts",
     "./rankings": "./src/routes/rankings.ts",
     "./competitors": "./src/routes/competitors.ts",
@@ -63,6 +65,7 @@
     "./automation": "./src/routes/automation.ts",
     "./agents": "./src/routes/agents.ts",
     "./tasks": "./src/routes/tasks.ts",
+    "./operator-board": "./src/routes/operator-board.ts",
     "./operator-users": "./src/routes/operator-users.ts",
     "./connections": "./src/routes/connections.ts"
   },
@@ -71,11 +74,11 @@
     "@crawlfoundry/core": "workspace:*",
     "@crawlfoundry/database": "workspace:*",
     "@crawlfoundry/knowledge": "workspace:*",
-    "@hono/node-server": "2.1.12",
+    "@hono/node-server": "2.1.13",
     "@modelcontextprotocol/server": "2.5.0",
     "altcha-lib": "2.10.0",
     "better-auth": "1.7.30",
-    "hono": "5.0.3",
+    "hono": "5.0.6",
     "pg": "8.23.1",
     "zod": "4.6.7"
   }

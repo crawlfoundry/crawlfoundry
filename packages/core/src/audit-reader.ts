@@ -12,11 +12,6 @@ import {
   AuditTimeline,
   AuditTreeView,
   AuditTrends,
-  CompareLinksQuery,
-  ComparePagesQuery,
-  commonMetrics,
-  CompareQuery,
-  ComparedPages,
   DeviceList,
   DevicesQuery,
   ExternalLinkList,
@@ -25,7 +20,6 @@ import {
   FindingListQuery,
   FindingPages,
   FindingPagesQuery,
-  LinkComparison,
   LinkList,
   LinkListQuery,
   LinkSummary,
@@ -39,7 +33,6 @@ import {
   PerformanceQuery,
   PerformanceView,
   RepeatedLinks,
-  RunComparison,
   RunsQuery,
   StatisticsQuery,
   StatisticsSection,
@@ -47,7 +40,6 @@ import {
   StructuredQuery,
   TimelineQuery,
   TreeQuery,
-  TrendMetric,
   TrendsQuery,
   graphFields,
   pageValues,
@@ -64,15 +56,16 @@ import type { ListRange } from '@crawlfoundry/contracts/agent/common'
 import { ruleText, type RuleLocale } from '@crawlfoundry/contracts/audit-export'
 import { covers, isActive } from '@crawlfoundry/contracts/audit-preferences'
 import {
-  comparison,
+  findingDelta,
   findingMove,
   goneRules,
+  healthBreak,
   healthLevel,
   rankRules,
-  ruleComparable,
+  measuredRule,
   runHealth,
   trendBaseline,
-  type CommonCounts,
+  unpairedFindings,
 } from '@crawlfoundry/contracts/audit-stats'
 import { AuditDevices } from '@crawlfoundry/contracts/audit-devices'
 import { Rule, ruleCategory, RuleLevel, ruleLevel } from '@crawlfoundry/contracts/evidence'
@@ -95,7 +88,8 @@ import {
 import { pageQuery } from '@crawlfoundry/contracts/fetch'
 import { appPaths } from './addresses.ts'
 import { Fault, workspaceQuery } from './access.ts'
-import { comparableRuns, depthWindow, isWhole, project, topology, type Run } from './audit-insights.ts'
+import { depthWindow, project, topology } from './audit-network.ts'
+import { comparableRuns, isWhole, type Run } from './audit-run.ts'
 import { performanceRows, performanceSummary, sortRows } from './audit-performance.ts'
 import { listed, portion, windowOf, type Window } from './listing.ts'
 
@@ -103,11 +97,15 @@ import { listed, portion, windowOf, type Window } from './listing.ts'
 // the figures come from the same functions as in the app. A run is addressed by its
 // ID, its number or as the newest one.
 type Site = WorkspaceId
-type Kept = 'figures' | 'pages' | 'links'
+export type Kept = 'figures' | 'pages' | 'links'
 type Labels = Pick<
   AuditSummary,
   'auditId' | 'source' | 'coverage' | 'checkedAt' | 'pagesChecked' | 'pageLimit'
-> & { retention?: RunRetention | undefined; ruleVersion?: number | null | undefined }
+> & {
+  assets?: RunRef['assets'] | null
+  retention?: RunRetention | undefined
+  ruleVersion?: number | null | undefined
+}
 
 export async function runNames(tx: Tx, s: Scope) {
   const slugs = await addresses.slugs(tx)
@@ -127,6 +125,7 @@ export async function runNames(tx: Tx, s: Scope) {
       pageLimit: run.pageLimit,
       details: run.retention ?? 'none',
       ruleVersion: run.ruleVersion ?? null,
+      ...(run.assets && { assets: run.assets }),
       view: org && ws && number ? appPaths.run(org, ws, number) : null,
     }
   }
@@ -178,7 +177,7 @@ export async function sized({ tx }: RunContext, range: ListRange) {
   await auditInsights.resize(tx, window.size)
   return window
 }
-const figures = async ({ tx, s }: RunContext, run: Run) =>
+export const figures = async ({ tx, s }: RunContext, run: Run) =>
   (await auditStats.points(tx, s, [run.summary.auditId]))[0]
 
 // A page by its ID or by its address, complete or only the path. Tracking parameters
@@ -217,7 +216,7 @@ export function auditRuns(db: Database, actor: Principal, site: Site, input: z.i
       points.map((point) => {
         const { error, warning, notice } = runLevels(point)
         return {
-          ...names.label(point),
+          ...names.label({ ...point, assets: point.stats?.assets }),
           health: runHealth(point.stats),
           errors: error,
           warnings: warning,
@@ -241,8 +240,13 @@ async function findingRows(context: RunContext, compare: AuditRef | undefined, l
     throw new Fault('invalid_request')
   const point = await figures(context, run)
   const now = point?.stats?.rules ?? {}
-  const before = earlier && (await figures(context, earlier))?.stats?.rules
-  const matches = (rule: Rule) => !!earlier && ruleComparable(earlier.ruleVersion, run.ruleVersion, rule)
+  const prior = earlier && (await figures(context, earlier))
+  const before = prior?.stats?.rules
+  const matches = (rule: Rule) => !!prior && !!point && measuredRule(prior, point, rule)
+  const changes =
+    earlier?.available && run.available && before
+      ? await auditStats.ruleChanges(tx, s, earlier.summary.auditId, run.summary.auditId)
+      : null
   const covered = run.available ? await auditExceptions.covered(tx, s, run.summary.auditId) : undefined
   const older = (await auditStats.series(tx, s)).filter((r) => r.checkedAt < run.summary.checkedAt)
   const since = (rule: Rule) => {
@@ -252,7 +256,8 @@ async function findingRows(context: RunContext, compare: AuditRef | undefined, l
         r.source !== run.summary.source ||
         r.coverage !== run.summary.coverage ||
         r.pageLimit !== run.summary.pageLimit ||
-        !ruleComparable(r.ruleVersion, run.ruleVersion, rule)
+        !point ||
+        !measuredRule(r, point, rule)
       )
         return null
       if (!r.stats?.rules?.[rule]) break
@@ -260,9 +265,11 @@ async function findingRows(context: RunContext, compare: AuditRef | undefined, l
     }
     return { auditId: first.auditId, checkedAt: first.checkedAt }
   }
+  const difference = (rule: Rule, pages: number) =>
+    before && matches(rule) ? findingDelta(rule, before[rule] ?? 0, pages, changes) : undefined
   const row = (rule: Rule, pages: number, rank: number | null): FindingRow => {
     const { title, fix } = ruleText(rule, locale)
-    const delta = pages - (before?.[rule] ?? 0)
+    const delta = difference(rule, pages)
     return {
       rule,
       title,
@@ -271,21 +278,31 @@ async function findingRows(context: RunContext, compare: AuditRef | undefined, l
       rank,
       pages,
       excepted: covered ? (covered[rule] ?? 0) : null,
-      change: before && matches(rule) ? { pages: delta, move: findingMove(pages, delta) } : null,
+      change: delta === undefined ? null : { pages: delta, move: findingMove(pages, delta) },
       since: pages ? since(rule) : null,
       fix,
     }
   }
+  const gap =
+    changes && prior && point && unpairedFindings({ before: prior, after: point, pages: changes })
+  const paired =
+    prior &&
+    point &&
+    gap &&
+    !gap.before &&
+    !gap.after &&
+    prior.pagesChecked === point.pagesChecked &&
+    healthBreak(prior, point) === undefined
   return {
     stats: point?.stats ?? null,
     earlier,
     compared: earlier ? names.of(earlier) : null,
-    previous: earlier ? ((await figures(context, earlier))?.stats ?? null) : null,
+    previous: paired ? (prior?.stats ?? null) : null,
     covered,
     rows: [
       ...rankRules(now).map(({ rule, count, rank }) => row(rule, count, rank)),
       ...goneRules(now, before ?? {})
-        .filter(({ rule }) => matches(rule))
+        .filter(({ rule }) => difference(rule, 0) !== undefined)
         .map(({ rule }) => row(rule, 0, null)),
     ],
   }
@@ -329,6 +346,7 @@ export function auditOverview(
   actor: Principal,
   site: Site,
   input: z.input<typeof OverviewQuery>,
+  select?: (context: RunContext, rows: FindingRow[]) => Promise<FindingRow[]>,
 ) {
   const query = OverviewQuery.parse(input)
   return readRun(db, actor, site, query.audit, 'figures', AuditOverview, async (context) => {
@@ -340,11 +358,12 @@ export function auditOverview(
     const score = runHealth(stats)
     const { error, warning, notice } = runLevels({ ...context.run.summary, stats })
     const open = rows.filter((row) => row.pages)
+    const priority = select ? await select(context, open) : open
     const excepted = Object.values(covered ?? {})
     const groups = Map.groupBy(open, (row) => row.category)
     // Errors weigh most in the score.
     const moved = (sign: 1 | -1) =>
-      rows
+      (sign === 1 ? priority : rows)
         .filter((row) => sign * (row.change?.pages ?? 0) > 0)
         .sort(
           (a, b) =>
@@ -375,7 +394,7 @@ export function auditOverview(
         rules: list.length,
         findings: list.reduce((sum, row) => sum + row.pages, 0),
       })),
-      fixFirst: await shown(open.slice(0, 5)),
+      fixFirst: await shown(priority.slice(0, 5)),
       worse: await shown(moved(1)),
       better: moved(-1),
     }
@@ -487,6 +506,7 @@ export function auditFindingPages(
   actor: Principal,
   site: Site,
   input: z.input<typeof FindingPagesQuery>,
+  targets?: Map<UrlId, string>,
 ) {
   const query = FindingPagesQuery.parse(input)
   return readRun(db, actor, site, query.audit, 'pages', FindingPages, async (context) => {
@@ -499,12 +519,20 @@ export function auditFindingPages(
     })
     if (!found) return undefined
     const covered = await exceptionsFor(tx, s)
+    const ids = urlIdsOf(found.rows)
+    const hosts = await auditReader.pageHosts(tx, s, run.summary.auditId, ids)
+    if (targets && !sameCause[query.rule]) {
+      const keys = await auditReader.repairKeys(tx, s, run.summary.auditId, query.rule, ids)
+      for (const id of ids) {
+        const key = keys[id]
+        if (key) targets.set(id, key)
+      }
+    }
     const other = sameCause[query.rule]
-    const links = other
-      ? await auditReader.brokenLinks(tx, s, run.summary.auditId, urlIdsOf(found.rows), 3)
-      : {}
+    const links = other ? await auditReader.brokenLinks(tx, s, run.summary.auditId, ids, 3) : {}
     const cause = (urlId: UrlId) => {
       const { total, pages } = links[urlId] ?? { total: 0, pages: [] }
+      if (query.rule === 'link_broken' && total === 1 && pages[0]) targets?.set(urlId, pages[0].urlId)
       return other && total ? { rule: other, total, pages: pages.map(({ path }) => path) } : null
     }
     return {
@@ -516,6 +544,7 @@ export function auditFindingPages(
         found.rows.map(({ urlId, path, status, count, from, requested, placement, excerpt }) => ({
           urlId,
           path,
+          ...hosts.get(urlId),
           status,
           count,
           from,
@@ -549,7 +578,7 @@ export function auditPages(
     const { tx, s, run, about } = context
     const window = await sized(context, query)
     const { auditId } = run.summary
-    const found = await auditInsights.inventory(tx, s, auditId, {
+    const found = await auditInsights.inventoryRows(tx, s, auditId, {
       part: 'inventory',
       page: String(window.page),
       kind: query.kind,
@@ -562,6 +591,7 @@ export function auditPages(
       term: query.search,
     })
     if (!found) return undefined
+    const hosts = await auditReader.pageHosts(tx, s, auditId, urlIdsOf(found.rows))
     const ordinals = found.rows.map((row) => row.ordinal)
     const network =
       ordinals.length && fields.some((field) => graphFields.includes(field))
@@ -573,8 +603,9 @@ export function auditPages(
         window,
         found.total,
         found.rows.map((row) => {
-          const page = project(row, network)
-          return { urlId: page.urlId, path: page.path, ...pageValues(page, fields) }
+          const { urlId, path } = row
+          const values = pageValues(project(row, network), fields)
+          return { urlId, path, ...hosts.get(urlId), ...values }
         }),
       ),
     }
@@ -874,119 +905,5 @@ export function auditDevices(
     if (value == null) return undefined
     const { summary, rules, pages } = AuditDevices.parse(value)
     return { ...about, summary, rules, ...portion(window, pages) }
-  })
-}
-
-// Two runs. Without a named earlier run the newest comparable one.
-export async function pairOf(context: RunContext, before: AuditRef | undefined, kept: Kept) {
-  const { tx, s, run, names } = context
-  const earlier = before
-    ? await names.open(before, kept)
-    : (await comparableRuns(tx, s, run)).find((r) => kept !== 'links' || r.retention === 'full')
-  if (!earlier) throw new Fault('not_found')
-  if (earlier.summary.checkedAt >= run.summary.checkedAt) throw new Fault('invalid_request')
-  return { earlier, compared: { before: names.of(earlier), after: context.about.run } }
-}
-export function auditComparison(
-  db: Database,
-  actor: Principal,
-  site: Site,
-  input: z.input<typeof CompareQuery>,
-) {
-  const query = CompareQuery.parse(input)
-  return readRun(db, actor, site, query.after, 'figures', RunComparison, async (context) => {
-    const { tx, s, run } = context
-    const { earlier, compared } = await pairOf(context, query.before, 'figures')
-    const before = await figures(context, earlier),
-      after = await figures(context, run)
-    if (!before || !after) return undefined
-    const { keep, levels, fresh } = comparison([before, after], after)
-    const [first, last] = [levels(before), levels(after)]
-    const alike = { errors: 'error', warnings: 'warning', notices: 'notice' } as const
-    const level = (metric: TrendMetric) =>
-      metric in alike ? alike[metric as keyof typeof alike] : undefined
-    const change = (was: number | null, is: number | null) => ({
-      ...{ before: was, after: is },
-      difference: was === null || is === null ? null : is - was,
-    })
-    const both =
-      earlier.available && run.available
-        ? await auditStats.commonPages(tx, s, earlier.summary.auditId, run.summary.auditId, keep)
-        : null
-    // Named like the figures of the whole audits and counted the same way.
-    const shared = ({ health, levels: found, errorPages, affected }: CommonCounts) => ({
-      ...{ health, errors: found.error, warnings: found.warning, notices: found.notice },
-      ...{ pages_with_errors: errorPages, pages_with_findings: affected },
-    })
-    return {
-      ...compared,
-      metrics: TrendMetric.options.map((metric) => {
-        const key = level(metric)
-        const was = key ? first[key] : trendMetric[metric](before)
-        const is = key ? last[key] : trendMetric[metric](after)
-        return { metric, ...change(was, is) }
-      }),
-      common: both && {
-        pages: both.pages,
-        metrics: commonMetrics.map((metric) => ({
-          metric,
-          ...change(shared(both.before)[metric], shared(both.after)[metric]),
-        })),
-      },
-      notCompared: fresh,
-    }
-  })
-}
-export function auditComparedPages(
-  db: Database,
-  actor: Principal,
-  site: Site,
-  input: z.input<typeof ComparePagesQuery>,
-) {
-  const query = ComparePagesQuery.parse(input)
-  return readRun(db, actor, site, query.after, 'pages', ComparedPages, async (context) => {
-    const { tx, s, run } = context
-    const { earlier, compared } = await pairOf(context, query.before, 'pages')
-    const window = await sized(context, query)
-    const ids = { before: earlier.summary.auditId, after: run.summary.auditId }
-    if (query.rule && query.state) {
-      const { rule, state } = query
-      const found = await auditStats.rulePages(tx, s, { ...ids, rule, state, page: window.page })
-      return (
-        found && {
-          kind: 'pages' as const,
-          ...compared,
-          rule,
-          state,
-          ...listed(window, found.total, found.rows),
-        }
-      )
-    }
-    const changes = await auditStats.ruleChanges(tx, s, ids.before, ids.after)
-    const rows = Rule.options.flatMap((rule) => {
-      const change = changes?.[rule]
-      return change ? [{ rule, ...change }] : []
-    })
-    return { kind: 'rules' as const, ...compared, ...portion(window, rows) }
-  })
-}
-export function auditComparedLinks(
-  db: Database,
-  actor: Principal,
-  site: Site,
-  input: z.input<typeof CompareLinksQuery>,
-) {
-  const query = CompareLinksQuery.parse(input)
-  return readRun(db, actor, site, query.after, 'links', LinkComparison, async (context) => {
-    const { earlier, compared } = await pairOf(context, query.before, 'links')
-    const window = await sized(context, query)
-    const found = await auditInsights.linkChanges(context.tx, context.s, context.run.summary.auditId, {
-      part: 'linkChanges',
-      before: earlier.summary.auditId,
-      state: query.state,
-      term: query.search,
-      page: String(window.page),
-    })
-    return found && { ...compared, counts: found.counts, ...listed(window, found.total, found.rows) }
   })
 }

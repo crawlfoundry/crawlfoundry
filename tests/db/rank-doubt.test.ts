@@ -251,6 +251,20 @@ await test('second measurements and doubts stay with the own website and role', 
   )
 })
 
+await test('an unknown owner below the previous position cannot prove a loss or trigger another order', async () => {
+  await using t = await doubtSuite()
+  const [term] = (await t.add(['Gartenhaus'])).map((k) => k.id)
+  assert.ok(term)
+  await t.measure([term], { position: 2 })
+  const gap = await t.measure([term], { position: null, hits: 10, hidden: 8 })
+  assert.deepEqual(await t.doubts(term), [['shallow', 2]])
+  const detail = await t.detail(term)
+  assert.deepEqual(detail.results?.value.unknown, [8])
+  assert.equal(detail.entry.position?.organic, 2)
+  assert.deepEqual(await t.readings(term), [2])
+  assert.deepEqual(await t.second(gap.quote.id), [])
+})
+
 await test('complete pages with few results open a doubt without a second purchase', async () => {
   await using t = await doubtSuite()
   const [term] = (await t.add(['Farn'])).map((k) => k.id)
@@ -306,8 +320,8 @@ await test('an order never decides about a position below its own depth', async 
         await ok(await t.user.call('rankings/orders/' + flat.quote.id + '/keywords')),
       )
       assert.deepEqual(
-        items.map((i) => [i.state, i.position, i.depth, i.unconfirmed]),
-        [['delivered', null, depth, undefined]],
+        items.map((i) => [i.state, i.position, i.depth, i.unconfirmed, i.unknown]),
+        [['delivered', null, depth, undefined, depth === 10 ? true : undefined]],
       )
 
       await t.db.query('BEGIN')

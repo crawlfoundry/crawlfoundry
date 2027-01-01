@@ -1,4 +1,6 @@
 import { constants, inflateSync } from 'node:zlib'
+import { foldWhitespace } from '@crawlfoundry/contracts/whitespace'
+import { Fault } from './fault.ts'
 
 // The text of a PDF, page by page in reading order of the file. No scripts, no images, no
 // attachments and no decryption. Every step is bounded, because the file is foreign.
@@ -7,13 +9,13 @@ import { constants, inflateSync } from 'node:zlib'
 // work: characters looked at, however often a file points at the same place.
 const budget = {
   ...{ inflated: 20_000_000, work: 60_000_000, steps: 3_000_000, letters: 200_000 },
-  ...{ pages: 1000, depth: 40, chars: 400_000, string: 20_000 },
+  ...{ objects: 200_000, pages: 1000, depth: 40, chars: 400_000, string: 20_000 },
 }
 
-type Item = { dict: string; from?: number; to?: number; bytes?: Buffer }
+type Item = { dict: string; from?: number; to?: number; bytes?: Buffer | null }
 type Font = { wide: boolean; map: Map<number, string> | null; names: Map<number, string> }
 
-const ref = /^\s*(\d+)\s+\d+\s+R\b/
+const ref = /^\s*(\d{1,10})\s+\d{1,10}\s+R\b/
 // Letters of simple fonts with their own encoding. A single letter names itself.
 const glyphs: Record<string, string> = {
   ...{ space: ' ', hyphen: '-', period: '.', comma: ',', colon: ':', semicolon: ';', slash: '/' },
@@ -39,6 +41,10 @@ class Reader {
   steps = budget.steps
   letters = budget.letters
   private work = budget.work
+  private objects = budget.objects
+  private count(amount: number) {
+    if ((this.objects -= amount) < 0) throw new Fault('too_large')
+  }
   constructor(data: Buffer) {
     this.data = data
     this.source = data.toString('latin1')
@@ -49,6 +55,7 @@ class Reader {
     const start = /(\d{1,8})\s+\d{1,5}\s+obj\b/g
     const packed: Item[] = []
     for (let match = start.exec(this.source); match; match = start.exec(this.source)) {
+      this.count(1)
       const begin = start.lastIndex
       let end = this.source.indexOf('endobj', begin)
       if (end < 0) end = this.source.length
@@ -58,7 +65,7 @@ class Reader {
       const item: Item = { dict: this.source.slice(begin, head ? head.index : end) }
       if (head) {
         item.from = stream.lastIndex
-        const length = Number(/\/Length\s+(\d+)(?!\s+\d+\s+R)/.exec(item.dict)?.[1] ?? NaN)
+        const length = Number(/\/Length\s+(\d{1,10})\b(?!\s+\d{1,10}\s+R)/.exec(item.dict)?.[1] ?? NaN)
         const known = item.from + length
         item.to = /^\s*endstream/.test(this.source.slice(known, known + 20))
           ? known
@@ -72,36 +79,70 @@ class Reader {
       start.lastIndex = end
     }
     for (const item of packed) {
-      const text = this.decoded(item)
-      const first = Number(/\/First\s+(\d+)/.exec(item.dict)?.[1])
-      if (!text || !Number.isInteger(first)) continue
-      const index = text.slice(0, first).trim().split(/\s+/).map(Number)
-      for (let i = 0; i + 1 < index.length; i += 2) {
-        const [id, at, next] = [index[i]!, index[i + 1]!, index[i + 3]]
-        if (!this.items.has(id))
-          this.items.set(id, {
-            dict: text.slice(first + at, next === undefined ? undefined : first + next),
-          })
-      }
+      const added: number[] = []
+      if (!this.unpack(item, added)) for (const id of added) this.items.delete(id)
     }
   }
-  private spend(size: number) {
-    this.work -= size
-    return this.work >= 0
+  private unpack(item: Item, added: number[]) {
+    const text = this.decoded(item)
+    const first = Number(this.value(item.dict, 'First'))
+    const count = Number(this.value(item.dict, 'N'))
+    if (!Number.isSafeInteger(first) || !Number.isSafeInteger(count)) return false
+    if (!text || !(first > 0 && first < text.length) || !(count > 0)) return false
+    this.count(count)
+    // Read the index incrementally. Every object ends where the next one starts.
+    const header = text.slice(0, first)
+    const pair = /\s*(\d{1,10})\s+(\d{1,10})(?=\s|$)/y
+    let id = 0
+    let start = first
+    for (let i = 0; i <= count; i++) {
+      const entry = i < count ? pair.exec(header) : null
+      if (i < count && !entry) return false
+      const end = entry ? first + Number(entry[2]) : text.length
+      if (entry && end >= text.length) return false
+      if (i > 0) {
+        if (end <= start) return false
+        if (--this.steps < 0) throw new Fault('too_large')
+        this.spend(end - start)
+        if (!this.items.has(id)) {
+          this.items.set(id, { dict: text.slice(start, end) })
+          added.push(id)
+        }
+      }
+      if (entry) {
+        id = Number(entry[1])
+        start = end
+      }
+    }
+    return !header.slice(pair.lastIndex).trim()
+  }
+  catalog() {
+    let found: Item | undefined
+    for (const item of this.items.values()) {
+      this.spend(item.dict.length)
+      if (/\/Type\s*\/Catalog\b/.test(item.dict)) found = item
+    }
+    return found
+  }
+  spend(size: number) {
+    if ((this.work -= size) < 0) throw new Fault('too_large')
   }
   decoded(item: Item | undefined) {
     const bytes = item && this.stream(item)
-    return bytes && this.spend(bytes.length) ? bytes.toString('latin1') : undefined
+    if (!bytes) return undefined
+    this.spend(bytes.length)
+    return bytes.toString('latin1')
   }
   private stream(item: Item) {
-    if (item.bytes || item.from === undefined) return item.bytes
-    const filters = [
-      ...(/\/Filter\s*(\[[^\]]*\]|\/\w+)/.exec(item.dict)?.[1] ?? '').matchAll(/\/(\w+)/g),
-    ].map(([, name]) => name)
+    if (item.bytes !== undefined || item.from === undefined) return item.bytes
+    item.bytes = null
+    this.spend(item.dict.length)
     const raw = this.data.subarray(item.from, item.to)
-    if (!filters.length) return (item.bytes = raw)
-    if (filters.length > 1 || (filters[0] !== 'FlateDecode' && filters[0] !== 'Fl')) return undefined
-    if (this.left <= 0) return undefined
+    const filter = /\/Filter\b\s*/.exec(item.dict)
+    if (!filter) return (item.bytes = raw)
+    const value = item.dict.slice(filter.index + filter[0].length)
+    if (!/^(?:\/Fl(?:ateDecode)?\b|\[\s*\/Fl(?:ateDecode)?\s*\])/.test(value)) return undefined
+    if (this.left <= 0) throw new Fault('too_large')
     try {
       const bytes = inflateSync(raw, {
         maxOutputLength: this.left,
@@ -109,13 +150,16 @@ class Reader {
       })
       this.left -= bytes.length
       return (item.bytes = bytes)
-    } catch {
+    } catch (error) {
+      // An unsuccessful inflate can consume the whole remaining allowance.
+      this.spend(this.left)
+      if ((error as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE') throw new Fault('too_large')
       return undefined
     }
   }
   // The text of a key: a dictionary, an array, a reference or a simple value.
   value(dict: string, key: string): string | undefined {
-    if (!this.spend(dict.length)) return undefined
+    this.spend(dict.length)
     const at = new RegExp(`/${key}(?![\\w.-])`).exec(dict)
     if (!at) return undefined
     const rest = dict.slice(at.index + at[0].length).trimStart()
@@ -151,12 +195,13 @@ class Reader {
     const names = new Map<number, string>()
     let code = 0
     for (const [part] of (this.value(this.dict(dict, 'Encoding') ?? '', 'Differences') ?? '').matchAll(
-      /\d+|\/[\w.]+/g,
+      /\d{1,10}|\/[\w.]+/g,
     ))
       if (part.startsWith('/')) {
+        if (code >= 256) continue
         const name = part.slice(1)
         const letter =
-          glyphs[name] ??
+          (Object.hasOwn(glyphs, name) ? glyphs[name] : undefined) ??
           (name.length === 1
             ? name
             : /^uni[0-9A-F]{4}$/.test(name)
@@ -195,7 +240,7 @@ function* sections(text: string, name: string) {
 }
 function unicodeMap(text: string, left: { letters: number }) {
   const map = new Map<number, string>()
-  const clean = (hex: string) => hex.replace(/\s+/g, '')
+  const clean = (hex: string) => foldWhitespace(hex, 'hex')
   for (const body of sections(text, 'bfchar'))
     for (const [, code, target] of body.matchAll(/<([\da-fA-F\s]+)>\s*<([\da-fA-F\s]+)>/g))
       if (--left.letters > 0) map.set(parseInt(clean(code!), 16), utf16(clean(target!)))
@@ -242,6 +287,10 @@ function* tokens(text: string): Generator<string> {
       for (i++; i < text.length && depth; i++) {
         const next = text[i]!
         if (next === '\\') {
+          if (out.length > budget.string) {
+            i++
+            continue
+          }
           const octal = /^[0-7]{1,3}/.exec(text.slice(i + 1, i + 4))?.[0]
           if (octal) {
             out += String.fromCharCode(parseInt(octal, 8) & 255)
@@ -254,13 +303,17 @@ function* tokens(text: string): Generator<string> {
         } else {
           if (next === '(') depth++
           if (next === ')') depth--
-          if (depth) out += next
+          if (depth && out.length <= budget.string) out += next
         }
       }
       yield out
     } else if (char === '<' && text[i + 1] !== '<') {
       const end = text.indexOf('>', i)
-      const hex = text.slice(i + 1, end < 0 ? text.length : end).replace(/[^\da-fA-F]/g, '')
+      const limit = Math.min(end < 0 ? text.length : end, i + 1 + budget.string * 3)
+      const hex = text
+        .slice(i + 1, limit)
+        .replace(/[^\da-fA-F]/g, '')
+        .slice(0, budget.string * 2)
       yield '(' + Buffer.from(hex.length % 2 ? hex + '0' : hex, 'hex').toString('latin1')
       i = end < 0 ? text.length : end + 1
     } else if (char === '/') {
@@ -274,14 +327,22 @@ function* tokens(text: string): Generator<string> {
     } else {
       plain.lastIndex = i
       const word = plain.exec(text)?.[0]
-      if (word) yield word
       i += word?.length ?? 1
+      if (word === 'ID') {
+        const end = /[\0\t\n\f\r ]EI(?=[\0\t\n\f\r ]|$)/g
+        end.lastIndex = i
+        if (!end.exec(text)) return
+        i = end.lastIndex
+      } else if (word) yield word
     }
   }
 }
 
 // A name such as /F1 as the key of a dictionary, safe inside a pattern.
-const key = (name: string) => name.replace(/[^\w+-]/g, '').replace(/\+/g, '\\+') || ' '
+function key(name: string) {
+  if (name.length > 128) throw new Fault('too_large')
+  return name.replace(/[^\w+-]/g, '').replace(/\+/g, '\\+') || ' '
+}
 
 function pageText(
   reader: Reader,
@@ -292,13 +353,16 @@ function pageText(
 ) {
   const fonts = reader.dict(resources, 'Font')
   const forms = reader.dict(resources, 'XObject')
-  const used = new Map<string, Font | undefined>()
+  const used = new Map<string, Font>()
   let font: Font | undefined
   let stack: string[] = []
   // base: the line the text operators count from. y: the last line written.
   let [base, y, gap] = [0, 0, 0]
   const show = (raw: string) => {
-    out.text += decode(raw.slice(1), font)
+    const text = decode(raw.slice(1), font)
+    reader.spend(raw.length + text.length)
+    if (out.text.length + text.length > budget.chars) throw new Fault('too_large')
+    out.text += text
   }
   // Lines of one paragraph keep the same distance. A larger one starts a new paragraph.
   const move = (to: number, same: boolean) => {
@@ -320,9 +384,10 @@ function pageText(
   }
   const draw = (name: string) => {
     const form = forms && reader.resolve(reader.value(forms, key(name)))
-    const body = form && /\/Subtype\s*\/Form\b/.test(form.dict) && reader.decoded(form)
-    if (form && body)
-      pageText(reader, body, reader.dict(form.dict, 'Resources') ?? resources, out, depth + 1)
+    if (!form) return
+    reader.spend(form.dict.length)
+    const body = /\/Subtype\s*\/Form\b/.test(form.dict) && reader.decoded(form)
+    if (body) pageText(reader, body, reader.dict(form.dict, 'Resources') ?? resources, out, depth + 1)
   }
   let leading = 12
   for (const token of tokens(content)) {
@@ -339,7 +404,7 @@ function pageText(
       const name = key(stack.at(-2) ?? '')
       if (!used.has(name)) {
         const value = fonts && reader.value(fonts, name)
-        used.set(name, value ? reader.font(value) : undefined)
+        if (value) used.set(name, reader.font(value))
       }
       font = used.get(name)
     } else if (token === 'TL') leading = Math.abs(number(-1)) || leading
@@ -363,8 +428,9 @@ export type DocumentRead =
   { ok: true; text: string } | { ok: false; reason: 'encrypted' | 'no_text' | 'unreadable' }
 export function pdfText(data: Uint8Array): DocumentRead {
   const reader = new Reader(Buffer.from(data.buffer, data.byteOffset, data.byteLength))
-  if (/\/Encrypt\s*(?:\d+\s+\d+\s+R|<<)/.test(reader.source)) return { ok: false, reason: 'encrypted' }
-  const catalog = [...reader.items.values()].findLast(({ dict }) => /\/Type\s*\/Catalog\b/.test(dict))
+  if (/\/Encrypt\s*(?:\d{1,10}\s+\d{1,10}\s+R|<<)/.test(reader.source))
+    return { ok: false, reason: 'encrypted' }
+  const catalog = reader.catalog()
   const pages: { dict: string; resources: string | undefined }[] = []
   const seen = new Set<string>()
   const walk = (value: string | undefined, inherited: string | undefined, depth: number) => {
@@ -375,25 +441,33 @@ export function pdfText(data: Uint8Array): DocumentRead {
     const resources = reader.dict(dict, 'Resources') ?? inherited
     const kids = reader.dict(dict, 'Kids')
     if (!kids) pages.push({ dict, resources })
-    else for (const [kid] of kids.matchAll(/\d+\s+\d+\s+R\b/g)) walk(kid, resources, depth + 1)
+    else {
+      reader.spend(kids.length)
+      for (const [kid] of kids.matchAll(/\b\d{1,10}\s+\d{1,10}\s+R\b/g)) walk(kid, resources, depth + 1)
+    }
   }
   if (catalog) walk(reader.value(catalog.dict, 'Pages'), undefined, 0)
   if (!pages.length) return { ok: false, reason: 'unreadable' }
   const texts: string[] = []
+  let size = 0
   for (const { dict, resources } of pages) {
     const value = reader.value(dict, 'Contents')
     const inner = value?.startsWith('[') ? value : (reader.resolve(value)?.dict ?? '')
-    const parts = inner.trimStart().startsWith('[')
-      ? [...inner.matchAll(/\d+\s+\d+\s+R\b/g)].map(([part]) => part)
-      : value
-        ? [value]
-        : []
-    const content = parts.map((part) => reader.decoded(reader.resolve(part)) ?? '').join('\n')
+    reader.spend(inner.length)
+    const parts: string[] = []
+    if (inner.trimStart().startsWith('[')) {
+      for (const [part] of inner.matchAll(/\b\d{1,10}\s+\d{1,10}\s+R\b/g)) {
+        if (parts.length >= budget.objects) throw new Fault('too_large')
+        parts.push(reader.decoded(reader.resolve(part)) ?? '')
+      }
+    } else if (value) parts.push(reader.decoded(reader.resolve(value)) ?? '')
+    const content = parts.join('\n')
     const out = { text: '' }
     pageText(reader, content, resources, out)
     texts.push(out.text)
-    if (texts.reduce((sum, text) => sum + text.length, 0) > budget.chars) break
+    if ((size += out.text.length) > budget.chars) throw new Fault('too_large')
   }
+  if (size && reader.steps < 0) throw new Fault('too_large')
   const text = texts
     .join('\n\n')
     // Words divided at the end of a line belong together, and lines of a paragraph as well.

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import type { sql } from 'drizzle-orm'
+import { deliverMail, mailKey } from '@crawlfoundry/core/mail'
 import { policy } from '@crawlfoundry/core'
 import { openDatabase, type Principal } from '@crawlfoundry/database'
 import type { TestSystem } from '../setup.ts'
@@ -13,6 +14,23 @@ export const visit = (t: TestSystem, query: ReturnType<typeof sql>) =>
 export const as = (t: TestSystem, who: Principal, query: ReturnType<typeof sql>) =>
   t.app.write(who, async (tx) => (await tx.execute(query)).rows[0]?.v as Json & string)
 export const denied = { code: 'forbidden' }
+
+// Read the message at the simulated SMTP boundary, never from plaintext in storage.
+export async function delivered(t: TestSystem, key: Buffer, id: string) {
+  const worker = await t.worker()
+  try {
+    let text = ''
+    const result = await deliverMail(worker, id, mailKey(key), {}, (_, sent) => {
+      text = sent.text
+      return Promise.resolve()
+    })
+    assert.equal(result, 'sent')
+    assert.ok(text)
+    return text
+  } finally {
+    await worker.close()
+  }
+}
 
 export async function people(t: TestSystem) {
   const { reader, owner } = t.fixture

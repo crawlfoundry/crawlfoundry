@@ -2,12 +2,20 @@
 // website, the same call twice only once, and every deletion can be taken back.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { randomUUID } from 'node:crypto'
 import { Cents } from '@crawlfoundry/contracts/access'
+import { DocumentId } from '@crawlfoundry/contracts/documents'
 import { sample as ai } from '@crawlfoundry/contracts/agent/ai-visibility'
 import { sample as local } from '@crawlfoundry/contracts/agent/local'
 import { sample as rank } from '@crawlfoundry/contracts/agent/rankings'
 import { questionsWithin, visibilityRunCents } from '@crawlfoundry/contracts/visibility'
-import { automationService, countAnswers, visibilityService } from '@crawlfoundry/core'
+import {
+  automationService,
+  changeQuestions,
+  countAnswers,
+  Fault,
+  visibilityService,
+} from '@crawlfoundry/core'
 import { domainCheckService } from '@crawlfoundry/core/domain-checks'
 import { listScopes, organizations } from '@crawlfoundry/database'
 import { capabilities } from '@crawlfoundry/core/capabilities'
@@ -250,19 +258,22 @@ await test('changing a running grid stops it until a person confirms the new pri
   assert.equal((await ask('PATCH', path, { version, keywords: ['rosen'] })).status, 409)
 })
 
-await test('a grid and its run name the same cost to every program', async () => {
+await test('a grid and its run name the same cost, and only to a program that may buy', async () => {
   await using use = new AsyncDisposableStack()
   const { server, ask } = await world(use)
   const path = '/local/grids/' + local.grid
-  // Only an owner connects programs, so the right to buy decides about buying and not about costs.
+  // Without the right to buy a program sees that there is a cost field, but no amount.
   const reader = await server.connect('api', { rights: { local: ['read'], sites: ['read'] } })
-  for (const program of [undefined, reader]) {
+  for (const [program, cost] of [
+    [undefined, 3],
+    [reader, null],
+  ] as const) {
     type Rows = { chargedCents: number | null }[]
     const { items } = data(await ask('GET', '/runs?kinds=area', undefined, program))
     const { items: measured } = data(await ask('GET', path + '/runs', undefined, program))
     const { lastRun } = data(await ask('GET', path, undefined, program))
     const cents = [...(items as Rows), ...(measured as Rows), lastRun as Rows[number]]
-    assert.deepEqual(new Set(cents.map(({ chargedCents }) => chargedCents)), new Set([3]))
+    assert.deepEqual(new Set(cents.map(({ chargedCents }) => chargedCents)), new Set([cost]))
   }
 })
 
@@ -294,17 +305,52 @@ await test('watching questions follows the running paid schedule', async (suite)
     ...{ capPerRunCents: Cents.parse(cap), capPerMonthCents: Cents.parse(1000) },
   })
   assert.ok(schedule.scope.kind === 'visibility' && schedule.scope.agreed)
-  const fits = questionsWithin(schedule.scope.agreed.lines, cap)
+  const { lines } = schedule.scope.agreed
+  const fits = questionsWithin(lines, cap)
   const writer = await server.connect('api', {
     rights: { sites: ['read'], ai_visibility: ['read', 'write', 'delete'] },
   })
   const by = { by: 'schedule', schedule: 'KI täglich' }
   const wanted = { text: 'Wer liefert Erde?' }
+  await suite.test(
+    'watching keyword questions needs the same purchase right and respects the cap',
+    async () => {
+      const writerWithKeywords = await server.connect('api', {
+        rights: { sites: ['read'], keywords: ['read'], ai_visibility: ['read', 'write'] },
+      })
+      const { ids } = data(
+        await ask('POST', '/keywords', {
+          market: 'DE',
+          language: 'de',
+          keywords: Array.from({ length: fits }, (_, i) => ({ phrase: 'Wer liefert Pflanzen ' + i })),
+        }),
+      )
+      const input = { keywordIds: ids, brand: 'GartenHaus' }
+      const path = '/ai/prompts/from-keywords'
+      assert.deepEqual(refused(await ask('POST', path, input, writerWithKeywords)), {
+        status: 403,
+        error: 'forbidden',
+        watching: by,
+      })
+      assert.deepEqual(refused(await ask('POST', path, input)), {
+        status: 409,
+        error: 'limit_reached',
+        watching: { ...by, room: fits - 2 },
+      })
+      assert.deepEqual(data(await ask('GET', '/ai/prompts?search=Pflanzen')).items, [])
+    },
+  )
 
   await suite.test('without the right to buy the set stays as it is', async () => {
+    // The sample gave this question a topic, which counts as a version of its own.
+    const { rows } = await t.admin.query<{ version: number }>(
+      'SELECT version FROM data.document WHERE workspace_id=$1 AND id=$2',
+      [a, ai.other],
+    )
+    const version = rows[0]?.version
     for (const reply of [
       await ask('POST', '/ai/prompts', wanted, writer),
-      await ask('PATCH', `/ai/prompts/${ai.other}`, { version: 0, tracked: false }, writer),
+      await ask('PATCH', `/ai/prompts/${ai.other}`, { version, tracked: false }, writer),
       await ask('POST', '/ai/prompts/bulk', { promptIds: [ai.edited], tracked: true }, writer),
       await ask('DELETE', `/ai/prompts/${ai.other}`, undefined, writer),
     ])
@@ -325,6 +371,36 @@ await test('watching questions follows the running paid schedule', async (suite)
       watching: { ...by, room: fits - 3 },
     })
     assert.deepEqual(data(await ask('GET', '/ai/prompts?search=Sand')).items, [])
+  })
+  await suite.test('a person learns the same in the app, and pausing makes room again', async () => {
+    const add = (count: number) =>
+      changeQuestions(t.app, owner, a, {
+        action: 'add',
+        questions: Array.from({ length: count }, (_, n) => ({
+          ...{ id: DocumentId.parse(randomUUID()), text: `Wer liefert Splitt ${n}?` },
+          ...{ brand: 'GartenHaus', market: 'DE' as const, language: 'de' as const, tracked: true },
+        })),
+      })
+    const cost = (questions: number) => Math.min(cap, visibilityRunCents(lines, questions).whole)
+    // Not one of them is stored when the schedule cannot ask all of them.
+    await assert.rejects(add(fits), (error: unknown) => {
+      assert.ok(error instanceof Fault)
+      assert.deepEqual(
+        [error.code, error.details.watching],
+        ['limit_reached', { ...by, room: fits - 3 }],
+      )
+      return true
+    })
+    const added = await add(1)
+    assert.partialDeepStrictEqual(added, {
+      watched: 4,
+      schedules: [{ name: 'KI täglich', questions: 4, limitCents: cap, payer: 'wallet' }],
+    })
+    assert.deepEqual(added.schedules[0]?.perRunCents, { before: cost(3), after: cost(4) })
+    const paused = await changeQuestions(t.app, owner, a, {
+      ...{ action: 'track', prompts: added.done, tracked: false },
+    })
+    assert.deepEqual(paused.schedules[0]?.perRunCents, { before: cost(4), after: cost(3) })
   })
   await suite.test('without it nobody rewords a question the schedule has not asked yet', async () => {
     const [kies] = data(await ask('GET', '/ai/prompts?search=Kies')).items as { id: string }[]

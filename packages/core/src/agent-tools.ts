@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { PackageId } from '@crawlfoundry/contracts/access'
+import { PackageId, type WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   AgentId,
   agentLimits,
@@ -32,13 +32,15 @@ import {
   activeTasks,
   agentLabel,
   handbackLimit,
+  makerFiles,
   roleSpecs,
   stepText,
   taskProgress,
   type ToolName,
 } from './agent-roles.ts'
-import { catalogTools } from './agent-catalog.ts'
+import { catalogTools, type ProjectScope } from './agent-catalog.ts'
 import { digest } from './digest.ts'
+import { taskKey } from './task-keys.ts'
 import { SandboxProgram, type SandboxResult } from './agent-sandbox.ts'
 import { modelLabel, platformProvider, type ToolCall, type ToolSpec } from './providers/agent-models.ts'
 
@@ -96,6 +98,7 @@ export type Writes = {
 // A new task of a strategist or watcher (data.agent_create_task).
 export type NewTask = {
   fingerprint: string
+  prior?: { legacy: string; subject: string }
   origin: 'strategist' | 'watcher'
   title: string
   brief: Partial<WorkBrief>
@@ -174,8 +177,15 @@ function tool<S extends z.ZodType>(name: ToolName, spec: Tool<S>): AgentTool {
     parameters,
     async run(ctx, raw, maxChars = defaultToolChars) {
       const parsed = spec.input.safeParse(raw)
-      if (!parsed.success)
-        return { ok: false, error: 'Invalid arguments: ' + z.prettifyError(parsed.error).slice(0, 600) }
+      if (!parsed.success) {
+        // The model reads which field to correct. Names it made up are not repeated.
+        const reasons = parsed.error.issues.map(({ code, message, path }) =>
+          [path.join('.'), code === 'unrecognized_keys' ? 'unknown field' : message]
+            .filter(Boolean)
+            .join(': '),
+        )
+        return { ok: false, error: 'Invalid arguments: ' + reasons.join('; ').slice(0, 600) }
+      }
       return spec.run(ctx, parsed.data, maxChars)
     },
   }
@@ -311,19 +321,8 @@ const KnowledgeInput = z.strictObject({
   part: z.int().min(1).max(20).default(1),
 })
 
-// One finding, one task: the work type and the page or search term name it.
-// The same subject maps to the same fingerprint, so a removed task stays removed.
-export function taskFingerprint(workType: string, subject: string) {
-  const plain = subject
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\//, '')
-    .replace(/^www\./, '')
-    .replace(/[?#].*$/, '')
-    .replace(/[^a-z0-9:._/-]+/g, '-')
-    .replace(/^[^a-z0-9]+|[-/]+$/g, '')
-  return `${workType}:${plain || 'site'}`.slice(0, 200)
-}
+export { taskFingerprint } from './task-keys.ts'
+
 const createInput = z.strictObject({
   workType: WorkType,
   subject: text(1000).describe('The page URL or search term the task is about'),
@@ -387,11 +386,12 @@ const tools: AgentTool[] = [
   ),
   tool('company_profile', {
     description:
-      'Without arguments: confirmed profile, goals and reviewed notes, rules first. Use query to search notes. When notesTruncated, pass nextOffset (even 0) as offset for notes only. Pass id to read one note in full, part by part. Notes marked competitor or industry are not about the company.',
+      'Without arguments: confirmed profile with word choices, goals and reviewed notes, rules first. For long lists pass nextWordOffset as wordOffset until null. Use query to search notes. When notesTruncated, pass nextOffset (even 0) as offset for notes only. Pass id to read one note in full, part by part. Notes marked competitor or industry are not about the company.',
     input: z.strictObject({
       id: DocumentId.optional().describe('Note ID from the list'),
       query: z.string().trim().min(1).max(200).optional(),
       offset: z.int().min(0).max(maxNoteOffset).optional(),
+      wordOffset: z.int().min(0).max(100).optional(),
       part: z.int().min(1).max(20).default(1),
     }),
     effect: 'read',
@@ -403,13 +403,26 @@ const tools: AgentTool[] = [
         return note ? { ok: true, data: note } : fail('Unknown note or part.')
       }
       const { profile, goals } = ctx.company.state
+      const choices = profile?.words ?? []
+      if (input.wordOffset !== undefined) {
+        const start = input.wordOffset
+        const end = start + 10
+        return {
+          ok: true,
+          data: { words: choices.slice(start, end), nextWordOffset: end < choices.length ? end : null },
+        }
+      }
       const offset = input.offset ?? 0
       const paging = input.query !== undefined || input.offset !== undefined
       const page = paging ? await ctx.company.notes?.(input.query, offset) : ctx.company.state
       if (!page) return fail('This data is not available.')
       const header = { ...(!paging && { profile, goals }), noteTotal: page.noteTotal }
+      const split = !paging && choices.length > 0 && untrustedJson(header).length + 200 > maxChars
+      const top = split
+        ? { ...header, profile: { ...profile, words: undefined }, nextWordOffset: 0 }
+        : header
       // Reserve the entire envelope and advance only past complete notes.
-      const empty = { ...header, nextOffset: maxNoteOffset, notesTruncated: false, notes: [] }
+      const empty = { ...top, nextOffset: maxNoteOffset, notesTruncated: false, notes: [] }
       let remaining = maxChars - untrusted('company_profile', empty).length
       const notes: typeof page.notes = []
       for (const note of page.notes) {
@@ -419,7 +432,7 @@ const tools: AgentTool[] = [
       }
       const end = offset + notes.length
       const nextOffset = end < page.noteTotal ? end : null
-      return { ok: true, data: { ...header, nextOffset, notesTruncated: nextOffset !== null, notes } }
+      return { ok: true, data: { ...top, nextOffset, notesTruncated: nextOffset !== null, notes } }
     },
   }),
   tool('site_pages', {
@@ -438,7 +451,7 @@ const tools: AgentTool[] = [
   }),
   tool('propose_company_profile', {
     description:
-      'Strategist only. Propose the company profile. Every statement needs a source this run has read: tool, ref (address, search term, host or note ID exactly as returned) and quote (words or a number of the same entry). Everything without proof belongs in questions. A person confirms or edits it.',
+      'Strategist only. Propose the company profile. Every statement and word list needs a source this run has read: tool, ref (address, search term, host or note ID exactly as returned) and quote (words or a number of the same entry). Everything without proof belongs in questions. A person confirms or edits it.',
     input: z.strictObject(CompanyProposal.shape),
     effect: 'platform',
     async run(ctx, input) {
@@ -449,7 +462,8 @@ const tools: AgentTool[] = [
         return fail('This run is for another task.')
       const body = CompanyProposal.safeParse(input)
       if (!body.success) return fail('Propose at least one statement or question.')
-      const missing = body.data.statements.flatMap((statement, index) =>
+      const claims = [...body.data.statements, ...(body.data.wordList ? [body.data.wordList] : [])]
+      const missing = claims.flatMap((statement, index) =>
         statement.sources.every((source) => ctx.seen?.proves(source)) ? [] : [index + 1],
       )
       if (missing.length)
@@ -506,7 +520,8 @@ const tools: AgentTool[] = [
       // New tasks wait for the profile, whichever agent finds them.
       if (needsProfile(ctx.company))
         return fail(ctx.agent.role === 'strategist' ? profileFirst : noTasksYet)
-      const fingerprint = taskFingerprint(input.workType, input.subject)
+      const key = taskKey(input.workType, input.subject)
+      const { fingerprint } = key
       const brief: Partial<WorkBrief> = {
         goal: input.title,
         rationale: input.rationale,
@@ -515,7 +530,7 @@ const tools: AgentTool[] = [
         ...(input.knowledge && { knowledge: input.knowledge }),
       }
       const origin = ctx.agent.role === 'watcher' ? 'watcher' : 'strategist'
-      const result = await ctx.writes.createTask({ fingerprint, origin, title: input.title, brief })
+      const result = await ctx.writes.createTask({ ...key, origin, title: input.title, brief })
       if (result.status === 'dismissed')
         return fail(
           'People removed this task before (' + (result.code ?? 'removed') + '). Do not open it again.',
@@ -831,6 +846,8 @@ const companyTools: ReadonlySet<ToolName> = new Set([
   'propose_company_profile',
 ])
 export const agentTools: ReadonlyMap<ToolName, AgentTool> = new Map(tools.map((t) => [t.name, t]))
+const names = new Set<string>([...agentTools.keys(), ...makerFiles, ...Object.values(catalogTools)])
+export const eventTool = (name: string) => (names.has(name) ? name : 'unknown')
 
 // The tools of one role. Evidence without a reader and the knowledge base
 // without a port are left out, so the model never sees a dead tool.
@@ -855,12 +872,18 @@ export function toolsFor(
     return [found]
   })
 }
-export type CatalogReads = (lease: agents.Lease) => Promise<AgentTool<string>[] | null>
+export type CatalogReads = (
+  lease: agents.Lease,
+  project?: ProjectScope,
+  filesOnly?: boolean,
+) => Promise<AgentTool<string>[] | null>
 export async function platformTools(
   ctx: ToolContext,
   info: agents.RunInfo,
   lease: agents.Lease,
+  workspaceId: WorkspaceId,
   catalog?: CatalogReads,
+  options?: { filesOnly?: boolean; files?: () => Promise<boolean> },
 ) {
   const offered: AgentTool<string>[] = toolsFor(ctx.agent.role, {
     evidence: ctx.evidence,
@@ -869,12 +892,32 @@ export async function platformTools(
     sandbox: !!ctx.sandbox,
     direct: !!ctx.directTask,
   })
-  const extra = !info.connect && !info.cloud ? await catalog?.(lease) : undefined
+  const { packageId } = info
+  const task = packageId && stateOf(ctx, packageId)
+  const project =
+    ctx.agent.role === 'maker' &&
+    packageId &&
+    task &&
+    assignedToMe(ctx, task) &&
+    !task.progress.waitingForUser
+      ? { organizationId: ctx.agent.organizationId, workspaceId, packageId }
+      : undefined
+  const filesOnly = !!info.connect || !!options?.filesOnly
+  const extra =
+    info.cloud || (filesOnly && !project) ? undefined : await catalog?.(lease, project, filesOnly)
   for (const name of Object.values(catalogTools)) {
     const tool = extra?.find((entry) => entry.name === name)
-    if (tool?.effect === 'read' && tool.untrusted) offered.push(tool)
+    if (!filesOnly && tool?.effect === 'read' && tool.untrusted) offered.push(tool)
   }
-  return { offered, notice: extra === null ? '\nCatalog: unavailable' : '' }
+  const pair = makerFiles.map((name) => extra?.find((entry) => entry.name === name && entry.untrusted))
+  const files =
+    !!project &&
+    pair[0]?.effect === 'read' &&
+    pair[1]?.effect === 'platform' &&
+    (!info.connect || !!(await options?.files?.()))
+  if (files) offered.push(pair[0]!, pair[1]!)
+  const notice = !info.connect && extra === null ? '\nCatalog: unavailable' : ''
+  return { offered, files, notice }
 }
 
 export function toolSpecs(list: readonly AgentTool<string>[]): ToolSpec[] {
@@ -911,8 +954,8 @@ export async function runToolCall(
   call: ToolCall,
   maxChars: number,
 ): Promise<ToolRun> {
-  const name = call.name.slice(0, 80)
   const found = offered.find((t) => t.name === call.name)
+  const name = found?.name ?? 'unknown'
   if (!found) {
     const error = 'Unknown tool. Use only the tools of this run.'
     return {
@@ -939,10 +982,22 @@ export async function runToolCall(
       : JSON.stringify({ error })
     return {
       content,
-      event: { ...out.trace, name, ok: false, error: error.slice(0, 120), chars: content.length },
+      event: {
+        ...out.trace,
+        name,
+        ok: false,
+        error: out.trace?.outcome ?? 'refused',
+        chars: content.length,
+      },
     }
   }
   if (found.effect === 'read') ctx.seen?.add(found.name, out.data)
+  if (found.name === 'propose_change' && out.finish && ctx.startedFor)
+    await ctx.writes.step(ctx.startedFor, {
+      kind: 'worked',
+      summary: out.finish.trim().slice(0, agentLimits.stepSummary),
+      result: 'File change not tested',
+    })
   const content = found.untrusted
     ? untrusted(found.name, out.data, maxChars)
     : bounded(JSON.stringify(out.data ?? null), maxChars)

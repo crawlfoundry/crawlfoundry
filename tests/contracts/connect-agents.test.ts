@@ -229,6 +229,7 @@ await test('an agent run through Connect reserves once, pays its proven cost and
   async function offer(path: string, person = user) {
     const quote = StartQuote.parse(await ok(await person.call(path + '/start', { quote: true })))
     assert.ok(quote.connect && !quote.direct)
+    assert.equal(quote.wallet, undefined)
     const { proof, expiresAt } = quote.connect
     return {
       quote,
@@ -375,6 +376,10 @@ await test('an agent run through Connect reserves once, pays its proven cost and
       assert.equal(quote.plannedAt, null)
       await expectProblem(await user.call(path + '/start', { ...terms, maximumCents: 499 }), 409)
       const forged = { ...terms.connect, proof: '0'.repeat(64) }
+      const { key, connect } = terms
+      const tooMuch = { key, maximumCents: 501, wallet: connect }
+      await expectProblem(await user.call(path + '/start', tooMuch), 400)
+      await expectProblem(await user.call(path + '/start', { ...terms, wallet: connect }), 400)
       await expectProblem(await user.call(path + '/start', { ...terms, connect: forged }), 409)
       // Without the approval of this exact offer no other source takes over.
       await expectProblem(await user.call(path + '/start', { key: randomUUID(), maximumCents: 5 }), 409)

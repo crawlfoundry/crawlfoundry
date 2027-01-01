@@ -14,6 +14,7 @@ import {
   movement,
   movements,
   overlapRatio,
+  opportunities,
   score,
   searchIntent,
   standing,
@@ -31,6 +32,18 @@ function row(...ranks: (number | null)[]) {
     prior: { observedAt: 1699999900000, source: 'manual', depth: 100, ranks },
   })
 }
+
+await test('an unreadable own place is neither a loss nor a competitor opportunity', () => {
+  const reading = row(null, 2)
+  assert.ok(reading.prior)
+  reading.prior.ranks[0] = 4
+  reading.latest.observed = [false, true]
+  assert.equal(standing(reading.latest, 1), 'dmUncertain')
+  assert.equal(movement(reading, 0), null)
+  assert.deepEqual(topTenGaps([reading]), [])
+  assert.deepEqual(opportunities([reading], 1), [])
+  assert.equal(movement(reading, 1), 0)
+})
 
 await test('domains normalize without visiting URLs and reject nested scopes in both directions', () => {
   const existing = ['garten.example', 'shop.verlag.example']

@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import type { z } from 'zod'
+import { z } from 'zod'
+import { PerformanceSettingsInput } from '@crawlfoundry/contracts/audit-performance'
+import { readRun } from '../audit-reader.ts'
+import { auditPerformance } from '../index.ts'
 import { OperationId } from '@crawlfoundry/contracts/access'
 import {
   Alerts,
@@ -35,7 +38,7 @@ import {
 } from '@crawlfoundry/contracts/agent/audit-api'
 import { AuditRef } from '@crawlfoundry/contracts/agent/audit'
 import { Deleted, FileReady, Restored } from '@crawlfoundry/contracts/agent/items'
-import { SiteCrawl, SiteImport } from '@crawlfoundry/contracts/audit'
+import { CrawlList, SiteCrawl, SiteImport } from '@crawlfoundry/contracts/audit'
 import {
   AuditAlertRule,
   AuditProfile,
@@ -89,6 +92,7 @@ async function planned(call: Call, options: CrawlOptions): Promise<Plan> {
   const scope = { maxDepth, include, ...(exclude.length && { exclude }) }
   return {
     ...{ pageLimit, rendering },
+    ...(choice.assets !== undefined && { assets: choice.assets }),
     ...((maxDepth || include || exclude.length > 0) && { scope }),
     ...(source === 'sitemap' && { crawl: source }),
     ...(subdomains && { subdomains }),
@@ -101,13 +105,23 @@ async function rechecked(call: Call, { auditId, rule, urls }: RecheckOptions): P
   let found: string[]
   if (rule) {
     const query = { audit: auditId, rule: ruleOf(rule), limit: mostRechecked }
-    found = (await auditFindingPages(db, actor, site.id, query)).items.map(({ path }) => path)
-  } else
+    const { items } = await auditFindingPages(db, actor, site.id, query)
+    // List crawls can only recheck the main site.
+    if (items.some((item) => item.host)) throw wrong('rule', 'other_website')
+    found = items.map(({ path }) => path)
+    if (found.some((path) => !CrawlList.element.safeParse(path).success))
+      throw wrong('rule', 'use_link_crawl')
+  } else {
+    if (auditId !== undefined)
+      await readRun(db, actor, site.id, auditId, 'figures', z.literal(true), () =>
+        Promise.resolve(true as const),
+      )
     found = (urls ?? []).map((url) => {
       const place = placeOf(url, site.domain)
       if (!place || place.host || place.paths[0] === undefined) throw wrong('urls', 'other_website')
       return place.paths[0]
     })
+  }
   const pages = [...new Set(found)]
   if (!pages.length) throw new Fault('not_found')
   return { pageLimit: pages.length, crawl: 'list', urls: pages }
@@ -151,6 +165,7 @@ const preview = capability({
   },
   input: PreviewInput,
   output: Preview,
+  untrusted: ['purchase.omitted.phrases'],
   rest: { method: 'POST', path: '/audits/preview' },
   example: { pageLimit: 100 },
   run: async (call, options) => priced(call, await planned(call, options)),
@@ -160,11 +175,12 @@ const previewRecheck = capability({
   ...read,
   title: { de: 'Nachprüfung vorab ansehen', en: 'Preview a recheck' },
   text: {
-    de: 'Umfang und Höchstpreis einer Nachprüfung, ohne sie zu starten.',
-    en: 'Size and highest price of checking pages again without starting it.',
+    de: 'Zeigt Umfang und Höchstpreis. Für Adressen wie /shop?page=2 wählst du die Prüfung über interne Links.',
+    en: 'Shows the size and maximum price. For addresses like /shop?page=2, choose a crawl via internal links.',
   },
   input: RecheckPreviewInput,
   output: Preview,
+  untrusted: ['purchase.omitted.phrases'],
   rest: { method: 'POST', path: '/audits/{auditId}/rechecks/preview' },
   example: { auditId: sample.audit, urls: ['/'] },
   run: async (call, options) => priced(call, await rechecked(call, options)),
@@ -209,8 +225,8 @@ const recheck = capability({
   ...start,
   title: { de: 'Seiten nachprüfen', en: 'Check pages again' },
   text: {
-    de: 'Prüft nur genannte Seiten oder die Seiten eines Befunds, etwa nach einer Korrektur. Daraus wird ein eigenes, kleines Audit.',
-    en: 'Checks only named pages or the pages of a finding, such as after a fix. The result is a small audit of its own.',
+    de: 'Prüft genannte Seiten oder die Seiten eines Befunds erneut. Für Adressen wie /shop?page=2 wählst du die Prüfung über interne Links.',
+    en: 'Rechecks named pages or the pages of a finding. For addresses like /shop?page=2, choose a crawl via internal links.',
   },
   input: RecheckInput,
   output: Started,
@@ -234,8 +250,8 @@ const upload = capability({
   ...start,
   title: { de: 'HTML-Dateien prüfen', en: 'Check HTML files' },
   text: {
-    de: 'Prüft bis zu 25 eigene HTML-Dateien einer Website, die nicht öffentlich ist. Eine Anfrage fasst höchstens 1 MB.',
-    en: 'Checks up to 25 own HTML files of a website that is not public. A request holds at most 1 MB.',
+    de: 'Prüft bis zu 25 eigene HTML-Dateien einer Website, die nicht öffentlich ist. Nutze dafür eine eigene Website, die du unter Organisation anlegst. Je Anfrage höchstens 1 MB.',
+    en: 'Checks up to 25 own HTML files of a website that is not public. Use a separate site created under Organization. At most 1 MB per request.',
   },
   input: ImportInput,
   output: Started,
@@ -399,8 +415,8 @@ const editProfile = capability({
   idempotent: true,
   title: { de: 'Crawl-Profil ändern', en: 'Change a crawl profile' },
   text: {
-    de: 'Ändert nur genannte Werte eines Profils.',
-    en: 'Changes only the named values of a profile.',
+    de: 'Ändert nur genannte Werte. Der Name ist die Kennung. Nutze nach dem Umbenennen den neuen Namen.',
+    en: 'Changes only the named values. The name is the ID. After renaming, use the new name.',
   },
   input: ProfileChange,
   output: Profile,
@@ -616,6 +632,38 @@ const restoreException = capability({
   example: { exceptionId: sample.exception },
   run: async (call, { exceptionId }) => ({ data: await fromTrash(call, kind, exceptionId) }),
 })
+const lab = capability({
+  id: 'audit.lab',
+  right: 'read',
+  title: { de: 'Seitenzahl für den Geschwindigkeitstest', en: 'Page count for the speed test' },
+  text: { de: 'Wie viele Seiten werden gemessen?', en: 'Number of pages measured in a crawl.' },
+  input: NoInput,
+  output: PerformanceSettingsInput,
+  rest: { method: 'GET', path: '/audit-settings/performance' },
+  example: {},
+  async run({ db, actor, site }) {
+    const { labPages } = await auditPerformance.getPerformanceSettings(db, actor, site.id)
+    return { data: { labPages } }
+  },
+})
+const setLab = capability({
+  id: 'audit.lab_save',
+  right: 'write',
+  title: { de: 'Seitenzahl für den Geschwindigkeitstest ändern', en: 'Set the speed test page count' },
+  text: {
+    de: 'Lege die Seitenzahl für künftige Prüfungen fest.',
+    en: 'Set the page count for future crawls.',
+  },
+  input: PerformanceSettingsInput,
+  output: PerformanceSettingsInput,
+  rest: { method: 'PUT', path: '/audit-settings/performance' },
+  example: { labPages: 10 },
+  async run({ db, actor, site }, input) {
+    const { labPages } = await auditPerformance.setPerformanceSettings(db, actor, site.id, input)
+    return { data: { labPages } }
+  },
+})
+
 export const auditSettingsTool = tool(
   {
     name: 'audit_settings_save',
@@ -628,6 +676,7 @@ export const auditSettingsTool = tool(
   {
     action: {
       settings: saveSettings,
+      lab: setLab,
       profile: addProfile,
       profile_change: editProfile,
       alerts: saveAlerts,
@@ -636,15 +685,15 @@ export const auditSettingsTool = tool(
     },
   },
 )
-export const settingsViews = { settings, profiles, alerts }
+export const settingsViews = { settings, profiles, alerts, lab }
 
 const file = capability({
   id: 'audit.export',
   ...read,
   title: { de: 'Audit als Datei', en: 'Audit as a file' },
   text: {
-    de: 'Befunde, Seiten oder Links eines Audits als CSV, Excel oder JSON.',
-    en: 'Findings, pages or links of an audit as CSV, Excel or JSON.',
+    de: 'Befunde, Seiten oder Links als CSV, Excel oder JSON. Den Bericht zu den Befunden erhältst du auch als Markdown.',
+    en: 'Findings, pages or links as CSV, Excel or JSON. Use markdown for the findings report.',
   },
   input: ExportInput,
   output: FileReady,

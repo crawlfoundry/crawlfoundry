@@ -265,6 +265,8 @@ await test('the worker checks the same approval before DNS and every GET, and ke
     'DNS ' + domain,
     'check',
     '/home',
+    // The external links ask once more before they reuse any earlier answer.
+    'check',
   ])
   assert.deepEqual(
     result.details.pages.map(({ path }) => path),

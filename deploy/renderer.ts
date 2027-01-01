@@ -121,7 +121,16 @@ export function rendererDescription({ renderer, rendererState }: Choice) {
 
 // Reject tags and incompatible socket protocols before changing a running installation.
 export function checkRendererImage(image: string, docker: Command, source?: string) {
-  const invalid = 'Provide the local Linux amd64 renderer image ID for socket protocol 1'
+  checkBrowserImage('renderer', image, docker, source)
+}
+
+export function checkBrowserImage(
+  service: 'renderer' | 'lab',
+  image: string,
+  docker: Command,
+  source?: string,
+) {
+  const invalid = 'Provide the local Linux amd64 ' + service + ' image ID for socket protocol 1'
   if (!RendererImage.safeParse(image).success) throw new Error(invalid)
   // Docker omits Volumes and ExposedPorts entirely on some engine versions.
   // Referencing a missing key in a Go template aborts the inspect command.
@@ -132,7 +141,7 @@ export function checkRendererImage(image: string, docker: Command, source?: stri
     Architecture: z.literal('amd64'),
     Config: z.object({
       Labels: z.object({
-        'org.crawlfoundry.renderer': z.literal('1'),
+        ['org.crawlfoundry.' + service]: z.literal('1'),
         ...(source && { 'org.crawlfoundry.source': z.literal(source) }),
       }),
       Volumes: empty,

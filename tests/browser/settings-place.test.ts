@@ -6,14 +6,18 @@ import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { Client } from 'pg'
 import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
+import { switchTheme } from './language.ts'
 
 const operator = [
   'Übersicht',
+  'Umsatz und Einkauf',
+  'Läufe und Fehler',
   'Nutzer',
   'Organisationen',
   'Registrierung',
   'Anbieter',
   'Crawl Foundry Connect',
+  'Verkauf und Grenzen',
   'Zahlungen',
   'System',
 ]
@@ -26,7 +30,7 @@ const organization = [
   'Exporte',
   'Archiv und Papierkorb',
 ]
-const website = ['Allgemein', 'Crawler', 'Verbindungen', 'Zugriff']
+const website = ['Allgemein', 'Keywords und Tracking', 'Crawler', 'Verbindungen', 'Zugriff']
 const personal = ['Profil', 'Sicherheit']
 
 await test('all settings share one place, keep former addresses and follow the role', async () => {
@@ -47,7 +51,9 @@ await test('all settings share one place, keep former addresses and follow the r
   const ready = async (name: string) => {
     await current().filter({ hasText: name }).waitFor()
     await page.waitForFunction(() => !document.querySelector('main .loading'))
-    await page.getByRole('heading', { name: 'Einstellungen', level: 1, exact: true }).waitFor()
+    // The operator's pages stand below the settings and carry their own name.
+    const title = new URL(page.url()).pathname.startsWith('/admin') ? name : 'Einstellungen'
+    await page.getByRole('heading', { name: title, level: 1, exact: true }).waitFor()
   }
   const root = '/o/studio-nord/settings'
   const site1 = '/o/studio-nord/w/garten-example/settings'
@@ -66,11 +72,14 @@ await test('all settings share one place, keep former addresses and follow the r
   assert.equal(await page.locator('main nav.tabs').count(), 0)
   const points = [
     ['Betreiber Ganze Installation', 'Übersicht', '/admin', 'operator'],
+    ['Betreiber Ganze Installation', 'Umsatz und Einkauf', '/admin/figures', 'operator-figures'],
+    ['Betreiber Ganze Installation', 'Läufe und Fehler', '/admin/runs', 'operator-runs'],
     ['Betreiber Ganze Installation', 'Nutzer', '/admin/users', 'operator-users'],
     ['Betreiber Ganze Installation', 'Organisationen', '/admin/organizations', 'operator-orgs'],
     ['Betreiber Ganze Installation', 'Registrierung', '/admin/registration', 'operator-signup'],
     ['Betreiber Ganze Installation', 'Anbieter', '/admin/providers', 'operator-providers'],
     ['Betreiber Ganze Installation', 'Crawl Foundry Connect', '/admin/connect', 'operator-connect'],
+    ['Betreiber Ganze Installation', 'Verkauf und Grenzen', '/admin/sales', 'operator-sales'],
     ['Betreiber Ganze Installation', 'Zahlungen', '/admin/payments', 'operator-payments'],
     ['Betreiber Ganze Installation', 'System', '/admin/system', 'operator-system'],
     ['Organisation Studio Nord', 'Allgemein', root, 'org-general'],
@@ -81,6 +90,7 @@ await test('all settings share one place, keep former addresses and follow the r
     ['Organisation Studio Nord', 'Exporte', root + '/exports', 'org-exports'],
     ['Organisation Studio Nord', 'Archiv und Papierkorb', root + '/archive', 'org-archive'],
     ['Website garten.example', 'Allgemein', site1 + '/general', 'site-general'],
+    ['Website garten.example', 'Keywords und Tracking', site1 + '/tracking', 'site-tracking'],
     ['Website garten.example', 'Crawler', site1 + '/crawler', 'site-crawler'],
     ['Website garten.example', 'Verbindungen', site1 + '/connections', 'site-connections'],
     ['Website garten.example', 'Zugriff', site1 + '/access', 'site-access'],
@@ -222,7 +232,7 @@ await test('all settings share one place, keep former addresses and follow the r
 
   await page.goto(site.origin + root)
   await ready('Allgemein')
-  await click('Dunkle Darstellung')
+  await switchTheme(page, 'dark')
   await pictures('dark')
 
   const signIn = async (profile: 'owner' | 'editor' | 'reader') => {

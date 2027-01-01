@@ -1,12 +1,22 @@
 # Measure rankings
 
+Remove search commands such as `site:` to measure a keyword. For keyword figures, the limit is 10 words and 80 characters. Each `+` or `%` counts as three characters. Check the skipped terms before confirming. The price covers the remaining terms. When you look up results, shorten lines over 180 characters to include them.
+
 Rankings shows where your website stands in Google for the keywords you track. Adding keywords and looking at results costs nothing. A measurement is bought from the [connected provider](market-supplier.md) after you have confirmed the price.
 
 If you track keywords on only one device, Rankings opens that device unless your link specifies another one. When you measure from the search results view, the keyword count, price and order follow your filters. The changes card counts individual changes across the selection. The filter counts affected keywords.
 
+Select **not within the measured depth** in the distribution to see every measurement without a match. Unmeasured keywords stay out of this list.
+
+## Compare two years
+
+Choose **24 months** to see 730 full days and today's measurements. Each day starts at midnight UTC. Evidence for the top ten remains available for 400 days.
+
+Rankings and Search Console charts mark known Google updates. Hover over a marker to see the name and dates. If there are gaps, the marker appears on the first day shown during the update. The list may be incomplete. Overlap alone cannot explain a change.
+
 ## Measure once or on a schedule
 
-1. Select keywords in **Rankings** and open **Measure**. It checks up to position 100. When you **add keywords** and in a schedule you choose a depth from 10 to 100 positions in steps of ten and see the price of each step.
+1. Select keywords in **Rankings** and open **Measure**. It checks up to position 100. Under **Add keywords** and in a schedule, choose a depth from 10 to 100 positions in steps of ten. Each option shows its price.
 2. Check the price and confirm a single measurement, or choose **Set up schedule**.
 3. For a schedule, set rhythm, time and time zone. The maximum per run, per month and in total until the end is filled in from the price, and you can change it. A run that would cost more does not start and says why. Schedules from before have no total limit and continue without one.
 4. With **Ends on** the schedule stops after that day. **Reactivate** continues it, for another twelve months unless you choose a different end.
@@ -17,15 +27,15 @@ A schedule uses the rights and the budget of the person who created it. **Run no
 
 ## While a measurement runs
 
-A measurement usually takes a few minutes. The button **Measuring** counts the checked keywords and opens the details. All positions appear together at the end, and you can leave the page meanwhile.
+A measurement usually takes a few minutes. The button **Measuring** counts the checked keywords and opens the details. All positions appear together at the end, and you can leave the page meanwhile. If you keep a keyword open, its details show the new position even when it moves to another page in the table.
 
-If some keywords are still missing after an hour, the measurement ends without them. If nothing has arrived at all, it ends after three hours. You can then measure the missing keywords again after confirming a new price. If the provider or your own connection cannot be reached, the measurement keeps trying for up to 24 hours.
+If some keywords are still missing after an hour, the measurement ends without them. If nothing has arrived at all, it ends after three hours. Under **Measurements**, you can measure the missing keywords again. Confirm the price in the same window or choose **Back** to return to the selected measurement. If the provider or your own connection cannot be reached, the measurement keeps trying for up to 24 hours.
 
 ## When a ranking disappears
 
 Google sometimes delivers a shortened result list. Every measurement is ordered with protection against this, which costs one more result page. The price preview shows it as an item of its own.
 
-If your website is missing although it had a position within the measured depth, the same keyword is measured **once more**. The preview names this possible second measurement and includes it in the maximum. It is charged only if it happens. Until it is decided, you keep seeing the last position with a note. If the money only covers the first measurement, a schedule runs without the second one.
+If your website is missing although it had a position within the measured depth, the same keyword is measured **once more**. The preview names this possible second measurement and includes it in the maximum. It is charged only if it happens. Until it is decided, you keep seeing the last position with a note. Neither comparison counts the keyword as a change during that time. If the money only covers the first measurement, a schedule runs without the second one.
 
 | Note                        | What happens                                                |
 | --------------------------- | ----------------------------------------------------------- |
@@ -43,7 +53,15 @@ Below you read what may explain the loss, how strongly it points there, what spe
 
 ## Add and measure in one step
 
-**Add keywords** has two steps. In **Keywords** you type or paste them or pick suggestions, and choose the depth. **Measure** lists who pays, the items with quantity and price, what is reused for free, the maximum and your available balance. The button with the maximum saves the keywords and starts the measurement, there is no second question. If the price is higher by then, nothing is bought and you see the new one first. **Save only** adds the keywords without measuring them.
+**Add keywords** has two steps. In **Keywords**, type phrases, paste a table, choose a file or use a saved list or suggestions. Review duplicates and unreadable rows and choose the search depth. **Measure** lists who pays, the items with quantity and price, what is reused for free, the maximum and your available balance. The button with the maximum saves the keywords and starts the measurement, there is no second question. If the price is higher by then, nothing is bought and you see the new one first. **Save only** adds the keywords without measuring them.
+
+## Track keywords on the second device
+
+If you track nothing on a device yet, **Track keywords on mobile** or **Track keywords on desktop** takes over the keywords of the other device: all of them, a list, a tag or single ones. Location, topic, tags and lists come along, and nothing changes on the other device. **Measure** names the maximum for the first measurement before you confirm. **Save only** costs nothing.
+
+## Defaults for new keywords
+
+Under **Settings → Website → Keywords and tracking** you set for each website what new keywords start with: device, location, search depth and excluded words. Under **Defaults for new keywords**, choose the pencil to edit a row. Under **Location**, enter the town, region and country, for example `Munich, Bavaria, Germany`. Leave the field blank for nationwide rankings. You can exclude up to 100 words from research. Search depth and a second device show what they cost more for 100 keywords. You can still change the values when you add keywords, and existing keywords stay as they are. If somebody changed the defaults at the same time, you see the new values and your input stays.
 
 ## Add suggestions
 

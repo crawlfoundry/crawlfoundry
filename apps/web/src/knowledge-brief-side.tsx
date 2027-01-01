@@ -42,6 +42,7 @@ export function Side({
   back,
   close,
   focus = true,
+  className = '',
   children,
 }: {
   icon: SymbolName
@@ -52,6 +53,7 @@ export function Side({
   close: () => void
   // Off where the pane puts the focus on its first button itself.
   focus?: boolean
+  className?: string
   children: ReactNode
 }) {
   const { t } = usePage()
@@ -61,7 +63,7 @@ export function Side({
   }, [title, focus])
   return (
     <section
-      className="kx-side"
+      className={('kx-side ' + className).trim()}
       aria-label={title}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && !event.defaultPrevented) close()

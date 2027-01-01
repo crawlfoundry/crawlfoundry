@@ -8,6 +8,7 @@ import type { Page } from 'playwright'
 import { seedLosses, seedSteady, story } from '../ranking-losses-fixture.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { pictures } from './browser.ts'
+import { switchLanguage } from './language.ts'
 import { product } from './product.ts'
 import { theme } from './ranking-fixture.ts'
 
@@ -197,11 +198,11 @@ await test('losses: list, time axis, reasons, next step and empty states', async
   await opened(story)
 
   // English.
-  await page.getByRole('button', { name: /· EN$/ }).click()
+  await switchLanguage(page, 'EN')
   await detail.getByRole('heading', { name: 'Next step' }).waitFor()
   await shot(page, 'hochbeet-1440-englisch')
   assert.deepEqual(await boxes(page), before)
-  await page.getByRole('button', { name: /· DE$/ }).click()
+  await switchLanguage(page, 'DE')
 
   // On a phone the list and the keyword take turns.
   await page.setViewportSize({ width: 390, height: 844 })

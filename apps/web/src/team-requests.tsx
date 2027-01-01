@@ -7,14 +7,14 @@ import {
   Permission,
   type TeamView,
 } from '@crawlfoundry/contracts/organization'
-import { Button, Dialog, Panel, TextArea } from '@crawlfoundry/ui'
+import { Button, Panel, StepDialog, TextArea, type DialogStep } from '@crawlfoundry/ui'
 import { accessRequestApi } from './access-request-api.ts'
 import { errorLabel, RequestError } from './api.ts'
 import { displayDate } from './context.ts'
 import type { Label } from './messages.ts'
 import type { OrganizationPage } from './organization-context.ts'
 import { approvalPlan, assignable, extendsOnly } from './team-access.ts'
-import { Permissions, area } from './team-permissions.tsx'
+import { AccessField, AreaFields, area, choosesArea } from './team-permissions.tsx'
 import {
   SpendingDecisionDialog,
   spendingWish,
@@ -95,81 +95,92 @@ function Decision({
       })
   }
   const current = { role: 'member' as const, ...request.current }
-  return (
-    <Dialog
-      title={t(action === 'approve' ? 'rqApproveFor' : 'rqDeclineFor', { name })}
-      close={dismiss}
-      closeLabel={t('close')}
-    >
-      <form
-        className="tm-dialog stack"
-        onSubmit={(event) => {
-          event.preventDefault()
-          submit()
-        }}
-      >
-        <div className="tm-scroll">
-          <fieldset className="stack" disabled={busy}>
-            <div className="stack compact">
-              <strong>
-                <bdi>{name}</bdi>
-              </strong>
-              <span>
-                {t('rqWants', { level: t(levels[request.level]), target: target(page, request) })}
-              </span>
-              {request.reason && (
-                <q className="sub">
-                  <bdi>{request.reason}</bdi>
-                </q>
-              )}
-              <span className="sub">
-                {t('rqCurrent', {
-                  level: t(current.scope === 'none' ? 'tmNone' : levels[current.level]),
-                  scope: area(view, current, t),
-                })}
-              </span>
-            </div>
-            {action === 'approve' ? (
-              <>
-                <Permissions value={permission} update={setPermission} t={t} view={view} memberOnly />
-                <p className="sub">{t('rqApproveHint', { name })}</p>
-                {!widens && <p role="alert">{t('rqNarrow')}</p>}
-              </>
-            ) : (
-              <>
-                <TextArea
-                  label={t('rqReason')}
-                  value={reason}
-                  change={setReason}
-                  rows={2}
-                  maxLength={280}
-                />
-                <p className="sub">{t('rqDeclineHint', { name })}</p>
-              </>
+  const asked = { value: permission, update: setPermission, t, view, memberOnly: true }
+  const wheres = action === 'approve' && choosesArea(permission)
+  const problem = failure && (
+    <p className="tm-failure" role="alert">
+      {t(failure)}
+    </p>
+  )
+  const last = (
+    <>
+      {action === 'approve' && <p className="sub">{t('rqApproveHint', { name })}</p>}
+      {action === 'approve' && !widens && <p role="alert">{t('rqNarrow')}</p>}
+      {problem}
+    </>
+  )
+  const steps: DialogStep[] = [
+    {
+      id: 'access',
+      label: t('tmKind'),
+      content: (
+        <>
+          <div className="stack compact">
+            <strong>
+              <bdi>{name}</bdi>
+            </strong>
+            <span>
+              {t('rqWants', { level: t(levels[request.level]), target: target(page, request) })}
+            </span>
+            {request.reason && (
+              <q className="sub">
+                <bdi>{request.reason}</bdi>
+              </q>
             )}
-          </fieldset>
-        </div>
-        {failure && (
-          <p className="tm-failure" role="alert">
-            {t(failure)}
-          </p>
-        )}
-        <div className="actions end">
-          <Button disabled={busy} onClick={dismiss}>
-            {t('cancel')}
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={!valid || busy}
-            className={action === 'decline' ? 'tm-destructive' : ''}
-            icon={busy ? 'loading' : undefined}
-          >
-            {t(action === 'approve' ? 'rqApprove' : 'rqDecline')}
-          </Button>
-        </div>
-      </form>
-    </Dialog>
+            <span className="sub">
+              {t('rqCurrent', {
+                level: t(current.scope === 'none' ? 'tmNone' : levels[current.level]),
+                scope: area(view, current, t),
+              })}
+            </span>
+          </div>
+          {action === 'approve' ? (
+            <AccessField {...asked} />
+          ) : (
+            <>
+              <TextArea
+                label={t('rqReason')}
+                value={reason}
+                change={setReason}
+                rows={2}
+                maxLength={280}
+              />
+              <p className="sub">{t('rqDeclineHint', { name })}</p>
+            </>
+          )}
+          {!wheres && last}
+        </>
+      ),
+    },
+    ...(wheres
+      ? [
+          {
+            id: 'where',
+            label: t('sites'),
+            content: (
+              <>
+                <AreaFields {...asked} />
+                {last}
+              </>
+            ),
+          },
+        ]
+      : []),
+  ]
+  return (
+    <StepDialog
+      title={t(action === 'approve' ? 'rqApproveFor' : 'rqDeclineFor', { name })}
+      closeLabel={t('close')}
+      close={dismiss}
+      busy={busy}
+      steps={steps}
+      finish={{
+        label: t(action === 'approve' ? 'rqApprove' : 'rqDecline'),
+        ready: valid,
+        className: action === 'decline' ? 'tm-destructive' : undefined,
+        run: submit,
+      }}
+    />
   )
 }
 

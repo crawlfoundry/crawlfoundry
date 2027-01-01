@@ -14,7 +14,7 @@ export function canBillCustomer(org: Organization) {
 export const BillingRequest = z.strictObject({
   customerId: z.uuid().toLowerCase(),
   month: z.string().regex(/^[1-9]\d{3}-(?:0[1-9]|1[0-2])$/),
-  markupBps: z.int().nonnegative().max(2147483647),
+  markupBps: z.int().nonnegative().max(2147483647).optional(),
 })
 export type BillingRequest = z.infer<typeof BillingRequest>
 
@@ -31,8 +31,11 @@ const line = z
       'discovery',
       'area',
       'brief',
+      'chat',
       'review_answer',
       'website_analysis',
+      'answer_lab',
+      'comparison',
       'local_volume',
       ...Measurement.options,
     ]),
@@ -57,7 +60,7 @@ export type MonthlyUsage = z.infer<typeof MonthlyUsage>
 
 export const BillingReport = MonthlyUsage.extend({
   month: BillingRequest.shape.month,
-  markupBps: BillingRequest.shape.markupBps,
+  markupBps: BillingRequest.shape.markupBps.unwrap(),
   baseCents: Cents,
   totalCents: Cents,
   undeliveredCents: Cents,

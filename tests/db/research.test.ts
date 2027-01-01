@@ -4,6 +4,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   compareRuns,
+  getSettings,
+  updateSettings,
   importKeywords,
   library,
   modifyKeywords,
@@ -14,12 +16,13 @@ import {
   researchTopics,
   storedFigures,
 } from '@crawlfoundry/core'
+import { excludes, QuestionGroup } from '@crawlfoundry/contracts/keyword-discovery'
 import { KeywordId } from '@crawlfoundry/contracts/keywords'
 import { orderTopics, trendChange } from '@crawlfoundry/contracts/research'
 import { keywordDiscovery as store } from '@crawlfoundry/database'
 import { moduleCommand } from '../../packages/core/src/modules.ts'
 import { setup } from '../setup.ts'
-import { code, denied, fanout, world } from './keyword-discovery-fixture.ts'
+import { code, denied, fanout, overview, world } from './keyword-discovery-fixture.ts'
 
 await test('trend sorting and filters use the same prior-year month before paging', async () => {
   await using t = await setup()
@@ -146,8 +149,8 @@ await test('keywords, topics, questions and AI searches equal the page', async (
     answer.rows.map((row) => row.opportunity),
     page.rows.map((row) => row.opportunity),
   )
-  const { tabs, sources, intents } = page.counts
-  assert.deepEqual(answer.counts, { tabs, sources, intents })
+  const { tabs, sources, intents, excluded } = page.counts
+  assert.deepEqual(answer.counts, { tabs, sources, intents, excluded })
   assert.equal(answer.total, page.total)
   assert.equal(answer.coverage.known, page.rows.filter((row) => row.metrics?.volume != null).length)
   // Pages follow each other without a gap or a repetition.
@@ -168,6 +171,17 @@ await test('keywords, topics, questions and AI searches equal the page', async (
   )
   const questions = await researchKeywords(t.app, reader, a, { run, filter: { tab: 'questions' } })
   assert.equal(questions.total, tabs.questions)
+  const grouped = await researchKeywords(t.app, reader, a, {
+    run,
+    limit: 50,
+    filter: { groupedQuestions: true },
+  })
+  const shown = await w.discovery.candidates(reader, a, run, { groupedQuestions: true })
+  assert.deepEqual(grouped.groups, shown.groups)
+  assert.deepEqual(
+    grouped.rows.map((r) => [r.key, r.group, r.variants?.map((v) => v.key)]),
+    shown.rows.map((r) => [r.key, r.group, r.variants?.map((v) => v.key)]),
+  )
 
   const { topics } = await w.discovery.topics(reader, a, 1)
   const groups = await researchTopics(t.app, reader, a, { run, sort: '-volume', limit: 500 })
@@ -331,4 +345,121 @@ await test('taking over by filter keeps the planning of keywords that exist alre
     filter: { include: [word] },
   })
   assert.deepEqual([again.added, again.existing], [0, matching.total])
+})
+
+await test('long questions reopen by key, metrics omit them and grouped pages keep all variants', async () => {
+  await using t = await setup()
+  await using w = await world(t)
+  const { owner, other, reader, a } = t.fixture
+  const long = 'Womit kann ich den Kran zu Hause am besten und besonders sicher aufstellen?'
+  const seeds = ['Kran', long, 'Was kostet ein Kran 2025?', 'Was kostet der Kran 2026?', '123']
+  const run = await w.discovery.create(owner, a, {
+    seeds,
+    language: 'de',
+    market: 'DE',
+    groups: ['base'],
+  })
+  assert.equal(run.rejected?.numeric, 1)
+  await w.drain()
+  const original = await w.discovery.candidates(owner, a, run.number, {})
+  const key = original.rows.find((row) => row.phrase === long)!.key
+  const single = await w.discovery.preview(owner, a, 1, { kind: 'metrics', keys: [key] })
+  assert.equal(single.purchased, 0)
+  assert.equal(single.omitted?.reason, 'length')
+  assert.deepEqual(single.omitted?.phrases, [long])
+  const mixed = await w.discovery.preview(owner, a, 1, { kind: 'metrics', keys: ['kran', key] })
+  assert.equal(mixed.purchased, 1)
+  assert.equal(mixed.omitted?.lengthCount, 1)
+  const q = { groupedQuestions: true, pageSize: 1 }
+  const both = await w.discovery.candidates(owner, a, 1, { ...q, pageSize: 2 })
+  const one = await w.discovery.candidates(owner, a, 1, q)
+  const two = await w.discovery.candidates(owner, a, 1, { ...q, page: 2 })
+  assert.deepEqual([...one.rows, ...two.rows], both.rows)
+  assert.deepEqual(one.groups, two.groups)
+  assert.ok(both.rows.some((row) => row.variants?.length))
+  // One group on its own has its own pages, while the counts still name all of them.
+  for (const group of QuestionGroup.options) {
+    const part = await w.discovery.candidates(owner, a, 1, {
+      ...q,
+      pageSize: 100,
+      questionGroups: [group],
+    })
+    assert.deepEqual([part.total, part.groups], [both.groups?.[group], both.groups])
+    assert.ok(part.rows.every((row) => row.group === group))
+  }
+  assert.throws(() => w.discovery.candidates(owner, a, 1, { questionGroups: ['low'] }))
+  assert.equal((await w.discovery.detail(owner, a, 1, { key })).candidate.phrase, long)
+  assert.deepEqual((await w.discovery.candidates(owner, a, 1, {})).rows, original.rows)
+  await denied('foreign grouped page', () => w.discovery.candidates(other, a, 1, q))
+  const wish = { kind: 'related', modes: ['questions'] }
+  await denied('foreign questions', () => w.discovery.quote(other, a, 1, wish))
+  await denied('reader questions', () => w.discovery.preview(reader, a, 1, wish))
+  await assert.rejects(w.discovery.preview(owner, a, 1, { ...wish, seeds: [] }))
+})
+
+await test('a valid empty Google answer costs the base once and stays reusable', async () => {
+  await using t = await setup()
+  let calls = 0
+  await using w = await world(t, {
+    dataforseo: (request) =>
+      new Promise<string>((resolve) => {
+        calls++
+        resolve(overview(request, []).replaceAll('0.0125', '0.012'))
+      }),
+  })
+  const { owner, a } = t.fixture
+  await w.discovery.create(owner, a, {
+    seeds: ['Kran mieten'],
+    market: 'DE',
+    language: 'de',
+    groups: ['base'],
+  })
+  await w.drain()
+  const wish = { kind: 'related', modes: ['questions'] }
+  const quote = await w.discovery.quote(owner, a, 1, wish)
+  assert.ok(quote.emptyCents && quote.emptyCents <= quote.maximumCents)
+  await w.confirm(owner, a, 1, quote)
+  await w.drain()
+  const order = (await w.discovery.orders(owner, a, 1)).orders.find((entry) => entry.id === quote.id)!
+  assert.equal(order.state, 'completed')
+  assert.equal(order.chargedCents, quote.emptyCents)
+  assert.equal(order.broaderSeed, 'Kran')
+  const again = await w.discovery.preview(owner, a, 1, wish)
+  assert.deepEqual([again.maximumCents, again.reused, calls], [0, 1, 1])
+})
+
+await test('exclusions preserve punctuation and both word boundaries', () => {
+  const match = excludes(['test', '.net', 'c++', 'grün', 'Café'])
+  for (const phrase of ['Tést!', 'für .NET', 'C++ lernen', 'gruen', 'Cafe'])
+    assert.equal(match(phrase), true, phrase)
+  for (const phrase of ['Protest', 'testweise', 'Internet', 'net', 'c', 'c++kurs'])
+    assert.equal(match(phrase), false, phrase)
+})
+
+await test('metrics without a selection buy exactly the visible candidates', async () => {
+  await using t = await setup()
+  await using w = await world(t)
+  const { owner, a } = t.fixture
+  await w.start()
+  const { revision, tracking } = await getSettings(t.app, owner, a)
+  const full = await w.discovery.candidates(owner, a, 1, { pageSize: 200 })
+  const excluded = full.rows.find((row) => !row.saved && !row.metrics && row.phrase.includes(' '))
+  assert.ok(excluded)
+  await updateSettings(t.app, owner, a, {
+    revision,
+    tracking: { ...tracking, excludeTerms: [excluded.phrase] },
+  })
+  const visible = await w.discovery.candidates(owner, a, 1, {})
+  assert.ok(visible.counts.excluded > 0)
+  assert.equal(visible.total + visible.counts.excluded, full.total)
+  const request = { kind: 'metrics' }
+  const preview = await w.discovery.preview(owner, a, 1, request)
+  const quote = await w.discovery.quote(owner, a, 1, request, preview.previewId)
+  assert.equal(quote.purchased, preview.purchased)
+  assert.equal(quote.purchased + quote.reused, visible.total)
+  await w.confirm(owner, a, 1, quote)
+  await w.drain()
+  const after = await w.discovery.candidates(owner, a, 1, { exact: excluded.phrase })
+  assert.equal(after.rows.length, 1)
+  assert.equal(after.rows[0]?.metrics, null)
 })

@@ -26,15 +26,10 @@ const local = hc<ConnectInstallationApi>('/').api.v1.operator.connect
 const cloud = hc<ConnectCloudApi>('/').api.v1
 const headersOf = (session: string) => ({ 'X-Crawl-Session': session })
 
-// The link of this installation. While a request waits for the payer, the page
-// asks every few seconds whether it was confirmed.
-export function useConnect() {
+export function useConnectView() {
   const { data } = useSessionPage()
   const { session } = data.identity
-  const queries = useQueryClient()
   const queryKey = ['operator-connect', session]
-  const [busy, setBusy] = useState(false)
-  const [issue, setIssue] = useState<Label>()
   const query = useQuery({
     queryKey,
     queryFn: ({ signal }) =>
@@ -43,10 +38,22 @@ export function useConnect() {
     refetchInterval: (current) => (current.state.data ? 30000 : false),
     retry: false,
   })
+  return { session, queryKey, query }
+}
+
+// While a request waits for the payer, the page polls for confirmation.
+export function useConnect() {
+  const { session, queryKey, query } = useConnectView()
+  const queries = useQueryClient()
+  const [busy, setBusy] = useState(false)
+  const [issue, setIssue] = useState<Label>()
   const send = async (json: ConnectAction) => {
     const result = await read(local.$post({ json }, { headers: headersOf(session) }), ConnectResult)
     queries.setQueryData(queryKey, result.view)
-    await queries.invalidateQueries({ queryKey: ['operator-providers', session] })
+    await Promise.all([
+      queries.invalidateQueries({ queryKey: ['operator-providers', session] }),
+      queries.invalidateQueries({ queryKey: ['operator-setup-sources', session] }),
+    ])
     return result
   }
   async function act(action: ConnectAction) {

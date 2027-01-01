@@ -21,7 +21,16 @@ export async function saveSupplierLinks(
     ${offset},${rows.length},${skipped},${JSON.stringify(page)}::jsonb)`)
 }
 
+// Only the self-hosted session can use the operator's own supply directly.
+export async function directLinkExport(tx: Tx) {
+  const { rows } = await tx.execute(
+    sql`SELECT app.service_mode()='selfhost' AND app.channel()='app' AS allowed`,
+  )
+  return rows[0]?.allowed === true
+}
+
 const Page = z.object({
+  list_id: z.hash('sha256'),
   observed_at: z.coerce.number(),
   total: z.int(),
   skipped: z.int(),
@@ -42,7 +51,9 @@ export async function supplierPage<T extends z.ZodType>(
   const { rows } = await tx.execute(sql`WITH latest AS (
       SELECT observed_at,purchase FROM data.supplier_links WHERE ${scope} AND first_row=0
       ORDER BY observed_at DESC,purchase DESC LIMIT 1)
-    SELECT observed_at,total,skipped,first_row,items FROM data.supplier_links
+    SELECT observed_at,total,skipped,first_row,items,
+      data.supplier_link_id(l) AS list_id
+    FROM data.supplier_links l
     WHERE ${scope} AND (observed_at,purchase) IN (SELECT observed_at,purchase FROM latest)
       AND (first_row=0 OR (first_row<${skip + limit} AND first_row+250>${skip}))
     ORDER BY first_row`)
@@ -53,6 +64,7 @@ export async function supplierPage<T extends z.ZodType>(
     items.slice(Math.max(0, skip - first_row), skip + limit - first_row),
   )
   return {
+    listId: first.list_id,
     observedAt: first.observed_at,
     total: first.total,
     skipped: first.skipped,

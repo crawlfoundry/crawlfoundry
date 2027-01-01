@@ -8,6 +8,16 @@ Use `backup-export --directory DIR` before stopping the source or select a verif
 
 ## Return to the previous version
 
+**Published images.** Try the same [update command](installation.md#update-published-images) first. If you need to go back, stop the installation and keep its volume. For `IMAGE` use the verified installer from before the update. Set `FILE` to the printed file name ending in `.cfb` without its directory and `ARCHIVE` to a new absolute file path in a private folder. Substitute your volume name for `crawlfoundry`. In Bash, copy the update backup out of the volume.
+
+```sh
+(umask 077 && set -C && docker run --rm --network none \
+  --mount type=volume,source=crawlfoundry,target=/source,readonly \
+  --entrypoint cat "$IMAGE" "/source/updates/$FILE" > "$ARCHIVE")
+```
+
+Continue only if the copy succeeded. Follow the Docker instructions below with the original recovery key and a new volume. Use the same source name for `--from`. Reconcile later changes, revocations and purchases before approving the restored copy.
+
 Stop the updated installation with its matching package. Keep its directory and volumes for reconciliation. Switch to the **old package** for the three commands below. Set `ARCHIVE` to the verified `.cfb` created by `update --archive` before migration and use its original recovery key. After an [update from source](installation.md#update-from-source) the backup lies in the folder `backups` beside the installation, and the update printed the path of the old package. Run `restore` with it, so replace `dist/cf.mjs` with `.build/packages/ID/cf.mjs`. For the commands after that, `dist/cf.mjs` finds the old package by itself. Restore into a **new directory**. Never start the old app against the upgraded database. Changes made after the archive are absent from the restored copy. Review them before retiring the source with `resume --from`. Use either `crawler --enable` or `crawler --contact crawler@your-domain.example` with your own contact address.
 
 ## Restore into a new directory
@@ -81,7 +91,9 @@ docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" autocomple
 docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" status --name recovered
 ```
 
-After `resume`, configure mail again and select recipients for scheduled reports, even for passwordless SMTP. Recovery removes the old connection and scheduled recipient lists and marks pending messages as failed. Check the original delivery records before resending anything. Some messages may already have reached recipients after the snapshot.
+Pending codes are discarded on recovery. Confirm the Connect link again or set up your mail server, then request a new code. If you cannot sign in, follow [account recovery](account.md).
+
+After `resume`, configure your own mail server again and select recipients for scheduled reports, even for passwordless SMTP. Recovery removes the old connection and scheduled recipient lists and marks pending messages as failed. Check the original delivery records before resending anything. Some messages may already have reached recipients after the snapshot.
 
 A backup never contains the keys of the GitHub app. If the source used GitHub, [set it up again](repository-read.md#set-up-github-on-your-installation) on the recovered instance, connect the websites again and delete the old app on GitHub.
 

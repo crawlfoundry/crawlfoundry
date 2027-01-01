@@ -51,6 +51,7 @@ import {
   type ReportImpactItem,
   type ReportMetric,
   type ReportPart,
+  type ReportTaskEntry,
   type ReportWorkItem,
 } from './report-sections.ts'
 import {
@@ -61,8 +62,8 @@ import {
 } from './report-text.ts'
 
 // Composes the figures of a report from stored readings. The create dialog, scheduled editions
-// and the API use this one place. Only aggregate measurements enter these sections. Query strings,
-// visited paths, prompts, credentials, notes and raw answers stay in their respective tools.
+// and the API use this one place. Only task pages include paths. Query strings, prompts,
+// credentials, notes and raw answers stay in their respective tools.
 type ReportAudit = Pick<
   AuditSummary,
   | 'auditId'
@@ -121,6 +122,7 @@ export type ReportReadings = {
   readAt: number
   span?: LinkPeriod | undefined
   work?: readonly ReportWorkItem[] | undefined
+  steps?: { workspaceId: string; items: readonly ReportTaskEntry[] } | undefined
   // Results of implemented tasks, the same records as in the Action Center.
   impact?: { workspaceId: string; measurements: readonly ReportImpactItem[] } | undefined
   monitoring?: SourceReading | undefined
@@ -163,6 +165,8 @@ export type ReportSelection = {
   measure?: Window | undefined
   compare?: Baseline | undefined
   changes?: boolean
+  // Manual drafts without chapters keep their aggregate evidence section.
+  taskDetails?: boolean
 }
 
 const single = (date: string) => ({ from: date, to: date })
@@ -402,6 +406,13 @@ export function reportMeasurement(
       key: state.feature,
       period,
       uncompared: data.uncompared,
+      compareGroups:
+        !!previous &&
+        !!snapshot.previous &&
+        samePeriod(previous, {
+          ...measuredWindow(snapshot.previous),
+          to: snapshot.previous.availableTo ?? snapshot.previous.period.to,
+        }),
       ...(viewsOnly && { viewsOnly }),
       days: Array.from({ length: windowDays(period) }, (_, i) => {
         const date = shiftDay(period.from, i)
@@ -489,7 +500,7 @@ function activityWindow(data: ReportReadings, period?: Window) {
   return (date: string) => !range || (date >= range.from && date <= range.to)
 }
 
-// Keep links to individual tasks in the editor only. Documents freeze aggregate values.
+// Keep links to individual tasks in the editor only.
 export function completedWork<T extends ReportWorkItem>(
   site: ReportSite,
   data: Omit<ReportReadings, 'work'> & { work?: readonly T[] | undefined },
@@ -609,8 +620,16 @@ export function reportParts(
   const audit = auditPart(site, includes, language)
   if (audit) result.unshift(audit)
   const impact = data.impact?.workspaceId === site.workspaceId ? data.impact.measurements : []
+  const steps =
+    selection.taskDetails && data.steps?.workspaceId === site.workspaceId ? data.steps.items : undefined
   add(
-    workPart(completedWork(site, data, selection.period), context, reportImpact(site, impact, includes)),
+    workPart(
+      completedWork(site, data, selection.period),
+      context,
+      reportImpact(site, impact, includes),
+      steps,
+      selection.period ?? reportWindow(data),
+    ),
   )
   add(rankings())
   add(competition())

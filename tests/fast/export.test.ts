@@ -328,6 +328,7 @@ await test('files keep every column and check exactly the exported keywords', ()
   const [head, cells] = csvTable(area.columns, rows)
   assert.deepEqual(head, [
     'keyword',
+    'question',
     'source',
     'source_at',
     'topic',

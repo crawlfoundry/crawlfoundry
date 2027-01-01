@@ -5,7 +5,7 @@ import { displayDate, usePage } from './context.ts'
 import { ResultPanel } from './feature-state.tsx'
 import { sourceIssue, sourceName } from './source-info.tsx'
 import { useDailyState } from './source-daily.tsx'
-import { ReportsBack } from './reports-editor.tsx'
+import { useReportsTrail } from './reports-trail.ts'
 import { useReportSource } from './reports-range.tsx'
 import { measuredWindow } from './monitor-report-data.ts'
 import { measuredPeriod } from '@crawlfoundry/contracts/monitoring'
@@ -175,6 +175,7 @@ function Reading({
 
 export function MeasurementCoverage() {
   const { site, t, locale, openSite, search } = usePage()
+  const trail = useReportsTrail()
   const monitoring = useReportSource('monitoring')
   const googleSearch = useReportSource('googleSearch')
   const list = [monitoring, googleSearch]
@@ -192,12 +193,10 @@ export function MeasurementCoverage() {
   const busy = list.some((item) => item.range.loading)
   return (
     <div className="stack">
-      <div>
-        <ReportsBack />
-      </div>
       <PageHeader
         title={t('rpReadiness')}
-        actions={
+        trail={trail}
+        main={
           site.canStart && (
             <Button
               variant="primary"

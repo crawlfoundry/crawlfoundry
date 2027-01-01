@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { SiteImport } from '@crawlfoundry/contracts/audit'
 import { Button, Check, FileField, Icon, Select } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
+import { Paged } from './paged.tsx'
 import {
   indexExport,
   prepareExport,
@@ -147,24 +148,21 @@ export function FileSelection({
         </p>
       ) : selection.status === 'ready' ? (
         <>
-          <details className="fa-preview" open={selection.pages.length <= 5}>
-            <summary>
-              <span role="status">
-                {t('faReady', {
-                  count: selection.pages.length,
-                  size: size(selection.bytes),
-                })}
-              </span>
-            </summary>
-            <ul tabIndex={selection.pages.length > 3 ? 0 : undefined}>
-              {selection.pages.map((item) => (
-                <li key={item.path}>
-                  <bdi>{item.path}</bdi>
-                  <span className="sub">{size(item.bytes)}</span>
-                </li>
-              ))}
-            </ul>
-          </details>
+          <strong role="status">
+            {t('faReady', { count: selection.pages.length, size: size(selection.bytes) })}
+          </strong>
+          <Paged items={selection.pages} most={5}>
+            {(shown) => (
+              <ul className="fa-preview">
+                {shown.map((item) => (
+                  <li key={item.path}>
+                    <bdi>{item.path}</bdi>
+                    <span className="sub">{size(item.bytes)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Paged>
           {selection.ignored > 0 && (
             <p className="sub">{t('faIgnored', { count: selection.ignored })}</p>
           )}

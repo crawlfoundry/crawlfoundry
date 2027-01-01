@@ -12,7 +12,8 @@ import { closeTracking, connectedRuntime, offer, type TrackingPort } from './con
 import { logError } from './log.ts'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { PublicSchedule, type PublicApproval, type PublicAudit } from '@crawlfoundry/contracts/audit'
-import { publicStatus, revokePublic, startPublicAudit } from './audit.ts'
+import { publicAccess, publicStatus, revokePublic, startPublicAudit } from './audit.ts'
+import { withComparison } from './measured.ts'
 import { dashboardWindows } from './providers/periods.ts'
 import {
   ReportData,
@@ -69,6 +70,7 @@ import {
 import { LocalClicksLoaded } from '@crawlfoundry/contracts/documents'
 import { GoalCourse, type GoalChoice } from '@crawlfoundry/contracts/visitor-goals'
 import { ProviderError } from './fault.ts'
+import type { BackgroundTicket, SourceIdentity, SourceRead } from './source-setup.ts'
 import { manage, problem, restoreCounter } from './source-setup.ts'
 import { Fault, workspaceCommand } from './access.ts'
 import type { ImpactRequest } from './impact-reading.ts'
@@ -77,16 +79,7 @@ import { moduleCommand, moduleQuery } from './modules.ts'
 
 export { manage, problem, ProviderError }
 
-export type SourceIdentity = Pick<Scope, 'org' | 'site' | 'customer' | 'domain' | 'actor'>
-// Work without a session: the ticket carries the sealed Google account.
-export type BackgroundTicket = Pick<daily.Ticket, 'provider' | 'identity' | 'google'>
-export type SourceRead = {
-  identity: SourceIdentity
-  token?: string
-  target: string
-  connected?: string
-  login: Login | { provider: 'tracking' }
-}
+export type { BackgroundTicket, SourceIdentity, SourceRead }
 export type SourceRuntime = {
   existingCounter?: (id: string, domain: string, authorize: () => Promise<boolean>) => Promise<void>
   tracking?: TrackingPort
@@ -365,10 +358,10 @@ export function websiteSources(db: Database, base: SourceRuntime) {
     actor: Principal | BackgroundTicket,
     identity: SourceIdentity,
     id: string,
-    ticket: { sealed: string | null; provider: Provider; target: string },
+    ticket: Pick<daily.Ticket, 'sealed' | 'provider' | 'target' | 'searchAiDays'>,
     authorize: () => Promise<boolean>,
   ): Promise<SourceRead> {
-    const { provider, target, sealed } = ticket
+    const { provider, target, sealed, searchAiDays } = ticket
     if (managed(ticket)) {
       if (!tracking || sealed !== null) throw new ProviderError('setup')
       return { identity, target, login: { provider: 'tracking' }, connected: id }
@@ -385,7 +378,7 @@ export function websiteSources(db: Database, base: SourceRuntime) {
           ? await runtime.authorize?.(actor, identity.site, login, id, authorize)
           : await runtime.dailyAccess?.(actor, login.account, authorize)
         : undefined
-    return { identity, target, login, ...(token ? { token } : {}) }
+    return { identity, target, login, searchAiDays, ...(token ? { token } : {}) }
   }
 
   async function report(
@@ -500,7 +493,7 @@ export function websiteSources(db: Database, base: SourceRuntime) {
       moduleQuery(feature, db, actor, site, PeriodResult, async (tx, s) => {
         const value = await sources.savedPeriod(tx, s, query)
         if (!value) throw new Fault('conflict')
-        return value
+        return withComparison(tx, s, value, query.compare)
       })
     if (!query.refresh) return saved()
     const { ticket, identity } = await moduleCommand(feature, db, actor, site, async (tx, s) => {
@@ -549,7 +542,7 @@ export function websiteSources(db: Database, base: SourceRuntime) {
       const identity = await manage(tx, s)
       return { identity, ticket: await sources.claimLocalClicks(tx, s) }
     })
-    if (!ticket) throw new Fault('conflict')
+    if (!ticket) throw new Fault('conflict', { reason: 'not_connected' })
     const answer = (state: LocalClicksLoaded['state'], issue: SourceFailure | null = null) =>
       LocalClicksLoaded.parse({ workspaceId: site, state, issue })
     if (typeof ticket === 'string') return answer(ticket === 'cached' ? 'current' : 'busy')
@@ -753,7 +746,7 @@ export function websiteSources(db: Database, base: SourceRuntime) {
     fetchedAt?: number,
     pending?: () => Promise<boolean>,
   ) {
-    if (actor.kind === 'own_agent') throw new Fault('forbidden')
+    if (actor.kind === 'own_agent' || actor.kind === 'chat') throw new Fault('forbidden')
     const find = async (tx: Tx, s: Scope) => {
       const identity = await manage(tx, s)
       const ticket = await sources.visitorTicket(tx, s, feature, id)
@@ -807,7 +800,7 @@ export function websiteSources(db: Database, base: SourceRuntime) {
     }
   }
   function schedulePublic(actor: Principal, site: WorkspaceId, input: PublicSchedule) {
-    if (actor.kind !== 'session') throw new Fault('forbidden')
+    publicAccess(actor, 'run')
     const plan = PublicSchedule.parse(input)
     return workspaceCommand(db, actor, site, async (tx, s) => {
       if (!(await publicSchedules.schedule(tx, s.site, plan))) throw new Fault('conflict')

@@ -1,6 +1,7 @@
 import { useContext, useState } from 'react'
 import { Check, Notice, Panel } from '@crawlfoundry/ui'
 import { BackupPanel } from './admin-backup.tsx'
+import { UpdateGuide } from './admin-desk-panes.tsx'
 import { AdminModules } from './admin-modules.tsx'
 import { Row, Stamp, useEventText } from './admin-parts.tsx'
 import { ServicesPanel } from './admin-services.tsx'
@@ -56,6 +57,11 @@ export function AdminSystem({ admin }: { admin: Admin }) {
     <>
       <BackupPanel admin={admin} />
       <ServicesPanel admin={admin} />
+      {status?.update && 'target' in status.update && (
+        <Panel title={t('obUpdate', { version: status.update.target })}>
+          <UpdateGuide offer={status.update} />
+        </Panel>
+      )}
       <Panel title={t('instance')}>
         <ul className="ad-rows">
           {release && (

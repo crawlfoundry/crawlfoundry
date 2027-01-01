@@ -139,3 +139,21 @@ await test('Search Console files: German and English columns, site check and ref
   assert.deepEqual(links?.rows, [{ from: 'https://a.example/x', seen: '2026-12-03' }])
   assert.equal(readSearchFile('x.csv', 'foo,bar\n1,2\n', 'own.example'), null)
 })
+
+await test('the file limit accounts for valid links separately from unreadable rows', () => {
+  const csv = (count: number) =>
+    [
+      'Verweisende Seite,Zuletzt gecrawlt',
+      ...Array.from({ length: count }, (_, i) => 'https://a.example/' + i + ',03.12.2026'),
+      'https://own.example/ignore,03.12.2026',
+    ].join('\n')
+  const file = (count: number) => readSearchFile('links.csv', csv(count), 'own.example')
+  const full = file(20_000)
+  assert.equal(full?.rows.length, 5000)
+  assert.equal(full?.skipped, 15_001)
+  assert.equal(full?.overLimit, 15_000)
+  const small = file(2)
+  assert.equal(small?.rows.length, 2)
+  assert.equal(small?.skipped, 1)
+  assert.equal(small?.overLimit, undefined)
+})

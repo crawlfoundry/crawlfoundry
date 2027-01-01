@@ -69,4 +69,4 @@ The tools under "Werkzeuge" check any domain, brand or question without creating
 | Taking over                    | `packages/database/migrations/domain_adoptions.sql`, `domain_deliveries.sql`                                |
 | Pages                          | `apps/web/src/domain-check.tsx`, `checks-*.ts(x)`                                                           |
 
-Buying through Connect is not offered yet, the tools then say that the purchase is unavailable.
+Checks also work through Connect. You see the maximum price first.

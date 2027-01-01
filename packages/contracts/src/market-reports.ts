@@ -20,7 +20,7 @@ import {
 
 // Each module is a separate purchase with its own consent, reuse and receipt.
 // Paid search keywords stay a domain snapshot with paid hits and their own source.
-export const DomainReportType = z.enum(['totals', 'history', 'pages', 'rivals', 'gap'])
+export const DomainReportType = z.enum(['totals', 'history', 'pages', 'rivals', 'gap', 'lostKeywords'])
 export const LinkReportType = z.enum([
   'linkTotals',
   'anchors',
@@ -74,7 +74,7 @@ export const MarketReport = z
 export type MarketReport = z.infer<typeof MarketReport>
 // The report of a request. Compared domains count without www, like the target itself.
 // Saved plans and documents keep their spelling and use MarketReport.
-export const RequestedReport = MarketReport.transform((report): MarketReport => ({
+export const RequestedReport = MarketReport.overwrite((report) => ({
   ...report,
   ...(report.rival && { rival: marketDomain(report.rival) }),
   ...(report.domains && { domains: [...new Set(report.domains.map(marketDomain))].sort() }),
@@ -106,6 +106,7 @@ export const reportSource = {
   rivals: 'Competitors',
   gap: 'Keyword gap',
   paid: 'Paid keywords',
+  lostKeywords: 'Lost keywords',
   linkTotals: 'Link overview',
   anchors: 'Anchors',
   referrers: 'Referring domains',
@@ -149,6 +150,8 @@ export function domainReportScope(report: DomainReport, domain: string, day: str
   switch (report.type) {
     case 'history':
       return report.rows.every((row) => row.month.slice(0, 7) < day.slice(0, 7))
+    case 'lostKeywords':
+      return report.rows.every((row) => row.url === null || belongsTo(new URL(row.url).hostname, domain))
     case 'pages':
       return report.rows.every((row) => belongsTo(new URL(row.url).hostname, domain))
     case 'rivals':

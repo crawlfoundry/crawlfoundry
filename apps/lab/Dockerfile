@@ -1,7 +1,7 @@
-FROM node:24.15.0-bookworm-slim@sha256:152aceace5c03e2597988763165ee33e3fd3633636db0fc983cd2e126b02cfde
+FROM node:24.24.0-bookworm-slim@sha256:1e2a191da7ef812346099744c3eabe9206ad21fdde53e9c2f5d2eaa76aeb60e0
 LABEL org.crawlfoundry.lab="1"
 RUN apt-get update -o APT::Update::Error-Mode=any \
- && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends chromium chromium-sandbox fonts-liberation \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends chromium chromium-sandbox fonts-liberation nftables dnsmasq-base \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /srv/crawl
 COPY main.mjs LICENSE ./

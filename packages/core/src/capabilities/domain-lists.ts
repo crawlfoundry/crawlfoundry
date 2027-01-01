@@ -407,6 +407,9 @@ export const trends = capability({
         points,
       }
     })
+    const eurPerUsd = lines.some(({ metric, points }) => metric === 'valueUsd' && points.length)
+      ? await call.purchases?.displayRate(call.actor, call.site.id)
+      : null
     const bare = lines.filter(({ points }) => !points.length)
     return {
       data: {
@@ -414,6 +417,7 @@ export const trends = capability({
         market: market.market,
         language: market.language,
         interval,
+        ...(eurPerUsd && { eurPerUsd }),
         trends: lines,
       },
       period: { ...span, interval },

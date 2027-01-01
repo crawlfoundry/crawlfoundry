@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { pageAddress } from '@crawlfoundry/contracts/evidence'
 import {
   Badge,
   Button,
@@ -364,7 +365,7 @@ export function PageExplorer({ auditId }: { auditId: AuditId }) {
       display: (row) => (
         <Button
           variant="link"
-          aria-label={number(row.incoming) + ' ' + t('incoming') + ' · ' + row.path}
+          aria-label={number(row.incoming) + ' ' + t('incoming') + ' · ' + pageAddress(row)}
           onClick={() =>
             openSite(site, '/audit', {
               ansicht: 'links',
@@ -386,7 +387,7 @@ export function PageExplorer({ auditId }: { auditId: AuditId }) {
       display: (row) => (
         <Button
           variant="link"
-          aria-label={number(row.outgoing) + ' ' + t('outgoing') + ' · ' + row.path}
+          aria-label={number(row.outgoing) + ' ' + t('outgoing') + ' · ' + pageAddress(row)}
           onClick={() =>
             openSite(site, '/audit', {
               ansicht: 'links',
@@ -445,17 +446,17 @@ export function PageExplorer({ auditId }: { auditId: AuditId }) {
       id: 'path',
       title: t('axUrlTitle'),
       mobile: true,
-      sort: (row) => row.path,
+      sort: (row) => pageAddress(row),
       display: (row) => (
         <div className="ax-page">
           <Button
             variant="link"
             className="audit-url"
-            aria-label={t('inspectPage') + ' · ' + row.path}
-            title={row.path}
+            aria-label={t('inspectPage') + ' · ' + pageAddress(row)}
+            title={pageAddress(row)}
             onClick={() => open(row)}
           >
-            <bdi>{row.path}</bdi>
+            <bdi>{pageAddress(row)}</bdi>
           </Button>
           <span className="sub">
             {row.facts?.title ?? (row.facts?.titles === 0 ? t('axNoTitle') : '')}

@@ -486,6 +486,47 @@ await test('typed sections identify their part regardless of heading and only le
   assert.equal(ReportSectionPart.options.length, 9)
 })
 
+await test('query, page and channel changes require the comparison used for the figures', () => {
+  const before = { from: '2026-10-02', to: '2026-10-31' }
+  const current = { clicks: 0, impressions: 10, position: 2 }
+  const previous = { ...current, clicks: 2 }
+  const row = { name: 'garden', ...current, previous }
+  const traffic = { visitors: null, visits: 6, views: 10, bounce: null, duration: null }
+  const { site, readings } = stored({
+    ...connection('googleSearch', 'gsc', '2026-12-01', {
+      kind: 'search',
+      current: { period, values: current, days: [] },
+      previous: { period: before, values: previous, days: [{ date: before.to, ...previous }] },
+      groups: { query: [row], page: [row] },
+      partial: false,
+    }),
+    ...connection('monitoring', 'tracking', '2026-12-01', {
+      kind: 'traffic',
+      current: { period, values: traffic, days: [] },
+      previous: { period: before, values: { ...traffic, visits: 3 }, days: [] },
+      groups: { channel: [{ name: 'Direct', value: 6, before: 3, share: 100 }] },
+      groupMetric: 'visits',
+      live: null,
+      vitals: null,
+    }),
+  })
+  const changes = (compare: Parameters<typeof buildChapters>[5]) => {
+    const chapters = buildChapters(site, readings, 'en', 'full', 'seo', compare)
+    return ['search', 'searchPages', 'visitors'].map((key) =>
+      chapters.find((c) => c.chapter === key)?.section.table?.rows[0]?.at(-1),
+    )
+  }
+  assert.deepEqual(changes('previous'), ['-100%', '-100%', '+100%'])
+  assert.deepEqual(changes('none'), ['–', '–', '–'])
+  const lastDay = { from: before.to, to: before.to }
+  const short = buildChapters(site, readings, 'en', 'full', 'seo', lastDay)
+  const search = short.find((c) => c.chapter === 'search')?.section
+  assert.equal(search?.metrics?.find((m) => m.label === 'Clicks')?.previous, '2')
+  assert.deepEqual(changes(lastDay), ['\u2013', '\u2013', '\u2013'])
+  assert.deepEqual(changes('year'), ['–', '–', '–'])
+  assert.deepEqual(changes({ ...before, from: '2026-10-01' }), ['–', '–', '–'])
+})
+
 await test('a visit series leaves gaps and switches to page views only for a whole period', () => {
   const chart = (visits: (number | null)[]) => {
     const days = dates(period.from, visits.length).map((date, i) => ({

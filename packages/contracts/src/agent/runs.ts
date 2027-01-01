@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { WorkspaceId } from '../access.ts'
 import { Run, RunId, RunKind, RunNext, RunState } from '../runs.ts'
-import { AgentArea, Id, Instant, searchTerm } from './common.ts'
+import { AgentArea, ConnectionId, Id, Instant, searchTerm } from './common.ts'
 
 // Everything that takes a while, for programs: crawls, orders, measurements, questions to AI
 // systems, agents. The same rows as the page Jobs (runs.ts), with readable times.
@@ -13,20 +13,21 @@ const count = z.int().min(0)
 const row = {
   id: RunId,
   kind: RunKind,
+  agentId: Id.optional(),
   // Read the result with the tools of this area.
   area: AgentArea,
   state: RunState,
   subject: z.string().nullable(),
   // Pages, keywords, answers or points. Null while nobody knows.
   parts: z.strictObject({ done: count, total: count }).nullable(),
-  // Null while it runs, or without the right to see costs.
+  // Null while it runs or without buying rights.
   chargedCents: count.nullable(),
   // The code of what went wrong.
   reason: z.string().nullable(),
   // wait: ask again after afterSeconds. order_missing: order only the missing part again.
   next: z.strictObject({ action: RunNext, afterSeconds: z.int().positive().nullable() }),
   // Only where positions that vanished suddenly are measured once more. together is what both cost,
-  // at most this much while it runs.
+  // at most this much while it runs, null without buying rights.
   secondMeasurement: z
     .strictObject({ runId: RunId, state: RunState, togetherCents: count.nullable() })
     .optional(),
@@ -45,10 +46,10 @@ export const RunDetail = z.strictObject({
   scheduleId: Id.nullable(),
   // The program that started it in the name of a person.
   startedBy: z.string().nullable(),
-  // Euro cents. reserved: held back until it ends.
+  // Euro cents, null without buying rights. Reserved until the run ends.
   maximumCents: count.nullable(),
   reservedCents: count.nullable(),
-  // Only where the operator of this installation pays the supplier directly.
+  // Only with buying rights and a direct supplier invoice.
   supplierUsd: Run.shape.cost.shape.supplierUsd,
   cancellable: z.boolean(),
   // Stopped, while what was already sent is still collected.
@@ -73,6 +74,12 @@ export const RunById = z.strictObject({
 })
 const Started = Instant.refine((at) => Date.parse(at) >= 0)
 export const RunListInput = z.strictObject({
+  agentId: Id.optional(),
+  connectionId: ConnectionId.toLowerCase()
+    .optional()
+    .describe('Only runs started by this connection. Use the ID from /me. Requires sites read.'),
+  origin: Run.shape.origin.optional(),
+  mine: Run.shape.mine.optional().describe('Filter by responsibility of the connected user.'),
   kinds: z
     .array(RunKind)
     .min(1)

@@ -1,10 +1,12 @@
 import { Hono } from 'hono'
+import { LocalChange, LocalSetting } from '@crawlfoundry/contracts/chat'
 import { validator } from 'hono/validator'
 import type { ApplyGlobalResponse } from 'hono/client'
 import type { Problem } from '@crawlfoundry/contracts/access'
 import {
   ProgramConsentInput,
   GithubSetup,
+  GithubHookSetting,
   ProviderSetup,
   ProviderSetups,
   SignInPreview,
@@ -58,6 +60,24 @@ export function providerRoutes(
     .get('/providers', async (c) =>
       respond(c, ProviderSettings, await service.view(await session(c.req.raw)), 200),
     )
+    .use('/providers/local-chat', async (_, next) => {
+      if (hosted) throw new Fault('forbidden')
+      await next()
+    })
+    .get('/providers/local-chat', async (c) =>
+      respond(c, LocalSetting, await service.localChat(await session(c.req.raw)), 200),
+    )
+    .post(
+      '/providers/local-chat',
+      validator('json', (raw) => input(LocalChange, raw)),
+      async (c) =>
+        respond(
+          c,
+          LocalSetting,
+          await service.localChat(await session(c.req.raw), c.req.valid('json')),
+          200,
+        ),
+    )
     .get('/providers/suggestions', async (c) =>
       respond(c, SuggestionSetting, await service.suggestions(await session(c.req.raw)), 200),
     )
@@ -71,6 +91,15 @@ export function providerRoutes(
           await service.suggestions(await session(c.req.raw), c.req.valid('json').enabled),
           200,
         ),
+    )
+    .post(
+      '/github/setup',
+      validator('json', (raw) => input(GithubHookSetting, raw)),
+      async (c) => {
+        const actor = await session(c.req.raw)
+        await service.githubHook(actor, c.req.valid('json'))
+        return respond(c, GithubSetup, await service.github(actor, github), 200)
+      },
     )
     .get('/github/setup', async (c) =>
       respond(c, GithubSetup, await service.github(await session(c.req.raw), github), 200),

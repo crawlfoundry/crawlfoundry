@@ -12,6 +12,7 @@ import { featureClient, ok } from '../features.ts'
 import { modelProbe, visibilityModel } from '../visibility-model.ts'
 import { product } from './product.ts'
 import { saleClosed } from './sale-closed.ts'
+import { switchLanguage } from './language.ts'
 
 await test('operator-paid requests show the direct maximum once and in the shared schedule', async () => {
   const sent: string[] = []
@@ -71,8 +72,10 @@ await test('operator-paid requests show the direct maximum once and in the share
   await dialog.getByLabel('Markenname').fill('Florist')
   await accept('Weiter')
   // The same account also offers Claude and Perplexity.
-  await dialog.getByRole('checkbox', { name: /^OpenRouter/u }).check()
-  for (const name of [/^Claude/u, /^Perplexity/u]) await dialog.getByRole('checkbox', { name }).uncheck()
+  await dialog.getByRole('button', { name: 'Nur OpenRouter', exact: true }).click()
+  await dialog.getByRole('checkbox', { name: /OpenRouter/u, checked: true, disabled: true }).waitFor()
+  for (const name of [/Claude/u, /Perplexity/u])
+    await dialog.getByRole('checkbox', { name, checked: false }).waitFor()
   // The price stands on the button, who pays and what it is made of above it.
   const measure = dialog.getByRole('button', { name: /^Messen.*0,74\s€$/u, disabled: false })
   await measure.waitFor()
@@ -280,7 +283,7 @@ await test('from the explorer through explicit local consent to a dated answer, 
   await detail.locator('.kv-text').getByText(model.state.answer).waitFor()
   // Nothing was charged for it, so the question was asked three times.
   assert.equal(model.calls.length, 4)
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await detail.getByRole('button', { name: /^Measure/u }).waitFor()
   await click('Measurements and schedule')
   await accept('Schedule')

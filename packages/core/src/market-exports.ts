@@ -2,6 +2,8 @@ import { z } from 'zod'
 import { OrganizationId, type WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   BacklinkMergedQuery,
+  backlinkExportKey,
+  sameBacklinkList,
   BacklinkTableQuery,
   type BacklinkTable,
   type BacklinkTableName,
@@ -24,6 +26,7 @@ import type { MarketExport } from '@crawlfoundry/contracts/domain-profile'
 import type { ExportLocale } from '@crawlfoundry/contracts/exports'
 import { LinkCheckQuery, type LinkCheckReason } from '@crawlfoundry/contracts/link-checks'
 import { LinkChangeQuery, UnlinkedPageQuery } from '@crawlfoundry/contracts/link-insights'
+import { SuppliedFile, type SuppliedRow } from '@crawlfoundry/contracts/link-report'
 import { listLimit } from '@crawlfoundry/contracts/market-insights'
 import type { Cell, ColumnKind, Pages } from '@crawlfoundry/contracts/spreadsheet'
 import type { Database, Principal } from '@crawlfoundry/database'
@@ -45,6 +48,7 @@ import { Fault } from './fault.ts'
 import { linkCheckService } from './link-checks.ts'
 import { linkInsightService } from './link-insights.ts'
 import { moduleQuery } from './modules.ts'
+import { linkDataService } from './supplier-links.ts'
 
 // The domain, competitor and backlink views as files (exports.ts). Every page checks access and
 // whether the saved lists behind it may leave the website, before a row is written.
@@ -96,7 +100,7 @@ type Columns<R> = {
 const table = <R>(
   pages: Pages<R>,
   columns: (is: Columns<R>) => ExportColumn<R>[],
-  more: Pick<ExportTable<R>, 'file' | 'json'> = {},
+  more: Pick<ExportTable<R>, 'file' | 'json' | 'missingLists'> = {},
 ): ExportTable<R> => ({ ...more, columns: columns(is), pages })
 const yesNo = { true: ['Ja', 'Yes'], false: ['Nein', 'No'] } as const satisfies Record<string, Label>
 const states = {
@@ -318,13 +322,10 @@ function competitorExports(db: Database): ExportSource[] {
     exportSource({
       kind: 'competitors.keyword_gaps',
       filter: KeywordGapQuery.omit({ limit: true, cursor: true }),
-      open: ({ actor, owner, filter, missing }) =>
-        table(
-          rowsOf(async (paging) => {
-            const found = await rivals.keywordGaps(actor, siteOf(owner), { ...filter, ...paging })
-            if (!found.compared.length) missing?.('not_measured')
-            return found
-          }),
+      open: async ({ actor, owner, filter }) => {
+        const { pages, missing } = await rivals.keywordGapFile(actor, siteOf(owner), filter)
+        return table(
+          pages,
           (is) => [
             is.plain('keyword', ['Keyword', 'Keyword'], (r) => r.phrase, 40),
             is.number('volume', ['Suchvolumen', 'Search volume'], (r) => r.volume),
@@ -340,8 +341,9 @@ function competitorExports(db: Database): ExportSource[] {
             ),
             is.number('traffic', ['Traffic der Wettbewerber', 'Competitor traffic'], (r) => r.traffic),
           ],
-          { json: (r) => r },
-        ),
+          { json: (r) => r, missingLists: missing },
+        )
+      },
     }),
     exportSource({
       kind: 'competitors.link_gaps',
@@ -376,7 +378,6 @@ async function* tableRows<T extends BacklinkTableName>(
   actor: Principal,
   site: WorkspaceId,
   query: BacklinkTableQuery & { table: T },
-  key: (row: TableRow<T>) => string,
 ) {
   const release = releaseTo(db, actor, site)
   const read = async (paging: { part: number } | { rest: number } | { page: number }) => {
@@ -388,7 +389,9 @@ async function* tableRows<T extends BacklinkTableName>(
     )
     const { domain, date, fetched, target = query.target } = { ...table, target: query.target }
     // Domains and anchor texts of a target are counted from links.
-    const counted = target && (table.table === 'domains' || table.table === 'anchors')
+    const counted =
+      (table.table === 'pages' && table.fromLinks) ||
+      (target && (table.table === 'domains' || table.table === 'anchors'))
     if (date)
       await release(
         fetched
@@ -400,25 +403,28 @@ async function* tableRows<T extends BacklinkTableName>(
   const first = await read({ page: 1 })
   const { parts = 0, rest = 0 } = first.excerpt ?? {}
   const seen = new Set<string>()
-  const fresh = (rows: BacklinkTable['rows']) =>
-    (rows as TableRow<T>[]).filter((row) => {
-      const name = key(row)
+  const fresh = (batch: BacklinkTable) => {
+    if (!sameBacklinkList(first, batch) || (parts && batch.rows.length !== batch.total))
+      throw new Fault('conflict')
+    return (batch.rows as TableRow<T>[]).filter((row) => {
+      const name = backlinkExportKey(row)
       if (seen.has(name)) return false
       seen.add(name)
       return true
     })
+  }
   if (parts) {
-    for (let part = 1; part <= parts; part++) yield fresh((await read({ part })).rows)
-    for (let more = 1; more <= rest; more++) yield fresh((await read({ rest: more })).rows)
+    for (let part = 1; part <= parts; part++) yield fresh(await read({ part }))
+    for (let more = 1; more <= rest; more++) yield fresh(await read({ rest: more }))
   } else {
-    yield fresh(first.rows)
-    for (let page = 2; (page - 1) * 100 < first.total; page++) yield fresh((await read({ page })).rows)
+    yield fresh(first)
+    for (let page = 2; (page - 1) * 100 < first.total; page++) yield fresh(await read({ page }))
   }
 }
 // The rule for lists behind the older backlink views (data.market_export). A program has read
 // every row on its own way already.
 const releaseTo = (db: Database, actor: Principal, site: WorkspaceId) => async (query: MarketExport) => {
-  if (actor.kind === 'own_agent') throw new Fault('forbidden')
+  if (actor.kind === 'own_agent' || actor.kind === 'chat') throw new Fault('forbidden')
   if (actor.kind !== 'session') return
   if (!(await domainProfileService(db).exportDecision(actor, site, query)).allowed)
     throw new Fault('forbidden')
@@ -471,92 +477,134 @@ const checkTable = (db: Database, actor: Principal, team: OrganizationId, query:
     { file: 'domain-check-' + query.number },
   )
 
+function suppliedColumns(part: SuppliedFile['part']): ExportColumn<SuppliedRow>[] {
+  const firstSeen = is.date<SuppliedRow>('first_seen', ['Zuerst gesehen', 'First seen'], (r) =>
+    'firstSeen' in r ? r.firstSeen : null,
+  )
+  const anchor = is.plain<SuppliedRow>(
+    'anchor',
+    ['Ankertext', 'Anchor text'],
+    (r) => ('anchor' in r ? r.anchor : null),
+    40,
+  )
+  const links = is.number<SuppliedRow>('links', ['Links', 'Links'], (r) =>
+    'backlinks' in r ? r.backlinks : null,
+  )
+  switch (part) {
+    case 'anchors':
+      return [anchor, links]
+    case 'domains':
+      return [
+        is.plain('domain', ['Domain', 'Domain'], (r) => ('refdomain' in r ? r.refdomain : null), 30),
+        links,
+        firstSeen,
+      ]
+    case 'history':
+      return [
+        is.date('day', ['Tag', 'Day'], (r) => ('date' in r ? r.date : null)),
+        is.number('new', ['Neu', 'New'], (r) => ('new' in r ? r.new : null)),
+        is.number('lost', ['Verloren', 'Lost'], (r) => ('lost' in r ? r.lost : null)),
+      ]
+    case 'links':
+      return [
+        is.plain('from', ['Von', 'From'], (r) => ('from' in r ? r.from : null), 60),
+        is.plain('title', ['Titel', 'Title'], (r) => ('title' in r ? r.title : null), 40),
+        is.plain('to', ['Ziel', 'Target'], (r) => ('to' in r ? r.to : null), 60),
+        anchor,
+        is.number('inlink_rank', ['Stärke', 'Strength'], (r) =>
+          'inlink_rank' in r ? r.inlink_rank : null,
+        ),
+        is.code('follow', ['Follow', 'Follow'], yesNo, (r) =>
+          'nofollow' in r && r.nofollow !== null ? String(!r.nofollow) : null,
+        ),
+        firstSeen,
+        is.date('last_visited', ['Zuletzt gesehen', 'Last seen'], (r) =>
+          'lastVisited' in r ? r.lastVisited : null,
+        ),
+      ]
+  }
+}
+
 function backlinkExports(db: Database): ExportSource[] {
   const links = linkInsightService(db, { file: true })
   return [
     exportSource({
+      kind: 'backlinks.second_source',
+      filter: SuppliedFile,
+      open: async ({ actor, owner, filter }) => {
+        const { rows, listId } = await linkDataService(db).file(actor, siteOf(owner), filter)
+        return {
+          pages: [rows],
+          columns: suppliedColumns(filter.part),
+          file: 'backlinks-second-' + filter.part,
+          supplierList: listId,
+        }
+      },
+    }),
+    exportSource({
       kind: 'backlinks.domains',
       filter: tableFilter,
       open: ({ actor, owner, filter }) =>
-        table(
-          tableRows(db, actor, siteOf(owner), { ...filter, table: 'domains' }, (r) => r.domain),
-          (is) => [
-            is.plain('domain', ['Domain', 'Domain'], (r) => r.domain, 30),
-            is.code('state', ['Stand', 'Status'], states, (r) => r.state),
-            is.number('authority', ['Autorität', 'Authority'], (r) => r.authority),
-            count(),
-            nofollow(),
-            is.number('spam', ['Spam', 'Spam'], (r) => r.spam),
-            first(),
-            is.plain(
-              'target',
-              ['Beispiel-Zielseite', 'Example target page'],
-              (r) => r.saved?.target,
-              60,
-            ),
-            is.number('targets', ['Zielseiten', 'Target pages'], (r) => r.saved?.targets),
-            is.plain('origins', ['Quellen', 'Sources'], (r) => r.origins?.join(', '), 30),
-            is.number('visits', ['Besuche', 'Visits'], (r) => r.visits),
-            is.code('flag', ['Markierung', 'Mark'], states, (r) => r.mark?.flag),
-            is.plain('note', ['Notiz', 'Note'], (r) => r.mark?.note, 50),
-          ],
-        ),
+        table(tableRows(db, actor, siteOf(owner), { ...filter, table: 'domains' }), (is) => [
+          is.plain('domain', ['Domain', 'Domain'], (r) => r.domain, 30),
+          is.code('state', ['Stand', 'Status'], states, (r) => r.state),
+          is.number('authority', ['Autorität', 'Authority'], (r) => r.authority),
+          count(),
+          nofollow(),
+          is.number('spam', ['Spam', 'Spam'], (r) => r.spam),
+          first(),
+          is.plain('target', ['Beispiel-Zielseite', 'Example target page'], (r) => r.saved?.target, 60),
+          is.number('targets', ['Zielseiten', 'Target pages'], (r) => r.saved?.targets),
+          is.plain('origins', ['Quellen', 'Sources'], (r) => r.origins?.join(', '), 30),
+          is.number('visits', ['Besuche', 'Visits'], (r) => r.visits),
+          is.code('flag', ['Markierung', 'Mark'], states, (r) => r.mark?.flag),
+          is.plain('note', ['Notiz', 'Note'], (r) => r.mark?.note, 50),
+        ]),
     }),
     exportSource({
       kind: 'backlinks.links',
       filter: tableFilter,
       open: ({ actor, owner, filter }) =>
-        table(
-          tableRows(db, actor, siteOf(owner), { ...filter, table: 'links' }, (r) =>
-            JSON.stringify([r.from, r.to, r.anchor, r.type, r.state]),
+        table(tableRows(db, actor, siteOf(owner), { ...filter, table: 'links' }), (is) => [
+          is.plain('from', ['Von', 'From'], (r) => r.from, 60),
+          is.plain('to', ['Ziel', 'Target'], (r) => r.to, 60),
+          is.plain('anchor', ['Linktext', 'Anchor text'], (r) => r.anchor, 40),
+          is.code('follow', ['Follow', 'Follow'], yesNo, (r) =>
+            r.follow === null ? null : String(r.follow),
           ),
-          (is) => [
-            is.plain('from', ['Von', 'From'], (r) => r.from, 60),
-            is.plain('to', ['Ziel', 'Target'], (r) => r.to, 60),
-            is.plain('anchor', ['Linktext', 'Anchor text'], (r) => r.anchor, 40),
-            is.code('follow', ['Follow', 'Follow'], yesNo, (r) =>
-              r.follow === null ? null : String(r.follow),
-            ),
-            is.code('state', ['Stand', 'Status'], states, (r) => r.state),
-            is.number('authority', ['Autorität Domain', 'Domain authority'], (r) => r.domainAuthority),
-            is.number('spam', ['Spam', 'Spam'], (r) => r.spam),
-            is.number('status', ['Status Zielseite', 'Target status'], (r) => r.status),
-            first(),
-            is.date('seen', ['Zuletzt gesehen', 'Last seen'], (r) => r.seen),
-          ],
-        ),
+          is.code('state', ['Stand', 'Status'], states, (r) => r.state),
+          is.number('authority', ['Autorität Domain', 'Domain authority'], (r) => r.domainAuthority),
+          is.number('spam', ['Spam', 'Spam'], (r) => r.spam),
+          is.number('status', ['Status Zielseite', 'Target status'], (r) => r.status),
+          first(),
+          is.date('seen', ['Zuletzt gesehen', 'Last seen'], (r) => r.seen),
+        ]),
     }),
     exportSource({
       kind: 'backlinks.anchors',
       filter: tableFilter,
       open: ({ actor, owner, filter }) =>
-        table(
-          tableRows(db, actor, siteOf(owner), { ...filter, table: 'anchors' }, (r) => String(r.anchor)),
-          (is) => [
-            is.plain('anchor', ['Linktext', 'Anchor text'], (r) => r.anchor, 50),
-            is.plain('kind', ['Art', 'Kind'], (r) => r.kind),
-            count(),
-            domainCount(),
-            nofollow(),
-            first(),
-          ],
-        ),
+        table(tableRows(db, actor, siteOf(owner), { ...filter, table: 'anchors' }), (is) => [
+          is.plain('anchor', ['Linktext', 'Anchor text'], (r) => r.anchor, 50),
+          is.plain('kind', ['Art', 'Kind'], (r) => r.kind),
+          count(),
+          domainCount(),
+          nofollow(),
+          first(),
+        ]),
     }),
     exportSource({
       kind: 'backlinks.pages',
       filter: tableFilter,
       open: ({ actor, owner, filter }) =>
-        table(
-          tableRows(db, actor, siteOf(owner), { ...filter, table: 'pages' }, (r) => r.url),
-          (is) => [
-            is.plain('url', ['Seite', 'Page'], (r) => r.url, 60),
-            count(),
-            domainCount(),
-            nofollow(),
-            is.number('status', ['Status', 'Status'], (r) => r.status),
-            first(),
-          ],
-        ),
+        table(tableRows(db, actor, siteOf(owner), { ...filter, table: 'pages' }), (is) => [
+          is.plain('url', ['Seite', 'Page'], (r) => r.url, 60),
+          count(),
+          domainCount(),
+          nofollow(),
+          is.number('status', ['Status', 'Status'], (r) => r.status),
+          first(),
+        ]),
     }),
     exportSource({
       kind: 'backlinks.sources',

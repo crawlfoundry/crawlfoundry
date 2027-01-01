@@ -65,9 +65,9 @@ export async function confirmed(tx: Tx, s: Scope) {
   return z.array(Row).parse(result.rows)
 }
 
-export async function entry(tx: Tx, s: Scope, host: string) {
+export async function entry(tx: Tx, s: Scope, host: string, lock = false) {
   const result = await tx.execute(sql`SELECT ${columns} FROM data.competitor
-    WHERE workspace_id=${s.site} AND host=${host}`)
+    WHERE workspace_id=${s.site} AND host=${host} ${lock ? sql`FOR UPDATE` : sql.empty()}`)
   return result.rows[0] ? Row.parse(result.rows[0]) : undefined
 }
 
@@ -98,9 +98,12 @@ export async function change(
   source: PoolSource,
   label: string | null | undefined,
   limit: number,
-): Promise<'ok' | 'limit'> {
+  expectedUpdatedAt?: number | null,
+): Promise<'ok' | 'limit' | 'conflict'> {
   await hold(tx, s)
-  const current = await entry(tx, s, host)
+  const current = await entry(tx, s, host, true)
+  if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== (current?.updated_at ?? null))
+    return 'conflict'
   if (state === 'confirmed' && current?.state !== 'confirmed') {
     const count = n.parse(
       (
@@ -114,25 +117,32 @@ export async function change(
   const at = Date.now()
   const confirmedAt = state === 'confirmed' ? (current?.confirmed_at ?? at) : null
   if (!current) {
-    await tx.execute(sql`INSERT INTO data.competitor(workspace_id,host,state,sources,label,created_at,updated_at,
+    const inserted =
+      await tx.execute(sql`INSERT INTO data.competitor(workspace_id,host,state,sources,label,created_at,updated_at,
         confirmed_at,changed_by)
-      VALUES (${s.site},${host},${state},ARRAY[${source}]::text[],${label ?? null},${at},${at},${confirmedAt},${s.actor})`)
-    return 'ok'
+      VALUES (${s.site},${host},${state},ARRAY[${source}]::text[],${label ?? null},${at},${at},${confirmedAt},${s.actor})
+      ON CONFLICT (workspace_id,host) DO NOTHING RETURNING host`)
+    return inserted.rows.length ? 'ok' : 'conflict'
   }
   await tx.execute(sql`UPDATE data.competitor SET state=${state},
       sources=CASE WHEN ${source}=ANY(sources) THEN sources ELSE sources||${source}::text END,
       label=${label === undefined ? sql`label` : label},confirmed_at=${confirmedAt},
-      updated_at=greatest(updated_at,${at}),changed_by=${s.actor}
+      updated_at=greatest(updated_at+1,${at}),changed_by=${s.actor}
     WHERE workspace_id=${s.site} AND host=${host}`)
   return 'ok'
 }
 
 // Takes a host out of the pool. A host with evidence from tracked result lists
 // stays as a suggestion, any other host leaves. False for an unknown host.
-export async function remove(tx: Tx, s: Scope, host: string) {
+export async function remove(tx: Tx, s: Scope, host: string, expectedUpdatedAt?: number) {
+  await hold(tx, s)
+  if (expectedUpdatedAt !== undefined) {
+    const current = await entry(tx, s, host, true)
+    if (expectedUpdatedAt !== current?.updated_at) return 'conflict'
+  }
   const at = Date.now()
   const kept = await tx.execute(sql`UPDATE data.competitor SET state='suggested',confirmed_at=NULL,
-      updated_at=greatest(updated_at,${at}),changed_by=${s.actor}
+      updated_at=greatest(updated_at+1,${at}),changed_by=${s.actor}
     WHERE workspace_id=${s.site} AND host=${host} AND state<>'suggested' AND keywords>0 RETURNING host`)
   if (kept.rows.length) return true
   const gone = await tx.execute(sql`DELETE FROM data.competitor

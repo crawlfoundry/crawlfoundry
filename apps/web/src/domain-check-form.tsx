@@ -1,3 +1,4 @@
+import { unreadable } from './input-issues.ts'
 // The form of a check: the field, its options, who pays and the way to the confirmed price.
 import { useState, type ReactNode } from 'react'
 import { aiEngines, type AiEngine } from '@crawlfoundry/contracts/ai-tools'
@@ -127,17 +128,20 @@ export function Lead({
   submit,
   label,
   primary,
+  offer,
 }: {
   form: Form
   submit: () => void
   label: Label
   primary: boolean
+  // Someone else than the shared check answers, at an own price.
+  offer?: { ready: boolean; price: ReactNode } | undefined
 }) {
   const { t } = useSessionPage()
   const texts = leads[kind]
   return (
     <form
-      className="dc-lead"
+      className={'dc-lead' + (kind === 'prompt' ? ' steady' : '')}
       onSubmit={(event) => {
         event.preventDefault()
         submit()
@@ -164,10 +168,10 @@ export function Lead({
       <Button
         type="submit"
         variant={primary ? 'primary' : 'plain'}
-        disabled={!draft.lead.trim() || terms.blocked !== null || !terms.mayBuy}
+        disabled={!draft.lead.trim() || (offer ? !offer.ready : terms.blocked !== null || !terms.mayBuy)}
       >
         {t(label)}
-        <Price cents={estimate(terms.prices, kind, draft)} />
+        {offer ? offer.price : <Price cents={estimate(terms.prices, kind, draft)} />}
       </Button>
     </form>
   )
@@ -195,6 +199,18 @@ export function Website({ form: { websites, draft } }: { form: Form }) {
 export function LeadAnswer({ form }: { form: Form }) {
   const { t } = useSessionPage()
   const { kind, draft, change, tried } = form
+  if ([draft.lead, draft.brand, draft.facts, draft.topic, draft.name].some(unreadable))
+    return (
+      <span role="alert" className="tl-bad">
+        {t('badCharacters')}
+      </span>
+    )
+  if (tried && (kind === 'brand' || kind === 'prompt'))
+    return (
+      <span role="alert" className="tl-bad">
+        {t('invalid')}
+      </span>
+    )
   return tried && (kind === 'links' || kind === 'mentions') ? (
     <DomainAnswer t={t} value={draft.lead} tried change={(lead) => change({ lead })} />
   ) : null
@@ -203,10 +219,16 @@ export function LeadAnswer({ form }: { form: Form }) {
 export function Options({
   form,
   payers,
+  who,
+  tiles,
   children,
 }: {
   form: Form
   payers: Payers
+  // The switch between the assistants and the models of a website, above the tiles.
+  who?: ReactNode
+  // In the place of the assistants. Null shows none.
+  tiles?: ReactNode
   children?: ReactNode
 }) {
   const { t, locale } = useSessionPage()
@@ -333,7 +355,9 @@ export function Options({
           ))}
         </div>
       )}
-      {(kind === 'brand' || kind === 'prompt') && (
+      {who}
+      {tiles}
+      {tiles === undefined && (kind === 'brand' || kind === 'prompt') && (
         <div
           className={'dc-tiles engines' + (kind === 'brand' ? ' seven' : '')}
           role="group"

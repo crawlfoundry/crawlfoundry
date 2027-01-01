@@ -5,6 +5,9 @@ import { z } from 'zod'
 import type { Problem } from '@crawlfoundry/contracts/access'
 import {
   Accepted,
+  CodeState,
+  ResetByCode,
+  ResetResult,
   ForgotPassword,
   HumanTask,
   InvitedSignup,
@@ -21,6 +24,7 @@ import {
 } from '@crawlfoundry/contracts/signup'
 import { RegistrationLinks } from '@crawlfoundry/contracts/session'
 import { Fault, type signupService } from '@crawlfoundry/core'
+import { InvitationReceipt } from '@crawlfoundry/contracts/mail'
 import { requestLanguage } from '../language.ts'
 import { hashPassword, type Sessions } from '../auth.ts'
 import type { Services } from '../services.ts'
@@ -31,12 +35,13 @@ export type SignupOptions = {
   visitor: (c: Context) => string
   // Verifies an ALTCHA payload and refuses a second use. Throws invalid_request.
   human: (proof: string) => Promise<void>
+  accepted?: (receipt: string) => Promise<void>
   challenge: () => Promise<object>
 }
 export function signupRoutes(
   auth: Sessions,
   services: Services,
-  { signup, visitor, human, challenge }: SignupOptions,
+  { signup, visitor, human, challenge, accepted }: SignupOptions,
 ) {
   const operator = sessionOnly(services.actor)
   // Only a visitor without a session, a key or parameters in the address.
@@ -102,12 +107,19 @@ export function signupRoutes(
       '/signup/confirm',
       // The password proves once more that this is the browser that registered.
       validator('json', (raw) =>
-        input(SignupConfirm.extend({ password: SignupInput.shape.password }), raw),
+        input(
+          SignupConfirm.extend({
+            password: SignupInput.shape.password,
+            receipt: InvitationReceipt.optional(),
+          }),
+          raw,
+        ),
       ),
       async (c) => {
         const from = guest(c)
-        const { password, ...body } = c.req.valid('json')
+        const { password, receipt, ...body } = c.req.valid('json')
         const { result, email } = await signup.confirm(body, from)
+        if (result === 'done' && receipt) await accepted?.(receipt)
         if (result === 'done' && email) {
           const cookies = await auth.login({ email, password }, c.req.raw.headers)
           for (const cookie of cookies) c.header('Set-Cookie', cookie, { append: true })
@@ -124,6 +136,20 @@ export function signupRoutes(
         await human(proof)
         return respond(c, Accepted, await signup.forgot(email, from, requestLanguage(c.req.raw)), 202)
       },
+    )
+    .post(
+      '/password-forgotten/state',
+      validator('json', (raw) => input(SignupTicketInput, raw)),
+      async (c) => {
+        guest(c)
+        return respond(c, CodeState, await signup.resetState(c.req.valid('json').ticket), 200)
+      },
+    )
+    .post(
+      '/password-forgotten/confirm',
+      validator('json', (raw) => input(ResetByCode, raw)),
+      async (c) =>
+        respond(c, ResetResult, await signup.reset(c.req.valid('json'), guest(c), hashPassword), 200),
     )
   const manage = new Hono()
     .basePath('/api/v1/operator/registration')

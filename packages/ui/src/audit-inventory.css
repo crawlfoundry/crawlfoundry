@@ -119,10 +119,6 @@
 .audit-example-affected th:first-child {
   width: 55%;
 }
-.audit-example-affected .audit-url.btn.link {
-  font-family: inherit;
-  font-size: 13px;
-}
 .audit-example-selection .btn.link {
   padding: 0;
   min-height: 26px;
@@ -306,49 +302,6 @@
   font-size: 13px;
   border-bottom: 1px solid var(--line);
 }
-.audit-depth-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-}
-.audit-depth-head h3 {
-  margin: 0;
-  font-size: 14px;
-}
-.audit-depth .btn.audit-depth-row {
-  display: grid;
-  grid-template-columns: 102px 1fr 80px;
-  align-items: center;
-  gap: 10px;
-  padding: 4px 8px;
-  min-height: 32px;
-  border: 0;
-  border-radius: 6px;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-.audit-depth .audit-depth-row[aria-pressed='true'] {
-  background: var(--inset);
-  color: var(--teal);
-  box-shadow: inset 0 0 0 1px var(--teal);
-}
-.audit-depth .audit-depth-row:disabled {
-  color: var(--sub);
-  opacity: 1;
-}
-.audit-depth-row svg {
-  display: block;
-  width: 100%;
-  height: 8px;
-  background: var(--line);
-  fill: var(--viz-source-audit);
-  border-radius: 2px;
-}
-.audit-depth-row strong {
-  text-align: right;
-  font-weight: 550;
-}
 .audit-depth .audit-inventory-stats {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   border: 1px solid var(--line);
@@ -362,7 +315,7 @@
   justify-self: start;
   text-align: left;
 }
-@media (max-width: 1079px) {
+@container page (max-width: 1064px) {
   .audit-depth {
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
@@ -652,6 +605,11 @@
   margin-top: 3px;
   overflow-wrap: anywhere;
 }
+.audit-picked-url .audit-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .audit-affected tr > :last-child {
   text-align: right;
   width: 80px;
@@ -661,6 +619,53 @@
 }
 .audit-affected .btn.link {
   min-height: 0;
+}
+/* Beside the next step every address keeps one line, so all rows are equally high. */
+@container audit (min-width: 621px) {
+  .audit-affected.af-board table {
+    table-layout: fixed;
+  }
+  .audit-affected.af-board tr > :first-child {
+    width: auto;
+  }
+  .audit-affected.af-board .col-status {
+    width: 76px;
+  }
+  .audit-affected.af-board .col-value {
+    width: 138px;
+    hyphens: auto;
+  }
+  .audit-affected.af-board .col-clicks {
+    width: 84px;
+  }
+  .audit-affected.af-board tr > :last-child {
+    width: 96px;
+  }
+  .audit-affected.af-board .audit-picked-url > div {
+    flex: 1;
+  }
+  .audit-affected.af-board .audit-url {
+    display: block;
+    width: 100%;
+  }
+  .audit-affected.af-board .audit-url bdi {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+@container audit (max-width:620px) {
+  .audit-affected table {
+    table-layout: fixed;
+  }
+  .audit-affected tr > :first-child {
+    width: auto;
+  }
+  .audit-affected tr > .col-value {
+    width: 6.4em;
+    hyphens: auto;
+  }
 }
 
 .audit-selection-diff details > summary {

@@ -1,10 +1,13 @@
 import { useState } from 'react'
 import { Button, DataTable, Dialog, Panel, State, type SymbolName } from '@crawlfoundry/ui'
+import type { ConnectProduct } from '@crawlfoundry/contracts/connect-installation'
 import type { DataSupplier } from '@crawlfoundry/contracts/data-suppliers'
 import type { ProviderKind, ProviderSetting } from '@crawlfoundry/contracts/provider-settings'
-import { githubState, mailState, marketDown, providerState, type Check } from './admin-checks.ts'
+import { githubState, linkStops, marketDown, providerState, type Check } from './admin-checks.ts'
 import { ConnectEntry, LinkState, SourceDialog, liveLink } from './admin-connect.tsx'
 import { AgentModelsPanel } from './admin-agent-models.tsx'
+import { AdminMail } from './admin-mail.tsx'
+import { useLocalChat } from './local-chat.tsx'
 import { MarketNotice } from './admin-market.tsx'
 import { Refresh, Row, StateText, Two } from './admin-parts.tsx'
 import type { Admin } from './admin-state.ts'
@@ -83,10 +86,32 @@ const actOf = ({ item }: Line) => {
   return item?.settings.monthlyLimitCents === 0 ? 'next' : item ? 'view' : 'new'
 }
 
-function BalanceState({ connect }: { connect: Connect }) {
+const seoProducts: ConnectProduct[] = [
+  'keywordMetrics',
+  'organic',
+  'keywordDiscovery',
+  'area',
+  'areaMaps',
+  'localKeywordMetrics',
+  'businessProfiles',
+  'visibility_app',
+  'domainSnapshot',
+  'marketLinks',
+]
+function BalanceState({ connect, answers }: { connect: Connect; answers: boolean }) {
   const { t } = useSessionPage()
   const link = liveLink(connect.view)
   if (!connect.view || !link) return <span className="state-text amber">{t('cnEnded')}</span>
+  if (link.state === 'active' && connect.view.reachable) {
+    if (link.contactAt === null) return <span className="state-text neutral">{t('cnReconnecting')}</span>
+    if (link.stopped) return <span className="state-text amber">{t(linkStops[link.stopped][0])}</span>
+    const offered = answers
+      ? link.products.includes('visibility')
+      : seoProducts.some((product) => link.products.includes(product))
+    if (!offered) return <span className="state-text amber">{t('cnNoShare')}</span>
+    // The overview names the visibility product, but not which models it covers.
+    if (answers) return <span className="state-text neutral">{t('cnConnected')}</span>
+  }
   return <LinkState view={connect.view} link={link} />
 }
 
@@ -99,8 +124,10 @@ export function AdminProviders({ admin }: { admin: Admin }) {
   const show = (setup?: ProviderSetupWord, sheet?: number, replace = true) =>
     go('/betreiber', { s: 'providers', ...(setup && { setup }), ...(sheet && { sheet }) }, replace)
   const edit = (kind: ProviderSetupWord) => show(kind, undefined, false)
-  const { providers, mail, connect } = admin
+  const { providers, connect } = admin
   const { data: github } = useGithubSetup()
+  // Only an installation of its own reaches a model beside it.
+  const local = useLocalChat(!!providers && providers.directMarket !== false)
   const { view } = connect
   // SEO data comes from the balance. The own account rests meanwhile.
   const bought = view?.sources.data.source === 'connect'
@@ -239,7 +266,7 @@ export function AdminProviders({ admin }: { admin: Admin }) {
             title: t('adConnection'),
             mobile: true,
             display: ({ kind, item }) => {
-              if (balance(kind)) return <BalanceState connect={connect} />
+              if (balance(kind)) return <BalanceState connect={connect} answers={kind === 'answers'} />
               if (kind === 'answers') return t('cnOwn')
               const down = kind === 'dataforseo' ? market : undefined
               return (
@@ -352,17 +379,9 @@ export function AdminProviders({ admin }: { admin: Admin }) {
           setUp={() => edit('openrouter')}
         />
       )}
+      <AdminMail admin={admin} edit={() => edit('mail')} />
       <Panel title={t('adConnections')}>
         <ul className="ad-rows">
-          {mail && (
-            <Access
-              name={t('mailTitle')}
-              use={mail.host ?? t(mail.connect ? 'mailViaConnect' : 'mailOff')}
-              state={mailState(mail)}
-              known={mail.configured}
-              open={() => edit('mail')}
-            />
-          )}
           {providers &&
             (['google', 'bing'] as const).map((kind) => (
               <Access
@@ -374,6 +393,19 @@ export function AdminProviders({ admin }: { admin: Admin }) {
                 open={() => edit(kind)}
               />
             ))}
+          {local.data && (
+            <Access
+              name={t('chatLocal')}
+              use={t('chatLocalUse')}
+              state={
+                local.data.endpoint
+                  ? { state: 'adWorks', tone: 'teal' }
+                  : { state: 'prvOff', tone: 'neutral' }
+              }
+              known={!!local.data.endpoint}
+              open={() => edit('local-chat')}
+            />
+          )}
           {github && (
             <Access
               name="GitHub"
@@ -384,7 +416,7 @@ export function AdminProviders({ admin }: { admin: Admin }) {
             />
           )}
         </ul>
-        {(!mail || !providers) && unread}
+        {!providers && unread}
       </Panel>
       {open && <SourceDialog connect={connect} area={open} close={() => setOpen(undefined)} />}
       {word && providers && (

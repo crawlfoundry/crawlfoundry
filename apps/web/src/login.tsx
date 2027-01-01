@@ -3,12 +3,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { DemoProfile } from '@crawlfoundry/contracts/session'
 import { FactorLogin } from '@crawlfoundry/contracts/factor'
 import { Badge, Button, Field, Loading, Notice, Select } from '@crawlfoundry/ui'
-import { api, errorLabel } from './api.ts'
+import { api } from './api.ts'
 import type { Shell } from './context.ts'
 import { CodeField, EntryForm, EntryPage, Head, Password } from './entry.tsx'
 import { factorApi } from './factor-api.ts'
 import type { SetupVisitor } from './first-setup-visitor.tsx'
-import type { Label } from './messages.ts'
 import { screenModule } from './screen-module.tsx'
 import {
   audience,
@@ -16,6 +15,8 @@ import {
   isEmail,
   legalLinks,
   Problem,
+  entryError,
+  type EntryError,
   SignupPage,
   Submit,
   type EntryPlace,
@@ -30,11 +31,13 @@ const Visitor = screenModule<ComponentProps<typeof SetupVisitor>>(() =>
 export function Login({
   shell,
   place,
+  expired,
   go,
   success,
 }: {
   shell: Shell
   place: EntryPlace
+  expired: boolean
   go: EntryProps['go']
   success: EntryProps['success']
 }) {
@@ -78,7 +81,7 @@ export function Login({
         )}
       </EntryPage>
     )
-  const props = { shell, capabilities: data, email, setEmail, go, success }
+  const props = { shell, expired, capabilities: data, email, setEmail, go, success }
   if (data.demo) return <Demo {...props} />
   if (data.setup)
     return (
@@ -92,6 +95,7 @@ export function Login({
         <Visitor
           t={t}
           shell={shell}
+          sharedNetwork={!!data.sharedNetwork}
           account={place === '/setup/account'}
           go={go}
           success={() => {
@@ -107,11 +111,11 @@ export function Login({
   return <SignIn {...props} />
 }
 
-function Demo({ shell, success }: EntryProps) {
+function Demo({ shell, success, expired }: EntryProps & { expired: boolean }) {
   const { t } = shell
   const [profile, setProfile] = useState<DemoProfile>('owner')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<Label>()
+  const [error, setError] = useState<EntryError>()
   const submit = () => {
     if (busy) return
     setBusy(true)
@@ -120,13 +124,14 @@ function Demo({ shell, success }: EntryProps) {
       .demo(profile)
       .then(() => success())
       .catch((e: unknown) => {
-        setError(errorLabel(e))
+        setError(entryError(e))
         setBusy(false)
       })
   }
   return (
     <EntryPage shell={shell} title={t('demo')}>
       <EntryForm submit={submit}>
+        {expired && <Notice alert title={t('sessionEnded')} />}
         <Badge tone="blue" icon="monitor">
           {t('demo')}
         </Badge>
@@ -152,12 +157,20 @@ function Demo({ shell, success }: EntryProps) {
   )
 }
 
-function SignIn({ shell, capabilities, email, setEmail, go, success }: EntryProps) {
+function SignIn({
+  shell,
+  capabilities,
+  email,
+  setEmail,
+  go,
+  success,
+  expired,
+}: EntryProps & { expired: boolean }) {
   const { t } = shell
   const [password, setPassword] = useState('')
   const [second, setSecond] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<Label>()
+  const [error, setError] = useState<EntryError>()
   const submit = () => {
     if (busy) return
     setBusy(true)
@@ -171,7 +184,7 @@ function SignIn({ shell, capabilities, email, setEmail, go, success }: EntryProp
       })
       .catch((e: unknown) => {
         setBusy(false)
-        setError(errorLabel(e))
+        setError(entryError(e))
       })
       .finally(() => setPassword(''))
   }
@@ -213,6 +226,7 @@ function SignIn({ shell, capabilities, email, setEmail, go, success }: EntryProp
     >
       <EntryForm submit={submit}>
         <Head title={t('signIn')} />
+        {expired && <Notice alert title={t('sessionEnded')} />}
         <Field
           type="email"
           name="email"
@@ -243,7 +257,7 @@ export function SecondStep({
   const [code, setCode] = useState('')
   const [spare, setSpare] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<Label>()
+  const [error, setError] = useState<EntryError>()
   const input = FactorLogin.safeParse({ code: code.trim().toLowerCase() })
   const submit = () => {
     if (busy || !input.success) return
@@ -260,7 +274,7 @@ export function SecondStep({
       })
       .catch((e: unknown) => {
         setBusy(false)
-        setError(errorLabel(e))
+        setError(entryError(e))
       })
   }
   return (

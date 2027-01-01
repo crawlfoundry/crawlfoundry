@@ -126,7 +126,7 @@ export async function openReport(
     !spend(opened, 'l:' + request.id, publicLimits.perLink, 60_000, now)
   )
     throw new Fault('rate_limited', { retryAfter: 60 })
-  const stored = await db.entry((tx) => reportLinks.lookup(tx, request.id))
+  const stored = await db.entry((tx) => reportLinks.lookup(tx, request.id, digest(request.secret)))
   // Compare against a fixed digest for an unknown link, so both paths do the same work.
   const expected = Buffer.from(stored?.digest ?? unknownDigest, 'hex')
   const matches = timingSafeEqual(expected, Buffer.from(digest(request.secret), 'hex'))

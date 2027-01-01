@@ -15,7 +15,9 @@ import type { SearchValue } from '@crawlfoundry/contracts/analytics'
 import {
   linkable,
   readablePath,
+  recommendation,
   searchDrop,
+  sharedQuery,
   stop,
   words,
   type PageSearch,
@@ -29,7 +31,16 @@ import {
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
-import { decided, inventory, isLeft, optional, pagePath, type Inventory, type Page } from './content.ts'
+import {
+  blockedImprovement,
+  decided,
+  inventory,
+  isLeft,
+  optional,
+  pagePath,
+  type Inventory,
+  type Page,
+} from './content.ts'
 import { filler, stem } from './content-facts.ts'
 import {
   days,
@@ -89,6 +100,14 @@ async function readings(tx: Tx, s: Scope, site: Inventory, only?: UrlId) {
       })
     const now = saved.find((row) => row.audit === audit!.auditId)
     const current = scored(now, audit!.checkedAt)
+    current.steps = current.steps.filter(({ action }) => {
+      if (action === 'fix_headings')
+        return !page.blockedCare?.some(
+          (rule) => rule === 'heading_missing' || rule === 'heading_multiple',
+        )
+      return !blockedImprovement(page) || (action !== 'cover_terms' && action !== 'match_intent')
+    })
+    current.next = current.steps[0]?.action ?? null
     const point = (at: number, result: ReturnType<typeof scoreContent>): ScorePoint => ({
       version: result.version,
       score: result.score,
@@ -240,12 +259,16 @@ type Reason = OpportunityReason
 type Known<T> = Record<Reason, T>
 const each = <T>(value: (reason: Reason) => T) =>
   Object.fromEntries(OpportunityReason.options.map((reason) => [reason, value(reason)])) as Known<T>
-// A query two pages really share, not one where the other page showed up once.
-const sharedQuery = ({ query, others, pairs }: PageSearch['matches'][number]) =>
-  query.impressions >= 10 &&
-  others.some((path) => (pairs.get(path)?.impressions ?? 0) * 5 >= query.impressions)
+
+function missingPage(page: Page, data: PageSearch) {
+  const { action } = recommendation(page, data)
+  if (action === 'ctRemove') return 'remove' as const
+  if (action === 'ctRedirect' && !page.blockedCare?.includes('redirect')) return 'redirect' as const
+  return undefined
+}
 
 type Seen = {
+  careAction: ReturnType<typeof missingPage>
   page: Page
   data: PageSearch
   reading: ReturnType<Awaited<ReturnType<typeof readings>>>
@@ -254,18 +277,31 @@ type Seen = {
   left: boolean
   estimated: ReturnType<ReturnType<typeof possibleClicks>>
 }
-function reasonOf({ page, data, reading: { excluded }, old, left }: Seen): Reason | null {
+function reasonOf({ page, data, careAction, reading: { excluded }, old, left }: Seen): Reason | null {
   if (left) return null
+  if (careAction) return 'gone'
   // Nobody improves an imprint or a cart for search. A page that left the search may matter.
   if (excluded === 'legal' || excluded === 'service') return null
   const drop = searchDrop(data)
-  if (drop.clicks || drop.position) return 'lost'
+  if (!blockedImprovement(page) && (drop.clicks || drop.position))
+    return data.overlap && sharedQuery(data.overlap) ? 'overlap' : 'lost'
   if (excluded === 'not_indexable' || !page.facts) return null
   const position = data.row?.position ?? null
-  if (position !== null && position > 10 && position <= 20) return 'near'
+  if (data.stale || data.seasonal) return null
+  if (
+    !blockedImprovement(page) &&
+    (data.row?.impressions ?? 0) >= 30 &&
+    position !== null &&
+    position > 10 &&
+    position <= 20
+  )
+    return 'near'
   if (old) return 'stale'
-  if (data.matches.some(sharedQuery)) return 'overlap'
-  return page.issues.includes('content_thin') || page.issues.includes('content_short') ? 'thin' : null
+  return page.issues.some(
+    (rule) => (rule === 'content_thin' || rule === 'content_short') && !page.blockedCare?.includes(rule),
+  )
+    ? 'thin'
+    : null
 }
 
 function pageRow(seen: Seen, site: Inventory, noSearch: MissingReason): Opportunity {
@@ -281,6 +317,7 @@ function pageRow(seen: Seen, site: Inventory, noSearch: MissingReason): Opportun
     ...reading.trend,
     unscored: reading.excluded,
     ...{ primary: reasonOf(seen), left: seen.left },
+    ...(!seen.left && seen.careAction && { careAction: seen.careAction }),
     values: partValues(parts),
     ...{ pageId: page.urlId, url: page.url, title: page.facts?.title ?? null },
     keyword: reading.queries[0]?.name ?? null,
@@ -416,6 +453,7 @@ function groups({ pages, basis }: Inventory, saved: readonly unknown[] | undefin
   const noPages: MissingReason | null = pages.length ? null : (gap('pages', 'audit') ?? 'not_measured')
   const noSearch = gap('search') ?? 'not_measured'
   const reasons: Known<MissingReason | null> = {
+    gone: noPages,
     lost: noPages ?? (basis.search ? 'no_comparison' : noSearch),
     near: noPages ?? noSearch,
     stale: noPages ?? 'no_comparison',
@@ -446,8 +484,11 @@ function groups({ pages, basis }: Inventory, saved: readonly unknown[] | undefin
 }
 
 function sorted(rows: Opportunity[], { sort: key = 'potential', direction }: OpportunityFilter) {
-  const down = direction ? direction === 'desc' : ['potential', 'clicks', 'volume'].includes(key)
-  const by = (row: Opportunity) => (key === 'title' ? (row.title ?? row.keyword) : row[key])
+  const down = direction
+    ? direction === 'desc'
+    : ['potential', 'clicks', 'volume', 'changed'].includes(key)
+  const by = (row: Opportunity) =>
+    key === 'title' ? (row.title ?? row.keyword) : key === 'changed' ? (row.changedAt ?? null) : row[key]
   const name = (row: Opportunity) => row.url ?? row.keyword ?? ''
   // Small websites have few estimates. Pages with a reason and many searches still come first.
   const weight = (row: Opportunity) => [row.primary ? 1 : 0, row.volume ?? -1, row.impressions ?? -1]
@@ -490,28 +531,34 @@ export function contentOpportunities(
     const found = groups(site, saved)
     const total = summing(site)
     const rows: Opportunity[] = []
-    const add = (row: Opportunity) => {
+    const add = (row: Opportunity, inInventory = true) => {
       if (filter.path && (!row.url || pagePath(site, row.url) !== filter.path)) return
       if (term && ![row.title, row.url, row.keyword].some((v) => v?.toLowerCase().includes(term))) return
       if (filter.maxScore !== undefined && (row.score === null || row.score > filter.maxScore)) return
       found.count(row)
-      const wanted = filter.reason
-        ? row.primary === filter.reason
-        : row.primary || filter.scope === 'all'
+      const inScope = filter.scope === 'all' ? inInventory : row.primary
+      const wanted = filter.reason ? row.primary === filter.reason : inScope
       if (filter.pageId ? row.pageId === filter.pageId : wanted) rows.push(row)
     }
     for (const page of audit ? site.pages : []) {
       const data = site.search.values(page.path)
-      // An address that no longer answers matters as long as Google shows it.
-      if (!page.facts && !data.row) continue
+      // A broken link can need work even when neither the audit nor Google has page data.
+      const inInventory = Boolean(page.facts || data.row)
+      const careAction = missingPage(page, data)
+      if (!inInventory && !careAction) continue
       const reading = read(page, data)
       const from = reading.now && (reading.now.changedAt ?? reading.now.since)
       const old = from != null && audit!.checkedAt - from >= 365 * days
       const left = isLeft(page, decisions)
-      const seen = { page, data, reading, old, left, estimated: estimate(data.row) }
+      const seen = { page, data, reading, old, left, careAction, estimated: estimate(data.row) }
       if (page.facts) total.add(seen)
       found.look(seen)
-      add(pageRow(seen, site, found.noSearch))
+      const changed = filter.sort === 'changed' && reading.now?.changedAt
+      // Keep deferred pages available to reopen.
+      add(
+        { ...pageRow(seen, site, found.noSearch), ...(changed && { changedAt: instant(changed) }) },
+        inInventory || left,
+      )
     }
     for (const { path } of site.search.landings()) {
       if (site.byPath.has(path)) continue

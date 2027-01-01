@@ -1,10 +1,13 @@
 import {
   CandidateFilter,
   DiscoverySource,
+  Opportunity,
   type CandidatePage,
   type CandidateQuery,
+  type Topic,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { Intent } from '@crawlfoundry/contracts/keywords'
+import { orderTopics, type TopicSort } from '@crawlfoundry/contracts/research'
 import type { Preferences } from '@crawlfoundry/contracts/settings'
 import type { SymbolName } from '@crawlfoundry/ui'
 import type { Search } from './context.ts'
@@ -19,7 +22,8 @@ export const pageSizeOf = (search: Search) => search.kwSize ?? 50
 export const quietLimit = 10
 
 // One table, one quick filter at a time. Old addresses with a view (?list=) keep working.
-export type Quick = 'all' | 'chances' | 'new' | 'questions' | 'ai' | 'easy' | 'volume' | 'hidden'
+export type Quick =
+  'all' | 'chances' | 'new' | 'questions' | 'ai' | 'shared' | 'easy' | 'volume' | 'hidden'
 export const quickOf = (search: Search): Quick =>
   search.kwShow ?? (search.kwList === 'questions' || search.kwList === 'ai' ? search.kwList : 'all')
 const quickTab = {
@@ -27,6 +31,7 @@ const quickTab = {
   chances: 'chances',
   new: 'new',
   questions: 'questions',
+  shared: 'fanout',
   ai: 'fanout',
   easy: 'easy',
   volume: 'volume',
@@ -56,8 +61,18 @@ export const filtered = (search: Search) => filterKeys.some((key) => search[key]
 // Nothing narrows the run but the quick filter.
 export const onlyQuick = (search: Search) =>
   filterKeys.every((key) => key === 'kwShow' || key === 'kwList' || search[key] === undefined)
+// A run opens with its topics. Whatever asks for keywords, such as an older address, shows those
+// instead, and the keywords of a purchase always do.
+export type Look = 'topics' | 'keywords'
+const keywordKeys = ['kwSort', 'kwAsc', 'kwSize', 'kbPlace'] as const
+export function lookOf(search: Search): Look {
+  if (search.kwOrder) return 'keywords'
+  if (search.tcLook) return search.tcLook
+  const asked = filtered(search) || keywordKeys.some((key) => search[key] !== undefined)
+  return asked && search.kwList !== 'topics' ? 'keywords' : 'topics'
+}
 export function clearFilters(search: Search): Search {
-  const next = { ...search, page: undefined }
+  const next: Search = { ...search, tcLook: 'keywords', page: undefined }
   for (const key of filterKeys) next[key] = undefined
   return next
 }
@@ -83,6 +98,8 @@ export function listOf<T extends string>(value: string | undefined, allowed: rea
   const known = new Set<string>(allowed)
   return [...new Set((value ?? '').split(','))].filter((v): v is T => known.has(v))
 }
+// In the address and in the filter keywords without a topic have this name.
+export const noTopic = 'none'
 export const topicsOf = (search: Search) => (search.kwTopic ?? '').split(',').filter(Boolean)
 export const words = (text: string | undefined) =>
   (text ?? '')
@@ -116,6 +133,7 @@ export function candidateQuery(search: Search): CandidateQuery {
     desc: search.kwAsc !== '1',
     page: search.page ?? 1,
     pageSize: pageSizeOf(search),
+    ...(quickOf(search) === 'shared' ? { multipleModels: true } : {}),
     ...(quickOf(search) === 'hidden' ? { hidden: true } : {}),
     ...(volume ? { volume } : {}),
     ...(trend ? { trend } : {}),
@@ -129,9 +147,34 @@ export function candidateQuery(search: Search): CandidateQuery {
     ...(search.kwMatch === 'exact' && phrase ? { exact: phrase } : {}),
     ...(sources.length ? { sources } : {}),
     ...(search.kwOrder ? { order: search.kwOrder } : {}),
-    ...(topics.length ? { topics } : {}),
+    ...(topics.length ? { topics: topics.map((id) => (id === noTopic ? null : id)) } : {}),
   }
 }
+
+// The topics have an address of their own beside that of the keywords.
+export const topicFilterKeys = ['tcText', 'tcStep', 'tcVolume', 'tcDifficulty'] as const
+export const topicSortOf = (search: Search): TopicSort => search.tcSort ?? '-opportunity'
+const inside = (value: number | null, range: Range | undefined) =>
+  !range || (value !== null && value >= (range.min ?? 0) && value <= (range.max ?? Infinity))
+// Every topic of a run arrives at once, so filters and order need no request. Larger topics come
+// first among equals.
+export function topicsShown(topics: readonly Topic[], search: Search) {
+  const text = words(search.tcText?.toLowerCase())
+  const steps = listOf(search.tcStep, Opportunity.shape.next.options)
+  const volume = readRange(search.tcVolume)
+  const difficulty = readRange(search.tcDifficulty)
+  const found = topics.filter((topic) => {
+    const names = [topic.name, ...topic.examples].map((name) => name.toLowerCase())
+    return (
+      names.some((name) => text.every((word) => name.includes(word))) &&
+      (!steps.length || steps.includes(topic.opportunity.next)) &&
+      inside(topic.volume, volume) &&
+      inside(topic.difficulty, difficulty)
+    )
+  })
+  return orderTopics(orderTopics(found), topicSortOf(search))
+}
+export const topicScope = (topics: string[]): CandidateQuery => ({ tab: 'all', topics })
 
 // The same rows without their order and page.
 const order = new Set(['sort', 'desc', 'page', 'pageSize'])
@@ -151,6 +194,7 @@ export const sourceIcon: Record<DiscoverySource, SymbolName> = {
   related: 'link',
   competitor: 'target',
   fanout: 'bot',
+  ai_answers: 'bot',
   fanout_stated: 'bot',
 }
 export type Row = CandidatePage['rows'][number]

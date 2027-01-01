@@ -153,6 +153,8 @@ await test('a program sets up schedules that cost money with its tools', async (
       kind: 'keywords',
       state: 'active',
     })
+    const duplicate = await call(program, 'schedules_preview', wanted)
+    assert.deepEqual([duplicate.status, duplicate.body.reason], [409, 'already_bought'])
     await end(scheduleId)
   })
 
@@ -294,7 +296,11 @@ for (const [kind, on, items, install] of [
         assert.deepEqual([status, body.error, body.fields], [400, 'invalid_request', fields])
       }
     const rhythm = { frequency: 'monthly' }
-    const shown = await call('schedules_preview', { kind, rhythm, alerts: [{ on, value: 5 }] })
+    const shown = await call('schedules_preview', {
+      kind,
+      rhythm,
+      alerts: [{ on, value: 5 }, ...(kind === 'backlinks' ? [{ on: 'links_gained', value: 2 }] : [])],
+    })
     const { previewId, step, plan, purchase } = t.data(PreviewedSchedule, shown)
     assert.equal(step, 'purchases_confirm', shown.text)
     assert.partialDeepStrictEqual(plan, { kind, items, problems: [] })
@@ -306,4 +312,25 @@ for (const [kind, on, items, install] of [
     const one = t.data(ScheduleDetail, await call('schedules_list', { view: 'one', scheduleId }))
     assert.partialDeepStrictEqual(one, { kind, state: 'active', limits: { totalCents } })
     assert.ok(one.alerts.some((alert) => alert.on === on && alert.value === 5))
+    if (kind === 'backlinks') {
+      assert.ok(one.alerts.some((alert) => alert.on === 'links_gained' && alert.value === 2))
+      const duplicate = await call('schedules_preview', { kind, rhythm })
+      assert.partialDeepStrictEqual(duplicate.body, {
+        error: 'conflict',
+        reason: 'schedule_exists',
+        retry: 'no',
+      })
+      const add = await call('schedules_preview', { scheduleId, scope: { lostLinks: true } })
+      const extra = t.data(PreviewedSchedule, add)
+      assert.equal(extra.step, 'purchases_confirm')
+      assert.deepEqual(
+        extra.plan.linkLists?.map(({ list }) => list),
+        ['referrers', 'lostLinks'],
+      )
+      const accepted = t.data(Purchase, await call('purchases_confirm', { previewId: extra.previewId }))
+      assert.partialDeepStrictEqual(accepted, { scheduleId, state: 'accepted' })
+      const saved = t.data(ScheduleDetail, await call('schedules_list', { view: 'one', scheduleId }))
+      assert.partialDeepStrictEqual(saved, { scope: { lostLinks: true } })
+      assert.equal(saved.limits.perRunCents, extra.purchase?.schedule?.perRunCents)
+    }
   })

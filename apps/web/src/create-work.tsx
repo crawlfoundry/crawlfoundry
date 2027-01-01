@@ -1,27 +1,9 @@
-import { useState } from 'react'
-import type { DataSource, DataWorkPackage } from '@crawlfoundry/contracts/evidence'
-import { Button } from '@crawlfoundry/ui'
+import type { DataWorkPackage } from '@crawlfoundry/contracts/evidence'
 import { RequestError } from './api.ts'
+import { pathOf } from './competitor-study-words.ts'
 import { usePage } from './context.ts'
-import { LoadProblem, useCommand } from './evidence.tsx'
 import { useSiteQuery } from './feature-state.tsx'
-import type { Label, Locale, Translate } from './messages.ts'
-
-export const sourceLabel = {
-  ranking: 'acSourceRanking',
-  gap: 'acSourceGap',
-  link: 'acSourceLink',
-  market: 'acSourceMarket',
-  spam: 'acSourceSpam',
-} as const satisfies Record<DataSource, Label>
-// What there is to do. The source stays the line below the title.
-export const dataTitle = {
-  ranking: 'acTitleRanking',
-  gap: 'acTitleGap',
-  link: 'acTitleLink',
-  market: 'acTitleRanking',
-  spam: 'acTitleSpam',
-} as const satisfies Record<DataSource, Label>
+import type { Locale, Translate } from './messages.ts'
 
 export function useDataWork() {
   const { client, site } = usePage()
@@ -36,48 +18,17 @@ export function useDataWork() {
   })
 }
 
-// Reads only data the workspace already stored. The server adds each subject once.
-export function CreateDataWork() {
-  const { t, client, site } = usePage()
-  const command = useCommand()
-  const [created, setCreated] = useState<number>()
-  if (!site.canStart || !(site.modules?.includes('keywords') || site.modules?.includes('backlinks')))
-    return null
-  return (
-    <>
-      <Button
-        icon="list"
-        className="icon-only"
-        aria-label={t('acDataCreate')}
-        title={t('acDataCreate')}
-        disabled={command.busy}
-        onClick={() =>
-          command.run(
-            () => client.createDataWork(),
-            (result) => setCreated(result.created ?? 0),
-          )
-        }
-      />
-      <span role="status" className="sub">
-        {created === undefined
-          ? null
-          : created
-            ? t('acDataCreated', { count: created })
-            : t('acDataNone')}
-      </span>
-      {command.error !== undefined && (
-        <LoadProblem error={command.error} {...(command.retryable ? { retry: command.retry } : {})} />
-      )}
-    </>
-  )
-}
-
 // The latest stored reading of a data work package in one line.
 export function dataReading(t: Translate, locale: Locale, task: DataWorkPackage) {
+  if (task.state === 'expired') return null
   const item =
     task.after?.state === 'retained' ? task.after : task.before.state === 'retained' ? task.before : null
   if (!item) return null
   const value = item.snapshot
+  if (value.source === 'answer_lab') return t(`alGap_${value.gap}`) + ' · ' + value.search
+  if (value.source === 'comparison')
+    return value.url ? t('acComparisonPage', { page: pathOf(value.url) }) : null
+  if (value.source === 'study') return t('acStudyRival', { host: value.rival })
   const reading =
     value.source === 'link'
       ? t('acDataStatus', { status: value.status, links: value.links.toLocaleString(locale) })
@@ -105,7 +56,6 @@ export function dataReading(t: Translate, locale: Locale, task: DataWorkPackage)
         return t('acSignalPageTwo', { position })
       case 'feature':
         return t('acSignalFeature', {
-          traffic: (signal.traffic ?? 0).toLocaleString(locale),
           count: signal.features?.length ?? 0,
         })
       case 'authority':

@@ -15,6 +15,7 @@ import {
   ResearchItems,
   ResearchKeywordsInput,
   ResearchOrders,
+  ResearchOrdersInput,
   ResearchRows,
   ResearchSummary,
   ResearchTopicRows,
@@ -61,18 +62,18 @@ const day = (at: number | null) => (at === null ? null : instant(at))
 
 const inRows = new Set(['volume', 'difficulty', 'cpc', 'intent', 'position'])
 // The services speak of rows, the answers here of items.
-const missing = (gaps: readonly Gap[]) =>
-  gaps.map(({ fields, reason }): Missing => ({
-    fields: fields.map((name) =>
-      name === 'rows' ? 'items' : inRows.has(name) ? 'items.' + name : name,
-    ),
-    reason,
-  }))
+const missing = (gaps: readonly Gap[], row?: z.ZodObject) =>
+  gaps.flatMap(({ fields, reason }): Missing[] => {
+    const shown = fields
+      .filter((name) => !row || !inRows.has(name) || Object.hasOwn(row.shape, name))
+      .map((name) => (name === 'rows' ? 'items' : inRows.has(name) ? 'items.' + name : name))
+    return shown.length ? [{ fields: shown, reason }] : []
+  })
 
 // The stored form of phrases. One of only signs has none.
-export function keysOf(phrases: string[]) {
+export function keysOf(phrases: string[], field = 'phrases') {
   const keys = [...new Set(phrases.map(foldPhrase))]
-  if (keys.includes('')) throw wrong('phrases', 'invalid_value')
+  if (keys.includes('')) throw wrong(field, 'invalid_value')
   return keys
 }
 const Chosen = z.strictObject({ filter: CandidateFilter })
@@ -85,6 +86,8 @@ export function candidates(filter: ResearchFilter = {}) {
       : { ...(min !== undefined && { min }), ...(max !== undefined && { max }) }
   const { include, exclude, sources, topics, starts, order, place } = filter
   const wanted = {
+    tab: filter.tab,
+    except: filter.except && keysOf(filter.except, 'filter.except'),
     volume: range(volumeMin, volumeMax),
     trend: range(filter.trendMin, filter.trendMax),
     difficulty: range(difficultyMin, difficultyMax),
@@ -93,6 +96,7 @@ export function candidates(filter: ResearchFilter = {}) {
     intent: filter.intents,
     onlyNew: filter.saved === false ? true : undefined,
     hidden: filter.hidden,
+    groupedQuestions: filter.groupedQuestions,
     onlyQuestions: filter.question,
     questions: filter.questionWords,
     ...{ include, exclude, sources, topics, starts, order, place },
@@ -121,6 +125,9 @@ function item(row: ResearchKeyword): ResearchItem {
   return {
     phrase: row.phrase,
     volume: row.volume,
+    aiRequests: row.aiRequests ?? null,
+    aiRequestsReason: row.aiRequestsReason ?? (row.aiRequests ? null : 'unknown'),
+    citations: row.citations ?? [],
     change: row.change,
     difficulty: row.difficulty,
     cpc: row.cpc,
@@ -156,8 +163,18 @@ const row = (run: RunListItem | RunSummary) => ({
   updatedAt: instant(run.updatedAt),
 })
 function described(run: RunSummary): { data: ResearchSummary; asOf: number; link: string } {
-  const sources = run.sources.map(({ source, state, found, issue }) => ({ source, state, found, issue }))
-  return { data: { ...row(run), sources }, asOf: run.updatedAt, link: page(run.number) }
+  const sources = run.sources.map(({ source, state, found, issue, omitted }) => ({
+    source,
+    state,
+    found,
+    issue,
+    ...(omitted !== undefined && { omitted }),
+  }))
+  return {
+    data: { ...row(run), sources, ...(run.rejected && { rejected: run.rejected }) },
+    asOf: run.updatedAt,
+    link: page(run.number),
+  }
 }
 
 export const start = capability({
@@ -219,7 +236,8 @@ export const runs = capability({
   rest: { method: 'GET', path: '/research-runs' },
   untrusted: ['items.name', 'items.note', 'items.seeds'],
   example: {},
-  async run({ db, actor, site, page: wanted }, { search }) {
+  async run({ db, actor, site, page: wanted, as }, { search }) {
+    const payer = as('research', 'buy')
     const { items, total, next } = await pages(
       wanted,
       100,
@@ -235,7 +253,9 @@ export const runs = capability({
       1000,
     )
     return {
-      data: { items: items.map((run) => ({ ...row(run), spentCents: run.spentCents })) },
+      data: {
+        items: items.map((run) => ({ ...row(run), spentCents: payer ? run.spentCents : null })),
+      },
       total,
       next,
       asOf: Math.max(0, ...items.map((run) => run.updatedAt)) || null,
@@ -264,7 +284,17 @@ export const keywords = capability({
   id: 'research.keywords',
   right: 'read',
   paged: true,
-  brief: ['phrase', 'topic', 'volume', 'difficulty', 'intent', 'opportunity', 'position', 'saved'],
+  brief: [
+    'phrase',
+    'topic',
+    'volume',
+    'aiRequests',
+    'difficulty',
+    'intent',
+    'opportunity',
+    'position',
+    'saved',
+  ],
   title: { de: 'Keywords einer Recherche', en: 'Keywords of a research' },
   text: {
     de: 'Die gefundenen Keywords mit Kennzahlen, Thema, eigener Position und Chance, nach Filter und Sortierung.',
@@ -274,7 +304,7 @@ export const keywords = capability({
   supplied: 'keywordDiscovery',
   output: ResearchItems,
   rest: { method: 'GET', path: '/research-runs/{run}/keywords' },
-  untrusted: ['items.phrase', 'items.topic', 'items.url'],
+  untrusted: ['items.phrase', 'items.topic', 'items.url', 'items.models', 'items.variants'],
   example: { run: sample.run, filter: { wordsMin: 1 }, sort: '-opportunity' },
   async run({ db, actor, site, page: wanted }, { run, filter, sort }) {
     if (sort && needsPlace(sorted(sort).by) && filter?.place === undefined)
@@ -291,12 +321,17 @@ export const keywords = capability({
     return {
       data: {
         counts: {
+          excluded: found.counts.excluded,
           questions: tabs.questions,
           unsaved: tabs.new,
           sources: present(sources),
           intents: present(intents),
         },
-        items: found.rows.map(item),
+        ...(found.groups && { groups: found.groups }),
+        items: found.rows.map((row) => ({
+          ...item(row),
+          ...(row.variants && { group: row.group, variants: row.variants.map(item) }),
+        })),
       },
       total: found.total,
       next: following(found.next),
@@ -324,6 +359,7 @@ export const keyword = capability({
     'keyword.phrase',
     'keyword.topic',
     'keyword.url',
+    'keyword.models',
     'origins',
     'related.phrase',
     'questions.phrase',
@@ -408,7 +444,7 @@ export const topics = capability({
       asOf: found.asOf,
       source: 'mixed',
       coverage: found.coverage,
-      missing: missing(found.missing),
+      missing: missing(found.missing, ResearchTopicRows.shape.items.element),
       link: page(run),
     }
   },
@@ -437,7 +473,7 @@ export const questions = capability({
       asOf: found.asOf,
       source: 'mixed',
       coverage: found.coverage,
-      missing: missing(found.missing),
+      missing: missing(found.missing, QuestionRows.shape.items.element),
       link: page(run),
     }
   },
@@ -454,7 +490,7 @@ export const fanouts = capability({
   input: FanoutsInput,
   output: FanoutRows,
   rest: { method: 'GET', path: '/research-runs/{run}/fanouts' },
-  untrusted: ['items.phrase', 'items.prompts'],
+  untrusted: ['models.model', 'items.phrase', 'items.models', 'items.prompts'],
   example: { run: sample.run },
   async run({ db, actor, site, page: wanted }, { run, origin, model }) {
     const found = await researchSubqueries(db, actor, site.id, {
@@ -493,22 +529,40 @@ export const orders = capability({
     de: 'Was für diese Recherche gekauft wurde, mit Stand, Ertrag und Kosten in Eurocent.',
     en: 'What was bought for this research, with state, yield and cost in euro cents.',
   },
-  input: RunOnly,
+  input: ResearchOrdersInput,
   output: ResearchOrders,
+  untrusted: ['items.broaderSeed', 'receipt.lines.id'],
   rest: { method: 'GET', path: '/research-runs/{run}/orders' },
   example: { run: sample.run },
-  async run({ db, actor, site }, { run }) {
-    const { orders } = await researchOf(db).orders(actor, site.id, run)
+  async run({ db, actor, site, as }, { run, orderId }) {
+    const payer = as('research', 'buy')
+    if (orderId && !payer) throw new Fault('forbidden')
+    const service = researchOf(db)
+    const { orders } = await service.orders(actor, site.id, run)
+    const selected = orderId && orders.find((order) => order.id === orderId)
+    if (orderId && !selected) throw new Fault('not_found')
+    const receipt = selected && payer && (await service.receipt(payer, site.id, run, selected.id))
     return {
       data: {
-        items: orders.map(({ createdAt, finishedAt, ...order }) => ({
+        ...(selected &&
+          receipt && {
+            receipt: {
+              area: receipt.area,
+              lines: receipt.items,
+              acceptedAt: day(receipt.acceptedAt),
+              heldUntil: day(selected.heldUntil),
+            },
+          }),
+        items: (selected ? [selected] : orders).map(({ createdAt, finishedAt, ...order }) => ({
           id: order.id,
           kind: order.kind,
+          ...(order.googleQuestions && { googleQuestions: true as const }),
+          ...(order.broaderSeed && { broaderSeed: order.broaderSeed }),
           state: order.state,
           found: order.found,
-          maximumCents: order.maximumCents,
-          chargedCents: order.chargedCents,
-          heldCents: order.heldCents,
+          maximumCents: payer ? order.maximumCents : null,
+          chargedCents: payer ? order.chargedCents : null,
+          heldCents: payer ? order.heldCents : null,
           issue: order.issue,
           createdAt: instant(createdAt),
           finishedAt: day(finishedAt),
@@ -557,7 +611,7 @@ export const compare = capability({
       asOf: found.asOf,
       source: 'mixed',
       coverage: found.coverage,
-      missing: missing(found.missing),
+      missing: missing(found.missing, ComparedRows.shape.items.element),
       link: page(run),
     }
   },

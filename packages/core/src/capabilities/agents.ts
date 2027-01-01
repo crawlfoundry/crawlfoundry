@@ -1,3 +1,4 @@
+import { readiness, cap, pause, settings } from './agent-controls.ts'
 import { randomUUID } from 'node:crypto'
 import {
   AddAgentInput,
@@ -26,7 +27,7 @@ import {
 } from '@crawlfoundry/contracts/agents'
 import { Fault } from '../index.ts'
 import { catalogAge } from '../agent-model-catalog.ts'
-import { agentTeam, configureAgent, teamModelList } from '../agents.ts'
+import { agentTeam, configureAgent, programReadiness, teamModelList } from '../agents.ts'
 import { findAgentRuns } from '../task-work.ts'
 import { wrong } from './execute.ts'
 import { toTrash } from './items.ts'
@@ -36,11 +37,13 @@ import { euro, runOf, time } from './task-rows.ts'
 import { domainOf, websiteOf } from './websites.ts'
 
 // The agent team of the organization, as far as it works for the websites of the
-// connection. Money, models and starts are for people in the app.
+// connection. A Cloud balance needs confirmation by a person in the app.
 
 type Organization = Call<'organization'>
-const readTeam = ({ db, actor, connection }: Organization) =>
-  agentTeam(db, actor, connection.organizationId)
+async function readTeam({ db, actor, connection, as }: Organization) {
+  const team = await agentTeam(db, actor, connection.organizationId)
+  return { ...team, costs: team.costs && !!as('actions', 'buy') }
+}
 type Row = Agent & { monthUsedCents?: number | null; lastRunAt?: number | null }
 function agentOf(call: Organization, agent: Row, costs: boolean, schedule?: AgentSchedule): TeamAgent {
   const next = (schedule?.starts ?? []).flatMap(({ agentId, nextStartAt }) =>
@@ -56,7 +59,7 @@ function agentOf(call: Organization, agent: Row, costs: boolean, schedule?: Agen
     budgetPauseUntil: time(agent.budgetPauseUntil),
     pace: agent.pace,
     budget: euro(costs ? agent.budgetCents : null),
-    used: euro(agent.monthUsedCents),
+    used: euro(costs ? agent.monthUsedCents : null),
     model: agent.model.policy === 'fixed' ? agent.model.fixedModel.model : 'auto',
     lastRunAt: time(agent.lastRunAt),
     nextStartAt: schedule?.active && next.length ? instant(Math.min(...next)) : null,
@@ -72,17 +75,22 @@ const list = capability({
   paged: true,
   title: { de: 'Agententeam', en: 'Agent team' },
   text: {
-    de: 'Agenten mit Pausengrund, Ende der Budgetpause, Tempo, Monatsgrenze und nächstem Start.',
-    en: 'Agents with pause reason, budget reset time, pace, monthly limit and next start.',
+    de: 'Zahler und Bereitschaft der Verbindung sowie Agenten mit Pausengrund, Ende der Budgetpause, Tempo, Monatsgrenze und nächstem Start.',
+    en: 'Payer and readiness for this connection, agents with pause reason, budget reset time, pace, monthly limit and next start.',
   },
   input: TeamInput,
   output: Team,
-  untrusted: ['items.name'],
+  untrusted: ['items.name', 'items.model'],
   rest: { method: 'GET', path: '/agents' },
   example: { state: 'active' },
   async run(call, { website, state }) {
     const { agents, schedule, costs: visible } = await readTeam(call)
     const site = website && websiteOf(call, website).id
+    const { payer, ready, reason } = await programReadiness(
+      call.db,
+      call.actor,
+      call.connection.organizationId,
+    )
     const found = agents.filter(
       (agent) =>
         agent.state !== 'removed' &&
@@ -92,21 +100,27 @@ const list = capability({
     const { items, ...rest } = slice(call.page, found)
     return {
       ...rest,
-      data: { items: items.map((agent) => agentOf(call, agent, visible, schedule)) },
+      data: {
+        payer,
+        ready,
+        reason,
+        items: items.map((agent) => agentOf(call, agent, visible, schedule)),
+      },
       source: 'entered',
       missing: costs(visible, ['budget', 'used']),
     }
   },
 })
 async function agentRuns(
-  { db, actor }: Organization,
+  { db, actor, as }: Organization,
   sites: Organization['connection']['sites'],
   query: Parameters<typeof findAgentRuns>[3] & { limit: number },
 ) {
+  const payer = !!as('actions', 'buy')
   const found = []
   for (const { id, domain } of sites) {
     const { items } = await findAgentRuns(db, actor, id, query)
-    found.push(...items.map((run) => ({ website: domain, at: run.createdAt, run: runOf(run) })))
+    found.push(...items.map((run) => ({ website: domain, at: run.createdAt, run: runOf(run, payer) })))
   }
   return found.sort((a, b) => b.at - a.at || (a.run.id < b.run.id ? 1 : -1))
 }
@@ -122,7 +136,14 @@ const one = capability({
   input: AgentOnly,
   output: AgentDetails,
   rest: { method: 'GET', path: '/agents/{agentId}' },
-  untrusted: ['agent.name', 'instructions', 'runs.connection', 'runs.failure'],
+  untrusted: [
+    'agent.name',
+    'agent.model',
+    'instructions',
+    'runs.connection',
+    'runs.model',
+    'runs.failure',
+  ],
   example: { agentId: sample.agent },
   async run(call, { agentId }) {
     const { agents, schedule, costs: visible } = await readTeam(call)
@@ -139,7 +160,8 @@ const one = capability({
       },
       source: 'entered',
       missing: [
-        ...costs(visible, ['agent.budget', 'agent.used', 'runs.charged']),
+        ...costs(visible, ['agent.budget', 'agent.used']),
+        ...costs(visible, ['runs.maximum', 'runs.charged']),
         ...(agent.workspaceId
           ? []
           : [
@@ -173,6 +195,7 @@ const schedule = capability({
     return {
       ...rest,
       data: {
+        revision: plan.revision,
         active: plan.active,
         approvedAt: time(plan.approvedAt),
         blockedBy: plan.blockedBy,
@@ -204,11 +227,12 @@ const models = capability({
   paged: true,
   title: { de: 'Modelle der Agenten', en: 'Models of the agents' },
   text: {
-    de: 'Freigegebene Modelle und der Höchstbetrag eines Laufs. Ein Modell wählt ein Mensch in der App.',
-    en: 'Allowed models and the most one run may cost. A person chooses a model in the app.',
+    de: 'Freigegebene Modelle und der Höchstbetrag eines Laufs. Die Auswahl einer Person begrenzt die Modellwahl.',
+    en: 'Allowed models and the most one run may cost. A person sets the allowed selection.',
   },
   input: StartsInput,
   output: ModelList,
+  untrusted: ['items.id', 'items.name'],
   rest: { method: 'GET', path: '/agent-models' },
   example: {},
   async run(call) {
@@ -246,7 +270,7 @@ const runs = capability({
   input: TeamRunsInput,
   output: TeamRuns,
   rest: { method: 'GET', path: '/agent-runs' },
-  untrusted: ['items.connection', 'items.failure'],
+  untrusted: ['items.connection', 'items.model', 'items.failure'],
   example: { runState: 'claimed' },
   async run(call, { website, runState, agent, from, to }) {
     ordered(from, to)
@@ -282,7 +306,7 @@ const add = capability({
   },
   input: AddAgentInput,
   output: AgentSaved,
-  untrusted: ['agent.name'],
+  untrusted: ['agent.name', 'agent.model'],
   rest: { method: 'POST', path: '/agents' },
   additive: true,
   example: { type: 'content_maker', website: 'garten.example', pace: 'weekly' },
@@ -302,7 +326,7 @@ const add = capability({
       budgetCents: 0,
       model: { policy: 'auto' },
     })
-    return { data: { agent: agentOf(call, agent, true) } }
+    return { data: { agent: agentOf(call, agent, !!call.as('actions', 'buy')) } }
   },
 })
 // Only a custom agent has a name and work types of its own.
@@ -324,25 +348,31 @@ const change = capability({
   reach: 'organization',
   title: { de: 'Agent ändern', en: 'Change an agent' },
   text: {
-    de: 'Ändert Tempo, Anweisungen und Zustand eines Agenten oder senkt seine Monatsgrenze. Nach neuen Anweisungen startet er erst wieder von selbst, wenn ein Mensch den Zeitplan bestätigt.',
-    en: 'Changes pace, instructions and state of an agent or lowers its monthly limit. After new instructions it starts by itself again once a person confirms the schedule.',
+    de: 'Ändert Anweisungen und Zustand eines Agenten oder senkt seine Monatsgrenze. Nach neuen Anweisungen startet er erst wieder von selbst, wenn ein Mensch den Zeitplan bestätigt.',
+    en: 'Changes instructions and state of an agent or lowers its monthly limit. After new instructions it starts by itself again once a person confirms the schedule.',
   },
   input: ChangeAgentInput,
   output: AgentSaved,
-  untrusted: ['agent.name'],
+  untrusted: ['agent.name', 'agent.model'],
   rest: { method: 'PATCH', path: '/agents/{agentId}' },
   idempotent: true,
   example: { agentId: sample.agent, state: 'paused' },
   async run(call, { agentId, name, instructions, workTypes, pace, state, budgetCents }) {
     const { db, actor, connection } = call
-    const before = (await readTeam(call)).agents.find((a) => a.agentId === agentId.toLowerCase())
+    const { agents, costs: visible } = await readTeam(call)
+    const before = agents.find((a) => a.agentId === agentId.toLowerCase())
     if (!before || before.state === 'removed') throw new Fault('not_found')
     custom(before.type, { name, workTypes }, false)
+    const changingPace = pace !== undefined && pace !== before.pace
+    const activating = state === 'active' && before.state !== 'active'
+    if (activating && !call.as('actions', 'buy')) throw new Fault('forbidden')
+    const author = changingPace || activating ? call.as('actions', 'run') : actor
+    if (!author) throw new Fault('forbidden')
     if (budgetCents !== undefined && budgetCents > Math.min(before.budgetCents, agentLimits.budgetCents))
       throw wrong('budgetCents', 'too_big')
     const { agent } = await configureAgent(
       db,
-      actor,
+      author,
       connection.organizationId,
       {
         agentId: before.agentId,
@@ -359,7 +389,7 @@ const change = capability({
       },
       state === 'paused',
     )
-    return { data: { agent: agentOf(call, { ...before, ...agent }, true) } }
+    return { data: { agent: agentOf(call, { ...before, ...agent }, visible) } }
   },
 })
 // The tool for it is items_delete.
@@ -392,26 +422,37 @@ export const agentTools = {
   tools: [
     tool(
       {
+        name: 'agents_adjust',
+        title: { de: 'Agenten begrenzen', en: 'Adjust agent limits' },
+        text: {
+          de: 'Senke die Monatsgrenze, wähle ein erlaubtes Modell oder vergrößere die Abstände zwischen Läufen.',
+          en: 'Lower a site limit, select an approved model or reduce the frequency of runs.',
+        },
+      },
+      { action: { cap, settings } },
+    ),
+    tool(
+      {
         name: 'agents_list',
         title: { de: 'Agententeam ansehen', en: 'See the agent team' },
         text: {
-          de: 'Zeigt die Agenten von Crawl Foundry mit Läufen, Zeitplan und Modellen. Kostenlos. Für eigene Arbeit an Aufgaben braucht man sie nicht, dafür gibt es actions_work.',
-          en: 'Shows the agents of Crawl Foundry with runs, schedule and models. Free of charge. You do not need them to work on tasks yourself, use actions_work for that.',
+          de: 'Zeigt kostenlos Agenten, Zahler, Bereitschaft, Läufe, Zeitplan und Modelle. In der Cloud starten nur angemeldete Personen Läufe aus dem Guthaben. Für eigene Arbeit nutze actions_work.',
+          en: 'Lists agents, payer, readiness, runs, schedule and models for free. Only signed-in people can start runs from the Cloud balance. Use actions_work for your own work.',
         },
       },
-      { view: { team: list, agent: one, schedule, models, runs } },
+      { view: { team: list, agent: one, schedule, models, runs, readiness } },
     ),
     tool(
       {
         name: 'agents_save',
         title: { de: 'Agenten einrichten', en: 'Set up agents' },
         text: {
-          de: 'Fügt einen pausierten Agenten hinzu oder ändert Tempo, Anweisungen und Zustand. Kostenlos. Budget erhöhen, Modell wählen und Zeitplan bestätigen kann nur ein Mensch in der App. Entfernen: items_delete mit kind actions.agent.',
-          en: 'Adds a paused agent or changes pace, instructions and state. Free of charge. Only a person can raise a budget, choose a model or confirm the schedule in the app. To remove one use items_delete with kind actions.agent.',
+          de: 'Fügt einen pausierten Agenten hinzu oder ändert Anweisungen und Zustand. Zum Verlangsamen brauchst du das Recht zum Ausführen. Nur du kannst den Zeitplan bestätigen oder die Grenze erhöhen.',
+          en: 'Add a paused agent or change instructions and state. Slowing it down requires run permission. Only a person can confirm a schedule or increase the limit.',
         },
       },
       { action: { create: add, update: change } },
     ),
   ],
-  rest: [remove],
+  rest: [remove, pause],
 }

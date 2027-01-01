@@ -14,7 +14,7 @@ import {
 } from '@crawlfoundry/contracts/fetch'
 import { hostKey, splitKey } from '@crawlfoundry/contracts/site-hosts'
 import { analyze, PageBudgetExceeded, type SiteScope } from './rules.ts'
-import type { Analysis, Observation, StoredSitemap } from './crawl-journal.ts'
+import type { Analysis, Observation, StoredSitemap, ThrottleState } from './crawl-journal.ts'
 import type { CrawlQueue } from './crawl-queue.ts'
 import type { Discovery } from './crawl.ts'
 
@@ -76,22 +76,30 @@ export function crawlRequests(
     const page = located(reply.path)
     if (reply.status === 200 && withinCrawl(scope, page.path) && !queue.visited.has(reply.path)) {
       try {
-        analysis = analyze(reply.html, page.origin, page.path, reply.robots, scope, page.site)
-        // Language alternates of another host are paths of that host (plan 13a).
-        const alternates = analysis.signals.alternates
-        if (page.host && alternates)
-          analysis.signals.alternates = new Map(
-            [...alternates].map(([url, lang]) => [hostKey(page.host, url), lang]),
-          )
+        analysis = analyze(reply.html, page.origin, page.path, {
+          robots: reply.robots,
+          scope,
+          site: page.site,
+          headLinks: reply.headLinks,
+          mobileTarget:
+            'mobileTarget' in reply && typeof reply.mobileTarget === 'string'
+              ? reply.mobileTarget
+              : undefined,
+          inspect: (tree) => {
+            // Additional hosts do not contribute to the performance sample.
+            if (!page.host) resources = discovery.measure?.(reply.path, reply.html, tree)
+          },
+        })
         // Response time and security headers belong to the measured page.
         const technical = analysis.facts.technical
         if (technical) {
           technical.elapsed = Math.min(86_400_000, reply.elapsed ?? ms)
           if (reply.headers !== undefined) technical.headers = reply.headers
-          if (reply.response) technical.response = reply.response
+          if (reply.response) {
+            technical.response = reply.response
+            if (reply.response.decodedBytes !== undefined) technical.bytes = reply.response.decodedBytes
+          }
         }
-        // Resource counts belong to pages of the run's own origin (audit_performance.sql).
-        if (!page.host) resources = discovery.measure?.(reply.path, reply.html)
       } catch (error) {
         if (!(error instanceof PageBudgetExceeded)) throw error
         analysis = 'oversize'
@@ -119,6 +127,19 @@ export function crawlRequests(
   let phasePaused = 0
   let paused = 0
   let throttled = 0
+  let known = true
+  function restore(state: ThrottleState | undefined) {
+    if (!state) {
+      // A legacy entry cannot prove how much time is left in this mode.
+      known = false
+      phasePaused = pauseBudget
+      queue.limited = true
+      return
+    }
+    paused = Math.max(paused, state.paused)
+    throttled = Math.max(throttled, state.throttled)
+    phasePaused = Math.max(phasePaused, state.phasePaused)
+  }
   let streak = 0
   let resumeAt = 0
   let fellBack = false
@@ -289,7 +310,12 @@ export function crawlRequests(
         pause === undefined ||
         (stopAt !== undefined && Date.now() + pause >= stopAt)
       )
-        return { ok: false, reason: reply.reason }
+        return {
+          ok: false,
+          reason: reply.reason,
+          ...(reply.unreadable && { unreadable: true as const }),
+          ...(reply.redirectCause && { redirectCause: reply.redirectCause }),
+        }
       retries++
       await delay(pause, undefined, { signal })
     }
@@ -311,11 +337,13 @@ export function crawlRequests(
     completed,
     forget: (path: string) => inflight.delete(path),
     finish,
+    restore,
+    snapshot: () => ({ paused, throttled, phasePaused }),
     get paused() {
-      return paused
+      return known ? paused : null
     },
     get throttled() {
-      return throttled
+      return known ? throttled : null
     },
   }
 }

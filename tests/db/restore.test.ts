@@ -2,13 +2,67 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { Client } from 'pg'
+import { SharedReport } from '@crawlfoundry/contracts/shared-reports'
 import { disposablePostgres } from '../../tools/postgres.ts'
-import { migrate, restore } from '@crawlfoundry/database/migrate'
+import { migrate, restore, validateHistory } from '@crawlfoundry/database/migrate'
 import { seed } from '@crawlfoundry/database/testing'
 import { openDatabase } from '@crawlfoundry/database'
-import { dashboard, policy, requireGrant, startAudit } from '@crawlfoundry/core'
+import { dashboard, policy, requireGrant, sharedReports, startAudit } from '@crawlfoundry/core'
+import { october } from '../capabilities/reports.ts'
 import { standard } from '../setup.ts'
+import { files } from '../../packages/database/src/history.ts'
+import { beforeMigration } from './before-migration.ts'
 import { migrationCatalog, migrationStartData } from './migration-catalog.ts'
+
+await test('an existing customer release keeps its key and accepts its first reply after upgrade', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { db, f, urls, epoch, upgrade } = await beforeMigration(resources, 'report_work_steps.sql')
+  const id = randomUUID()
+  await db.query(
+    "UPDATE app.membership SET level='customer',billing=false WHERE organization_id=$1 AND user_id=$2",
+    [f.org, f.reader.subject],
+  )
+  await db.query(
+    `INSERT INTO data.document(workspace_id,id,kind,title,body,fingerprint,created_at,updated_at,version)
+     VALUES($1,$2,'report','Oktober',$3,repeat('a',64),1,2,3)`,
+    [f.a, id, october],
+  )
+  await db.query(
+    `INSERT INTO app.report_release(workspace_id,document_id,organization_id,customer_id,access_revision,revision,actor,at,epoch)
+     SELECT id,$2,organization_id,customer_id,access_revision,3,$3,4,$4 FROM app.workspace WHERE id=$1`,
+    [f.a, id, f.owner.subject, epoch],
+  )
+  await db.query('COMMIT')
+
+  // Get the actual customer copy and key from the previous reader.
+  const old = new Client({ connectionString: urls.app })
+  await old.connect()
+  resources.defer(() => old.end())
+  await old.query('BEGIN')
+  await old.query(
+    "SELECT set_config('cf.epoch',$1,true),set_config('cf.policy',$2,true),set_config('cf.credential',$3,true)",
+    [epoch, policy, JSON.stringify(f.reader)],
+  )
+  const info = await old.query<{ stamp: string }>(
+    "SELECT app.org_info($1)->>'accessRevision' AS stamp",
+    [f.org],
+  )
+  const customer = { ...f.reader, expectedAccess: info.rows[0]!.stamp }
+  await old.query("SELECT set_config('cf.credential',$1,true)", [JSON.stringify(customer)])
+  const prior = await old.query<{ report: unknown }>(
+    `SELECT app.customer_reports($1,1,app.customer_reports($1,1,NULL)#>>'{items,0,key}') AS report`,
+    [f.org],
+  )
+  const report = SharedReport.parse(prior.rows[0]?.report)
+  await old.query('COMMIT')
+  await upgrade('all')
+  const app = await openDatabase({ url: urls.app, role: 'app', epoch, policy })
+  resources.defer(() => app.close())
+  const read = () => sharedReports.detail(app, customer, f.org, report.key)
+  assert.deepEqual(await read(), report)
+  await sharedReports.reply(app, customer, f.org, report.key, { kind: 'approve' })
+  assert.deepEqual(await read(), { ...report, answer: { approved: true, questions: 0 } })
+})
 
 await test('restore a populated predecessor, quarantine authorization and jobs, migrate twice and reauthorize explicitly', async () => {
   // Upgrades grant to cf_agent once the role exists, new installations get it after the migration.
@@ -89,6 +143,8 @@ await test('restore a populated predecessor, quarantine authorization and jobs, 
           // What can go into the trash and how it is found, parked and deleted.
           'app.trash_kind',
           'billing.compute_price',
+          // Another unused identity sequence.
+          'billing.connect_mail_control_id_seq',
           // The one switch that pauses the deletion of old invoices, off at the start.
           'billing.invoice_retention',
           'billing.limit_default',
@@ -106,6 +162,13 @@ await test('restore a populated predecessor, quarantine authorization and jobs, 
     } finally {
       await Promise.all([installed.end(), upgraded.end()])
     }
+    assert.equal(
+      (
+        await admin.query(`SELECT id FROM jobs.answer_lab WHERE state IN ('queued','running','waiting','preview','unknown')
+       UNION ALL SELECT operation_id FROM jobs.answer_lab_part WHERE state IN ('sent','unknown')`)
+      ).rowCount,
+      0,
+    )
     assert.equal((await admin.query('SELECT id FROM auth.session')).rowCount, 0)
     assert.equal((await admin.query('SELECT id FROM app.access_grant WHERE NOT revoked')).rowCount, 0)
     const check = await admin.query(
@@ -140,4 +203,39 @@ await test('restore a populated predecessor, quarantine authorization and jobs, 
   } finally {
     await Promise.all([admin.end(), app?.close()])
   }
+})
+
+await test('the search lab upgrade preserves the 808 text ledger and starts without lab orders', async () => {
+  await using resources = new AsyncDisposableStack()
+  assert.equal(files[809], 'answer_lab.sql')
+  const { db, f, upgrade } = await beforeMigration(resources, files[808]!)
+  assert.equal((await validateHistory(db)).existing, 808)
+  const id = randomUUID()
+  await db.query(
+    `INSERT INTO app.provider_usage(id,kind,maximum_cents,cost_cents,created_at,settled_at)
+    VALUES($1,'openrouter',5,2,100,200)`,
+    [id],
+  )
+  await db.query(
+    `INSERT INTO jobs.company_brief(id,workspace_id,organization_id,customer_id,actor,automatic,source,created_at,maximum_cents,charged_cents,settled_at,result)
+    SELECT $1,id,organization_id,customer_id,$2,false,'stored',100,5,2,200,'ready' FROM app.workspace WHERE id=$3`,
+    [id, f.owner.subject, f.a],
+  )
+  const prior = await db.query(
+    'SELECT source,maximum_cents,charged_cents,result FROM jobs.company_brief WHERE id=$1',
+    [id],
+  )
+  assert.equal(prior.rowCount, 1)
+  await db.query('COMMIT')
+  await upgrade('all')
+  assert.deepEqual(
+    (
+      await db.query(
+        'SELECT source,maximum_cents,charged_cents,result FROM jobs.company_brief WHERE id=$1',
+        [id],
+      )
+    ).rows,
+    prior.rows,
+  )
+  assert.equal((await db.query('SELECT FROM jobs.answer_lab')).rowCount, 0)
 })

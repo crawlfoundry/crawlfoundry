@@ -1,15 +1,54 @@
 # KI-Sichtbarkeit
 
+[Google-Fragen in der Keyword-Recherche](keyword-discovery.md#fragen-finden) zeigen Suchen bei Google. KI-Suchanfragen sind die Suchen eines Modells beim Antworten.
+
 Die KI-Sichtbarkeit zeigt, ob ChatGPT, Gemini, Google und andere Assistenten deine Marke nennen und deine Website verlinken. Du hinterlegst einmal die Fragen deiner Kunden und misst sie, wann du willst oder nach Zeitplan. Alle Assistenten zählen zusammen, einen einzelnen siehst du mit einem Klick. Fragen, von Hand erfasste Antworten und Berichte funktionieren ohne Anbieter.
+
+## Google-KI-Antworten
+
+Verbinde unter **KI-Sichtbarkeit → Übersicht** die Google Search Console für deine Website. Du siehst Klicks und Einblendungen, die Google den KI-Antworten der Websuche zuordnet. Beide sind in den Gesamtzahlen der Suche enthalten. Google liefert dafür weder eine Position noch getrennte Zahlen je KI-Funktion.
+
+Der Verlauf zeigt die letzten 28 abgeschlossenen Tage. Sie enden meist vor drei Tagen nach kalifornischer Zeit. Die Änderung bezieht sich auf die 28 Tage davor. Beim ersten Abruf holen wir die noch verfügbaren Tageswerte bis zum 18. Mai 2026 zurück. Meldet Google keine Treffer, zählt das als null. Eine Lücke im Verlauf bedeutet, dass ein Tageswert fehlt. Ein Strich steht für eine fehlende Messung oder einen fehlenden Vergleich. Für manche Websites liefert Google noch keine KI-Zahlen.
+
+Oben stehen die gemeldeten Seiten mit den meisten Einblendungen. Google liefert nicht immer alle Seiten. Du findest die Werte auch in den Seitendetails von Site Audit und Content. Nach einer Umsetzung vergleicht das Action Center die Zielseiten vor und nach der Änderung, sobald beide Zeiträume vorliegen. Daraus kannst du keine Ursache ableiten.
+
+## Fragen finden
+
+Unter **KI-Sichtbarkeit → Fragen → Finden** suchst du Fragen, die Menschen zu deinem Thema stellen.
+
+1. Gib ein Thema ein. Kostenlose Fragen erscheinen sofort: Vorschläge von Google und was du schon gesammelt hast.
+2. Wähle, was du dazuholst. Jede Kachel nennt ihren Höchstpreis. **Google-Fragen** bringt Fragen mit Suchen im Monat, **Suchzahlen** ergänzt die Zahlen der übrigen, **KI-Suchanfragen** zeigt, wonach KI-Assistenten suchen, und **KI-Antworten** bringt Fragen, auf die Google und ChatGPT schon geantwortet haben. Gekauft wird erst, wenn du im Fenster bestätigst.
+3. Fragen mit Nachfrage stehen oben. Fast gleiche Fragen stehen zusammen, **+3 ähnliche** klappt sie auf. Jede behält ihre eigene Zahl. **Noch ohne Zahlen**, **Kaum gesucht** und **Passt vermutlich nicht** stehen zugeklappt darunter.
+4. Wähle Fragen aus und nimm **Beobachten**, **In Liste speichern**, **Inhalt planen** oder **Kopieren**. Ein Häkchen zeigt, was du schon beobachtest oder gespeichert hast.
+
+Suchen im Monat sind Suchen bei Google. Hast du KI-Antworten geholt, siehst du unter **KI-Anfragen** eine Schätzung, wie oft Menschen die Frage einer KI stellen. Auf dem Handy stehen beide Werte nebeneinander unter der Frage. Ein Strich (–) zeigt, dass ein Wert fehlt. In den Details siehst du, ob eine Antwort deine Website zitiert. Suchen, KI-Anfragen und Zitate werden nie zusammengezählt.
+
+Fehlt der Zugang zu KI-Daten oder gibt es dein Land dort nicht, nennt die Kachel **KI-Antworten** den Grund und den nächsten Schritt. Holt gerade eine andere Suche dieselben Fragen, kaufst du nichts und kommst direkt zu dieser Prüfung.
+
+Misst ein Zeitplan deine beobachteten Fragen, siehst du nach **Beobachten**, was ein Lauf dann höchstens kostet. Reicht sein Höchstbetrag nicht für alle ausgewählten, wird keine übernommen. Du siehst, für wie viele noch Platz ist, und kannst den Zeitplan öffnen.
+
+Jede Suche behält ihre Nummer und steht unter **Frühere Suchen**. Sie wieder zu öffnen kostet nichts. Es ist dieselbe Recherche wie in der [Keyword-Recherche](keyword-discovery.md). Findet eine Suche nichts, siehst du, wo gesucht wurde, was es gekostet hat und einen allgemeineren Begriff zum Weitersuchen.
+
+## Fragen und Keywords
+
+Eine Frage ist auch ein Keyword. In der Liste **Beobachtet** legst du ausgewählte Fragen mit **In Liste speichern** kostenlos in deine Keyword-Datenbank. In der Keyword-Datenbank zeigt der Filter **Fragen** nur Fragen, und **In KI-Sichtbarkeit beobachten** nimmt bis zu 200 auf einmal auf. Das startet keine Messung. Du siehst danach, welcher Zeitplan sie beim nächsten Lauf mitmisst und was ein Lauf höchstens kostet. Was nicht übernommen wurde, steht mit Grund da.
+
+Dasselbe geht über [MCP und API für Keywords](mcp-keywords.md) und für [KI-Sichtbarkeit](mcp-ai-visibility.md). Fragen über 180 Zeichen bleiben in der KI-Sichtbarkeit. Suchen, geschätzte KI-Anfragen und Zitate bleiben getrennt.
+
+Mit Leserechten in beiden Bereichen siehst du die Zuordnung im Detail. Text, Land und Sprache müssen übereinstimmen. Großschreibung und Fragezeichen am Ende spielen keine Rolle.
 
 ## Eine Frage messen
 
+Die Autovervollständigung liefert kostenlose Ideen ohne Suchvolumen. Eine Themenprüfung liefert bis zu 100 Fragen mit Plattform, geschätzten Suchen im Monat und Quellen. Prüfe vor dem Kauf den Höchstpreis. Gespeicherte Prüfungen kannst du kostenlos wieder öffnen.
+
+Du kannst auch [mehrere Fragen aus dem KI-Checker](tools.md) auf einmal übernehmen. Im Prompt Explorer bleiben die Antworten beim Speichern der Frage offen. Reicht die Grenze eines bezahlten Zeitplans nicht aus, passe sie an oder pausiere zuerst eine beobachtete Frage.
+
 1. Öffne **KI-Sichtbarkeit**. Ohne Fragen steht dort ein Eingabefeld. Trag ein, was deine Kunden eine KI fragen, eine Frage je Zeile. Marke, Markt und Sprache sind vorbelegt, über **Ändern** passt du sie an.
-2. Die Assistenten sind schon gewählt. Ein Klick nimmt einen dazu oder heraus. Die Auswahl gilt auch für die nächsten Messungen.
+2. Die Assistenten sind schon gewählt. Ein Klick nimmt einen dazu oder heraus. Über **Ändern** kommst du zu allen mit ihrem Preis. **Nur** wählt einen allein, **Alle** nimmt jeden. Die Auswahl gilt auch für die nächsten Messungen.
 3. **Messen** nennt den Höchstpreis auf dem Knopf. Bewege den Mauszeiger darauf, um Preise je Assistent, Zahler und freien Betrag zu sehen. Dieser eine Klick speichert die Fragen und misst sie. Mehr als dieser Betrag wird nie berechnet, und nur, was ankommt.
 4. Die Antworten erscheinen auf derselben Seite, sobald sie da sind. Du kannst die Messung stoppen.
 
-Weitere Fragen legst du über das Pluszeichen an, auf Wunsch ohne sie gleich zu messen. **Jetzt messen** fragt alle beobachteten Fragen. In der Liste misst du einzelne oder mehrere ausgewählte. Eine Website umfasst bis zu 200 beobachtete Fragen. Eine pausierte Frage wird nicht gemessen und behält ihre Antworten.
+Weitere Fragen legst du über das Pluszeichen an, auf Wunsch ohne sie gleich zu messen. **Jetzt messen** öffnet ein Fenster für alle beobachteten Fragen. Dort wählst du, welche KI antwortet, und siehst je KI den üblichen Preis. Erst der Knopf mit dem Höchstpreis startet die Messung. Kann eine einzelne KI deutlich teurer werden als die anderen, steht daneben der Höchstpreis ohne sie. In der Liste misst du einzelne oder mehrere ausgewählte. Eine Website umfasst bis zu 200 beobachtete Fragen. Eine pausierte Frage wird nicht gemessen und behält ihre Antworten.
 
 Startet eine Messung nicht, etwa weil das Guthaben nicht reicht oder der Preis gestiegen ist, steht der Grund mit dem nächsten Schritt da. Bestellt ist dann nichts.
 
@@ -19,7 +58,7 @@ Antworten über die Schnittstelle eines Anbieters können von denen in seiner Ap
 
 Im Verlauf siehst du, wann sich Fragen, Assistenten oder Modelle geändert haben. Verwandte Fragen bei Google stehen bei der Antwort. Sie zählen nicht als Suchen eines Assistenten.
 
-- **Übersicht**: In wie vielen Antworten du genannt und verlinkt wirst, dein bester Platz, der Verlauf gegenüber deinen Wettbewerbern, Gewinne und Verluste, Themen und Quellen. Die Auswahl oben oder ein Klick auf einen Assistenten zeigt alles nur für ihn.
+- **Übersicht**: In wie vielen Antworten du genannt und verlinkt wirst, dein bester Platz, der Verlauf gegenüber deinen Wettbewerbern, Gewinne und Verluste, Themen und Quellen. Wähle einen Assistenten, um nur seine Ergebnisse zu sehen.
 - **Fragen**: Jede Frage mit dem Ergebnis je Assistent. Ein Klick öffnet daneben die Antwort im Wortlaut mit hervorgehobenen Marken, Quellen, Suchen und Verlauf. Die Liste bleibt stehen, und nach dem Schließen hat sie wieder die ganze Breite.
 - **Themen** und **Quellen**: siehe unten.
 
@@ -35,7 +74,11 @@ Wo eine Antwort fehlt, steht der Grund. **Nachholen** fragt nur die fehlenden zu
 4. Das Ergebnis zeigt, wer in welcher Reihenfolge genannt wird und auf welche Websites sich die Antworten stützen.
 5. **In KI-Sichtbarkeit übernehmen** merkt sich die Frage mit Marke, Markt und Sprache. So kannst du sie wieder messen.
 
-Der Prompt Explorer nutzt dieselben [Prüfungen](tools.md) wie die anderen Werkzeuge und braucht den Zugang zu SEO-Daten. Selbst verbundene Modelle, ein lokales Modell und Daten, die eine eigene Installation über Crawl Foundry kauft, fragt er nicht ab. Miss die Frage dafür in der **KI-Sichtbarkeit**. Fragen aus dem bisherigen Explorer bleiben unter dem Formular lesbar.
+Der Prompt Explorer nutzt dieselben [Prüfungen](tools.md) wie die anderen Werkzeuge und braucht den Zugang zu SEO-Daten.
+
+**Deine Modelle** neben **Assistenten** fragt die Modelle, die diese Website selbst erreicht: über dein Guthaben bei Crawl Foundry, einen eigenen Zugang beim Anbieter oder ein [lokales Modell](#api-und-lokales-modell). Sie gehören zu einer Website, deshalb wählst du zuerst eine. Kostenlose Modelle sind vorausgewählt, sonst das günstigste. Über den Kacheln steht, wer bezahlt, im Knopf der Höchstpreis. Eine bezahlte Frage geht erst nach deiner Bestätigung raus, eine kostenlose sofort. Beides sind getrennte Käufe und wird nie gemischt. Antwortet ein Modell nicht, stellt **Nochmal fragen** die Frage nur diesem noch einmal. Die Antworten bleiben unter dem Formular als **Fragen an einzelne Modelle**, zusammen mit denen aus dem bisherigen Explorer.
+
+Öffnest du eine laufende Frage, erscheinen die Antworten automatisch, auch wenn inzwischen weitere Fragen dazugekommen sind. Dieselbe Frage kannst du für verschiedene Marken beobachten.
 
 ## Alle Fragen nach Zeitplan messen
 
@@ -43,7 +86,7 @@ Wenn du die Uhrzeit änderst, bleiben alle gewählten Wochentage oder der gespei
 
 Ein Zeitplan je Website umfasst alle beobachteten Fragen und alle gewählten Assistenten. Anlegen, ändern und pausieren kann ihn nur, wer die Website verwalten darf. Von Hand messen geht auch mit dem Recht zum Bearbeiten.
 
-1. Öffne in der **KI-Sichtbarkeit** oben **Messungen und Zeitplan**, dann **Zeitplan** und **Zeitplan einrichten**.
+1. Öffne in der **KI-Sichtbarkeit** **Messungen und Zeitplan**, dann **Zeitplan** und **Zeitplan einrichten**.
 2. Wähle in drei kurzen Schritten Fragen, Assistenten und einen täglichen, wöchentlichen oder monatlichen Termin. Die Messung startet innerhalb einer Stunde nach der gewählten Uhrzeit.
 3. Wähle, wann der Zeitplan endet. Vorgeschlagen sind zwölf Monate.
 4. Bestätige den Höchstbetrag je Messung, im Monat und insgesamt bis zum Ende. Mehr Zustimmung ist nicht nötig. Es kostet nie mehr. Berechnet wird, was geliefert wurde, bei den Apps auch eine bestellte Antwort ohne Text.
@@ -69,7 +112,7 @@ Du kannst auch die Apps von ChatGPT und Gemini fragen. Dann siehst du, was Mensc
 - Die Gemini-App ist für Deutsch noch nicht bestätigt und lässt sich nicht wählen, solange eine beobachtete Frage deutsch ist.
 - Würde ein anderes Konto die Antworten bestellen, pausieren sie, bis du den Zeitplan neu bestätigst. Die übrigen Anbieter laufen weiter.
 
-Die Apps gibt es nicht im Prompt Explorer und nicht für Daten, die eine eigene Installation über Crawl Foundry kauft.
+In deiner eigenen Installation kannst du App-Antworten auch über [Connect](connect.md) kaufen, wenn sie für deine Verbindung freigeschaltet sind. Im Prompt Explorer stehen die Apps nicht zur Wahl.
 
 ## Seiten, die KI zitiert
 
@@ -86,7 +129,7 @@ Nennt Google nur die Website, zählt sie als Quelle mit „Seite unbekannt“. �
 
 ## Themen vergleichen
 
-**KI-Sichtbarkeit → Themen** fasst Fragen zusammen, die zum selben Gebiet gehören. Zu jedem Thema siehst du den Anteil der Antworten, die dich nennen, seine Veränderung, den Verlauf und wer dort vorn liegt. Ein Klick auf ein Thema zeigt oben den Vergleich mit deinen Wettbewerbern, im Verlauf und jetzt.
+**KI-Sichtbarkeit → Themen** fasst Fragen zusammen, die zum selben Gebiet gehören. Zu jedem Thema siehst du den Anteil der Antworten, die dich nennen, seine Veränderung, den Verlauf und wer dort vorn liegt. Wähle ein Thema, um dich mit deinen Wettbewerbern zu vergleichen, aktuell und im Verlauf.
 
 **Suchen im Monat** zählt die Suchvolumen der Keywords aus deiner Keyword-Datenbank zusammen, die dasselbe Thema tragen oder genauso heißen wie eine Frage. Ohne solches Keyword steht dort „nicht bekannt“. Diese Ansicht kauft nichts dazu.
 
@@ -99,6 +142,8 @@ Themen benennst du direkt in der Tabelle um. Wähle mehrere aus, um sie zusammen
 ## Exportieren
 
 **Exportieren** speichert auf dem Reiter Quellen Seiten und Websites, auf dem Reiter Fragen die Antworten als CSV, Antworten auch als JSON. Eine Anfrage ohne Antwort steht mit ihrem Grund da und zählt nie als „nicht genannt“. Manche Anbieter erlauben für ihre Antworten keine Weitergabe, zum Beispiel Google und die Apps. Ist eine davon in der Auswahl, entsteht keine Datei. Wähle dann einen anderen Assistenten.
+
+Mit **Diese Seite** exportierst du nur Antworten auf die Fragen der aktuell angezeigten Seite. Die Filter der Fragenliste gelten dabei auch für den Export.
 
 ## In der Übersicht
 
@@ -140,10 +185,9 @@ Der Höchstbetrag kann weit über der Schätzung liegen, weil er jede Suche und 
 
 Lehnt ein Anbieter eine Anfrage ab, steht der Grund an der Stelle der Antwort. Berechnet wird dafür nichts.
 
-- **Guthaben aufgebraucht**: Der Betreiber lädt das Konto beim Anbieter auf.
-- **Guthaben oder Limit aufgebraucht**: Der Anbieter sagt nicht, was von beidem fehlt, oder das Kostenlimit des Zugangs ist erreicht. Der Betreiber prüft beides.
-- **Zugang abgelehnt**: Der Betreiber prüft Schlüssel und Abrechnung.
-- **Anbieter hat abgelehnt**: Der Anbieter nennt keinen Grund. Oft sind es zu viele Anfragen auf einmal, manchmal fehlt Guthaben oder ein Limit ist erreicht. Prüfe beides oder frage später erneut.
+- Ist das Guthaben beim Anbieter aufgebraucht, bitte den Betreiber um eine Aufladung. Ist die Ursache unklar, prüfe auch das Ausgabelimit.
+- Wird der Zugriff abgelehnt, bitte den Betreiber, Schlüssel und Abrechnung zu prüfen.
+- Lehnt der Anbieter ohne Begründung ab, prüfe Guthaben und Grenzen, bevor du es später erneut versuchst.
 
 Bei den ersten drei Gründen bekommt der Betreiber höchstens eine E-Mail je Anbieter, Grund und Tag. Dafür muss der [E-Mail-Versand](installation.md#e-mail-versand) eingerichtet sein.
 
@@ -169,6 +213,8 @@ Eine Messung ist ein Lauf des Zeitplans oder ein eigener Lauf, der alles fragt, 
 
 Je Messung zählt für jede Frage und jeden Assistenten eine Antwort, unabhängig von ihrer Herkunft. Eine Anfrage ohne Antwort ist eine Lücke und zählt nicht als fehlende Nennung. Du siehst, wie viele Antworten von wie vielen Anfragen da sind. Für jede Marke teilen wir die Antworten mit Nennung und die mit Link jeweils durch alle Antworten der Messung. Ohne Antworten gibt es keinen Anteil.
 
+In der Antwort siehst du die gezählten Schreibweisen farbig. Webadressen und am Ende abgeschnittene Wörter zählen nicht als Nennung. Ausschlüsse gelten auch für die Frage, selbst wenn sie sich überschneiden. Antworten ohne sichtbaren Text ändern deinen Anteil nicht.
+
 Der Platz ist die Reihenfolge, in der eine Antwort die gespeicherten Marken nennt. Hast du den Platz einer Antwort selbst eingetragen, gilt dieser. Solange kein Wettbewerber mit Namen gespeichert ist, gibt es keinen Platz.
 
 Veränderungen, Gewinne und Verluste beziehen sich auf eine einzige frühere Messung, die jüngste, in der mindestens 90 Prozent der Fragen und Assistenten übereinstimmen. Verglichen werden nur diese gemeinsamen Fragen. Eine Frage mit neuem Text ist eine neue Frage. Gibt es keine solche Messung, steht dort keine Veränderung. Eine neue Nennung, ein besserer Platz oder ein neuer Link ist ein Gewinn, umgekehrt ein Verlust. Jede Antwort zählt einmal, dabei geht die Nennung vor dem Platz und der Platz vor dem Link.
@@ -178,3 +224,11 @@ Quellen zeigen die Seiten und Websites hinter den Antworten der letzten Messung.
 Themen zeigen den Anteil der Antworten mit deiner Marke, dessen Veränderung und die Marke, die am häufigsten genannt wird.
 
 Während einer Messung erscheint jede Antwort, sobald sie da ist, auch wenn andere noch fehlen. Bei jeder offenen Anfrage steht, ob sie wartet, unterwegs ist oder warum sie keine Antwort brachte. Die Anteile ändern sich erst, wenn die Messung fertig ist. Nur bei der allerersten wachsen sie mit jeder Antwort.
+
+## Fragen zu einem Thema
+
+Mit einer Themenprüfung kannst du Fragen aus gespeicherten KI-Antworten in eine [Recherche](keyword-discovery.md) übernehmen. Die Quellen nennen die Domain und ihren Platz. Wenn du die Prüfung löschst, entfallen ihre Zahlen und Zitate. Bereits gespeicherte Keywords bleiben erhalten.
+
+**KI-Anfragen, geschätzt** beruht auf ähnlichen Fragen bei Google. Die Zahl ist eine Schätzung, keine Zählung bei ChatGPT. Der Monat zeigt den Stand der Schätzung. Eine fehlende Zahl bleibt offen. Eine gemessene Null steht als 0.
+
+Mit **Frage vergleichen** öffnest du an einer Frage den [Content-Vergleich](content.md#eine-frage-vergleichen). Dort siehst du, wer sie beantwortet und was auf deiner Seite fehlt.

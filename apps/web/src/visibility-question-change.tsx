@@ -2,12 +2,13 @@ import { Button, Dialog } from '@crawlfoundry/ui'
 import type { DocumentId } from '@crawlfoundry/contracts/documents'
 import type { QuestionBatchResult } from '@crawlfoundry/contracts/visibility-export'
 import { usePage } from './context.ts'
-import { useCommand } from './feature-state.tsx'
+import { usePlanLine, useWatchCommand } from './question-watch.tsx'
 
 // What a change of several questions did, and why some of them stayed.
 export function useChangeQuestions(say: (text: string) => void) {
   const { t, client } = usePage()
-  const command = useCommand('visibility-questions')
+  const command = useWatchCommand('visibility-questions')
+  const planLine = usePlanLine()
   const stayed = {
     duplicate: 'kvStayDuplicate',
     limit: 'kvStayLimit',
@@ -29,6 +30,10 @@ export function useChangeQuestions(say: (text: string) => void) {
             [
               ...(reply.done.length ? [text(reply.done.length)] : []),
               ...[...reasons].map(([reason, rows]) => t(stayed[reason], { count: rows.length })),
+              // What a run costs more from now on.
+              ...reply.schedules
+                .filter(({ perRunCents }) => perRunCents.after > perRunCents.before)
+                .map((schedule) => planLine(schedule)),
             ].join(' '),
           )
           done?.(reply)

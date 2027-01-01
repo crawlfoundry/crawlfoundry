@@ -73,7 +73,11 @@ export function liveSupplier(
 
 // Both browser suites run in a shared Node process. Keep the offline price
 // replies scoped to this file, including the built-in modules' named exports.
-export function supplierReplies(free: ReadonlyMap<string, () => string>) {
+// paid: replies to what a test buys on purpose, made from the request.
+export function supplierReplies(
+  free: ReadonlyMap<string, () => string>,
+  paid: ReadonlyMap<string, (body: string | undefined) => Promise<string>> = new Map(),
+) {
   const asked: string[] = []
   const lookup = dns.lookup
   const send = https.request
@@ -82,13 +86,17 @@ export function supplierReplies(free: ReadonlyMap<string, () => string>) {
     const target = `${String(options.method)} ${String(options.servername)}${String(options.path)}`
     asked.push(target)
     const request = new EventEmitter()
-    const end = () => {
-      const reply = free.get(target)
-      if (reply)
-        done(Object.assign(Readable.from([Buffer.from(reply())]), { statusCode: 200, headers: {} }))
-      else request.emit('error', new Error('no network in this test'))
+    const end = async (body?: string) => {
+      const reply = free.get(target)?.() ?? (await paid.get(target)?.(body))
+      if (reply === undefined) throw new Error('no network in this test')
+      const raw = Buffer.from(reply)
+      done(Object.assign(Readable.from([raw]), { statusCode: 200, headers: {} }))
     }
-    return Object.assign(request, { end: () => setImmediate(end) })
+    const later = (body?: string) =>
+      setImmediate(() => {
+        end(body).catch((error: unknown) => request.emit('error', error))
+      })
+    return Object.assign(request, { end: later })
   }) as never
   syncBuiltinESMExports()
   return {

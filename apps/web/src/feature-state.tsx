@@ -39,7 +39,16 @@ export function useSiteQuery<T>(
     retry: false,
   })
 }
-function sameView(before: readonly unknown[], next: readonly unknown[]) {
+// For a list that is read page by page. The rows stay until the next ones of the same list are
+// here. Without them the table gives way to a loading line, the page gets shorter and the browser
+// moves it upwards.
+export function keepRows(key: readonly unknown[]) {
+  const list = (value: readonly unknown[]) =>
+    JSON.stringify(value, (name, part: unknown) => (name === 'cursor' ? undefined : part))
+  return <T,>(previous: T | undefined, before: { queryKey: readonly unknown[] } | undefined) =>
+    before && list(before.queryKey) === list(key) ? previous : undefined
+}
+export function sameView(before: readonly unknown[], next: readonly unknown[]) {
   if (before.length !== next.length || next.length < 6) return false
   // Index 3 is the access to the site, which a command of this page may renew. Losing some of it
   // changes the generation at index 1. Index 4 is the site revision: rows of the previous run
@@ -119,6 +128,9 @@ export function useCommand(scope?: string) {
     run,
     pending: busy,
     retryable,
+    priceProblem: error !== undefined && (
+      <LoadProblem priceCheck error={error} {...(retryable && { retry })} />
+    ),
     clear: dismiss,
     problem: show(dismiss),
     problemIn,

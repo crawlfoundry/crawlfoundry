@@ -132,8 +132,8 @@ export const agentsMessages = {
   ],
   agBudgetMonthEuro: ['Budget je Agent und Monat in €', 'Budget per agent and month in €'],
   agBudgetInvalid: [
-    'Gib einen Betrag zwischen 0 und {max} ein.',
-    'Enter an amount between 0 and {max}.',
+    'Gib 0 bis {max} ohne Tausendertrennzeichen und mit höchstens zwei Nachkommastellen ein.',
+    'Enter 0 to {max} without thousands separators and with up to two decimal places.',
   ],
   agUsedMonth: ['Diesen Monat verbraucht', 'Used this month'],
   agPlentyLeft: ['Reichlich übrig', 'Plenty left'],
@@ -289,7 +289,6 @@ export const agentsMessages = {
     'You can already save your team. It starts as soon as everything is ready.',
   ],
   agOpenProviders: ['Anbieter öffnen', 'Open providers'],
-  agBack: ['Zurück zum Action Center', 'Back to the Action Center'],
   agChangeTeam: ['Agententeam ändern', 'Change agent team'],
   agTeamLocked: ['Dieses Agententeam verwalten andere', 'Other people manage this agent team'],
   agNoTeam: ['Noch kein Agententeam', 'No agent team yet'],
@@ -396,8 +395,8 @@ export const agentsMessages = {
   agAddFile: ['Unterlage hinzufügen', 'Add document'],
   agFileTitle: ['Unterlage', 'Document'],
   agFileHint: [
-    'Textdatei (.txt oder .md). Alles steht danach unter „Wissen“. Bitte keine Passwörter oder Kundendaten.',
-    'Text file (.txt or .md). Everything is listed under “Knowledge” afterwards. No passwords or customer data, please.',
+    'PDF, Word, Text oder Markdown bis 5 MB. Der Text wird als Notiz gespeichert. Bitte keine Passwörter oder Kundendaten.',
+    'PDF, Word, text or Markdown up to 5 MB. The text is saved as a note. No passwords or customer data, please.',
   ],
   agPromise: [
     'Jeder Vorschlag wartet auf deine Freigabe. Ohne sie ändert sich an deiner Website nichts.',

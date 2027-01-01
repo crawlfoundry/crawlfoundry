@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { createHmac, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { CheckPayment, StartPayment } from '@crawlfoundry/contracts/payments'
+import { addresses } from '@crawlfoundry/core'
 import { ProviderResponse } from '@crawlfoundry/core/providers'
 import {
   events,
@@ -13,6 +15,31 @@ import {
   type Order,
   type Snapshot,
 } from '@crawlfoundry/core/payments'
+
+await test('a payment can remember only a page without actions or secrets', () => {
+  const id = randomUUID()
+  const back = addresses.appPaths.payment('team', id, 'live')
+  assert.equal(back, `/o/team/funds?payment=${id}&left=1`)
+  const page = StartPayment.shape.returnPath
+  for (const path of ['/', '/o/team/w/example-de/keywords/k/rote%20Schuhe', '/o/team/funds'])
+    assert.equal(page.parse(path), path)
+  for (const path of [
+    '//example.org',
+    '/\\example.org',
+    'https://example.org',
+    '/o/team/../funds',
+    '/o/team/%2e%2e',
+    '/o/team/%2F',
+    '/o/team/%255c',
+    '/o/team/%0A',
+    '/o/team?payment=cancelled',
+    '/o/team#token',
+    '/o/team//funds',
+  ])
+    assert.equal(page.safeParse(path).success, false, path)
+  assert.equal(CheckPayment.safeParse({ claimCelebration: 'true' }).success, false)
+  assert.equal(CheckPayment.safeParse({ state: 'paid' }).success, false)
+})
 
 const firstRound = () => Promise.resolve(0)
 const known = { provider: 'stripe', mode: 'test', reference: 'acct_1' } as const
@@ -36,7 +63,7 @@ const paid = (extra: Partial<Snapshot> = {}): Snapshot => ({
 const keys = (s: Snapshot) => events(known, s).map((e) => e.eventId)
 
 await test('nothing is booked before the provider reports a payment', () => {
-  for (const state of ['open', 'processing', 'failed', 'expired'] as const)
+  for (const state of ['open', 'processing', 'failed', 'cancelled', 'expired'] as const)
     assert.deepEqual(keys(paid({ state })), [])
   assert.deepEqual(keys(paid({ payment: null })), [])
 })
@@ -513,6 +540,8 @@ await test('Stripe: a bank debit counts only when the money is there', async () 
   assert.equal((await api.read(account, reference))?.state, 'processing')
   sim.pay(reference, { way: 'bounced' })
   assert.equal((await api.read(account, reference))?.state, 'failed')
+  sim.pay(reference, { way: 'cancelled' })
+  assert.equal((await api.read(account, reference))?.state, 'cancelled')
   sim.pay(reference)
   assert.equal((await api.read(account, reference))?.state, 'paid')
 })

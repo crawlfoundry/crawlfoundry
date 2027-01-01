@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { MarketSelection } from '@crawlfoundry/contracts/market-library'
 import type { ProviderRequest, Transport } from '@crawlfoundry/core/providers'
 import {
+  displayRate,
   MarketSupplier,
   purchaseMarket,
   simulatedMarket,
@@ -35,6 +36,16 @@ const query = MarketSelection.parse({
 })
 const allow = () => Promise.resolve(true)
 const pending = { state: 'pending' }
+
+await test('the display rate belongs to the authorized workspace and its current account', () => {
+  const account = { ...config, eurPerUsd: '0.91', validUntil: Date.now() + 60_000 }
+  const scope = { org: account.organizationId, site: account.workspaceId, customer: account.customerId }
+  assert.equal(displayRate(account, scope), '0.91')
+  assert.equal(displayRate(undefined, scope), undefined)
+  assert.equal(displayRate({ ...account, validUntil: 1 }, scope), undefined)
+  for (const key of ['org', 'site', 'customer'])
+    assert.equal(displayRate(account, { ...scope, [key]: randomUUID() }), undefined)
+})
 
 await test('supplier scope binds grant, market rates, budget and mode across bearer rotation', () => {
   const hash = supplierScope(config)

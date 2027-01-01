@@ -14,6 +14,7 @@ import {
   keywords,
   keywordOrders as records,
   settings,
+  spendLimits,
   type Principal,
   type Scope,
   type Tx,
@@ -29,7 +30,7 @@ import {
   purchaseKey,
   rateScope,
 } from './keyword-quote.ts'
-import { moduleCommand } from './modules.ts'
+import { moduleCommand, moduleQuery } from './modules.ts'
 import { orderKey } from './purchases/order-key.ts'
 
 const usd = (values: string[]) => decimal(values.reduce((sum, value) => sum + units(value), 0n))
@@ -128,8 +129,19 @@ export function keywordBatches(orders: ReturnType<typeof keywordOrderService>) {
       }
     }
     const external = quotes.flatMap((q) => q.externalUsd ?? [])
+    const cost = quotes.reduce(
+      (sum, q) => sum + (q.availability?.budget?.maximumCents ?? q.maximumCents),
+      0,
+    )
+    const room = cost
+      ? await moduleQuery('keywords', orders.db, actor, site, spendLimits.PurchaseRoom, (tx, s) =>
+          spendLimits.purchase(tx, s, cost, 'keywords'),
+        )
+      : null
     return {
       workspaceId: site,
+      limit: room?.limit ?? null,
+      blocked: room?.blocked ? 'limit' : null,
       keywords: quotes.reduce((sum, q) => sum + q.items.length, 0),
       ...count,
       left: later,

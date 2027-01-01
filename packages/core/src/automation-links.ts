@@ -6,7 +6,7 @@ import type { Market } from '@crawlfoundry/contracts/keywords'
 import { automation, settings, type Scope, type Tx } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
 import { checkEven } from './automation-schedule.ts'
-import { canVary, terms, unavailable } from './market-plan.ts'
+import { canVary, freshTerms, unavailable } from './market-plan.ts'
 import type { MarketSupplier, SupplierScope } from './providers/market-supplier.ts'
 
 // The link supplier of one website for scheduled checks (providerHub.lookupMarket).
@@ -15,14 +15,13 @@ type Target = { domain: string; market: Market['market']; language: Market['lang
 
 const report = { type: 'referrers' } as const
 
-// One check buys the longest list of referring domains the installation allows. Only a
-// complete list can prove a loss, and unused rows are not charged.
-export function linkTerms(
+function lists(
   s: SupplierScope,
   { domain, market, language }: Target,
   getMarket: MarketLookup | undefined,
+  lostLinks: boolean,
   nowMs = Date.now(),
-): MarketPlan | null {
+): MarketPlan[] | null {
   const supplier = getMarket?.(s)
   if (
     !supplier?.marketLinks ||
@@ -45,25 +44,43 @@ export function linkTerms(
   })
   if (unavailable(selection, supplier, day)) return null
   const rows = reportRowLimit(report.type, supplier.marketLinks.rows, day)
-  return rows < 1 ? null : terms({ selection, refresh: true, rows, report }, supplier, day)
+  if (rows < 1) return null
+  const request = { selection, refresh: true, rows }
+  const plans: MarketPlan[] = [freshTerms({ ...request, report }, supplier, day)]
+  if (lostLinks) plans.push(freshTerms({ ...request, lost: true }, supplier, day))
+  return plans
 }
 
-export async function linkEstimate(tx: Tx, scope: Scope, getMarket: MarketLookup | undefined) {
+export function linkTerms(
+  s: SupplierScope,
+  target: Target,
+  getMarket: MarketLookup | undefined,
+  nowMs = Date.now(),
+) {
+  return lists(s, target, getMarket, false, nowMs)?.[0] ?? null
+}
+
+export async function linkEstimate(
+  tx: Tx,
+  scope: Scope,
+  getMarket: MarketLookup | undefined,
+  lostLinks = false,
+) {
   const { market, language } = await settings.preferences(tx, scope)
-  return linkTerms(scope, { domain: scope.domain, market, language }, getMarket)
+  return lists(scope, { domain: scope.domain, market, language }, getMarket, lostLinks)
 }
 
 export async function linkPlans(
   tx: Tx,
-  schedule: Pick<automation.DueSchedule, 'id' | 'workspaceId' | 'organizationId'>,
+  schedule: Pick<automation.DueSchedule, 'id' | 'workspaceId' | 'organizationId' | 'scope'>,
   nowMs: number,
   getMarket: MarketLookup | undefined,
 ) {
   const target = await automation.linkTarget(tx, schedule.id)
   if (!target) return null
   const scope = { site: schedule.workspaceId, org: schedule.organizationId, customer: target.customerId }
-  const plan = linkTerms(scope, target, getMarket, nowMs)
-  return plan && [plan]
+  const lost = schedule.scope.kind === 'links' && !!schedule.scope.lostLinks
+  return lists(scope, target, getMarket, lost, nowMs)
 }
 
 // A website needs one check, a second one would buy the same list.
@@ -78,5 +95,5 @@ export async function checkLinkSchedule(
   checkEven(rhythm)
   const others = await automation.listSchedules(tx, scope, monthStart, monthEnd)
   if (others.some((other) => other.id !== except && other.toolKind === 'links'))
-    throw new Fault('conflict')
+    throw new Fault('conflict', { reason: 'schedule_exists' })
 }

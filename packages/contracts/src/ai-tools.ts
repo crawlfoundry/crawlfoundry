@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { PublicPage } from './keywords.ts'
+import { PublicPage, questionMeasures } from './keywords.ts'
 import { WebsiteDomain } from './settings.ts'
 
 // Results of the AI tools. Every tool works for any domain or brand, so nothing
@@ -26,6 +26,9 @@ export type AiSource = z.infer<typeof AiSource>
 export const StoredAnswer = z.strictObject({
   question: line(700),
   engine: z.enum(['google', 'chatgpt']),
+  aiRequests: questionMeasures.aiRequests,
+  aiRequestsReason: questionMeasures.aiRequestsReason,
+  volumeKind: z.enum(['google_searches', 'ai_estimate']).optional(),
   // Null means the supplier states no volume. It is never read as zero.
   volume: count.nullable(),
   months: z.array(count).max(24),
@@ -41,7 +44,19 @@ export const StoredAnswer = z.strictObject({
     .optional(),
   seen: z.int().positive().optional(),
   answer: text,
-  sources: z.array(AiSource).max(2000),
+  answerTruncated: z.literal(true).optional(),
+  sourcesTruncated: z.literal(true).optional(),
+  sources: z
+    .array(
+      AiSource.or(
+        z.strictObject({
+          domain: WebsiteDomain,
+          place: z.int().min(1).max(2000),
+          url: z.never().optional(),
+        }),
+      ),
+    )
+    .max(2000),
 })
 export type StoredAnswer = z.infer<typeof StoredAnswer>
 export const StoredAnswers = z.strictObject({
@@ -52,6 +67,20 @@ export const StoredAnswers = z.strictObject({
   skipped: count.optional(),
 })
 export type StoredAnswers = z.infer<typeof StoredAnswers>
+
+// Derived at read time. The supplier's answer never contains website settings.
+export const BrandStatus = z.enum(['with_link', 'without_link', 'not_mentioned', 'unknown'])
+export const QuestionFinding = z.strictObject({
+  brandStatus: BrandStatus,
+  brandReason: z.enum(['no_answer', 'short_answer', 'no_site', 'no_brand', 'no_sources']).nullable(),
+  mentioned: z.boolean().nullable(),
+  competitors: z.array(WebsiteDomain).nullable(),
+})
+export type QuestionFinding = z.infer<typeof QuestionFinding>
+export const questionFilters = {
+  brandStatus: BrandStatus.optional(),
+  competitor: WebsiteDomain.optional().describe('Domain of a watched competitor named in the answer.'),
+}
 
 export const aiEngines = ['chatgpt', 'gemini', 'perplexity', 'aiMode', 'aiOverview', 'claude'] as const
 export const AiEngine = z.enum(aiEngines)

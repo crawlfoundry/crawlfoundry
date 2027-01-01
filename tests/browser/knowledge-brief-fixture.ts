@@ -103,9 +103,13 @@ export const analysisRun = (change: Partial<z.input<typeof AnalysisRun>> = {}) =
     ...{ createdAt: day, finishedAt: day + 60_000, ...change },
   })
 const sizes = { company: 6, offer: 34, guide: 41, other: 58 } satisfies Record<PageGroup, number>
-export const offer = (groups: readonly PageGroup[] = PageGroup.options, change: object = {}) => {
+export const offer = (
+  groups: readonly PageGroup[] = PageGroup.options,
+  change: object = {},
+  most = 100,
+) => {
   const pages = Math.min(
-    100,
+    most,
     groups.reduce((n, group) => n + sizes[group], 0),
   )
   const requests = Math.ceil(pages / 10)
@@ -129,8 +133,8 @@ export const offer = (groups: readonly PageGroup[] = PageGroup.options, change: 
 export async function playAnalysis(page: Page) {
   const played = {
     status: AnalysisStatus.parse({ run: null, completed: null }),
-    preview: offer,
-    asked: [] as { language: string; groups?: PageGroup[] }[],
+    preview: (groups?: readonly PageGroup[], most?: number): AnalysisPreview => offer(groups, {}, most),
+    asked: [] as { language: string; groups?: PageGroup[]; pages?: number }[],
     started: [] as unknown[],
     refuse: undefined as ErrorCode | undefined,
     begin: () => {
@@ -150,9 +154,9 @@ export async function playAnalysis(page: Page) {
     const answer = (json: unknown, status = 200) =>
       route.fulfill({ status, json, headers: { 'X-Crawl-Release': release ?? '' } })
     if (step === 'preview') {
-      const input = body as { language: string; groups?: PageGroup[] }
+      const input = body as (typeof played.asked)[number]
       played.asked.push(input)
-      return answer(played.preview(input.groups))
+      return answer(played.preview(input.groups, input.pages))
     }
     if (step === 'status') return answer(played.status)
     if (step === 'start') {

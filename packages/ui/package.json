@@ -1,11 +1,12 @@
 {
   "name": "@crawlfoundry/ui",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
   "exports": {
     ".": "./src/index.tsx",
+    "./review": "./src/review.ts",
     "./setup": "./src/setup.tsx",
     "./setup-board": "./src/setup-board.tsx",
     "./setup-board.css": "./src/setup-board.css",

@@ -4,12 +4,12 @@ import type { Period, RankingFilter } from '@crawlfoundry/contracts/rankings'
 import type { Scope } from './access.ts'
 import type { Tx } from './connection.ts'
 import * as pool from './competitors.ts'
+import { fixedHosts, hitNames, hostMap } from './ranking-hosts.ts'
 import {
   n,
   span,
   keywordCte,
   stateCtes,
-  ownSql,
   segmentOnly,
   ownHost,
   segmentWhere,
@@ -45,13 +45,13 @@ export async function competitors(
       SELECT h.host,h.keyword_id,h.organic,c.pos AS own,c.volume FROM cur c JOIN data.rank_hit h
         ON h.workspace_id=${s.site} AND h.keyword_id=c.keyword_id AND h.day=c.day AND h.profile=c.profile
       WHERE h.organic IS NOT NULL
-    ), sampled AS MATERIALIZED (
+    ), ${hostMap(s, sql`SELECT DISTINCT host FROM every_hit`, fixedHosts(s), true)},
+    sampled AS MATERIALIZED (
       SELECT c.* FROM cur c WHERE c.keyword_id IN (SELECT keyword_id FROM every_hit)
     ), hits AS MATERIALIZED (
-      SELECT host,keyword_id,min(organic) AS pos,bool_or(own IS NOT NULL) AS own_ranked,max(volume) AS volume
-      FROM every_hit
-      WHERE NOT ${ownSql(s, sql`host`)}
-      GROUP BY host,keyword_id
+      SELECT m.host,keyword_id,min(organic) AS pos,bool_or(own IS NOT NULL) AS own_ranked,max(volume) AS volume
+      FROM every_hit h JOIN mapped m ON m.actual=h.host AND NOT m.mine
+      GROUP BY m.host,keyword_id
     ), fixed AS (
       SELECT host FROM data.competitor WHERE workspace_id=${s.site} AND state='confirmed'
     ), stats AS (
@@ -169,7 +169,6 @@ export async function competitorDays(
   hosts: string[],
 ) {
   const w = span(period)
-  const own = ownHost(s.domain)
   const days = sql`generate_series(${w.from}::integer,${w.to}::integer) g(d)`
   const Result = z.object({
     hosts: z.array(HostDayRow),
@@ -213,14 +212,13 @@ export async function competitorDays(
     ), eff AS MATERIALIZED (
       SELECT e.*,lead(e.day) OVER (PARTITION BY e.keyword_id ORDER BY e.day) AS n_day
       FROM (SELECT * FROM first UNION ALL SELECT * FROM inside) e
-    ), best AS MATERIALIZED (
-      SELECT * FROM (
-        SELECT e.keyword_id,e.day,e.n_day,e.volume,CASE WHEN ${ownSql(s, sql`h.host`)} THEN ${own}::text ELSE h.host END AS host,
-          min(h.organic) AS pos
-        FROM eff e JOIN data.rank_hit h ON h.workspace_id=${s.site} AND h.keyword_id=e.keyword_id AND h.day=e.day
-          AND h.profile=e.profile
-        WHERE e.results>0 AND h.organic IS NOT NULL GROUP BY 1,2,3,4,5) b
-      WHERE b.host=ANY(${sql.param(hosts)}::text[])
+    ), ${hostMap(s, hitNames(s, sql`(SELECT keyword_id AS id,day,profile FROM eff)`), fixedHosts(s), true)},
+    best AS MATERIALIZED (
+      SELECT e.keyword_id,e.day,e.n_day,e.volume,m.host,min(h.organic) AS pos
+      FROM eff e JOIN data.rank_hit h ON h.workspace_id=${s.site} AND h.keyword_id=e.keyword_id AND h.day=e.day
+        AND h.profile=e.profile
+      JOIN mapped m ON m.actual=h.host AND m.host=ANY(${sql.param(hosts)}::text[])
+      WHERE e.results>0 AND h.organic IS NOT NULL GROUP BY 1,2,3,4,5
     ), moves AS (
       SELECT host,day,1 AS k,CASE WHEN pos<=10 THEN 1 ELSE 0 END AS t,pos AS p,data.rank_ctr(pos) AS c,
         coalesce(volume,0)::bigint*data.rank_ctr(pos) AS v FROM best
@@ -275,6 +273,7 @@ export function addCompetitor(tx: Tx, s: Scope, host: string, label: string | nu
 }
 
 export async function removeCompetitor(tx: Tx, s: Scope, host: string) {
-  if ((await pool.entry(tx, s, host))?.state !== 'confirmed') return false
+  await pool.hold(tx, s)
+  if ((await pool.entry(tx, s, host, true))?.state !== 'confirmed') return false
   return pool.remove(tx, s, host)
 }

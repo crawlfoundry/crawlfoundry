@@ -1,5 +1,11 @@
 import { z } from 'zod'
-import { MapsCid, MapsPlace, MapsPlaceId, mapsDepth } from '@crawlfoundry/contracts/documents'
+import {
+  MapsCid,
+  MapsPlace,
+  MapsPlaceId,
+  mapsDepth,
+  measuredPlace,
+} from '@crawlfoundry/contracts/documents'
 import { PlaceCode } from '@crawlfoundry/contracts/market-places'
 import { Market, Phrase, normalize } from '@crawlfoundry/contracts/keywords'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
@@ -115,7 +121,7 @@ const row = z.object({
 // Only the host is stored, never the address the listing links to.
 export function mapsPlace(item: z.infer<typeof row>): MapsPlace {
   const { shape } = MapsPlace
-  return {
+  return measuredPlace({
     cid: field(MapsCid, item.cid),
     placeId: field(MapsPlaceId, item.place_id),
     name: shorten(item.title, 120),
@@ -125,7 +131,7 @@ export function mapsPlace(item: z.infer<typeof row>): MapsPlace {
     rating: field(shape.rating, item.rating?.value),
     reviews: field(shape.reviews, item.rating?.votes_count),
     position: field(shape.position, { lat: item.latitude, lon: item.longitude }),
-  }
+  })
 }
 
 const result = z.object({
@@ -145,6 +151,7 @@ const noResults = (task: MapsTask) =>
 export function mapsListings(task: MapsTask, target: MapsTarget): MapsPlace[] | null {
   if (noResults(task)) return []
   if (task.status_code !== 20000) return null
+  if (task.result_count === 0) return []
   const found = result.safeParse(task.result?.[0]).data
   const items = found?.items ?? []
   if (

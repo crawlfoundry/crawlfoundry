@@ -246,12 +246,16 @@ await test('backlink purchases bind every order to the displayed offer and spend
       await confirm.waitFor()
       assert.deepEqual(bought, [])
     })
-    await suite.test('an own supplier account confirms the invoice in dollars', async () => {
-      await openRow(
-        offer([12], { payer: 'supplier', currency: 'EUR', supplierUsd: '0.13', availableCents: null }),
-      )
-      assert.match(await confirm.innerText(), /0,13 USD/)
-    })
+    await suite.test(
+      'an own supplier account confirms euros and finds its invoice in the tip',
+      async () => {
+        await openRow(
+          offer([12], { payer: 'supplier', currency: 'EUR', supplierUsd: '0.13', availableCents: null }),
+        )
+        assert.match(await confirm.innerText(), /0,12\s€/)
+        await dialog.locator('[aria-description*="0,13 USD"]').first().waitFor()
+      },
+    )
     await suite.test('expiry, missing balance or a spent limit disable the purchase', async () => {
       const fresh = offer([12])
       await play([offer([12], { expiresAt: 5 }), fresh], { shown: 12 })

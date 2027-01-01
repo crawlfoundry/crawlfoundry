@@ -27,13 +27,17 @@ A new text replaces the old one, so a program reads the entry first and sends it
 
 Even the first profile from a program needs a person to confirm it.
 
+To add notes use `knowledge_save` with `action: add` and `documents`. The preview shows whether you can pay for company drafts or website analysis from the Cloud balance. Without permission to buy, `maximumCents` and `chargedCents` are `null` in both `run` and `completed`.
+
+Use `knowledge_site_buy` or `POST /knowledge/brief/preview` to preview the price of a company draft. An existing profile or pending profile proposal returns `conflict`. You need permission to buy in knowledge. Ordering requires a matching owner mandate.
+
 ## Website analysis
 
 Use `knowledge_get` with `view: statements` to read confirmed statements and their evidence. Use `knowledge_save` with `action: propose` and an `items` array of `area`, `text`, `page` and `quote`. Use a path on this website or null. In the answer `readAt` says when an analysis read the page, `outdated` that the quote is no longer there, and `shortened` that `view: document` has the rest of a long text. For an answer, `title` holds the question. Only a person with write access can confirm, edit or reject proposals in the app. Changing profile fields requires management access.
 
-`knowledge_preview` needs the knowledge purchase right. It shows the payer, the requests of up to ten pages each and the maximum. `choices` lists the page groups `company`, `offer`, `guide` and `other`, each with its pages and its maximum. Pass `groups` to pick some of them. Without a choice all are read. Several groups together can cost less than each on its own, because they share a request. A direct account pays the provider in USD. The wallet pays in EUR. For `no_audit`, run a site audit first. `no_pages` means that your choice has no readable page. For `setup`, ask the operator to set up AI access. Only `purchases_confirm` with the preview ID starts a paid analysis, subject to the connection budget or human approval.
+`knowledge_preview` requires `buy` for knowledge. It shows the payer, maximum and requests of up to ten pages each. Under `choices`, check page counts and maximum prices for `company`, `offer`, `guide` and `other`. Use `groups` to select groups. By default all are included. Groups can share a request, which can lower the total. Your own provider bills in USD. For `no_audit`, run a site audit. For `no_pages`, select pages with readable text. For `setup`, ask the operator to set up AI access. Only `purchases_confirm` with `previewId` starts a paid analysis within the budget or after individual approval.
 
-Check progress with `knowledge_get` and `view: analysis`. `completed` is the last analysis that got through all its pages. Each order reads up to 100 important pages from the latest audit, without legal pages, cart, search and sign-in. Unchanged pages skip the model for free. Page text is discarded. The server checks quotes against the page. A quote alone does not establish that the claim is true. Compare it with the proposed text before accepting. A later analysis leaves confirmed entries intact and skips rejected statements. Cancelling stops further calls and keeps suggestions that are already paid for. Calls already sent can still cost money. An unknown receipt stops the job without resending the call.
+Check progress with `knowledge_get` and `view: analysis`. `completed` is the last analysis that got through all its pages. In `knowledge_preview`, set `pages` to an integer from 10 to 500. The default is 100. Pages without a previous result come first. The order uses the latest audit, without legal pages, cart, search and sign-in. Unchanged pages skip the model for free. Page text is discarded. The server checks quotes against the page. A quote alone does not establish that the claim is true. Compare it with the proposed text before accepting. A later analysis leaves confirmed entries intact and skips rejected statements. Cancelling stops further calls and keeps suggestions that are already paid for. Calls already sent can still cost money. An unknown receipt stops the job without resending the call.
 
 Edited statements survive a new analysis even when still open. The app shows “edited by you” or “edited”. The `edit` field is `mine` or `other` in the app. Programs see only `other` for an edit. Without a recorded edit the value is empty. Check whether the original quote still supports the wording.
 
@@ -43,7 +47,11 @@ Each page contributes roughly its first 5,500 characters. If every page lacks re
 
 Briefs show the profile first. Rules and tone share the remaining places with relevant facts. Content checks give rules and tone priority.
 
-For the built-in agent, `company_profile` starts with the profile and goals, then lists confirmed notes with rules first. When `notesTruncated` is true, pass `nextOffset` as `offset` to continue. A value of 0 means the first note needs a separate page. Use `query` to search notes and `id` and `part` to read long notes in full.
+For the built-in agent, `company_profile` starts with the profile and goals, then lists confirmed notes with rules first. For long word lists, pass `nextWordOffset` as `wordOffset` until null. When `notesTruncated` is true, pass `nextOffset` as `offset` to continue. A value of 0 means the first note needs a separate page. Use `query` to search notes and `id` and `part` to read long notes in full.
+
+The confirmed profile can include `words`, up to 100 pairs such as `{"avoid":"cheap","use":"affordable"}`. Each term can have up to 80 characters. Set `use` to null to suggest no replacement. An absent list means no preferences on older profiles. Read it with `knowledge_get` in the profile or a briefing with `includeProfile`, or with `company_profile` in a built-in agent. With `knowledge_save` and `action: profile`, send the full list and `sources`. An empty list proposes removing the preferences. Only a person can approve the change.
+
+Use `knowledge_site_read` with `view: export_text` for the text or `export` for a file. Use `knowledge_site_delete` to delete a document. With `knowledge_site_write`, choose `action: document_restore` to restore it or `profile_change` to change the profile.
 
 ## REST paths
 
@@ -55,6 +63,7 @@ These paths are below `/api/v1/sites/{siteId}`.
 | `POST /documents/bulk`                                                   | Change several entries at once                     |
 | `POST /documents/briefing`                                               | Up to 25 entries in one answer                     |
 | `POST /documents/import`, `/documents/import/file`                       | Take over a page or a file                         |
+| `POST /documents/read-source`                                            | Read a public page or file before saving           |
 | `DELETE /documents/{documentId}`, `POST /documents/{documentId}/restore` | Trash for 30 days and back                         |
 | `GET /documents/export`, `/documents/export/text`                        | Entries as a file, or as one Markdown or JSON text |
 | `GET`, `POST` and `PATCH /company-profile`                               | Read or propose a company profile                  |
@@ -62,8 +71,14 @@ These paths are below `/api/v1/sites/{siteId}`.
 | `POST /knowledge/analysis/preview`, `GET /knowledge/analysis`            | Preview the price or read progress                 |
 | `POST /knowledge/entries`                                                | One short entry, like `project_remember`           |
 
-The built-in SEO knowledge is below `/api/v1/knowledge`, for example `/rules`, `/search` and `/skills`.
+To look up a chapter, use `seo_knowledge` with `view: chapter`, `topic` and `chapter`. Start with `view: topics` and `view: topic` to find the names. REST uses `GET /api/v1/knowledge/topics`, then `/topics/{topic}` and `/topics/{topic}/chapters/{chapter}` under `/api/v1/knowledge`. The same base offers `/search`, `/rules`, `/rules/{ruleId}`, `/skills` and `/skills/{skill}`.
 
 ## Send a file
 
-Only the REST API takes files: txt, md, docx and pdf of up to about 700 KB, in Base64. Crawl Foundry keeps the text, not the file. Through MCP, a program reads the file itself and sends its text with `knowledge_save`.
+To preview text without saving it, use `knowledge_save` with `action=read_source` or `POST /documents/read-source`. Put `url` or the file fields `name` and `base64` inside `documentSource`. To save a file, use `knowledge_site_write` with `action=import_file` or `POST /documents/import/file`. Send `name` and `base64` directly in this case. TXT, Markdown, DOCX and PDF are supported. The entire request, including Base64 and JSON, must fit in 1 MiB. Crawl Foundry keeps the text and discards the file.
+
+The app accepts up to six files or HTML folders in 60 seconds per organization and per person across organizations. Each folder counts once. Web addresses do not count.
+
+The app allows five seconds to read each file. If the import is busy, try again in five seconds. That refusal does not count.
+
+If reading takes more than five seconds or needs too much memory, you get `too_large`. Send a shorter section or plain text. For `invalid_request`, check the file. For `unavailable`, ask the operator to check the installation.

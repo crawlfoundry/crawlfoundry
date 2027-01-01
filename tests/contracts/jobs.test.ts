@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { StudyJob } from '@crawlfoundry/contracts/competitor-study'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Client } from 'pg'
@@ -86,4 +88,24 @@ await test('the complete job history retains older blocks and cannot include ina
   const scoped = await view('editor')
   assert.equal((await scoped.page({ workspaceId: b })).total, 0)
   assert.equal((await scoped.page({})).total, 56)
+})
+
+await test('study deliveries carry only identity and generation', () => {
+  const message = {
+    v: 1,
+    organizationId: randomUUID(),
+    workspaceId: randomUUID(),
+    runId: randomUUID(),
+    generation: randomUUID(),
+  }
+  assert.deepEqual(StudyJob.parse(message), message)
+  for (const extra of [
+    { generation: null },
+    { v: 2 },
+    { url: 'https://garden.auditfixture/' },
+    { grantId: randomUUID() },
+    { text: 'text' },
+  ]) {
+    assert.equal(StudyJob.safeParse({ ...message, ...extra }).success, false)
+  }
 })

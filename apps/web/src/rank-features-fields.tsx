@@ -34,22 +34,19 @@ export function FeatureInputs({
   const { t } = usePage()
   const options = FeatureState.options.map((state) => ({ value: state, label: t(stateNames[state]) }))
   return (
-    <details>
-      <summary>{t('rfTitle')}</summary>
-      <div className="stack compact">
-        <p className="sub">{t('rfHint')}</p>
-        {featureKeys.map((key) => (
-          <div className="feature-row split" key={key}>
-            <span>{t(featureNames[key])}</span>
-            <Select
-              label={t(featureNames[key])}
-              options={options}
-              value={value[key] ?? 'unknown'}
-              change={(state) => change({ ...value, [key]: state })}
-            />
-          </div>
-        ))}
-      </div>
-    </details>
+    <div className="stack compact" role="group" aria-label={t('rfTitle')}>
+      <p className="sub">{t('rfHint')}</p>
+      {featureKeys.map((key) => (
+        <div className="feature-row split" key={key}>
+          <span>{t(featureNames[key])}</span>
+          <Select
+            label={t(featureNames[key])}
+            options={options}
+            value={value[key] ?? 'unknown'}
+            change={(state) => change({ ...value, [key]: state })}
+          />
+        </div>
+      ))}
+    </div>
   )
 }

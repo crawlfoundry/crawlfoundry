@@ -298,12 +298,12 @@ export function linkInsightService(db: Database, { file = false } = {}) {
       })
     },
     // Domains or links that came or went between the newest lists of two days.
-    changes(actor: Principal, id: WorkspaceId, input: LinkChangeQuery) {
+    changes(actor: Principal, id: WorkspaceId, input: LinkChangeQuery, asOf = today()) {
       const query = LinkChangeQuery.parse(input)
       return read(actor, id, LinkChanges, async (tx, s) => {
         const domain = query.domain ?? marketDomain(s.domain)
         const upTo = (to: string) => stand(tx, s, domain, query.of, to)
-        const { later, earlier } = await listPair(upTo, query, today())
+        const { later, earlier } = await listPair(upTo, query, asOf)
         const unknown = gapOf(earlier, later)
         const only = (list: Stand, other: Stand, state: Entry['state']) =>
           [...list.entries].flatMap(([key, entry]) =>

@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { featureClient, ok } from '../features.ts'
 import { connections, fits, looks, manySites, program, still } from './agents.ts'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 const root = '/o/studio-nord/w/garten-example/settings'
 
@@ -156,16 +157,16 @@ await test('one page says who works with a website and turns it on and off right
   await page.waitForURL((url) => /^\/o\/studio-nord\/settings\/agents\/\d+$/.test(url.pathname))
 
   await page.goto(site.origin + root + '/access')
-  await button('Dunkle Darstellung').click()
+  await switchTheme(page, 'dark')
   await looks(page, 'site-dark')
-  await button('Helle Darstellung').click()
-  await button('Sprache wechseln · EN').click()
+  await switchTheme(page, 'light')
+  await switchLanguage(page, 'EN')
   await visible('Access to garten.example')
   await looks(page, 'site-english')
   await page.goto(site.origin + root + '/connections')
   await page.getByText('AI of the Crawl Foundry agents').waitFor()
   await looks(page, 'site-connections-english')
-  await button('Change language · DE').click()
+  await switchLanguage(page, 'DE')
 
   // Nobody else sees the list, and nothing asks the server for what it would refuse.
   const refused: string[] = []

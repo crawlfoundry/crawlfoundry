@@ -1,14 +1,10 @@
-import { Badge, Button, DataTable, Segments, type Column } from '@crawlfoundry/ui'
-import type {
-  BulkFilter,
-  KeywordMatrix,
-  KeywordMatrixQuery,
-  MatrixAxis,
-} from '@crawlfoundry/contracts/keywords'
+import { Badge, Button, DataTable, type Column } from '@crawlfoundry/ui'
+import type { BulkFilter, KeywordMatrix, KeywordMatrixQuery } from '@crawlfoundry/contracts/keywords'
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
-import type { Translate } from './messages.ts'
+import { useStages } from './keyword-library-stages.ts'
+import { manyValue } from './rankings-data.ts'
 
 export function useKeywordMatrix(query: KeywordMatrixQuery, enabled = true) {
   const { client, site } = usePage()
@@ -23,50 +19,19 @@ export function useKeywordMatrix(query: KeywordMatrixQuery, enabled = true) {
   )
 }
 
-function columnLabel(column: string, axis: MatrixAxis, t: Translate) {
-  if (axis === 'intent') {
-    switch (column) {
-      case 'informational':
-        return t('klInfo')
-      case 'navigational':
-        return t('klBrand')
-      case 'commercial':
-        return t('kwIntentCommercial')
-      case 'transactional':
-        return t('kwIntentTransactional')
-      default:
-        return t('kwMissing')
-    }
-  }
-  switch (column) {
-    case 'top3':
-      return t('klPosTop3')
-    case 'pos4_10':
-      return t('klPos4_10')
-    case 'pos11_20':
-      return t('klPos11_20')
-    case 'pos21_plus':
-      return t('klPos21Plus')
-    default:
-      return t('klPosUnranked')
-  }
-}
-
 export function MatrixView({
-  axis,
-  changeAxis,
   filter,
   onDrillDown,
   empty,
 }: {
-  axis: MatrixAxis
-  changeAxis: (axis: MatrixAxis) => void
   filter: BulkFilter
-  onDrillDown: (topic: string | null, axis: MatrixAxis, column?: string) => void
+  onDrillDown: (topic: string | null, column?: string) => void
   empty: React.ReactNode
 }) {
   const { t, locale } = usePage()
-  const query = useKeywordMatrix({ filter, axis })
+  const stages = useStages()
+  const query = useKeywordMatrix({ filter, axis: 'status' })
+  const volume = (value: number | null) => value?.toLocaleString(locale) ?? '–'
 
   function renderMatrix(matrix: KeywordMatrix) {
     if (matrix.rows.length === 0) return <>{empty}</>
@@ -76,13 +41,13 @@ export function MatrixView({
         title: t('kwTopic'),
         mobile: true,
         display: (row) => (
-          <Button variant="link" onClick={() => onDrillDown(row.topic, axis)}>
+          <Button variant="link" onClick={() => onDrillDown(row.topic)}>
             {row.topic ?? t('klNoTopic')}
           </Button>
         ),
       },
       ...matrix.columns.map((col, idx): Column<KeywordMatrix['rows'][number]> => {
-        const label = columnLabel(col, matrix.axis, t)
+        const label = stages.label(col)
         return {
           id: 'col_' + col,
           title: label,
@@ -99,10 +64,10 @@ export function MatrixView({
                   column: label,
                   count: cell.count.toLocaleString(locale),
                 })}
-                onClick={() => onDrillDown(row.topic, axis, col)}
+                onClick={() => onDrillDown(row.topic, col)}
               >
                 <Badge tone="neutral">{cell.count.toLocaleString(locale)}</Badge>{' '}
-                <span className="sub">{cell.volume.toLocaleString(locale)}</span>
+                <span className="sub">{volume(cell.volume)}</span>
               </Button>
             )
           },
@@ -116,7 +81,7 @@ export function MatrixView({
         display: (row) => (
           <span>
             <strong>{row.total.toLocaleString(locale)}</strong>{' '}
-            <span className="sub">{row.volume.toLocaleString(locale)}</span>
+            <span className="sub">{volume(row.volume)}</span>
           </span>
         ),
       },
@@ -125,26 +90,16 @@ export function MatrixView({
     return (
       <>
         <div className="kl-tools">
-          <Segments
-            label={t('klMatrixAxis')}
-            value={axis}
-            change={changeAxis}
-            options={[
-              { value: 'intent', label: t('klMatrixByIntent') },
-              { value: 'position', label: t('klMatrixByPosition') },
-            ]}
-          />
           <span className="sub">
-            {t('klListCount', { count: matrix.total })} · {matrix.volume.toLocaleString(locale)}{' '}
-            {t('klMonth')}
+            {t('klListCount', { count: matrix.total })} · {volume(matrix.volume)} {t('klMonth')}
           </span>
         </div>
         <div className="kl-matrix">
           <DataTable
-            caption={t(axis === 'intent' ? 'klMatrixByIntent' : 'klMatrixByPosition')}
+            caption={t('klMatrixByStage')}
             rows={matrix.rows}
             columns={columns}
-            identify={(row) => row.topic ?? '__unassigned__'}
+            identify={(row) => manyValue(row.topic)}
             empty={empty}
           />
         </div>

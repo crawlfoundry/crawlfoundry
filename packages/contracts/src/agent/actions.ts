@@ -29,9 +29,11 @@ import {
   agentLimits,
 } from '../agents.ts'
 import { ChangedPage, GoogleStep, ReportStep } from '../change-reports.ts'
+import { ContentGate } from '../content-gate.ts'
 import { CreatePackage } from '../evidence.ts'
 import { ExportFormat } from '../exports.ts'
-import { PublicationReason, PublicationStage } from '../repository.ts'
+import { Payer } from '../order-money.ts'
+import { ProjectHint, PublicationReason, PublicationStage } from '../repository.ts'
 import { RunState } from '../runs.ts'
 import { ClaimNext, SubmitResult, TaskSource, claimLimits } from '../task-work.ts'
 import {
@@ -139,7 +141,7 @@ export type TaskRow = z.infer<typeof TaskRow>
 const chosen = {
   lane: Lane.optional().describe('Column of the board.'),
   source: TaskSource.optional().describe(
-    'Where the task comes from. free here: somebody wrote it down, no stored finding is behind it.',
+    'Where the task comes from. comparison is a gap found in a content comparison. A person wrote a free task.',
   ),
   priority,
   page: words(1024).optional().describe('Address or path of a page.'),
@@ -177,6 +179,10 @@ export const SuggestionList = z.strictObject({
       source: TaskSource,
       checkedAt: Instant,
       facts: Facts,
+      action: text.optional(),
+      rationale: text.optional(),
+      benefit: z.enum(['low', 'medium', 'high']).optional(),
+      support: z.array(Facts).max(20).optional(),
     }),
   ),
 })
@@ -234,7 +240,7 @@ export type Step = z.infer<typeof Step>
 const Result = z.strictObject({
   id: Id,
   kind: ResultKind,
-  // superseded: a later instruction asks for more. The task is open again.
+  // returned, superseded: a later instruction asks for more. The task is open again.
   state: ProposalState,
   summary: text,
   createdAt: Instant,
@@ -323,6 +329,7 @@ export const Project = z.strictObject({
       root: text,
       // read: Crawl Foundry only reads. pull_request: it opens them. merge: it also merges.
       access: z.enum(['read', 'pull_request', 'merge']),
+      projectHint: ProjectHint.optional(),
     })
     .nullable(),
 })
@@ -398,6 +405,7 @@ export const SubmitInput = TaskOnly.extend({
   key,
 })
 export const Submitted = z.strictObject({
+  content: ContentGate,
   task: Id,
   number: count,
   resultId: Id,
@@ -453,6 +461,7 @@ export const ChangeInput = TaskOnly.extend({
     .optional()
     .describe('Membership ID from team_activity, null for nobody. Managers only.'),
   deferred: z.boolean().optional().describe('true hides it for 30 days, false brings it back.'),
+  wrongFinding: words(500).optional().describe('Why this finding is wrong. Use alone. Restore to undo.'),
 })
 export const Changed = z.strictObject({ task: Id, number: count, status: TaskStatus })
 export const InstructInput = TaskOnly.extend({
@@ -665,7 +674,12 @@ export const TeamInput = z.strictObject({
   website: Website.optional().describe('Only agents that work for this website, by domain or ID.'),
   state: AgentState.exclude(['removed']).optional(),
 })
-export const Team = z.strictObject({ items: z.array(TeamAgent) })
+export const TeamStatus = z.strictObject({
+  payer: Payer.nullable(),
+  ready: z.boolean(),
+  reason: AgentStartReason.nullable(),
+})
+export const Team = TeamStatus.extend({ items: z.array(TeamAgent) })
 export const AgentOnly = z.strictObject({ agentId: Id })
 export const AgentDetails = z.strictObject({
   agent: TeamAgent,
@@ -676,6 +690,7 @@ export const AgentDetails = z.strictObject({
 })
 export const StartsInput = z.strictObject({})
 export const Starts = z.strictObject({
+  revision: z.int().nonnegative(),
   reason: AgentStartReason.nullable().optional(),
   // A person confirmed the regular work with its monthly maximum.
   active: z.boolean(),
@@ -729,7 +744,10 @@ export const AddAgentInput = z.strictObject({
 })
 export const ChangeAgentInput = AgentOnly.extend({
   ...setup,
-  state: z.enum(['active', 'paused']).optional().describe('active needs the right to buy.'),
+  state: z
+    .enum(['active', 'paused'])
+    .optional()
+    .describe('Activation requires run and buy permissions.'),
   budgetCents: z.int().min(0).optional().describe('Monthly limit in EUR cents. It can only go down.'),
 })
 export const AgentSaved = z.strictObject({ agent: TeamAgent })

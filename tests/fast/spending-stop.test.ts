@@ -7,9 +7,17 @@ import { KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
 import type { QuoteMarket } from '@crawlfoundry/contracts/market-library'
 import { MarketQuote, type ConfirmMarket, type MarketOrder } from '@crawlfoundry/contracts/market-orders'
 import { AttentionRanking, type AttentionReport } from '@crawlfoundry/contracts/order-attention'
-import { RequestError } from '../../apps/web/src/api-response.ts'
+import { errorLabel, RequestError } from '../../apps/web/src/api-response.ts'
 import { buyAnalysis } from '../../apps/web/src/competitors-purchase.ts'
 import { buyMissing, measureMissing } from '../../apps/web/src/order-attention-buy.ts'
+
+await test('AI limits explain the refusal only for an explicit server reason', () => {
+  const day = new RequestError('limit_reached', 'day', { reason: 'ai_day' })
+  const month = new RequestError('limit_reached', 'month', { reason: 'ai_month' })
+  assert.equal(errorLabel(day), 'aiDayLimit')
+  assert.equal(errorLabel(month), 'aiMonthLimit')
+  assert.equal(errorLabel(new RequestError('limit_reached')), 'limit')
+})
 
 const workspaceId = WorkspaceId.parse(randomUUID())
 const today = new Date().toISOString().slice(0, 10)
@@ -189,7 +197,7 @@ await test('a purchase stops at the own allowance like at a budget, and says whi
   assert.deepEqual(await buyAnalysis(analysis, short, active), {
     ordered: [],
     blocked: 'budget',
-    short: { needed: 9, available: 2 },
+    short: { needed: 9, available: 2, limit: undefined },
   })
   assert.deepEqual(
     await buyMissing(
@@ -201,7 +209,7 @@ await test('a purchase stops at the own allowance like at a budget, and says whi
     {
       ordered: 0,
       stop: 'budget',
-      limit: { workspaceId, needed: 3, available: 2 },
+      limit: { workspaceId, needed: 3, available: 2, limit: undefined },
     },
   )
   assert.equal(short.bought.length, 0)

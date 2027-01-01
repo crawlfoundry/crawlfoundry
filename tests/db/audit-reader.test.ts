@@ -17,6 +17,7 @@ import {
   auditPages,
   auditPerformancePages,
   auditPerformanceView,
+  auditPriorities,
   auditProgress,
   auditRepeatedLinks,
   auditRuns,
@@ -39,6 +40,42 @@ import { samples } from '@crawlfoundry/worker/sample'
 import { setup } from '../setup.ts'
 import { publicRun } from './audit-public-run.ts'
 import { articlePage } from './article-page.ts'
+import { crawled } from './two-runs-fixture.ts'
+
+await test('a removed menu on the same entry leaves two checked pages deeper', async () => {
+  await using t = await setup()
+  const worker = await t.worker()
+  const { a, owner } = t.fixture
+  const links = '<a href="/shop/a">A</a><a href="/shop/b">B</a>'
+  const run = (menu: boolean) =>
+    crawled(t, worker, ({ path }) => {
+      const html =
+        path === '/'
+          ? '<a href="/shop">Shop</a>' + (menu ? '<nav>' + links + '</nav>' : '')
+          : path === '/shop'
+            ? links
+            : '<p>Artikel</p>'
+      return Promise.resolve({
+        ok: true,
+        path,
+        status: 200,
+        redirects: 0,
+        html: '<html lang="de">' + html,
+      })
+    })
+  try {
+    const before = await run(true)
+    const after = await run(false)
+    const result = await auditPriorities(t.app, owner, a, after)
+    assert.equal(result.before?.auditId, before)
+    const item = result.items.find((row) => row.kind === 'menu')
+    assert.equal(item?.source.path, '/')
+    assert.deepEqual(item?.pages.map((p) => p.path).sort(), ['/shop/a', '/shop/b'])
+    assert.ok(item?.pages.every((p) => p.clicks === null && p.impressions === null))
+  } finally {
+    await worker.close()
+  }
+})
 
 const refused = (code: string) => (error: unknown) =>
   error instanceof Error && 'code' in error && error.code === code
@@ -68,6 +105,13 @@ await test('programs read the Site Audit with the figures of the app', async () 
       return value as Extract<typeof value, { part: P }>
     }
     const totals = (await insight({ part: 'overview' })).totals
+    const priorities = await auditPriorities(t.app, owner, a, auditId)
+    assert.deepEqual(priorities.traffic, { missing: 'no_right' })
+    // Without a run before and without Search Console only the rules remain, by affected pages.
+    assert.ok(priorities.items.length)
+    assert.ok(priorities.items.every((item) => item.kind === 'rule' && item.clicks === null))
+    assert.deepEqual((await insight({ part: 'priorities' })).items, priorities.items)
+    await assert.rejects(auditPriorities(t.app, other, c, auditId), refused('not_found'))
     const point = await getAuditStats(t.app, owner, { workspaceId: a }, { part: 'run', auditId })
     assert.ok(point.part === 'run' && point.run.stats)
     const { stats } = point.run
@@ -95,6 +139,20 @@ await test('programs read the Site Audit with the figures of the app', async () 
       all.push(...next.items)
     }
     assert.equal(new Set(all.map((page) => page.urlId)).size, 60)
+    const reverse = await auditPages(t.app, owner, a, {
+      sort: 'path',
+      direction: 'desc',
+      limit: 25,
+      offset: 25,
+    })
+    assert.equal(reverse.total, 60)
+    assert.deepEqual(
+      reverse.items.map((row) => row.urlId),
+      all
+        .toReversed()
+        .slice(25, 50)
+        .map((row) => row.urlId),
+    )
     const shown = await insight({ part: 'inventory', graph: 'yes' })
     for (const [index, page] of shown.rows.entries())
       assert.deepEqual(first.items[index], {

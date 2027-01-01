@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type {
   BacklinkAnchorRow,
@@ -15,7 +15,12 @@ import {
   type LinkDataQuote,
 } from '@crawlfoundry/contracts/data-suppliers'
 import { isFresh } from '@crawlfoundry/contracts/domain-profile'
-import type { LinkData } from '@crawlfoundry/contracts/link-report'
+import {
+  compareSupplied,
+  suppliedText,
+  type LinkData,
+  type SuppliedFile,
+} from '@crawlfoundry/contracts/link-report'
 import {
   Button,
   DataTable,
@@ -25,7 +30,11 @@ import {
   type Column,
   type ValueTip,
 } from '@crawlfoundry/ui'
+import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
+import { downloadBlob } from './delimited.ts'
+import { LoadProblem } from './evidence.tsx'
+import { useMarketExport } from './market-export.tsx'
 import { longDay, number, type BacklinkTarget } from './backlinks-state.ts'
 import { SupplierSwitch } from './domain-view-supplied.tsx'
 import type { SupplierView } from './domain-second.ts'
@@ -93,7 +102,9 @@ export function useSecondLinks(target: BacklinkTarget) {
       const currentAt = Math.min(...fresh.map((part) => data![part]!.observedAt))
       if (!due.length) return { offer: null, due, current: fresh, currentAt }
       const quote = await api.linkQuote({ domain, parts: due, limit })
-      return { offer: quote, due, current: fresh, currentAt }
+      // The number of rows has the name of the money limit.
+      const offer = { ...quote, limit: quote.purchase?.limit }
+      return { offer, due, current: fresh, currentAt }
     },
     buy: api.buyLinks,
   }
@@ -251,6 +262,10 @@ export function useLinkCourse(
   const history = second?.data?.history
   const { from, to } = view.period
   const recent = (history?.rows ?? []).filter(({ date }) => date >= from && date <= to)
+  const days = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1
+  const covered = recent.length
+  const period =
+    foreign && covered > 0 && covered < days ? t('dsoCovered', { covered, days }) : undefined
   const own = scale === 'month' && view.months ? view.months : view.course
   const alone = (foreign || (both && !own?.points.length)) && recent.length > 0
   const course = alone ? courseOf(recent) : foreign ? null : own
@@ -263,30 +278,33 @@ export function useLinkCourse(
       : '–'
   // Only with both on display do the counts of the second one stand beside the first.
   const others = secondCourse(course, both && !alone ? history : undefined)
+  const gained = sum('new')
+  const lost = sum('lost')
+  const pair = covered ? [gained, lost].join(' / ') + (period ? ' · ' + period : '') : null
   return {
     ...{ foreign, alone, course, others },
-    gained: sum('new'),
-    lost: sum('lost'),
+    period: period ?? t(foreign ? 'dsoLinksIn' : 'b2DomainsIn', { days }),
+    gained,
+    lost,
     // Both on display: the line says whose it is.
     label: (text: string) =>
       both ? supplierNames[alone ? 'seranking' : 'dataforseo'] + ' · ' + text : text,
     title: alone ? t('dsoLinks') : undefined,
-    tip: second && changesTip(t('b2NewLost'), view, second, locale),
+    tip: second && changesTip(t('b2NewLost'), view, second, locale, pair),
   }
 }
 
 // Domains of the first supplier and links of the second one are never set off.
 function changesTip(
   title: string,
-  { changes, period }: BacklinkView,
+  { changes }: BacklinkView,
   { shown, held, at, data }: SecondLinks,
   locale: Locale,
+  links: string | null,
 ): ValueTip | undefined {
   const { newDomains, lostDomains } = changes?.current ?? {}
-  const rows = data?.history?.rows.filter(({ date }) => date >= period.from && date <= period.to) ?? []
   const pair = (gained: number, lost: number | null | undefined) =>
     number(gained, locale) + ' / ' + (lost == null ? '–' : number(lost, locale))
-  const sum = (key: 'new' | 'lost') => rows.reduce((total, row) => total + row[key], 0)
   const sides = [
     ...(shown !== 'seranking' && held && newDomains != null
       ? [
@@ -297,11 +315,11 @@ function changesTip(
           } as const,
         ]
       : []),
-    ...(shown === 'seranking' && data?.history && rows.length
+    ...(shown === 'seranking' && data?.history && links
       ? [
           {
             supplier: 'seranking',
-            value: pair(sum('new'), sum('lost')),
+            value: links,
             at: data.history.observedAt,
           } as const,
         ]
@@ -407,7 +425,11 @@ export function SecondList({
   table,
   text,
   toolbar,
+  exporting,
+  exported,
 }: {
+  exporting: boolean
+  exported: () => void
   second: SecondLinks
   table: Exclude<BacklinkTableName, 'pages'>
   text: string
@@ -419,12 +441,32 @@ export function SecondList({
   const [order, setOrder] = useState({ column: table === 'links' ? 'rank' : 'links', descending: true })
   const api = useSuppliedApi()
   const page0 = second.data?.[table]
+  const file = useMarketExport([second.domain, table, text, order])
+  useEffect(() => {
+    if (!exporting) return
+    if (page0)
+      file.run(async (signal) => {
+        const { name, content } = await api.linkFile(
+          {
+            domain: second.domain,
+            part: table,
+            listId: page0.listId,
+            search: text,
+            sort: order.column as SuppliedFile['sort'],
+            descending: order.descending,
+          },
+          signal,
+        )
+        return { checks: [], write: () => downloadBlob(name, content) }
+      })
+    exported()
+  }, [exporting])
   // Rows beyond the first answer follow on request.
   const [more, setMore] = useState(false)
   const rest = useQuery({
     queryKey: [
       ...['supplied-rest', generation, site.workspaceId, site.accessRevision],
-      ...[second.domain, table, page0?.observedAt],
+      ...[second.domain, table, page0?.listId],
     ],
     enabled: more && !!page0?.nextCursor,
     retry: false,
@@ -434,8 +476,17 @@ export function SecondList({
       let cursor = page0?.nextCursor
       while (cursor) {
         const next: LinkData = await api.links({ domain: second.domain, limit: '500', cursor }, signal)
+        const batch = next[table]
+        if (
+          !page0 ||
+          !batch ||
+          batch.listId !== page0.listId ||
+          batch.total !== page0.total ||
+          batch.rows.length !== Math.min(500, page0.total - Number(cursor))
+        )
+          throw new RequestError('conflict')
         rows.push(...rowsOf(next, table))
-        cursor = next[table]?.nextCursor
+        cursor = batch.nextCursor
       }
       return rows
     },
@@ -538,14 +589,7 @@ export function SecondList({
       : [{ ...links, mobile: true }, ...(table === 'domains' ? [first] : [])]),
   ]
   const by = columns.find((entry) => entry.id === order.column)?.sort
-  const rows = by
-    ? found.toSorted((a, b) => {
-        const [x, y] = [by(a), by(b)]
-        const step =
-          typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y))
-        return order.descending ? -step : step
-      })
-    : found
+  const rows = by ? found.toSorted((a, b) => compareSupplied(by(a), by(b), order.descending)) : found
   const from = Math.min(page, Math.max(1, Math.ceil(rows.length / size)))
   return (
     <section
@@ -553,6 +597,8 @@ export function SecondList({
       aria-label={t(('b2Table_' + table) as 'b2Table_domains')}
     >
       {toolbar}
+      {file.problem}
+      {rest.isError && <LoadProblem query={rest} />}
       <DataTable<Row>
         caption={t(('b2Table_' + table) as 'b2Table_domains')}
         rows={rows.slice((from - 1) * size, from * size)}
@@ -600,16 +646,16 @@ export function SecondList({
 function rowsOf(data: LinkData, table: Exclude<BacklinkTableName, 'pages'>): Row[] {
   if (table === 'domains')
     return (data.domains?.rows ?? []).map((row) => ({
-      ...{ key: row.refdomain, text: row.refdomain, name: <bdi>{row.refdomain}</bdi> },
+      ...{ key: row.refdomain, text: suppliedText(row), name: <bdi>{row.refdomain}</bdi> },
       ...{ links: row.backlinks, first: row.firstSeen },
     }))
   if (table === 'anchors')
     return (data.anchors?.rows ?? []).map((row, i) => ({
-      ...{ key: i + (row.anchor ?? ''), text: row.anchor ?? '', first: null, links: row.backlinks },
+      ...{ key: i + (row.anchor ?? ''), text: suppliedText(row), first: null, links: row.backlinks },
       name: <span className="bl2-clip">{row.anchor || <Empty />}</span>,
     }))
   return (data.links?.rows ?? []).map((row, i) => ({
-    ...{ key: i + row.from, text: [row.title, row.from, row.anchor, row.to].join(' ') },
+    ...{ key: i + row.from, text: suppliedText(row) },
     ...{ anchor: row.anchor, to: URL.parse(row.to)?.pathname ?? row.to, rank: row.inlink_rank },
     ...{ first: row.firstSeen, seen: row.lastVisited },
     follow: row.nofollow === null ? null : !row.nofollow,

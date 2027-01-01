@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
@@ -137,6 +137,77 @@ await test('only a public job binding of a public HTTPS origin reaches DNS', asy
   assert.deepEqual(await service.fetchPage(job, signal, () => Promise.resolve(false)), denied)
 })
 
+await test('mobile loops, missing destinations and a sixth hop have distinct causes', async () => {
+  for (const kind of ['loop', 'missing', 'limit'] as const) {
+    const paths: string[] = []
+    const service = siteGateway(
+      { contact, own },
+      {
+        isolated,
+        resolve: () => Promise.resolve([ip]),
+        send(url, _address, policy) {
+          if (policy) return Promise.resolve({ status: 404, body: '' })
+          paths.push(url.pathname)
+          const location = kind === 'loop' ? '/' : '/' + paths.length
+          return Promise.resolve({ status: 301, body: '', ...(kind !== 'missing' && { location }) })
+        },
+      },
+    )
+    assert.deepEqual(await service.fetchPage(job, AbortSignal.timeout(10000), allow), {
+      ok: false,
+      reason: 'redirect',
+      redirectCause: kind,
+    })
+    assert.deepEqual(paths, kind === 'limit' ? ['/', '/1', '/2', '/3', '/4', '/5'] : ['/'])
+  }
+})
+
+await test('external robots pauses cover HEAD and GET and unreadable policies pause this run', async () => {
+  for (const status of [200, 500]) {
+    const paths: string[] = []
+    const service = siteGateway(
+      { contact, own },
+      {
+        isolated,
+        resolve: () => Promise.resolve([ip]),
+        send: (url) => {
+          paths.push(url.pathname)
+          return Promise.resolve({ status, body: 'User-agent: CrawlFoundry\nCrawl-delay: 5' })
+        },
+      },
+    )
+    for (const path of ['/a', '/b']) {
+      const result = await service.fetchPage(
+        { ...job, resource: 'link', path },
+        AbortSignal.timeout(3000),
+        allow,
+      )
+      assert.ok(!result.ok)
+      if (status === 200) assert.equal(result.reason, 'throttled')
+      else assert.deepEqual(result, { ok: false, reason: 'robots', unreadable: true })
+    }
+    assert.deepEqual(paths, ['/robots.txt'])
+  }
+})
+
+await test('IPv6-only and transient DNS answers leave link targets unverified before HTTP', async () => {
+  for (const answers of [['2606:4700:4700::1111'], undefined]) {
+    const service = siteGateway(
+      { contact, own },
+      {
+        isolated,
+        explain: () => undefined,
+        resolve: () => (answers ? Promise.resolve(answers) : Promise.reject(new Error('temporary'))),
+        send: () => assert.fail('Unexpected contact'),
+      },
+    )
+    assert.deepEqual(
+      await service.fetchPage({ ...job, resource: 'link' }, AbortSignal.timeout(3000), allow),
+      { ok: false, reason: 'dns' },
+    )
+  }
+})
+
 await test('private DNS answers and foreign redirects never receive a request', async (t) => {
   let now = Date.now()
   t.mock.method(Date, 'now', () => now)
@@ -184,6 +255,9 @@ await test('private DNS answers and foreign redirects never receive a request', 
     assert.deepEqual(await service.fetchPage(job, AbortSignal.timeout(3000), allow), {
       ok: false,
       reason,
+      ...(location === 'https://other.auditfixture/'
+        ? { redirectCause: 'away', targetHash: createHash('sha256').update(location).digest('hex') }
+        : location && { redirectCause: 'unsafe' }),
     })
     assert.deepEqual(reported, [notice])
     for (const call of calls) assert.ok(call.startsWith(ip + ' ' + origin + '/'), call)
@@ -265,7 +339,7 @@ await test('a website that redirects to its www name is crawled there and other 
   const asked: string[] = []
   const fetch: FetchPage = ({ origin: from, path }) => {
     asked.push(from + path)
-    if (from === origin) return Promise.resolve({ ok: false, reason: 'redirect' })
+    if (from === origin) return Promise.resolve({ ok: false, reason: 'redirect', redirectCause: 'twin' })
     if (path === '/go') return Promise.resolve({ ok: false, reason: 'redirect' })
     const html = pages[path]
     return Promise.resolve(
@@ -295,4 +369,123 @@ await test('a website that redirects to its www name is crawled there and other 
   assert.ok(result && 'details' in result && result.details, JSON.stringify(result))
   assert.deepEqual(result.details.pages.map(({ path }) => path).sort(), ['/', '/a'])
   assert.ok(asked.includes('https://www.' + domain + '/a'))
+})
+
+await test('study permits distinguish DNS, robots and every page including redirects', async () => {
+  const calls: string[] = []
+  const service = siteGateway(
+    { own },
+    {
+      isolated,
+      resolve: () => Promise.resolve([ip]),
+      send: (url, _address, policy) =>
+        Promise.resolve(
+          policy
+            ? { status: 404, body: '' }
+            : url.pathname === '/'
+              ? { status: 302, location: '/next', body: '' }
+              : { status: 200, body: 'ok' },
+        ),
+    },
+  )
+  const route = await socket()
+  await using bridge = await serveBridge(route, service)
+  assert.ok(bridge.listening)
+  const result = await localFetch(route)({ ...job, study: true }, AbortSignal.timeout(8000), (req) => {
+    assert.equal(req?.host, domain)
+    calls.push(req.kind)
+    return Promise.resolve(true)
+  })
+  assert.ok(result.ok)
+  assert.deepEqual(calls, ['dns', 'robots', 'dns', 'page', 'dns', 'page'])
+})
+await test('study pages fail closed on unknown or reserved access and before a revoked send', async () => {
+  for (const robots of [
+    { status: 403, body: '' },
+    { status: 500, body: '' },
+    { status: 200, body: 'User-agent: *\nDisallow: /' },
+    { status: 200, body: 'Content-Signal: ai-input=no' },
+    { status: 200, body: '<html>unknown</html>' },
+  ]) {
+    const service = siteGateway(
+      { own },
+      {
+        isolated,
+        resolve: () => Promise.resolve([ip]),
+        send: (_url, _address, policy) => (policy ? Promise.resolve(robots) : never()),
+      },
+    )
+    assert.equal(
+      (await service.fetchPage({ ...job, study: true }, AbortSignal.timeout(4000), allow)).ok,
+      false,
+    )
+  }
+  const reserved = siteGateway(
+    { own },
+    {
+      isolated,
+      resolve: () => Promise.resolve([ip]),
+      send: (_url, _address, policy) =>
+        Promise.resolve(
+          policy
+            ? { status: 404, body: '' }
+            : { status: 200, body: 'excluded', robots: { noindex: true, nofollow: false } },
+        ),
+    },
+  )
+  assert.equal(
+    (await reserved.fetchPage({ ...job, study: true }, AbortSignal.timeout(5000), allow)).ok,
+    false,
+  )
+  const service = siteGateway({ own }, { isolated, resolve: () => Promise.resolve([ip]), send: never })
+  for (const path of ['/', '/?q=1']) {
+    const result = await service.fetchPage(
+      { ...job, path, study: true },
+      AbortSignal.timeout(3000),
+      (req) => Promise.resolve(req?.kind === 'dns'),
+    )
+    assert.equal(result.ok, false)
+  }
+})
+
+await test('a study page never reaches a private address, another host or a forbidden path', async () => {
+  const sent: string[] = []
+  const site = (address: string, location?: string) =>
+    siteGateway(
+      { own },
+      {
+        isolated,
+        resolve: () => Promise.resolve([address]),
+        send: (url, _address, policy) => {
+          sent.push(url.pathname)
+          return Promise.resolve(
+            policy
+              ? { status: 200, body: 'User-agent: *\nDisallow: /blumen' }
+              : url.pathname === '/' && location
+                ? { status: 302, location, body: '' }
+                : { status: 200, body: 'ok' },
+          )
+        },
+      },
+    )
+  const ask = (service: ReturnType<typeof site>, change: object = {}) =>
+    service.fetchPage({ ...job, study: true, ...change }, AbortSignal.timeout(8000), allow)
+  for (const address of ['127.0.0.1', '10.0.0.7', '169.254.169.254', '192.168.1.1', ...own])
+    assert.equal((await ask(site(address))).ok, false, address)
+  assert.deepEqual(sent, [])
+  for (const location of [
+    'https://shop.auditfixture/',
+    'http://' + domain + '/next',
+    'https://10.0.0.7/',
+    '/blumen/liste',
+    '/next?token=1',
+  ]) {
+    sent.length = 0
+    assert.equal((await ask(site(ip, location))).ok, false, location)
+    assert.deepEqual(sent, ['/robots.txt', '/'], location)
+  }
+  sent.length = 0
+  assert.equal((await ask(site(ip), { path: '/blumen' })).ok, false)
+  assert.equal((await ask(site(ip), { resource: 'asset' })).ok, false)
+  assert.deepEqual(sent, ['/robots.txt'])
 })

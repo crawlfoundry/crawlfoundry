@@ -2,9 +2,12 @@ import assert from 'node:assert/strict'
 import { connectSearch, watchPages } from '../db/index-fixture.ts'
 import { readAt, search, storeReport } from '../db/measured-fixture.ts'
 import type { PlainTexts, Prepared } from './prepared.ts'
+import { googleUpdateTexts } from './rankings.ts'
 
 const [advice, address] = ['advice of this product', 'an address this server builds']
 export const plainTexts: PlainTexts = {
+  'search_console.summary': googleUpdateTexts,
+  'search_console.series': googleUpdateTexts,
   'search_console.connect_link': { url: address },
   'search_console.movers': { advice },
   'search_console.opportunities': {

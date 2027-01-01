@@ -42,6 +42,10 @@ export const reviewedSource = (model: string) => `${origin}/models/${model}/endp
 const list = (least: number) => z.object({ data: z.array(z.unknown()).min(least).max(20_000) })
 const amount = z.string().pipe(DecimalAmount)
 const Pricing = z.object({
+  // Endpoint rates already include any temporary discount.
+  discount: z
+    .union([z.number().min(0).max(1), z.string().regex(/^(?:0(?:\.\d+)?|1(?:\.0+)?)$/)])
+    .nullish(),
   prompt: amount,
   completion: amount,
   input_cache_read: amount.optional(),
@@ -129,7 +133,7 @@ export function seriesOf(id: string) {
   const [maker = '', name = ''] = id.split('/')
   const words = name
     .split('-')
-    .map((word) => word.replace(/\d+(\.\d+)*$/, ''))
+    .map((word) => word.replace(/(?<!\d|\d\.)\d+(?:\.\d+)*$/, ''))
     .filter((word) => word && word !== 'v')
   return maker + '/' + words.join('-')
 }
@@ -519,12 +523,13 @@ export async function refreshCatalog(deps: {
   store: CatalogStore
   send: Transport
   now: number
+  afterRefusal?: boolean
 }): Promise<
   { status: 'unavailable' | 'invalid' | 'outrun' } | ({ status: 'updated' | 'current' } & CatalogUpdate)
 > {
   const { store, send, now } = deps
   const { catalog: previous, excluded, used } = await store.state()
-  if (previous?.models.length && now - previous.fetchedAt < catalogEvery)
+  if (!deps.afterRefusal && previous?.models.length && now - previous.fetchedAt < catalogEvery)
     return { status: 'current', catalog: previous }
   let data: CatalogData
   try {

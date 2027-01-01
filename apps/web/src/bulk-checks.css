@@ -237,12 +237,22 @@
 /* Every source fills the same place, so choosing another one moves nothing. */
 .dc-picker {
   display: grid;
-  flex: 1;
-  grid-template-rows: auto minmax(0, 1fr);
-  min-height: 0;
+  grid-template-rows: auto 1fr;
+  height: 340px;
+  margin-block: 14px 8px;
   border: 1px solid var(--line);
   border-radius: var(--control);
-  overflow: hidden;
+  & > .paged {
+    grid-template-rows: 1fr auto;
+    grid-row: 2;
+    gap: 0;
+    &:first-child {
+      grid-row: 1 / -1;
+    }
+    & > .pager {
+      padding: 4px 14px;
+    }
+  }
 }
 .dc-picker-head {
   display: flex;
@@ -261,21 +271,16 @@
   }
 }
 .dc-known {
-  grid-row: 2;
   margin: 0;
   padding: 0;
-  overflow-y: auto;
   list-style: none;
-  &.chosen {
-    grid-row: 1 / -1;
-  }
   & > li {
     display: flex;
     gap: 10px;
     align-items: center;
     justify-content: space-between;
-    min-height: 44px;
-    padding: 6px 14px;
+    height: 40px;
+    padding: 0 14px;
     border-bottom: 1px solid var(--line);
     &:has(input:checked) {
       background: var(--teal-bg);
@@ -338,7 +343,7 @@
   justify-content: space-between;
   min-height: 34px;
 }
-@media (max-width: 1180px) {
+@container page (max-width: 1165px) {
   .dc-table.dc-table .col-list {
     display: none;
   }
@@ -360,10 +365,31 @@
   }
   .dc-picker {
     flex: none;
-    height: 330px;
+    height: 340px;
   }
 }
 @media (max-width: 760px) {
+  /* The name keeps its line, what is known about it stands below. */
+  .dc-known:not(.chosen) > li {
+    flex-direction: column;
+    gap: 0;
+    align-items: stretch;
+    justify-content: center;
+    height: 46px;
+    & .check-control > :last-child {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    & > .sub {
+      max-width: none;
+      padding-inline-start: 26px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-align: start;
+      white-space: nowrap;
+    }
+  }
   .dc-table.dc-table {
     & .col-traffic {
       width: 92px;

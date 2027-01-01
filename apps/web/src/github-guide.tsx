@@ -52,7 +52,10 @@ export function GithubSetUp({
 }) {
   const { data, locale, t } = useSessionPage()
   const { session } = data.identity
-  const { data: setup, load, put } = useGithubSetup()
+  const { data: setup, load, put, saveHook } = useGithubSetup()
+  const [secret, setSecret] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [hookError, setHookError] = useState<Label>()
   const [looking, setLooking] = useState(false)
   const [silent, setSilent] = useState(false)
   const [owner, setOwner] = useState<'mine' | 'org'>('mine')
@@ -63,6 +66,19 @@ export function GithubSetUp({
     returned ? failures[returned] : undefined,
   )
   if (!setup) return null
+  const version = setup.hookVersion
+  const save = (next: string | null) => {
+    if (version === undefined || saving) return
+    setSaving(true)
+    setHookError(undefined)
+    saveHook(version, next)
+      .then((result) => {
+        put(result)
+        setSecret('')
+      })
+      .catch((error: unknown) => setHookError(errorLabel(error)))
+      .finally(() => setSaving(false))
+  }
   const step = (id: string) => setup.steps.find((entry) => entry.id === id)
   const off = step('app')?.reason === 'unavailable'
   const made = step('app')?.state === 'done'
@@ -234,6 +250,32 @@ export function GithubSetUp({
         body: (
           <>
             <GuideFacts facts={facts} />
+            {version !== undefined && (
+              <GuideFields>
+                <GuideField label={t('ghHook')} state={version ? 'ok' : 'open'}>
+                  <GuideEntry
+                    type="password"
+                    autoComplete="new-password"
+                    value={secret}
+                    maxLength={256}
+                    disabled={saving}
+                    placeholder={t(version ? 'ghHookSet' : 'ghHookSecret')}
+                    onChange={(event) => setSecret(event.target.value)}
+                  />
+                </GuideField>
+                <GuideResult state={hookError ? 'bad' : 'open'}>
+                  {hookError ? t(hookError) : t('ghHookHelp')}
+                </GuideResult>
+                <GuideQuiet
+                  label={t('ghHookSave')}
+                  disabled={saving || secret.length < 32}
+                  run={() => save(secret)}
+                />
+                {version > 0 && (
+                  <GuideQuiet label={t('ghHookStop')} disabled={saving} run={() => save(null)} />
+                )}
+              </GuideFields>
+            )}
             <GuideResult state="open">
               {say(t('gxHubGrants'), { page: goTo(serviceLinks.github.grants) })}
             </GuideResult>

@@ -22,6 +22,7 @@ const products = {
   related: 'relatedKeywords',
   suggestions: 'keywordSuggestions',
   ideas: 'keywordIdeas',
+  questions: 'keywordSuggestions',
 } as const satisfies Record<Mode, Expansion['product']>
 const ideasGroup = 20
 const usualRows = 100
@@ -44,6 +45,7 @@ const Requests = z.array(
   z.object({
     product: z.string(),
     limit: z.int(),
+    questions: z.enum(['pattern', 'volume']).optional(),
     keyword: z.string().optional(),
     keywords: z.array(z.string()).optional(),
     domain: z.string().optional(),
@@ -81,7 +83,7 @@ function bought(orders: readonly EarlierOrder[], since: number, kind: EarlierOrd
     if (order.kind !== kind || (order.accepted_at ?? 0) < since) continue
     for (const request of boughtRequests(order)) {
       for (const keyword of request.keywords ?? [request.keyword ?? '']) {
-        const id = request.product + ' ' + fold(keyword)
+        const id = (request.questions ? 'questions' : request.product) + ' ' + fold(keyword)
         known.set(id, Math.max(known.get(id) ?? 0, request.limit))
       }
     }
@@ -89,32 +91,39 @@ function bought(orders: readonly EarlierOrder[], since: number, kind: EarlierOrd
   return known
 }
 
-export function relatedPurchase(
+function expansion(
   request: Request,
-  // The wanted keywords in their order.
   wanted: readonly string[],
   orders: readonly EarlierOrder[],
-  // Candidates the run can still store.
-  room: number,
   since: number,
-  // Each supplier has its own answers. The second one takes a single keyword per request.
-  second = false,
-): {
-  requests: Expansion[]
-  subjects: string[]
-  reused: number
-  omitted: DiscoveryPreview['omitted']
-} {
+  second: boolean,
+  volumeFilter: boolean,
+) {
+  if (request.modes.includes('questions') && (request.limit ?? usualRows) > usualRows)
+    throw new Fault('invalid_request')
   const known = bought(orders, since, second ? 'supplier_ideas' : 'related')
+  const identity = (mode: Mode) =>
+    mode === 'questions' ? (second ? 'keywordIdeas' : 'questions') : products[mode]
   const missing = (mode: Mode, keyword: string) =>
-    (known.get(products[mode] + ' ' + fold(keyword)) ?? 0) < (request.limit ?? 1)
+    (known.get(identity(mode) + ' ' + fold(keyword)) ?? 0) < (request.limit ?? 1)
   const unique = [...new Map(wanted.map((keyword) => [fold(keyword), keyword])).values()]
   const open = unique.filter((keyword) => request.modes.some((mode) => missing(mode, keyword)))
 
   const group = second ? 1 : ideasGroup
   const build = (keywords: readonly string[], limit: number) =>
-    request.modes.flatMap((mode): Expansion[] => {
+    [...new Set(request.modes)].flatMap((mode): Expansion[] => {
       const left = keywords.filter((keyword) => missing(mode, keyword))
+      if (mode === 'questions')
+        return left.map((keyword): Expansion =>
+          second
+            ? { product: 'keywordIdeas', keywords: [keyword], limit }
+            : {
+                product: 'keywordSuggestions',
+                keyword,
+                limit,
+                questions: volumeFilter ? 'volume' : 'pattern',
+              },
+        )
       if (mode !== 'ideas') return left.map((keyword) => ({ product: products[mode], keyword, limit }))
       return Array.from({ length: Math.ceil(left.length / group) }, (_, i) => ({
         product: products[mode],
@@ -122,11 +131,68 @@ export function relatedPurchase(
         limit,
       }))
     })
+  return { unique, open, build }
+}
+
+// Lock in one selection before either quote. A row ceiling must not change what counts as reused.
+export function relatedComparison(
+  request: Request,
+  wanted: readonly string[],
+  orders: readonly EarlierOrder[],
+  room: number,
+  since: number,
+  primary: 'dataforseo' | 'seranking',
+): NonNullable<DiscoveryPreview['comparison']> {
+  const first = expansion(request, wanted, orders, since, false, true)
+  const second = expansion(request, wanted, orders, since, true, true)
+  const missing = new Set([...first.open, ...second.open])
+  const wantedNow = missing.size ? first.unique.filter((term) => missing.has(term)) : first.unique
+  const selected = wantedNow.slice(0, runLimits.expansion)
+  while (selected.length) {
+    const calls = first.build(selected, usualRows).length + second.build(selected, usualRows).length
+    const rowCap = calls ? Math.min(usualRows, Math.floor(room / calls)) : usualRows
+    if (rowCap >= fewestRows)
+      return {
+        primary,
+        rowCap,
+        skipped: missing.size ? wantedNow.length - selected.length : 0,
+        ...(request.keys || request.filter ? { keys: selected.map(fold) } : { seeds: selected }),
+      }
+    selected.pop()
+  }
+  return { primary, rowCap: null, skipped: wantedNow.length }
+}
+
+export function relatedPurchase(
+  request: Request,
+  wanted: readonly string[],
+  orders: readonly EarlierOrder[],
+  room: number,
+  since: number,
+  second = false,
+  volumeFilter = true,
+): {
+  requests: Expansion[]
+  subjects: string[]
+  reused: number
+  inProgress?: number
+  omitted: DiscoveryPreview['omitted']
+} {
+  const { unique, open, build } = expansion(request, wanted, orders, since, second, volumeFilter)
+  const finished = orders.filter((order) => order.state !== 'queued' && order.state !== 'running')
+  const inProgress =
+    request.rowCap && finished.length < orders.length
+      ? expansion(request, wanted, finished, since, second, volumeFilter).open.length - open.length
+      : 0
   let subjects = open.slice(0, runLimits.expansion)
   // Rows nobody could store are not bought: first fewer rows per request, then
   // fewer keywords.
   const rows = (count: number) =>
-    Math.min(request.limit ?? usualRows, Math.floor(Math.max(0, room) / Math.max(1, count)))
+    Math.min(
+      request.limit ?? usualRows,
+      request.rowCap ?? Infinity,
+      Math.floor(Math.max(0, room) / Math.max(1, count)),
+    )
   let requests = build(subjects, usualRows)
   let reason: 'purchase' | 'run' = 'purchase'
   while (subjects.length && rows(requests.length) < fewestRows) {
@@ -139,6 +205,7 @@ export function relatedPurchase(
   return {
     requests,
     subjects,
+    ...(inProgress && { inProgress }),
     reused: unique.length - open.length,
     omitted: rest.length
       ? { count: rest.length, phrases: rest.slice(0, runLimits.selection), reason }

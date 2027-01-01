@@ -63,7 +63,14 @@ export function useResearchTown(
   const retired = !!local?.retired
   const why = townStop(mayBuy && !!local?.open, retired, orders.closed)
   const show = (code: number | undefined) =>
-    go(path, { ...search, kbPlace: code, kwSort: undefined, kwAsc: undefined, page: undefined }, true)
+    go(
+      path,
+      {
+        ...{ ...search, tcLook: 'keywords', kbPlace: code },
+        ...{ kwSort: undefined, kwAsc: undefined, page: undefined },
+      },
+      true,
+    )
   const close = () => open(undefined)
   function renderDialog() {
     if (!dialog) return null

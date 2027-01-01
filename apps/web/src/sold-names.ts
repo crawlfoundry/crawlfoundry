@@ -30,6 +30,11 @@ export const soldItems = [
   'business_reviews',
   // Lists about domains (contracts/src/agent/market-data.ts) and their links.
   'figures',
+  'lost_keywords',
+  'paid_keywords',
+  'topic_questions',
+  'brand_judgement',
+  'web_mood',
   'keywords',
   'history',
   'pages',
@@ -64,6 +69,14 @@ export const soldItems = [
   'longer_answers',
   // Ten pages of the own website, read by a model.
   'website_groups',
+  'agent_run',
+  'review_answer',
+  'company_brief',
+  'lab_answer',
+  'lab_rewrite',
+  'study_wording',
+  'read_pages',
+  'comparison_text',
 ] as const
 // Areas, and kinds an area sells beside its usual data.
 export const soldKinds = [
@@ -75,16 +88,23 @@ export const soldKinds = [
   'domains',
   'domains_check',
   'competitors',
+  'competitors_wording',
   'backlinks',
   'backlinks_domain_check',
   'rankings',
   'local',
+  'local_schedule',
   'local_profiles',
   'local_reviews',
   'ai_visibility',
+  'ai_visibility_lab',
   'audit',
   'content',
+  'content_comparison',
   'knowledge',
+  'actions',
+  'local_answer',
+  'knowledge_brief',
   'automation',
 ] as const
 export const itemLabels = soldItems.map((item) => `vaItem_${item}` as const)

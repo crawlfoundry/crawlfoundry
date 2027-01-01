@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import { ImpactView, type ImpactMeasurement } from '@crawlfoundry/contracts/agents'
 import { ActionList } from '@crawlfoundry/contracts/evidence'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 const day = 86_400_000
 
@@ -162,9 +163,10 @@ await test('interim values, results and gaps of implemented tasks stay apart', a
   await page.goto(site.origin + '/#/action?site=' + site.fixture.a + '&action=wirkung')
   await click('Vorher / nachher')
   const rows = page.locator('.ac-measures li')
-  await rows.first().waitFor()
-  assert.equal(await rows.count(), 4)
+  // The rechecks alone fill four rows before the measurements arrive.
   const tiles = page.locator('.ac-brought .ac-tile')
+  await tiles.first().waitFor()
+  assert.equal(await rows.count(), 4)
   const texts = async (selector: string) =>
     (await tiles.locator(selector).allTextContents()).map((s) => s.replace(/\s+/g, ' '))
   assert.deepEqual(await texts('strong'), ['1.485', '29.700', '5 %', '8,2'])
@@ -247,10 +249,10 @@ await test('interim values, results and gaps of implemented tasks stay apart', a
   assert.equal(await page.getByText('Noch keine Wirkung messbar').count(), 0)
   assert.equal(await connect.count(), 1)
   await screens('impact-disconnected')
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await visible('Search Console is not connected')
   await screens('impact-english')
-  await click('Change language · DE')
+  await switchLanguage(page, 'DE')
   // Never connected: the open measurement waits, the way and the later values are named.
   const waiting = { days: { before: 0, after: 0 }, before: null, after: null, context: alone }
   Object.assign(shown, {

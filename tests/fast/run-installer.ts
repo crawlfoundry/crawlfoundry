@@ -1,4 +1,6 @@
+import * as os from 'node:os'
 import { Console } from 'node:console'
+import * as fs from 'node:fs'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, join } from 'node:path'
@@ -84,7 +86,7 @@ function collected() {
 export async function runInstaller(
   file: string,
   args: string[],
-  { env, input = '' }: { env: NodeJS.ProcessEnv; input?: string | undefined },
+  { env, input = '', mounts }: { env: NodeJS.ProcessEnv; input?: string | undefined; mounts?: string },
 ) {
   const stdin = new PassThrough()
   stdin.end(input)
@@ -122,8 +124,26 @@ export async function runInstaller(
     compiled.set(source, code)
     const module: Module = { exports: {} }
     loaded.set(path, module)
-    const require = (id: string): unknown =>
-      id.startsWith('file:') ? load(fileURLToPath(id)) : builtin(id)
+    const require = (id: string): unknown => {
+      if (id === 'node:os' && env.UPDATE_LAB === 'yes')
+        return {
+          ...os,
+          availableParallelism: () => 8,
+          freemem: () => 8 * 1024 ** 3,
+          loadavg: () => [0, 0, 0],
+          cpus: () => [{ times: { user: 0, nice: 0, sys: 0, idle: Date.now(), irq: 0 } }],
+        }
+      if (id.startsWith('file:')) return load(fileURLToPath(id))
+      if (mounts !== undefined && id === 'node:fs') {
+        return {
+          ...fs,
+          existsSync: (file: string) => file === '/proc/self/mountinfo' || fs.existsSync(file),
+          readFileSync: (...args: Parameters<typeof readFileSync>) =>
+            args[0] === '/proc/self/mountinfo' ? mounts : readFileSync(...args),
+        }
+      }
+      return builtin(id)
+    }
     code(
       module,
       require,

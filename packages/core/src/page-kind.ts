@@ -1,4 +1,5 @@
-import { parse, type DefaultTreeAdapterTypes as Tree } from 'parse5'
+import type { DefaultTreeAdapterTypes as Tree } from 'parse5'
+import { parse, type PageSource } from './page-parser.ts'
 import type { PageKind, PageSign } from '@crawlfoundry/contracts/agent/serp-benchmarks'
 
 // What a page is for, read from what it says about itself: an offer (a product or a category),
@@ -64,7 +65,7 @@ function readJson(source: string) {
 }
 
 type Seen = { types: string[]; meta: Map<string, string>; prices: number; cart: boolean }
-function look(html: string): Seen {
+function look(html: PageSource): Seen {
   const seen: Seen = { types: [], meta: new Map(), prices: 0, cart: false }
   // Menus, footers and boxes at the side belong to the website, not to the page.
   const stack: { node: Tree.Node; aside: boolean }[] = [{ node: parse(html), aside: false }]
@@ -109,7 +110,7 @@ function named({ hostname }: URL, parts: string[]): Vote[] {
     .map((kind) => ({ kind, sign: 'path_words' }))
 }
 
-export function pageKind(html: string, address: string): { kind: PageKind; sign: PageSign } {
+export function pageKind(html: PageSource, address: string): { kind: PageKind; sign: PageSign } {
   const url = new URL(address)
   const parts = url.pathname.toLowerCase().split('/').filter(Boolean)
   if (isHome(parts)) return { kind: 'home', sign: 'root_address' }

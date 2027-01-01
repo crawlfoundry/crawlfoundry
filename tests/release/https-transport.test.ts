@@ -88,7 +88,10 @@ await test('pinned HTTPS checks both trust and hostname before sending static re
     assert.deepEqual(page, { status: 200, body: '<title>Garden</title>' })
     const { ttfb, transferred } = PageResponse.parse(response)
     assert.ok(transferred > Buffer.byteLength(page.body))
-    assert.deepEqual(response, { ttfb, transferred, type: 'text/html; charset=utf-8' })
+    assert.deepEqual(response, {
+      ...{ ttfb, transferred, type: 'text/html; charset=utf-8' },
+      decodedBytes: Buffer.byteLength(page.body),
+    })
   }
   assert.deepEqual(requests, ['garden.example/news', 'garden.auditfixture/news'])
   assert.equal((await send('garden.example', '/desktop', 'desktop')).status, 200)

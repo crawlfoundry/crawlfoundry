@@ -10,9 +10,11 @@ import {
   BriefRequest,
   CareAction,
   CareReason,
+  CheckPlace,
   ContentBriefBody,
   ContentKind,
   ContentPagesQuery,
+  FactConflict,
   LinkDirection,
   LinkSuggestion,
   LinkSuggestionId,
@@ -178,7 +180,6 @@ export const CheckInput = z.strictObject({
   keyword: Phrase.optional().describe('Checks whether it appears in title and introduction.'),
   language: z.enum(['de', 'en']).optional(),
 })
-const place = { paragraph: z.int().positive(), quote: text }
 export const Checked = z.strictObject({
   page: z.strictObject({ url: text, title: text.nullable(), readAt: Instant }).nullable(),
   words: total,
@@ -205,13 +206,11 @@ export const Checked = z.strictObject({
   findings: z.array(Rule),
   // Paragraphs with a number and no link next to it. The first 10 are named.
   unprovenTotal: total,
-  unproven: z.array(z.strictObject(place)),
+  unproven: z.array(CheckPlace),
   // Places that may contradict a reviewed fact of the client. Hints to look at, no verdict.
   conflictsTotal: total,
   conflicts: z.array(
-    z.strictObject({
-      ...place,
-      kind: z.enum(['number', 'brand']),
+    FactConflict.extend({
       fact: z.strictObject({ documentId: Id, title: text, quote: text, updatedAt: Instant }),
     }),
   ),
@@ -250,6 +249,7 @@ export const TextLinksInput = z.strictObject({
   title: shortText(500).optional(),
   url: address.optional().describe('The planned address, so the text is not linked to itself.'),
 })
+const place = { paragraph: z.int().positive(), quote: text }
 export const TextLinksFound = z.strictObject({
   basis,
   // From the text to a page, with the words that can carry the link.
@@ -350,6 +350,7 @@ export const Brief = z.strictObject({
   // Searches per month, from the saved keyword, earlier research or a keyword list of a domain.
   volume: z.strictObject({ value: total, ...measured }).nullable(),
   notes: text.nullable(),
+  words: ContentBriefBody.shape.words,
   outline: ContentBriefBody.shape.outline.unwrap(),
   // Null: not stored, or not among the chosen parts.
   questions: z.strictObject({ items: z.array(text), ...measured }).nullable(),
@@ -405,6 +406,7 @@ export const WritingPlan = z.strictObject({
     })
     .nullable(),
   facts: Brief.shape.facts,
+  words: Brief.shape.words,
   linkTargets: Brief.shape.linkTargets,
   // Questions no confirmed fact answers. The keyword itself if no questions are stored.
   missingFacts: z.array(text).nullable(),

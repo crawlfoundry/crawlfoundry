@@ -25,13 +25,13 @@ Unter `renderer` müssen die erwartete Image-ID und `ready: true` stehen. Verwen
 
 ## Festlegen, was gerendert wird
 
-**Neuer Crawl** zeigt **JavaScript rendern**, sobald der Dienst läuft.
+Öffne **Crawler** in den Einstellungen der Website, sobald der Dienst läuft. Wähle bei **JavaScript** den Knopf **Ändern**. Die Wahl gilt für neue Crawls.
 
-- **Automatisch je Vorlage** gruppiert Seiten nach Adressmuster und Aufbau und rendert drei Seiten jeder Gruppe. Weicht eine davon deutlich ab, wird die ganze Gruppe gerendert. Seiten, die erkennbar erst im Browser entstehen, werden sofort gerendert. Etwa 5 % der übrigen Seiten dienen als Kontrollstichprobe.
-- **Alle Seiten** rendert jede Seite bis zum Seitenlimit.
+- **Automatisch** gruppiert Seiten nach Adressmuster und Aufbau und rendert drei Seiten jeder Gruppe. Weicht eine davon deutlich ab, wird die ganze Gruppe gerendert. Seiten, die erkennbar erst im Browser entstehen, werden sofort gerendert. Etwa 5 % der übrigen Seiten dienen als Kontrollstichprobe.
+- **Auf allen Seiten** rendert jede Seite bis zum Seitenlimit.
 - **Aus** belässt es beim ursprünglichen HTML.
 
-Der Bericht behält die ursprünglichen Werte und ergänzt nur Abweichungen, dazu den Grund für das Rendern. Ein Crawl rendert höchstens 50 Minuten. Danach behalten die übrigen Seiten ihr HTML-Ergebnis. Die automatische Auswahl kann einzelne geänderte Seiten übersehen. Wähle **Alle Seiten**, wenn es auf jede Seite ankommt.
+Der Bericht behält die ursprünglichen Werte und ergänzt nur Abweichungen, dazu den Grund für das Rendern. Ein Crawl rendert höchstens 50 Minuten. Danach behalten die übrigen Seiten ihr HTML-Ergebnis. Die automatische Auswahl kann einzelne geänderte Seiten übersehen. Wähle **Auf allen Seiten**, wenn es auf jede Seite ankommt.
 
 Eine [mit Inhabernachweis freigegebene Prüfung](public-https.md#eine-eigene-website-freigeben) kann bis zu 50 Seiten rendern.
 
@@ -51,13 +51,22 @@ Der Renderer verwendet ein mobiles Fenster von 412 × 823 Pixeln. Kann sich die 
 
 ## Core Web Vitals messen
 
-Der Messdienst ermittelt Core Web Vitals an einer Stichprobe von Seiten mit gedrosseltem Netz und Prozessor. Er ist ein eigener Container mit eigenem Image. Der Installer hat dafür noch keinen Befehl. Wenn du die Compose-Dateien selbst pflegst, verwende die Vorlage `templates/lab.yaml` aus dem Paket.
+Der Messdienst prüft die Ladezeit ausgewählter Seiten. Er bleibt aus, bis du ihn einschaltest. Starte zuerst die Installation. Du brauchst Docker mit Linux amd64, nftables, einen freien Prozessorkern und 1,5 GiB freien Arbeitsspeicher. Prüfe bei Docker Desktop auch, wie viel Leistung und Speicher du Docker zugeteilt hast.
 
-1. Baue das Image mit `corepack pnpm --filter @crawlfoundry/lab build` und `docker build --pull -t crawl-foundry-lab:local apps/lab/dist`. Reserviere je Instanz einen CPU-Kern und 1,5 GiB Arbeitsspeicher.
-2. Setze `CF_LAB_IMAGE` auf die Image-ID, `CF_LAB_SECRET` auf einen zufälligen Wert mit mindestens 32 Zeichen, `CF_LAB_REPLICAS` auf die Zahl der Instanzen und `CF_LAB_URLS` auf ihre Adressen, zum Beispiel `http://lab:8090`. Führe jede Instanz einzeln auf. Lass `CF_LAB_URLS` leer, solange keine Instanz läuft.
-3. Sperre private, link-lokale, Metadaten- und eigene Adressen für das Netz `crawl-egress` in der Firewall des Hosts. Der Dienst selbst verbindet sich nur mit der öffentlichen Adresse der geprüften Website.
+Nutze den geprüften Installer deiner Version. Setze `IMAGE` auf seine vollständige Adresse mit Prüfsumme und verwende den Namen deiner Installation.
 
-Jede Instanz misst immer nur eine Seite, damit parallele Arbeit die Werte nicht verfälscht. Antwortet keine Instanz, bleibt der Crawl gültig und die betroffenen Seiten zeigen keinen Messwert.
+```sh
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" lab --name crawlfoundry --enable
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" status --name crawlfoundry
+```
+
+Der Installer lädt die passende Fassung, erzeugt einen zufälligen Schlüssel und verbindet den Messdienst. Prüfe, ob `lab` und `lab-firewall` bereit sind. Nur der Hilfsdienst leitet Namensanfragen an Docker weiter. Der Browser erreicht weder Port 53 noch private Netze oder Metadatenadressen. Sperre in der Firewall des Rechners zusätzlich die öffentlichen Adressen deiner Installation für `lab-crawl-egress`. Nach einem Neustart wartet der Browser auf die Firewall. Lass die Schutzregeln eingeschaltet.
+
+Jede Instanz misst immer nur eine Seite. Fällt der Dienst aus, ist die Messung nicht verfügbar. Crawls, Start, Updates und Sicherungen bleiben möglich. Prüfe `status`, behebe die Ursache und wiederhole `start`. Updates erneuern den mitgelieferten Messdienst. Vor einem Update ohne Internet lädst du die passende Fassung vorab.
+
+Für eine eigene Fassung nutze `corepack pnpm --filter @crawlfoundry/lab build` und `docker build --quiet apps/lab/dist`. Gib bei `node dist/cf.mjs lab --home "$HOME/crawl/instance" --image sha256:…` die vollständige geprüfte Kennung an. Updates behalten deine Wahl bei. Baue die Fassung regelmäßig neu, damit du Sicherheitskorrekturen für Chromium erhältst.
+
+Ersetze `--enable` oder `--image sha256:…` durch `--disable`, um beide Container zu stoppen und den Schlüssel und die Vorlagen des Messdienstes zu entfernen. Nach einer Wiederherstellung ist der Dienst aus. Schalte ihn bei Bedarf wieder ein.
 
 ## Fehler beheben oder den Dienst abschalten
 

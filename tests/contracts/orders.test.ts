@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Dashboard, jobsPerPage } from '@crawlfoundry/contracts/audit'
 import { MarketQuote, MarketOrder } from '@crawlfoundry/contracts/market-orders'
-import { OrderPage, type OrderQuery } from '@crawlfoundry/contracts/orders'
+import { WebsiteStates, OrderPage, type OrderQuery } from '@crawlfoundry/contracts/orders'
 import { VisibilityState } from '@crawlfoundry/contracts/visibility'
 import { startAudit, issueReader, revokeReader } from '@crawlfoundry/core'
 import { processKeywordOrder } from '@crawlfoundry/core/worker'
@@ -42,8 +42,37 @@ async function feed(site: Local, person = 'owner') {
     )
     return OrderPage.parse(body)
   }
-  return { post, page }
+  const states = async () =>
+    WebsiteStates.parse(
+      await ok(
+        await fetch(root + '/states?view=' + data.view, {
+          headers: { cookie, 'X-Crawl-Session': data.identity.session },
+        }),
+      ),
+    )
+  return { post, page, states }
 }
+
+await test('a dispatch time alone cannot count sent requests in a batch', async () => {
+  const rates = exampleRates({ validUntil: Date.now() + 95 * 86400000 })
+  await using site = await local({ worker: false, providers: { keywordRates: rates } })
+  await using t = await orderFixture(rates, site)
+  const { a, org } = site.fixture
+  const batch = await t.offer(await t.add(['first batch term', 'second batch term']))
+  assert.equal((await t.order(batch)).status, 202)
+  await processKeywordOrder(
+    await t.worker(),
+    { v: 1, id: batch.id, workspaceId: a, organizationId: org },
+    { rates, simulate: (req) => Promise.resolve(metrics(req)) },
+  )
+  const receipt = await ok(await t.user.call('runs/' + batch.id + '/cancel', { confirmed: true }))
+  assert.partialDeepStrictEqual(receipt, {
+    state: 'completed',
+    parts: { total: 2 },
+    sent: null,
+    billing: 'sent_as_agreed',
+  })
+})
 
 await test('all orders show accepted purchases, actual costs and free runs only within the current grant', async () => {
   await using model = await visibilityModel()
@@ -97,6 +126,11 @@ await test('all orders show accepted purchases, actual costs and free runs only 
   const pending = await queued.page()
   assert.equal(pending.total, 2)
   assert.equal(pending.counts.queued, 2)
+  assert.ok(pending.rows.every((row) => row.cancellable && row.target))
+  const { states } = await queued.states()
+  assert.equal(states.length, 2)
+  for (const { workspaceId, service, state, count } of states)
+    assert.equal((await queued.page({ workspaceId, service, state })).total, count)
   for (const row of pending.rows) {
     assert.equal(row.status, 'queued')
     assert.equal(row.detail.chargedCents, null)

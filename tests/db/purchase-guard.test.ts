@@ -430,6 +430,25 @@ async function everyOrder(cloud: Cloud, keywords: Keywords) {
     ordered: 1,
     plan: { simulated: false },
   })
+  // A conversation names the key it was sold with.
+  await insert(cash, 'app.provider_setting', {
+    kind: 'openrouter',
+    settings: {},
+    sealed: 'simulation-only',
+    version: 1,
+    grant_id: chatGrant,
+    updated_at: now,
+  })
+  const conversation = randomUUID()
+  await insert(cash, 'billing.chat_sale', {
+    ...place,
+    chat_id: conversation,
+    actor,
+    terms: { grantId: chatGrant },
+    maximum_cents: 10,
+    created_at: now,
+    holds: '[]',
+  })
   const texts = await connectTexts(cloud, now)
   const orders: [source: string, id: string, product: Product][] = [
     ['market', await market('domainSnapshot'), 'domainSnapshot'],
@@ -452,6 +471,7 @@ async function everyOrder(cloud: Cloud, keywords: Keywords) {
     ['visibility', rest, 'visibility'],
     ['visibility', appBatch, 'visibility_app'],
     ['agent', await work(null), 'agent'],
+    ['chat', conversation, 'chat'],
     ['local_volume', volume, 'localKeywordMetrics'],
     ['connect', texts.brief, 'text'],
     ['connect', texts.review, 'text'],
@@ -460,11 +480,17 @@ async function everyOrder(cloud: Cloud, keywords: Keywords) {
 }
 
 type Product = (typeof purchaseProducts)[number]
+const chatGrant = randomUUID()
 function termsFor(product: Product): Partial<SupplierAgreement> {
   return {
     products: [product],
-    ...(['agent', 'visibility', 'text'].includes(product) && { supplier: 'openrouter' as const }),
+    ...(['agent', 'chat', 'visibility', 'text'].includes(product) && {
+      supplier: 'openrouter' as const,
+    }),
     ...(product === 'text' && connectTerms),
+    ...(product === 'chat' && {
+      accountHash: fingerprint(JSON.stringify(['openrouter/v1', chatGrant])),
+    }),
   }
 }
 

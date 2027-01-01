@@ -16,6 +16,8 @@ import {
   PageInsight,
   ReachFilter,
   Route,
+  StructureArea,
+  structureAreaLimit,
   StructureFilter,
   TreeFolder,
   TreeWindow,
@@ -50,6 +52,7 @@ import {
   HttpFacts,
   LinkFacts,
   Observations,
+  PageHost,
   Placement,
   RenderFacts,
   Rule,
@@ -89,6 +92,7 @@ export const RunRef = AuditSummary.pick({
   number: z.int().positive().nullable(),
   // full, reduced (no single links) or none (only the figures are left).
   details: RunRetention,
+  assets: RunStats.shape.assets,
   ruleVersion: z.int().positive().nullable(),
   // Path of the run in the app.
   view: RunInfo.shape.view.nullable(),
@@ -275,6 +279,7 @@ export const FindingPagesQuery = z.strictObject({
   folder: TreeFolder.optional(),
   locale: RuleLocale.optional(),
 })
+export { PageHost }
 const Proof = Finding.pick({
   urlId: true,
   path: true,
@@ -285,6 +290,7 @@ const Proof = Finding.pick({
   placement: true,
   excerpt: true,
 }).extend({
+  host: PageHost,
   excepted: z.boolean(),
   // A broken link and the page it leads to are one fault with two findings. Here is the other half:
   // the broken targets of the page, or the pages that link to an error page. Null for other rules
@@ -356,7 +362,7 @@ export type PageListQuery = z.input<typeof PageListQuery>
 export const columnTypes = Object.fromEntries(
   Object.entries(pageColumns).map(([key, { type }]) => [key, type.optional()]),
 ) as { [K in keyof PageColumns]: z.ZodOptional<PageColumns[K]['type']> }
-export const PageList = listOf(Address.extend(columnTypes)).extend(about)
+export const PageList = listOf(Address.extend({ host: PageHost, ...columnTypes })).extend(about)
 export type PageList = z.infer<typeof PageList>
 export const pageValues = (page: PageInsight, fields: readonly PageField[]) =>
   Object.fromEntries(fields.map((field) => [field, pageColumns[field].read(page)])) as {
@@ -434,6 +440,7 @@ export const DepthQuery = z.strictObject({
   ...listed,
   bucket: DepthBucket.optional(),
   filter: ReachFilter.optional(),
+  folder: AuditFolder.optional(),
   // From this click depth on. Pages no link leads to count as deeper than all others.
   minDepth: z.int().min(0).max(1000).optional(),
   minImpressions: z.int().min(1).max(1_000_000).optional(),
@@ -442,6 +449,7 @@ export const DepthQuery = z.strictObject({
 export type DepthQuery = z.input<typeof DepthQuery>
 export const DepthList = listOf(
   Address.extend({
+    host: PageHost,
     depth: amount.nullable(),
     sources: amount,
     destinations: amount,
@@ -462,6 +470,18 @@ export const DepthList = listOf(
       max: amount,
       withoutSources: amount,
       orphans: amount.nullable(),
+      // Per top folder, the largest first. "/" holds pages outside a folder, null the rest.
+      areas: z
+        .array(
+          StructureArea.pick({
+            folder: true,
+            pages: true,
+            buckets: true,
+            median: true,
+            clicks: true,
+          }),
+        )
+        .max(structureAreaLimit),
     })
     .nullable(),
 })
@@ -601,7 +621,7 @@ export type ComparePagesQuery = z.input<typeof ComparePagesQuery>
 export const PageComparison = listOf(
   z.strictObject({ rule: Rule, new: amount, fixed: amount, unchanged: amount }),
 ).extend({ ...compared, kind: z.literal('rules') })
-export const RulePageComparison = listOf(Address).extend({
+export const RulePageComparison = listOf(Address.extend({ host: PageHost })).extend({
   ...compared,
   kind: z.literal('pages'),
   rule: Rule,
@@ -622,6 +642,7 @@ export const ChangedPagesQuery = z.strictObject({
 export type ChangedPagesQuery = z.input<typeof ChangedPagesQuery>
 export const ChangedPageList = listOf(
   Address.extend({
+    host: PageHost,
     new: z.array(Rule),
     fixed: z.array(Rule),
     ...traffic,
@@ -715,11 +736,12 @@ const recorded = {
   ),
   links_in: orMissing(listOf(LinkInsight)),
   links_out: orMissing(listOf(LinkInsight)),
-  link_checks: orMissing(LinkFacts),
+  link_checks: orMissing(LinkFacts.extend({ body: LinkFacts.shape.body.nullable() })),
   external_links: orMissing(ExternalFacts),
   resources: orMissing(
     z.strictObject({
       counts: z.strictObject({
+        clipped: facts.clipped,
         images: facts.images,
         emptyAlt: facts.emptyAlt,
         unsizedImages: facts.unsizedImages,

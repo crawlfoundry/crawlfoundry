@@ -143,10 +143,59 @@ await test('displays inside a chat program', async (suite) => {
     assert.match(seen.told.join(), /Do not confirm it again/)
     await close()
   })
+  await suite.test(
+    'a preview names new keywords and the reason for approval before any purchase',
+    async () => {
+      const { frame, seen, close } = await show(browser, 'purchase', {
+        ...purchases.freigabe,
+        answered: {
+          ...frameData,
+          data: {
+            ...preview,
+            state: 'needs_approval',
+            reason: 'per_purchase',
+            budget: { ...preview.budget, perPurchaseCents: 4 },
+            newKeywords: 2,
+          },
+        },
+      })
+      await frame.getByText('Neue Keywords beim Kauf: 2').waitFor()
+      await frame.getByText('Grenze je Kauf überschritten.').waitFor()
+      await frame.getByRole('button', { name: /^Freigabe über höchstens/ }).waitFor()
+      assert.deepEqual(seen.calls, [])
+      await close()
+    },
+  )
+  await suite.test('an unavailable check explains why without showing a price', async () => {
+    for (const reason of ['running', 'not_shared']) {
+      const data = {
+        ...preview,
+        kind: 'ai_visibility.check',
+        state: 'check_unavailable',
+        existingCheck: { reason },
+        previewId: null,
+        items: [],
+        maximumCents: 0,
+        expectedCents: 0,
+        expiresAt: null,
+      }
+      const { frame, seen, close } = await show(browser, 'purchase', {
+        tool: 'ai_preview',
+        input: { action: 'topic', topic: 'Rosen', rows: 10 },
+        answered: { ...frameData, data },
+      })
+      await frame.getByText(reason === 'running' ? /läuft schon/ : /nicht freigegeben/).waitFor()
+      assert.equal(await frame.getByText(/höchstens/).count(), 0)
+      assert.equal(await frame.getByRole('button', { name: /kaufen/i }).count(), 0)
+      assert.deepEqual(seen.calls, [])
+      await close()
+    }
+  })
   await suite.test('a declined, refused or expired price buys nothing', async () => {
     const declined = await show(browser, 'purchase', purchases.bereit)
     await declined.frame.getByRole('button', { name: 'Nicht kaufen' }).click()
-    await declined.frame.getByText('Es wurde nichts gekauft und nichts abgebucht.').waitFor()
+    await declined.frame.getByText('Du hast den Kauf abgelehnt.').waitFor()
+    assert.equal(await declined.frame.getByText(/abgebucht/).count(), 0)
     assert.deepEqual(declined.seen.calls, [])
     await declined.close()
 
@@ -165,7 +214,9 @@ await test('displays inside a chat program', async (suite) => {
     })
     assert.equal(await old.frame.getByRole('button', { name: /^Für höchstens/ }).count(), 0)
     await old.frame.getByRole('button', { name: 'Preis neu berechnen' }).click()
-    await old.frame.getByRole('button', { name: 'Für höchstens 0,05 € kaufen' }).waitFor()
+    const refreshed = old.frame.getByRole('button', { name: 'Für höchstens 0,05 € kaufen' })
+    await refreshed.waitFor()
+    await refreshed.dispatchEvent('click', { detail: 2 })
     assert.deepEqual(
       old.seen.calls.map(({ tool, input }) => [tool, input.filter]),
       [['keyword_data_preview', purchases.abgelaufen.input.filter]],
@@ -345,7 +396,7 @@ await test('displays inside a chat program', async (suite) => {
     const chosen = rows.filter(({ phrase }, index) => index === 2 || phrase.startsWith('laufschuhe für'))
     for (const { phrase } of chosen) await frame.getByRole('checkbox', { name: phrase }).check()
     await frame.getByRole('button', { name: 'Kennzahlen holen' }).click()
-    await frame.getByText('1 × 0,04 Cent, dazu 1 Cent je Auftrag').waitFor()
+    await frame.getByText('1 × unter 0,01 €, dazu 0,01 € je Auftrag').waitFor()
     await frame.getByText('1 Wert vom 19.12.2026').waitFor()
     await frame.getByRole('button', { name: 'Für höchstens 0,02 € kaufen' }).waitFor()
     assert.deepEqual(

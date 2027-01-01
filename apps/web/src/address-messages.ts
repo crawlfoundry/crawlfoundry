@@ -62,8 +62,4 @@ export const addressMessages = {
   ],
   plWrongPassword: ['Das Passwort stimmt nicht.', 'The password is not correct.'],
   plShow: ['Bericht anzeigen', 'Show report'],
-  plLimit: [
-    'Höchstens 20 aktive Links je Bericht. Widerrufe zuerst einen alten Link.',
-    'At most 20 active links per report. Revoke an old link first.',
-  ],
 } as const

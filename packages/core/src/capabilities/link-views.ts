@@ -26,6 +26,7 @@ import { partOf } from '@crawlfoundry/contracts/agent/market'
 import {
   BacklinkMergedQuery,
   BacklinkTableQuery,
+  sameBacklinkList,
   tableFilters,
   type BacklinkModule,
   type BacklinkPoint,
@@ -39,6 +40,7 @@ import { readTarget } from '@crawlfoundry/contracts/market-target'
 import { addresses } from '../index.ts'
 import { shiftDay } from '@crawlfoundry/contracts/monitoring'
 import { backlinkService } from '../backlinks.ts'
+import { Fault } from '../fault.ts'
 import { linkInsightService } from '../link-insights.ts'
 import { programInput } from './transport.ts'
 import { wrong } from './execute.ts'
@@ -105,6 +107,7 @@ async function changesOf(call: Call, { domain, changes, period }: Moved) {
   const { counts, earlier, later } = await linkInsightService(call.db).changes(
     ...([call.actor, call.site.id] as const),
     { domain, of: 'domains' },
+    shiftDay(period.to, 1),
   )
   return counts && earlier && later
     ? {
@@ -347,10 +350,11 @@ export const tableQuery =
     if (!tableFilters(table, target).includes(filter))
       throw wrong('filter', 'invalid_value', tableFilters(table, target))
     const order = sort && sorted(sort)
-    if ((asked.origin ?? asked.allSources) && (domain !== own(call) || target))
+    if ((asked.origin ?? asked.allSources) && (domain !== own(call) || target || asked.at))
       throw wrong(asked.origin ? 'origin' : 'allSources', 'invalid_value')
     return programInput(BacklinkTableQuery, {
-      ...{ domain, span: 90, table, filter, target },
+      ...{ domain, span: spans[asked.span ?? '3m'], table, filter, target },
+      ...(asked.at && { at: asked.at }),
       text: asked.search ?? '',
       ...(order && { sort: sortIn(listSorts[table], order.by), descending: order.desc }),
       referrer: asked.referrer,
@@ -409,7 +413,9 @@ async function rowsOf<T extends BacklinkTableName>(call: Call, table: T, asked: 
     call.page,
     100,
     async (page) => {
-      found = await service.table(call.actor, call.site.id, { ...query, page, size: 100 })
+      const batch = await service.table(call.actor, call.site.id, { ...query, page, size: 100 })
+      if (found && !sameBacklinkList(found, batch)) throw new Fault('conflict')
+      found = batch
       return { items: found.rows as Row<T>[], total: found.total }
     },
     100,
@@ -418,6 +424,7 @@ async function rowsOf<T extends BacklinkTableName>(call: Call, table: T, asked: 
     items,
     found,
     head: {
+      listId: found.listId,
       domain: found.domain,
       day: found.date,
       reported: found.reported,

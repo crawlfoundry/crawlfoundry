@@ -1,6 +1,6 @@
 # Export data and pass it on
 
-Keywords, rankings and backlinks can be exported as a client PDF, a one-page summary, an Excel file, a CSV file or a table for the clipboard. Select **Export** in the page head or in the bar of the selected rows.
+Keywords, rankings and backlinks can be exported as a client PDF, a one-page summary, an Excel file, a CSV file or a table for the clipboard. Choose **Export**. To export specific rows, select them first.
 
 ## Create an export
 
@@ -9,6 +9,7 @@ Choose the selection, the current page or all results. Pages without a table exp
 - PDF. The print window of the browser opens, choose saving as PDF there. The document carries the branding of your reports or the name of the organization. With more than 500 rows it lists the first 100 unless you choose more. Figures and charts always use all chosen rows.
 - Excel and clipboard use the language of the app. Text that a spreadsheet could read as a formula stays text.
 - CSV files keep fixed column names, codes and UTC times.
+- When viewing links, referring domains or anchor texts from the second source, choose **Export** to save a CSV of all matching saved rows in the current order. This includes pages you have not opened. No new data is bought. If a backlink list changes during export, reload it and try again.
 - In **Backlinks** → **Chances** you save the shown list as CSV: missing domains with their filter, lost domains or your own pages.
 - Exports of the keyword database leave out columns without any value. They add one column with the searches of each of the last twelve months.
 

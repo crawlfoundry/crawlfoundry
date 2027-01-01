@@ -141,7 +141,7 @@ await test('an editor flags an actual page, the owner verifies the fix and a cus
   await page.getByRole('combobox', { name: 'Design' }).selectOption('ledger')
   await article.getByText('Im HTML-Export behoben', { exact: true }).waitFor()
   await click('Bericht speichern')
-  await visible('Für Kunden freigeben')
+  await page.getByRole('button', { name: 'Für Kunden freigeben', exact: true }).waitFor()
   await customer.goto(customer.url())
   await empty.waitFor()
   await click('Für Kunden freigeben')

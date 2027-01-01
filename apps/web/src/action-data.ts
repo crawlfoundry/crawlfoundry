@@ -69,8 +69,14 @@ export function workPlan(tasks: ActionPackage[], operations: Operation[], now = 
     const item = run && run.status !== 'completed' ? { task, run } : { task }
     groups[taskLane(task, item.run)].push(item)
   }
+  // A failed crawl needs nobody any more once a later one of the same website went through.
+  const settled = new Set<string>()
   for (const run of operations) {
-    if (!run.packageId || !packages.has(run.packageId)) groups[runLane(run)].push({ run })
+    if (run.packageId && packages.has(run.packageId)) continue
+    const lane = runLane(run)
+    if (lane === 'review' && settled.has(run.workspaceId)) continue
+    if (lane === 'done' && !run.packageId) settled.add(run.workspaceId)
+    groups[lane].push({ run })
   }
   return groups
 }

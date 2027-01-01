@@ -85,16 +85,15 @@ await test('a Google Maps link and one confirmed price start a measurement of th
   await dialog.getByRole('textbox', { name: 'Suchbegriff' }).fill('gärtnerei')
   await next.click()
   await accept('Einmal')
-  // 25 points at 0.0006 USD. The own account sees dollars to the last decimal.
-  const start = dialog.getByRole('button', { name: /^Jetzt messen · höchstens 0,015\sUSD$/ })
+  // 25 points at 0.0006 USD. A simulated own account knows no rate, so dollars stay, rounded up.
+  const start = dialog.getByRole('button', { name: /^Jetzt messen · höchstens 0,02\sUSD$/ })
   await start.waitFor()
-  await dialog.getByRole('button', { name: /^25 Abfragen für höchstens 0,015\sUSD$/ }).click()
+  await dialog.getByRole('button', { name: /^25 Abfragen für höchstens 0,02\sUSD$/ }).click()
   await page
     .locator('.lr-price-details:visible')
-    .getByText(
-      'Jede Abfrage ist neu. Dein Anbieter berechnet angenommene Abfragen auch ohne Treffer oder Ergebnis.',
-      { exact: true },
-    )
+    .getByText('Ergebnisse und Kosten sind simuliert. Es wird kein echtes Guthaben belastet.', {
+      exact: true,
+    })
     .waitFor()
   await page.keyboard.press('Escape')
   await dialog.waitFor()
@@ -207,7 +206,7 @@ await test('a business is searched by name once, for the price on the button', a
   assert.ok(await search.isDisabled())
   await dialog.getByRole('combobox', { name: 'Stadt oder Region' }).fill('berl')
   await dialog.getByRole('option', { name: /^Berlin/ }).click()
-  const price = dialog.getByRole('button', { name: /^höchstens 0,0006\sUSD$/ })
+  const price = dialog.getByRole('button', { name: /^höchstens 0,01\sUSD$/ })
   await price.waitFor()
   // Another name is another order, so its price is asked for again.
   await text.fill('Gärtnerei Beispiel Berlin')

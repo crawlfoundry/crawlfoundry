@@ -147,14 +147,22 @@ const texts = {
 const parts = ['ai_overview', 'people_also_ask', 'popular_products', 'images', 'math_solver']
 export const looked = {
   ...{ lookupId, phrase: 'laufschuhe damen', keywordId: null, ...place, measuredAt: at },
-  ...{ position: 7, url: own, depth: 10, types: parts, results: hits, ...texts },
+  ...{ position: 7, url: own, depth: 10, types: parts, results: hits, unknown: null, ...texts },
 }
 const keywordId = id('a1')
 const move = (host: string, position: number | null, previous: number | null) => ({
   ...{ url: `https://${host}/laufschuhe`, host, own: host === site, position, previous },
 })
 const saved = (phrase: string, position: number | null, more?: object) => ({
-  ...{ phrase, position, url: position ? own : null, depth: 10, types: parts, measuredAt: at, ...more },
+  ...{
+    phrase,
+    position,
+    url: position ? own : null,
+    depth: 10,
+    types: parts,
+    measuredAt: at,
+    ...more,
+  },
 })
 const run = { period: { from: '2026-06-01', to: '2026-12-20', compare: null, interval: 'month' } }
 const span = [9, 8, null, 8, 7, 6, 7]
@@ -277,9 +285,10 @@ export const cases: Record<string, Sample> = {
     ...{ tool: 'serp_get', input: { view: 'lookups' } },
     answered: answered({
       items: [
-        saved('laufschuhe damen', 7, { lookupId, keywordId: null, ...place }),
+        saved('laufschuhe damen', 7, { lookupId, keywordId: null, unknown: null, ...place }),
         saved('laufanalyse münchen', null, {
           ...{ ...place, lookupId: id('d2'), keywordId, location: 'Munich,Bavaria,Germany' },
+          unknown: null,
         }),
       ],
     }),

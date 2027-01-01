@@ -3,10 +3,22 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { randomUUID } from 'node:crypto'
-import { ContentBriefs, Opportunities, PageClicks } from '@crawlfoundry/contracts/agent/content'
+import {
+  ContentBriefs,
+  Opportunities,
+  OpportunityInput,
+  PageClicks,
+} from '@crawlfoundry/contracts/agent/content'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { SourceState, type SourceFailure } from '@crawlfoundry/contracts/sources'
-import { addReading, createBrief, importKeywords, listBriefs, registerSite } from '@crawlfoundry/core'
+import {
+  addReading,
+  createBrief,
+  decideContent,
+  importKeywords,
+  listBriefs,
+  registerSite,
+} from '@crawlfoundry/core'
 import { defaultAgentModel } from '@crawlfoundry/core/agent-loop'
 import { agents } from '@crawlfoundry/database'
 import { agent, installAgentCatalog } from '../db/action-agent-fixture.ts'
@@ -34,9 +46,9 @@ const pages = [
   page('Gartenbank', 'gartenbank holz', [28, 19], 4050, [13.2, 16.9], 24),
   page('Pergola', 'pergola bausatz', [12, 14], 2610, [18.6, 17.4], 6),
   page('Hochbeet bauen', 'hochbeet bauen', [388, 312], 11900, [3.1, 3.8], 60),
-  page('Hochbeet im Winter', 'hochbeet winter', [241, 98], 8300, [4.6, 5.2], 55),
-  // Google shows this one and the one before for the same search.
-  page('Hochbeet abdecken', 'hochbeet winter', [61, 40], 3100, [7.5, 8.1], 40),
+  page('Hochbeet im Winter', 'hochbeet abdeckung', [241, 98], 8300, [4.6, 5.2], 55),
+  // Google shows this one and the one before for the same search. This one loses its clicks there.
+  page('Hochbeet abdecken', 'hochbeet abdeckung', [40, 61], 3100, [7.5, 8.1], 40),
   page('Kompost', 'komposter', [143, 121], 5020, [4.9, 5.5], 44),
   page('Rankgitter', 'rankgitter', [19, 27], 3870, [16.1, 13.8], 5),
   page('Sandkasten', 'sandkasten holz', [58, 60], 2890, [8.9, 9], 25),
@@ -95,7 +107,7 @@ await test('pages are weighed in a list or a map, with one of them beside it and
   const first = await order()
   await list.getByRole('button', { name: 'Klicks' }).click()
   await page.waitForURL((url) => url.search.includes('-clicks'))
-  await rows.first().getByText('Hochbeet im Winter', { exact: true }).waitFor()
+  await rows.nth(1).getByText('Beetumrandung', { exact: true }).waitFor()
   assert.notDeepEqual(await order(), first)
   await page.goBack()
   await rows
@@ -128,14 +140,29 @@ await test('pages are weighed in a list or a map, with one of them beside it and
   await page.setViewportSize({ width: 1440, height: 940 })
 
   // The map shows the same pages. Title and tabs stay where they are.
+  // The phone left its own place in the page. The comparison starts at the top again.
+  await page.evaluate(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' })
+  })
   await click('Karte')
   const map = page.getByRole('group', { name: /^Seiten nach Bewertung/ })
   await map.waitFor()
   assert.equal(await place(), before)
   await detail.waitFor()
   await screens('content-map')
+  // The download uses the map's scope and can recover from a failed count.
+  await page.route('**/content/opportunities', (route) => route.abort(), { times: 1 })
+  await click('Tabelle herunterladen')
+  const download = page.getByRole('dialog', { name: 'Tabelle herunterladen' })
+  await download.waitFor()
+  const retried = page.waitForRequest('**/content/opportunities')
+  await download.getByRole('button', { name: 'Erneut versuchen' }).click()
+  assert.partialDeepStrictEqual((await retried).postDataJSON(), { scope: 'all', limit: 1 })
+  const exporting = page.getByRole('dialog', { name: 'Content exportieren' })
+  await exporting.getByRole('button', { name: 'Schließen', exact: true }).click()
   await click('Liste')
   await row('Hochbeete vom Tischler').waitFor()
+  assert.equal(await place(), before)
 
   // A reason narrows the list, a second click shows everything again.
   const near = page.getByRole('button', { name: /^Kurz vor Seite 1/ }).first()
@@ -147,7 +174,7 @@ await test('pages are weighed in a list or a map, with one of them beside it and
     .getByRole('button', { name: /^Überschneidung/ })
     .first()
     .click()
-  await row('Hochbeet im Winter').getByText('Zusammenlegen', { exact: true }).waitFor()
+  await row('Hochbeet abdecken').getByText('Zusammenlegen', { exact: true }).waitFor()
   await click('Lohnt sich')
   await row('Hochbeete vom Tischler').waitFor()
 
@@ -159,11 +186,50 @@ await test('pages are weighed in a list or a map, with one of them beside it and
   await click('Zurückholen')
   await row('Hochbeete vom Tischler').waitFor()
 
+  // A slow decision belongs to the page that was open at the click.
+  const decided = Promise.withResolvers<void>()
+  await page.route(
+    '**/content/decisions',
+    async (route) => {
+      await decided.promise
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  await page.route('**/content/decisions', (route) => route.abort(), { times: 1 })
+  await row('Hochbeete vom Tischler').getByRole('button').first().click()
+  await detail.getByRole('button', { name: 'So lassen' }).click()
+  await detail.getByRole('button', { name: 'Erneut versuchen' }).waitFor()
+  const retry = page.getByRole('button', { name: 'Erneut versuchen', exact: true })
+  assert.equal(await retry.count(), 1)
+  await retry.click()
+  await row('Beetumrandung').getByRole('button').first().click()
+  decided.resolve()
+  await row('Hochbeete vom Tischler').waitFor({ state: 'detached' })
+  await detail.getByText('Beetumrandung', { exact: true }).waitFor()
+  await click('Zurückholen')
+  await row('Hochbeete vom Tischler').waitFor()
+  await detail.getByRole('button', { name: 'Schließen', exact: true }).click()
+
   // Several pages become one task each.
+  const planned = Promise.withResolvers<void>()
+  await page.route(
+    '**/content/step-tasks',
+    async (route) => {
+      await planned.promise
+      await route.continue()
+    },
+    { times: 1 },
+  )
   await row('Hochbeete vom Tischler').getByRole('checkbox').check()
   await row('Beetumrandung').getByRole('checkbox').check()
   await bar.getByRole('button', { name: 'In Planung' }).click()
+  const extra = row('Hochbeet aus Metall').getByRole('checkbox')
+  await extra.check()
+  planned.resolve()
   await visible('2 Seiten in die Planung übernommen.')
+  assert.ok(await extra.isChecked())
+  await extra.uncheck()
   // One task exists, the other request fails. Only that page stays selected.
   await row('Hochbeete vom Tischler').getByRole('checkbox').check()
   await row('Beetumrandung').getByRole('checkbox').check()
@@ -206,6 +272,133 @@ await test('pages are weighed in a list or a map, with one of them beside it and
   await source({ canRefresh: false }, null)
   await row('Beetumrandung').waitFor()
   assert.equal(await notice.count(), 0)
+  t.clean()
+})
+
+await test('planning respects a decision made after the page was selected', async () => {
+  const { providers } = searchPages(domain, pages)
+  await using t = await product(providers, undefined, undefined, { open: false })
+  const { page, site, click, visible } = t
+  const { workspaceId, start } = await garden(t)
+  await page.goto(start)
+  const table = page.getByRole('table', { name: 'Chancen', exact: true })
+  await click('Alle Seiten')
+  const title = 'Hochbeete vom Tischler'
+  const filtered = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/content/opportunities') &&
+      OpportunityInput.parse(response.request().postDataJSON()).search === title,
+  )
+  await page.getByLabel('Seiten durchsuchen').fill(title)
+  const [item] = Opportunities.parse(await (await filtered).json()).items
+  assert.ok(item?.pageId && item.next && !item.left)
+  const row = table.getByRole('row').filter({ hasText: title })
+  await row.getByRole('checkbox').check()
+  await decideContent(site.db, site.fixture.owner, workspaceId, {
+    target: 'page',
+    ids: [item.pageId],
+    decision: 'leave',
+  })
+  await table.getByRole('button', { name: 'Klicks' }).click()
+  await row.getByText('Bleibt so', { exact: true }).waitFor()
+  assert.ok(await row.getByRole('checkbox').isChecked())
+  const tasks: string[] = []
+  page.on('request', (request) => {
+    if (/\/content\/(step|page)-tasks$/.test(request.url())) tasks.push(request.url())
+  })
+  const bar = page.getByRole('region', { name: 'Ausgewählte Seiten' })
+  await bar.getByRole('button', { name: 'In Planung' }).click()
+  await visible('0 angelegt, 0 schon vorhanden, 1 ohne offene Schritte, 0 fehlgeschlagen.')
+  assert.deepEqual(tasks, [])
+  t.clean()
+})
+
+await test('content exports the filtered Google list and every page of the map', async () => {
+  const { providers } = searchPages(domain, pages)
+  await using t = await product(providers, undefined, undefined, { open: false })
+  const { page, site, click, dialog } = t
+  const { owner, org, a } = site.fixture
+  const { workspaceId } = await registerSite(site.db, owner, a, {
+    domain,
+    organizationId: org,
+    confirmed: true,
+  })
+  await connectSearch(await featureClient(site, 'owner'), workspaceId, domain)
+  await page.addInitScript(() => {
+    let copied = ''
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: (text: string) => {
+          copied = text
+          return Promise.resolve()
+        },
+        readText: () => Promise.resolve(copied),
+      },
+    })
+  })
+  await page.goto(site.origin + '/#/content?site=' + workspaceId)
+  const list = page.getByRole('table', { name: 'Chancen', exact: true })
+  const paths = list.locator('tbody .col-title bdi')
+  const copy = async (count: number) => {
+    await click('Tabelle herunterladen')
+    await dialog.locator('.choice-card').filter({ hasText: 'Daten' }).click()
+    await dialog.getByRole('button', { name: 'Kopieren', exact: true }).first().click()
+    const footer = dialog.locator('.ex-foot-row')
+    await footer.getByRole('button', { name: 'Kopieren' }).click()
+    await dialog.getByText(count + ' Zeilen kopiert').waitFor()
+    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    await footer.getByRole('button', { name: 'Schließen' }).click()
+    return copied
+      .split('\n')
+      .slice(1)
+      .map((line) => line.split('\t')[0])
+  }
+  await list.getByRole('button', { name: 'Klicks' }).click()
+  await paths.nth(5).waitFor()
+  await page.getByLabel('Seiten durchsuchen').fill('/hochbeet')
+  await paths.nth(5).waitFor({ state: 'detached' })
+  const expected = pages
+    .filter(({ path }) => path.startsWith('/hochbeet'))
+    .sort((a, b) => b.clicks[0] - a.clicks[0])
+    .map(({ path }) => path)
+  await paths.nth(expected.length - 1).waitFor()
+  assert.deepEqual(await paths.allTextContents(), expected)
+  assert.deepEqual(await copy(expected.length), expected)
+
+  await readPages(site, workspaceId, pageFiles(domain, pages))
+  await page.reload()
+  await list.getByRole('button', { name: 'Klicks' }).click()
+  const map = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/content/opportunities') &&
+      OpportunityInput.parse(response.request().postDataJSON()).limit === 500,
+  )
+  await click('Karte')
+  await page.getByRole('group', { name: /^Seiten nach Bewertung/ }).waitFor()
+  const response = await map
+  const data = Opportunities.parse(await response.json())
+  const row = data.items[0]
+  assert.ok(row)
+  const filter = OpportunityInput.parse(response.request().postDataJSON())
+  // A larger inventory than fits in one response, with a different last row.
+  const all = Array.from({ length: 501 }, (_, i) => `/beet-${i}/`)
+  const requests: OpportunityInput[] = []
+  await page.route('**/content/opportunities', async (route) => {
+    const input = OpportunityInput.parse(route.request().postDataJSON())
+    requests.push(input)
+    const { offset, limit } = input
+    const items = all.slice(offset, offset + limit).map((path) => ({
+      ...row,
+      pageId: randomUUID(),
+      url: 'https://' + domain + path,
+    }))
+    await route.fulfill({
+      headers: { 'X-Crawl-Release': response.headers()['x-crawl-release'] ?? '' },
+      json: { ...data, total: all.length, items },
+    })
+  })
+  assert.deepEqual(await copy(all.length), all)
+  assert.deepEqual(requests, [{ ...filter, limit: 1 }, filter, { ...filter, offset: 500 }])
   t.clean()
 })
 

@@ -46,7 +46,13 @@ export function aiSteps(check: AiCheck, place: Place, tag: string): AiStep[] {
   switch (check.kind) {
     case 'mentions':
       return [
-        once('storedAnswers', storedAnswersRequest({ topic: check.topic }, place, check.rows, tag)),
+        once(
+          'storedAnswers',
+          storedAnswersRequest({ topic: check.topic }, place, check.rows, tag, {
+            ...(check.engine && { platform: check.engine === 'google' ? 'google' : 'chat_gpt' }),
+            ...((check.research || check.engine) && { onlyWithRequests: true }),
+          }),
+        ),
       ]
     case 'prompt':
       return ask('promptAnswers', check.question, check.engines)

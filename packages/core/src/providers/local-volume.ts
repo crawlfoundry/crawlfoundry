@@ -1,4 +1,6 @@
 import { localVolumeSigns, type LocalVolumeOrder } from '@crawlfoundry/contracts/local-volume'
+import { isLinkLogin } from '../connect-relay/account.ts'
+import { checkRelay } from '../connect-relay/checks.ts'
 import { untilStop, type Purchase } from '../purchase-stop.ts'
 import { dataAccount } from './dataforseo-client.ts'
 import { nativeConfig } from './dataforseo-config.ts'
@@ -70,13 +72,14 @@ export async function buyLocalVolume(
   hooks: { dispatch: () => Promise<boolean>; reached: () => Promise<unknown> },
   send?: Transport,
 ): Promise<LocalVolumeResult> {
-  const client = dataAccount(config, send)
-  let left = false
+  const client = dataAccount(config, send).for({ operation: request.id, product, once: true })
+  let sentAt: number | undefined
   const valid = () => Date.now() < config.validUntil
   const authorize = async () => {
-    if (left || !valid() || !purchase.leave()) return false
-    left = await hooks.dispatch()
-    return left
+    if (sentAt !== undefined || !valid() || !purchase.leave()) return false
+    if (!(await hooks.dispatch())) return false
+    sentAt = Date.now()
+    return true
   }
   const checked = await untilStop(
     within(
@@ -110,10 +113,26 @@ export async function buyLocalVolume(
   } catch {
     // Lost on the way. Whether it was billed shows only the receipt.
   }
-  if (!left) return { state: 'unsent', outage: false }
+  if (sentAt === undefined) return { state: 'unsent', outage: false }
   if (raw === undefined) return { state: 'unclear' }
-  const answer = readLocalVolume(raw, request)
+  const answer = readLocalVolume(raw, { ...request, sentAt })
   return answer.state === 'unreadable' || answer.state === 'unclear' ? { ...answer, raw } : answer
+}
+
+// A dispatched Connect order may only be fetched, even when the relay has no record of it.
+export async function collectLocalVolume(
+  config: MarketSupplier,
+  request: LocalVolumeRequest & { sentAt: number },
+): Promise<LocalVolumeResult | null> {
+  const account = config.dataforseo
+  if (!account || !isLinkLogin(account.login)) return null
+  const reply = await checkRelay(account.password)
+    .part({ action: 'fetch', operation: request.id, part: 1 })
+    .catch(() => null)
+  if (reply?.state === 'failed' && reply.free) return { state: 'refused', reason: 'rejected' }
+  if (reply?.state !== 'answered') return { state: 'unclear' }
+  const answer = readLocalVolume(reply.answer, request)
+  return answer.state === 'unreadable' ? { ...answer, raw: reply.answer } : answer
 }
 
 // Free. The receipt proves the costs, never the values.

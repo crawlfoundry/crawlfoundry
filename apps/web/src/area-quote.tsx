@@ -1,8 +1,9 @@
 import { Badge, Notice, type SymbolName } from '@crawlfoundry/ui'
 import type { AreaQuote } from '@crawlfoundry/contracts/documents'
+import { payerText } from './balance-wording.ts'
 import { usePage } from './context.ts'
-import { areaAmounts, viaConnect } from './area-quote-data.ts'
-import { decimal, euro } from './order-money.tsx'
+import { areaAmounts } from './area-quote-data.ts'
+import { Price } from './order-money.tsx'
 import { PurchasePreview } from './purchase-preview.tsx'
 import { OwnLimit } from './team-spending-request.tsx'
 import type { Locale } from './messages.ts'
@@ -20,10 +21,11 @@ export function AreaQuoteView({
   detail: string
   icon: SymbolName
 }) {
-  const { t, locale, linked, site } = usePage()
+  const { t, locale, site } = usePage()
+  const linked = quote.channel === 'connect'
   if (!quote.priced || quote.validUntil === null)
     return <Notice tone="amber" title={t('arReasonRates')} description={t('arRatesMissing')} />
-  const { own, run, total } = areaAmounts(quote, linked, locale, runs)
+  const { own, run, total, totalUsd } = areaAmounts(quote, linked, locale, runs, site.eurPerUsd)
   // Bought at Crawl Foundry without a price in euros. Nothing can be confirmed.
   if (run === null || total === null) return <Notice tone="amber" title={t('ppUnpriced')} />
   const budget = quote.availability?.budget
@@ -43,23 +45,21 @@ export function AreaQuoteView({
             quantity: quote.unitCount,
             unit: linked ? undefined : quote.breakdown?.lookup,
             amount: run,
+            ...(own && { usd: quote.externalUsd ?? undefined }),
           },
         ]}
-        payer={
-          linked
-            ? t('cnBalanceAt')
-            : own
-              ? t('ppOwnAccess')
-              : quote.channel === 'connect'
-                ? t('koConnectedPayer')
-                : t('ppBalanceOf', { name: site.organization })
+        payer={payerText(t, quote.channel ?? 'cloud', site.organization, !!quote.simulated)}
+        available={linked ? undefined : quote.availability?.availableCents}
+        supplier={
+          own && quote.externalUsd !== null ? { maximumUsd: quote.externalUsd, budget } : undefined
         }
-        available={linked || own ? undefined : quote.availability?.availableCents}
         expiresAt={quote.validUntil}
         blocked={quote.reason !== null}
-        note={t(
-          viaConnect(quote.channel, linked) ? 'lrConnectCharge' : own ? 'amOwnNoReuse' : 'amNoReuse',
-        )}
+        note={
+          quote.simulated
+            ? undefined
+            : t(linked ? 'lrConnectCharge' : own ? 'amOwnNoReuse' : 'amNoReuse')
+        }
       >
         {quote.maximumRuns > 1 && (
           <dl className="rk-add-facts">
@@ -68,12 +68,19 @@ export function AreaQuoteView({
                 {t('amMostTotal')} · {t('rcChecks', { count: runs })}
               </dt>
               <dd className="rk-num">
-                <strong>{total}</strong>
+                <strong>
+                  <Price
+                    invoice={
+                      own ? { usd: totalUsd, rate: budget?.eurPerUsd ?? site.eurPerUsd } : undefined
+                    }
+                  >
+                    {total}
+                  </Price>
+                </strong>
               </dd>
             </div>
           </dl>
         )}
-        {own && <Reservation quote={quote} />}
       </PurchasePreview>
       {quote.reason && (
         <OwnLimit
@@ -100,36 +107,6 @@ export function AreaQuoteView({
       <RunHints quote={quote} locale={locale} />
       {quote.simulated && <span className="sub">{t('koSimulation')}</span>}
     </div>
-  )
-}
-
-// What the own account holds in euros, next to the exact price in dollars.
-function Reservation({ quote: { availability } }: { quote: AreaQuote }) {
-  const { t, locale } = usePage()
-  const budget = availability?.budget
-  const left = availability?.availableCents ?? null
-  if (!budget && left === null) return null
-  return (
-    <dl className="rk-add-facts">
-      {budget && (
-        <>
-          <div>
-            <dt>{t('mlRate')}</dt>
-            <dd className="rk-num">1 USD = {decimal(budget.eurPerUsd, locale)} EUR</dd>
-          </div>
-          <div>
-            <dt>{t('mlReserve')}</dt>
-            <dd className="rk-num">{euro(budget.maximumCents, locale)}</dd>
-          </div>
-        </>
-      )}
-      {left !== null && (
-        <div>
-          <dt>{t('koDailyRemaining')}</dt>
-          <dd className="rk-num">{euro(left, locale)}</dd>
-        </div>
-      )}
-    </dl>
   )
 }
 

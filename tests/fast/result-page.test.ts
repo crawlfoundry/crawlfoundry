@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { MetricsRequest } from '@crawlfoundry/contracts/connect'
-import { KeywordInput, Phrase, normalize } from '@crawlfoundry/contracts/keywords'
+import { KeywordInput, Phrase, Results, normalize } from '@crawlfoundry/contracts/keywords'
 import { encodePhrase } from '../../packages/core/src/providers/keyword-data-protocol.ts'
 import {
   readSpell,
@@ -39,6 +39,15 @@ await test('a published address stays as it is, a private path becomes the host'
     }
 })
 
+await test('a page with no readable owner still accounts for every position', () => {
+  const unknown = Array.from({ length: 100 }, (_, i) => i + 1)
+  const page = { depth: 100, results: [] }
+  assert.equal(Results.safeParse({ ...page, unknown }).success, true)
+  assert.equal(Results.safeParse(page).success, false)
+  assert.equal(Results.safeParse({ ...page, unknown: unknown.slice(1) }).success, false)
+  assert.equal(Results.safeParse({ ...page, unknown: unknown.with(0, 2) }).success, false)
+})
+
 await test('an address without a certain owner has no page', () => {
   for (const raw of [
     undefined,
@@ -53,6 +62,9 @@ await test('an address without a certain owner has no page', () => {
     'https://user:word@shop.example/login',
     'https://shop.example\\@other.example/login',
     'https://shop\t.example/login',
+    '/url?q=https://shop.example/',
+    '/goto?url=x',
+    'https://google.de/goto?url=x',
     'https://www.google.com/goto?url=x',
     'https://google.co.uk/url?q=https://shop.example/',
   ])

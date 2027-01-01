@@ -18,7 +18,7 @@ import { Strip } from './area-detail-strip.tsx'
 import { GridMap } from './area-grid-map.tsx'
 import { DeviceSwitch } from './area-keywords.tsx'
 import { brokenRun, RunFailure } from './area-measure.tsx'
-import { Toast } from './area-places.tsx'
+import { Toast } from './page-toast.tsx'
 import {
   alignSpots,
   comparePoints,

@@ -12,6 +12,8 @@ import {
 import type { AiVisits, PeriodSeries } from '@crawlfoundry/contracts/monitoring'
 import type { Connection, SourceState } from '@crawlfoundry/contracts/sources'
 import { formatDay } from './analytics-labels.ts'
+import { withoutEarlier } from './compared-report.ts'
+import { overviewAgainst } from './comparison.ts'
 import { usePage } from './context.ts'
 import { byWeek, change, serviceName, visitPoints, visitShare } from './overview-ai-data.ts'
 import { Delta, Explain, Figure } from './overview-ai-parts.tsx'
@@ -64,9 +66,11 @@ function usePeriod(source: Connection, canRefresh: boolean) {
 }
 
 export function VisitsPanel({ state, source }: { state: SourceState; source: Connection }) {
-  const { t, site, openSite, href } = usePage()
+  const page = usePage()
+  const { t, site, openSite, href } = page
   const { series, controls, loading, old, missing } = usePeriod(source, state.canRefresh === true)
-  const ai = series?.ai
+  const measured = series?.ai
+  const ai = measured && overviewAgainst(page) === 'none' ? withoutEarlier(measured) : measured
   // SourceStatus above names the reason. Without a value this surface must not look like no visits.
   const disturbed = sourceNeedsAttention(state, source) && !ai?.value
   const visitors = { tab: 'besucher' } as const

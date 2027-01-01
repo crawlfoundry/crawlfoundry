@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { build, buildId, observation, ReleaseLoad, type Observation } from '../../tools/release-load.ts'
 import { labProbe, matchLoad, measurements } from '../../tools/release-observations.ts'
-import { signingFiles } from '../../tools/release-request.ts'
+import { signingFiles, signingPredecessor } from '../../tools/release-request.ts'
 import { signedTarget } from '../../deploy/attestation.ts'
 
 const hex = 'f'.repeat(64)
@@ -210,6 +210,11 @@ await test('the private raw record derives every signed metric and hash for one 
     images: { app: hex, worker: hex, browser: hex },
     predecessors: [{ version: '0.0.0', schema: 1, fixture: true, webCompatible: true }],
   }
+  assert.throws(() => signingPredecessor({ predecessors: [] }), /before starting the lab/)
+  assert.throws(() =>
+    signingPredecessor({ predecessors: [...manifest.predecessors, ...manifest.predecessors] }),
+  )
+  assert.equal(signingPredecessor(manifest).version, '0.0.0')
   assert.throws(() => signingFiles(identity, manifest, checks, data))
   assert.throws(() => signingFiles(other, manifest, checks, compared))
   assert.throws(() => signingFiles(identity, manifest, { ...checks, load }, compared))

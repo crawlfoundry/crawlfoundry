@@ -20,6 +20,51 @@ const dearer = (path: string) => [
   [{ path, issue: 'use_schedules_preview' }],
 ]
 
+await test('REST and MCP keep a crawl selection across partial changes', async () => {
+  await using t = await setup()
+  const { a } = t.fixture
+  await t.admin.query("UPDATE app.workspace SET offline=true,domain='garten.auditfixture' WHERE id=$1", [
+    a,
+  ])
+  await using server = await agentServer(t)
+  const api = await server.connect('api', { sites: [a] })
+  const mcp = await server.connect('mcp', { sites: [a] })
+  const path = `/api/v1/sites/${a}/schedules`
+  const scope = { mode: 'list', urls: ['/one', '/two'], maxPages: 3, assets: false }
+  const created = data(await server.rest(api, 'POST', path, { kind: 'audit', scope }))
+  assert.deepEqual(created.scope, scope)
+  const invalid = await server.rest(api, 'POST', path + '/' + String(created.id) + '/alerts', {
+    on: 'rank_drop',
+    value: 6,
+  })
+  assert.deepEqual(refusal(invalid), [
+    400,
+    'invalid_request',
+    [
+      {
+        path: 'on',
+        issue: 'invalid_value',
+        allowed: ['finished', 'failed', 'budget_low', 'errors_min', 'score_drop'],
+      },
+    ],
+  ])
+  const change = (scope: object) =>
+    server.call(mcp, 'schedules_save', {
+      site: a,
+      action: 'change',
+      scheduleId: created.id,
+      scope,
+    })
+  assert.deepEqual(refusal(await change({ maxPages: 1 })).slice(0, 2), [400, 'invalid_request'])
+  assert.deepEqual(refusal(await change({ mode: 'standard' })).slice(0, 2), [400, 'invalid_request'])
+  assert.deepEqual(data(await change({ maxPages: 2 })).scope, { ...scope, maxPages: 2 })
+  const folders = { mode: 'sitemap', include: ['/shop'], exclude: ['/shop/old'] }
+  const changed = await server.rest(api, 'PATCH', path + '/' + String(created.id), {
+    scope: { ...folders, urls: [] },
+  })
+  assert.deepEqual(data(changed).scope, { ...folders, maxPages: 2, assets: false })
+})
+
 await test('programs keep schedules within what was agreed', async (suite) => {
   await using t = await setup()
   const { a, org, customerA, owner, editor } = t.fixture
@@ -86,6 +131,29 @@ await test('programs keep schedules within what was agreed', async (suite) => {
     server.call(from, name, { site, ...args })
   const save = (args: object) => call('schedules_save', args)
 
+  await suite.test(
+    'schedule limits, calendar and monthly sums need automation buying rights',
+    async () => {
+      const reader = await server.connect('mcp', {
+        rights: { automation: ['read'], rankings: everyRight.rankings ?? [] },
+      })
+      const read = async (args: object, from = reader) =>
+        data(await call('schedules_list', args, a, from))
+      const plan = { view: 'one', scheduleId: paid.id }
+      assert.partialDeepStrictEqual(await read(plan, program), {
+        limits: { perRunCents: 100, perMonthCents: 500 },
+      })
+      assert.partialDeepStrictEqual(await read(plan), {
+        limits: { perRunCents: null, perMonthCents: null, totalCents: null },
+      })
+      const hidden = { spentCents: null, plannedCents: null, freeCents: null, limitCents: null }
+      assert.partialDeepStrictEqual(await read({ view: 'budget' }), { total: hidden })
+      const calendar = await read({ view: 'calendar' })
+      assert.equal(calendar.expectedCents, null)
+      assert.ok((calendar.items as Item[]).every((item) => item.expectedCents === null))
+    },
+  )
+
   await suite.test('a paid schedule neither gets dearer nor starts', async () => {
     for (const change of [
       { limits: { perRunCents: 101 } },
@@ -128,6 +196,14 @@ await test('programs keep schedules within what was agreed', async (suite) => {
     assert.equal(reply.status, 200, reply.text)
     return data(reply) as Item & { version: number }
   }
+  await suite.test('a program cannot save a list that would crawl other pages', async () => {
+    const reply = await save({
+      action: 'create',
+      kind: 'audit',
+      scope: { mode: 'list', maxPages: 1, urls: ['/one', '/two'] },
+    })
+    assert.deepEqual(refusal(reply).slice(0, 2), [400, 'invalid_request'])
+  })
   const crawl = await made({ kind: 'audit', name: 'Technik', rhythm: { frequency: 'monthly' } })
   await suite.test('a free schedule belongs to its website', async () => {
     for (const [name, args] of [
@@ -211,6 +287,16 @@ await test('programs keep schedules within what was agreed', async (suite) => {
     assert.deepEqual(more, [])
     const { scheduleId, origin } = data(await call('runs_get', { runId: crawled?.id }))
     assert.deepEqual({ scheduleId, origin }, { scheduleId: crawl.id, origin: 'schedule' })
+    const reader = await server.connect('mcp', { rights: { automation: ['read'], audit: ['read'] } })
+    const detail = await call('schedules_list', { view: 'one', ...plan }, a, reader)
+    assert.partialDeepStrictEqual(data(detail), {
+      expectedRunCents: null,
+      spentMonthCents: null,
+      leftTotalCents: null,
+      last: { costCents: null },
+    })
+    const history = await call('schedules_list', { view: 'runs', ...plan }, a, reader)
+    assert.partialDeepStrictEqual(items(history), [{ costCents: null }])
     const narrow = await call('schedules_list', { view: 'one', ...plan }, a, only)
     assert.equal(data(narrow).name, 'Neu')
     assert.equal(data(narrow).last, null)

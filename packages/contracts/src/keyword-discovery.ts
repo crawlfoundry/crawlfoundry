@@ -1,6 +1,8 @@
+import { questionMeasures } from './keywords.ts'
 import { z } from 'zod'
+import { visibleIssue, visibleText } from './whitespace.ts'
 import { Cents, WorkspaceId } from './access.ts'
-import { DecimalAmount } from './order-money.ts'
+import { PurchaseLimit, DecimalAmount } from './order-money.ts'
 import {
   Intent,
   KeywordLocal,
@@ -10,12 +12,34 @@ import {
   Phrase,
   Statistics,
 } from './keywords.ts'
-import { Description, KeywordNote, NewPhrase } from './keyword-filters.ts'
+import { Description, KeywordNote, NewPhrase, normalize, label as text } from './keyword-filters.ts'
 import { PlaceCode } from './market-places.ts'
-import { Preferences, WebsiteDomain } from './settings.ts'
+import { Exclusion, Preferences, WebsiteDomain } from './settings.ts'
 import { MarketDomain } from './market-domain.ts'
-import { reasonEnum } from './errors.ts'
+import { modelPriceFamily, reasonEnum } from './reason-enum.ts'
 import { DataSupplier, SupplierFailure } from './data-suppliers.ts'
+
+const umlauts: Record<string, string> = { ä: 'ae', ö: 'oe', ü: 'ue', ß: 'ss', æ: 'ae', œ: 'oe' }
+// Identity of a candidate: normalized, umlauts and accents folded.
+function literal(text: string) {
+  return normalize(text)
+    .replace(/[äöüßæœ]/gu, (c) => umlauts[c] ?? c)
+    .normalize('NFD')
+    .replace(/\p{M}+/gu, '')
+}
+
+export function fold(text: string) {
+  return literal(text)
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+}
+
+// Only the outside edges are word boundaries. Keep punctuation inside the literal.
+export function excludes(terms: string[]) {
+  const words = terms.map((term) => literal(term).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'))
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.join('|')})(?![\\p{L}\\p{N}])`, 'u')
+  return (phrase: string) => pattern.test(literal(phrase))
+}
 
 export const metricAge = 30 * 86400000
 export const researchDevice = 'desktop'
@@ -66,7 +90,7 @@ export const FreeSource = z.enum([
   'serp_related',
 ])
 // fanout: searches an AI model ran. fanout_stated: searches a model only named.
-export const PaidSource = z.enum(['related', 'competitor', 'fanout', 'fanout_stated'])
+export const PaidSource = z.enum(['related', 'competitor', 'fanout', 'fanout_stated', 'ai_answers'])
 export const DiscoverySource = z.enum([...FreeSource.options, ...PaidSource.options, 'seed'])
 export type DiscoverySource = z.infer<typeof DiscoverySource>
 export const SourceState = z.enum([
@@ -94,6 +118,7 @@ export const SourceProgress = z.strictObject({
   source: DiscoverySource,
   state: SourceState,
   found: count,
+  omitted: count.optional(),
   done: z.int().min(0).max(100000),
   total: z.int().min(0).max(100000),
   // Neutral reason code, never a provider message.
@@ -101,13 +126,6 @@ export const SourceProgress = z.strictObject({
 })
 export type SourceProgress = z.infer<typeof SourceProgress>
 
-const text = (n: number) =>
-  z
-    .string()
-    .trim()
-    .min(1)
-    .max(n)
-    .regex(/^[^\p{Cc}\p{Cs}]+$/u)
 const PageAddress = z.string().min(1).max(1100)
 // Where a candidate came from. Model answers are data and never instructions.
 // seed: the seed or the selected candidate it was expanded from ("related to X").
@@ -153,11 +171,17 @@ export const OwnPosition = z.strictObject({
   source: z.enum(['search_console', 'ranking']),
 })
 export const Candidate = z.strictObject({
+  ...questionMeasures,
   key: CandidateKey,
   phrase: Phrase,
   words: z.int().min(1).max(40),
   question: QuestionWord.nullable(),
-  sources: z.array(DiscoverySource).min(1).max(12),
+  sources: z.array(DiscoverySource).min(1).max(13),
+  sharedSearch: z.strictObject({ models: z.int().min(2), prompt: text(400) }).optional(),
+  origins: z
+    .array(z.strictObject({ supplier: DataSupplier, at: instant }))
+    .max(2)
+    .optional(),
   provenance: z.array(Provenance).max(12),
   saved: z.boolean(),
   hidden: z.literal(true).optional(),
@@ -192,7 +216,7 @@ export const RunName = text(80)
 // A field left out stays as it is. name null: the seeds name the run again.
 export const UpdateRun = z
   .strictObject({
-    name: RunName.nullable().optional(),
+    name: RunName.refine(visibleText, visibleIssue).nullable().optional(),
     pinned: z.boolean().optional(),
     note: KeywordNote.nullable().optional(),
   })
@@ -200,6 +224,20 @@ export const UpdateRun = z
 export type UpdateRun = z.infer<typeof UpdateRun>
 
 export const RunState = z.enum(['collecting', 'ready'])
+export const Rejections = z
+  .strictObject({
+    empty: count,
+    numeric: count,
+    url: count,
+    length: count,
+    words: count,
+    secret: count,
+    run: count,
+    unrelated: count,
+    not_question: count,
+  })
+  .partial()
+export type Rejections = z.infer<typeof Rejections>
 export const RunSummary = z.strictObject({
   id: DiscoveryRunId,
   number: RunNumber,
@@ -219,6 +257,7 @@ export const RunSummary = z.strictObject({
   measured: count,
   // Candidates with a known search volume. At most measured.
   withVolume: count,
+  rejected: Rejections.optional(),
   sources: z.array(SourceProgress).max(16),
   createdAt: instant,
   updatedAt: instant,
@@ -278,7 +317,13 @@ const range = (max: number, min = 0) =>
       max: z.number().min(min).max(max).optional(),
     })
     .refine((r) => r.min === undefined || r.max === undefined || r.min <= r.max)
+export const QuestionGroup = z.enum(['demand', 'unknown', 'low', 'unrelated'])
+export const QuestionGroups = z.record(QuestionGroup, count)
 const CandidateFields = z.strictObject({
+  multipleModels: z.literal(true).optional(),
+  groupedQuestions: z.literal(true).optional(),
+  // Only these groups. The answer still counts every group.
+  questionGroups: z.array(QuestionGroup).min(1).max(4).optional(),
   tab: CandidateTab.default('all'),
   sort: CandidateSort.default('volume'),
   desc: z.boolean().default(true),
@@ -292,8 +337,8 @@ const CandidateFields = z.strictObject({
   words: range(40).optional(),
   intent: z.array(Intent).max(4).optional(),
   include: z.array(text(80)).max(10).optional(),
-  exclude: z.array(text(80)).max(10).optional(),
-  sources: z.array(DiscoverySource).max(12).optional(),
+  exclude: z.array(Exclusion).max(100).optional(),
+  sources: z.array(DiscoverySource).max(13).optional(),
   // Only candidates a purchase delivered ("what this purchase added").
   order: DiscoveryOrderId.optional(),
   onlyNew: z.boolean().optional(),
@@ -303,8 +348,8 @@ const CandidateFields = z.strictObject({
   // Question words such as "wie". A row matches one of them.
   questions: z.array(QuestionWord).min(1).max(20).optional(),
   topic: TopicId.optional(),
-  // Several topics. A row matches one of them.
-  topics: z.array(TopicId).min(1).max(20).optional(),
+  // Several topics. A row matches one of them, null those without a topic.
+  topics: z.array(TopicId.nullable()).min(1).max(20).optional(),
   // The phrase begins with this text, or is exactly this text.
   starts: text(180).optional(),
   exact: text(180).optional(),
@@ -316,10 +361,11 @@ const CandidateFields = z.strictObject({
 })
 export const CandidateQuery = CandidateFields.refine(
   (q) => q.place !== undefined || (!q.onlyOpen && q.sort !== 'local' && q.sort !== 'localCpc'),
-)
+).refine((q) => !q.questionGroups || q.groupedQuestions)
 export type CandidateQuery = z.input<typeof CandidateQuery>
 // Only what decides which candidates match, without order and page.
 export const CandidateFilter = CandidateFields.omit({
+  questionGroups: true,
   sort: true,
   desc: true,
   page: true,
@@ -359,15 +405,23 @@ export const CandidateDetail = z.strictObject({
   questions: z.array(Related).max(12),
 })
 export type CandidateDetail = z.infer<typeof CandidateDetail>
+const PageRow = Candidate.extend({ opportunity: z.int().min(0).max(100).nullable() })
 export const CandidatePage = z.strictObject({
   run: RunNumber,
   total: count,
   page: z.int().min(1),
   pageSize: z.int().min(1).max(runLimits.pageSize),
   rows: z
-    .array(Candidate.extend({ opportunity: z.int().min(0).max(100).nullable() }))
+    .array(
+      PageRow.extend({
+        group: QuestionGroup.optional(),
+        variants: z.array(PageRow).max(runLimits.candidates).optional(),
+      }),
+    )
     .max(runLimits.pageSize),
+  groups: QuestionGroups.optional(),
   counts: z.strictObject({
+    excluded: count,
     tabs: z.record(CandidateTab, count),
     sources: z.record(DiscoverySource, count),
     intents: z.record(Intent, count),
@@ -460,12 +514,13 @@ export const FanoutMatrix = z.strictObject({
 export type FanoutMatrix = z.infer<typeof FanoutMatrix>
 
 // Paid expansions. Each kind is one purchase over the existing confirmation path.
-export const RelatedMode = z.enum(['related', 'suggestions', 'ideas'])
+export const RelatedMode = z.enum(['related', 'suggestions', 'ideas', 'questions'])
 export const FanoutModel = z.strictObject({ provider: text(40), model: text(100) })
 // The models discovery asks, with the binding maximum of one request:
 // exactly one standard model per maker (ChatGPT, Gemini), fixed by the
 // installation. There is no model choice.
 export const FanoutModels = z.strictObject({
+  unavailable: z.enum(['connect', 'cloud', 'account']).optional(),
   models: z
     .array(
       FanoutModel.extend({
@@ -490,20 +545,29 @@ export const QuoteDiscovery = z.discriminatedUnion('kind', [
     filter: CandidateQuery.optional(),
     fresh: z.boolean().default(false),
   }),
-  z.strictObject({
-    kind: z.literal('related'),
-    modes: z.array(RelatedMode).min(1).max(3),
-    // Seeds of the run, selected candidates (keys) or every filtered result.
-    // Only one of them. Without any, every seed of the run. A purchase expands
-    // the first runLimits.expansion keywords that are not expanded yet and
-    // names the others in omitted.
-    seeds: z.array(Phrase).min(1).max(runLimits.expansion).optional(),
-    keys: z.array(CandidateKey).min(1).max(runLimits.selection).optional(),
-    filter: CandidateQuery.optional(),
-    // Rows per request. Without a value up to 100, fewer when the run could not
-    // hold more.
-    limit: z.int().min(10).max(1000).optional(),
-  }),
+  z
+    .strictObject({
+      kind: z.literal('related'),
+      supplier: DataSupplier.optional(),
+      // A lower ceiling for a shared selection does not request a fresh delivery.
+      rowCap: z.int().min(10).max(100).optional(),
+      modes: z
+        .array(RelatedMode)
+        .min(1)
+        .max(3)
+        .refine((modes) => !modes.includes('questions') || modes.length === 1),
+      // Seeds of the run, selected candidates (keys) or every filtered result.
+      // Only one of them. Without any, every seed of the run. A purchase expands
+      // the first runLimits.expansion keywords that are not expanded yet and
+      // names the others in omitted.
+      seeds: z.array(Phrase).min(1).max(runLimits.expansion).optional(),
+      keys: z.array(CandidateKey).min(1).max(runLimits.selection).optional(),
+      filter: CandidateQuery.optional(),
+      // Rows per request. Without a value up to 100, fewer when the run could not
+      // hold more.
+      limit: z.int().min(10).max(1000).optional(),
+    })
+    .refine((value) => !value.modes.includes('questions') || (value.limit ?? 100) <= 100),
   z.strictObject({
     kind: z.literal('competitor'),
     domain: MarketDomain,
@@ -570,13 +634,17 @@ export const DiscoveryQuote = z.strictObject({
   // Keywords the purchase expands (related and fanout), in order. Empty for
   // metrics and competitor purchases.
   subjects: z.array(Phrase).max(runLimits.expansion),
+  // Maximum for a valid empty result, for all chargeable requests together.
+  emptyCents: Cents.optional(),
   // Selected keywords this purchase leaves out, with the first of them by name.
   // purchase: one purchase takes no more. run: the research could not store more.
   omitted: z
     .strictObject({
       count: z.int().min(1).max(runLimits.candidates),
-      phrases: z.array(Phrase).max(runLimits.selection),
-      reason: z.enum(['purchase', 'run']),
+      phrases: z.array(text(180)).max(runLimits.selection),
+      reason: z.enum(['purchase', 'run', 'length']),
+      // If both limits apply, the remaining omissions are the purchase limit.
+      lengthCount: count.optional(),
     })
     .nullable()
     .optional(),
@@ -596,7 +664,8 @@ export const DiscoveryQuote = z.strictObject({
   maximumCents: Cents,
   // operator: the installation's own account pays the provider, no wallet charge.
   // wallet: the balance pays at most walletCents and our purchase price stays out.
-  payer: z.enum(['operator', 'wallet']),
+  payer: z.enum(['operator', 'wallet', 'connect']),
+  connect: z.strictObject({ payer: z.string(), availableCents: Cents }).optional(),
   walletCents: Cents,
   externalUsd: DecimalAmount.nullable(),
   eurPerUsd: DecimalAmount.nullable(),
@@ -610,11 +679,26 @@ export const DiscoveryQuote = z.strictObject({
   // balance: the balance does not cover the maximum.
   blocked: z.enum(['budget', 'balance', 'unavailable', 'pending']).nullable(),
   // The limit with the smallest rest that the maximum exceeds, else null.
+  limit: PurchaseLimit.nullable().optional(),
   blocking: DiscoveryLimit.nullable(),
 })
 export type DiscoveryQuote = z.infer<typeof DiscoveryQuote>
 // A read-only price has no order ID. Only a fresh quote can be confirmed.
-export const DiscoveryPreview = DiscoveryQuote.omit({ id: true }).required({ previewId: true })
+export const DiscoveryPreview = DiscoveryQuote.omit({ id: true })
+  .required({ previewId: true })
+  .extend({
+    inProgress: count.optional(),
+    availableRows: count.optional(),
+    comparison: z
+      .strictObject({
+        primary: DataSupplier,
+        seeds: z.array(Phrase).max(runLimits.expansion).optional(),
+        keys: z.array(CandidateKey).max(runLimits.expansion).optional(),
+        rowCap: z.int().min(10).max(100).nullable(),
+        skipped: count,
+      })
+      .optional(),
+  })
 export type DiscoveryPreview = z.infer<typeof DiscoveryPreview>
 export const DiscoveryPrice = z.strictObject({
   kind: z.literal('competitor'),
@@ -625,6 +709,7 @@ export const DiscoveryPrice = z.strictObject({
   priceVersion: z.int().min(1),
   budget: DiscoveryBudget,
   blocked: DiscoveryQuote.shape.blocked,
+  limit: PurchaseLimit.nullable().optional(),
   blocking: DiscoveryLimit.nullable(),
 })
 export type DiscoveryPrice = z.infer<typeof DiscoveryPrice>
@@ -649,6 +734,7 @@ export const DiscoveryOrderState = z.enum([
 ])
 // Reasons of an order with their family. busy was provider before paid_cancel.sql.
 export const discoveryIssueFamily = {
+  ...modelPriceFamily,
   unavailable: 'user',
   busy: 'transient',
   limit: 'user',
@@ -672,6 +758,8 @@ export const DiscoveryOrder = z.strictObject({
   finishedAt: instant.nullable(),
   issue: DiscoveryIssue.nullable(),
   // True while the task runs and this person may stop it. Answered requests stay charged.
+  googleQuestions: z.literal(true).optional(),
+  broaderSeed: Phrase.optional(),
   canCancel: z.boolean().optional(),
   // Requests with stored results and all requests of the order.
   progress: z.strictObject({ done: count, total: count }).optional(),
@@ -756,7 +844,7 @@ export const EditCandidates = z
   .strictObject({
     ...chosen,
     hidden: z.boolean().optional(),
-    topic: Description.nullable().optional(),
+    topic: Description.refine(visibleText, visibleIssue).nullable().optional(),
   })
   .refine((v) => (v.keys === undefined) !== (v.filter === undefined))
   .refine((v) => v.hidden !== undefined || v.topic !== undefined)
@@ -764,7 +852,7 @@ export type EditCandidates = z.input<typeof EditCandidates>
 export const EditedCandidates = z.strictObject({ changed: count, topic: OwnTopic.nullable() })
 // Without keywords the topic starts empty.
 export const AddTopic = z
-  .strictObject({ name: Description, ...chosen })
+  .strictObject({ name: Description.refine(visibleText, visibleIssue), ...chosen })
   .refine((v) => v.keys === undefined || v.filter === undefined)
 export type AddTopic = z.input<typeof AddTopic>
 
@@ -778,6 +866,11 @@ export const StartQuery = z.strictObject({
   page: PageAddress.nullable(),
 })
 export type StartQuery = z.infer<typeof StartQuery>
+export const StartMarket = z.strictObject({
+  market: Preferences.shape.market,
+  language: DiscoveryLanguage,
+})
+export type StartMarket = z.infer<typeof StartMarket>
 export const SearchConsoleStarts = z.strictObject({
   // none: no Search Console data for this website (not connected, not loaded or no access).
   source: z.enum(['search_console', 'none']),
@@ -786,6 +879,7 @@ export const SearchConsoleStarts = z.strictObject({
   queries: count,
   top: z.array(StartQuery).max(25),
   near: z.array(StartQuery).max(25),
+  untracked: z.array(StartQuery).max(25).optional(),
 })
 export type SearchConsoleStarts = z.infer<typeof SearchConsoleStarts>
 

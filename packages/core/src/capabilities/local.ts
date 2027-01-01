@@ -1,3 +1,4 @@
+import { answer } from './model-orders.ts'
 import { instant } from '@crawlfoundry/contracts/agent/common'
 import {
   LocalCompared,
@@ -461,7 +462,7 @@ export const local = area(
       ...localPurchases,
       ...tools,
     ],
-    rest,
+    rest: [...rest, answer],
     through: ({ db, actor, site }) => dataDays.lastMeasured(db, actor, site.id, 'local'),
   },
 )

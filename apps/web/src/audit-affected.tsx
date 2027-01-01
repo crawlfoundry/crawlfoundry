@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { Rule, ProofValue } from '@crawlfoundry/contracts/evidence'
+import { pageAddress, type Rule, type ProofValue } from '@crawlfoundry/contracts/evidence'
 import type { UrlId } from '@crawlfoundry/contracts/access'
 import type { FindingPage } from '@crawlfoundry/contracts/reader'
 import { Button, Check, DataTable, Panel, type Column, State } from '@crawlfoundry/ui'
@@ -15,7 +15,8 @@ import { AuditExport } from './audit-export.tsx'
 
 type Props = { result: FindingPage; rule: Rule; embedded?: boolean }
 
-export function AffectedUrls({ result, rule, embedded = false }: Props) {
+// `waits`: the next rows are on their way and the shown ones stay until then.
+export function AffectedUrls({ result, rule, waits, embedded = false }: Props & { waits: boolean }) {
   const { search, site, t, openSite } = usePage()
   const run = result.run.summary
   const to = (cursor?: string) =>
@@ -40,12 +41,12 @@ export function AffectedUrls({ result, rule, embedded = false }: Props) {
         </div>
       )}
       <Panel
-        title={t('auAffectedUrls') + ' · ' + result.total}
-        className="audit-table audit-affected"
+        title={<span title={t('auAffectedScope')}>{t('auAffectedUrls') + ' · ' + result.total}</span>}
+        className={'audit-table audit-affected' + (embedded ? ' af-board' : '')}
         tools={
           embedded ? (
             <Button
-              variant="link"
+              icon="list"
               onClick={() =>
                 openSite(site, '/audit', {
                   ansicht: 'urls',
@@ -76,11 +77,12 @@ export function AffectedUrls({ result, rule, embedded = false }: Props) {
           <div className="toolbar audit-pagination">
             {search.cursor && <Button onClick={() => to()}>{t('firstPage')}</Button>}
             {result.nextCursor && (
-              <Button onClick={() => to(result.nextCursor ?? undefined)}>{t('next')}</Button>
+              <Button disabled={waits} onClick={() => to(result.nextCursor ?? undefined)}>
+                {t('next')}
+              </Button>
             )}
           </div>
         )}
-        <p className="audit-foot sub">{t('auAffectedScope')}</p>
       </Panel>
     </>
   )
@@ -97,7 +99,8 @@ function AffectedTable({ result, rule, embedded }: Props) {
     site.indicators?.search && site.latest?.auditId === run.auditId ? run : undefined,
   )
   const report = searchData.stale ? null : searchData.report
-  const { error, action } = useFindingActions(run.auditId, true, result.run.ruleVersion)
+  const version = result.run.normalization === 1 ? result.run.ruleVersion : null
+  const { error, action } = useFindingActions(run.auditId, true, version)
   const [picked, select] = useState<UrlId[]>([])
   const selected = rows.filter((row) => picked.includes(row.urlId))
   const columns: Column<ProofValue>[] = [
@@ -108,7 +111,7 @@ function AffectedTable({ result, rule, embedded }: Props) {
       display: (row) => (
         <div className="audit-picked-url">
           <Check
-            label={t('auSelect') + ' · ' + row.path}
+            label={t('auSelect') + ' · ' + pageAddress(row)}
             hiddenLabel
             checked={picked.includes(row.urlId)}
             change={(on) =>
@@ -119,7 +122,8 @@ function AffectedTable({ result, rule, embedded }: Props) {
             <Button
               variant="link"
               className="audit-url"
-              aria-label={t('inspectPage') + ' · ' + row.path}
+              title={pageAddress(row)}
+              aria-label={t('inspectPage') + ' · ' + pageAddress(row)}
               onClick={() =>
                 openSite(site, '/audit', {
                   ansicht: 'urls',
@@ -130,9 +134,12 @@ function AffectedTable({ result, rule, embedded }: Props) {
                 })
               }
             >
-              <bdi>{row.path}</bdi>
+              <bdi>{pageAddress(row)}</bdi>
             </Button>
-            {embedded && titles.get(row.urlId) && <bdi className="sub">{titles.get(row.urlId)}</bdi>}
+            {/* The titles arrive after the rows and must not push them apart. */}
+            {embedded && rule !== 'title_missing' && (
+              <bdi className="sub audit-line">{titles.get(row.urlId) ?? '\u00a0'}</bdi>
+            )}
             {row.requested && row.requested !== row.path && (
               <span className="sub">
                 {t('requestedPath')} <bdi>{row.requested}</bdi>
@@ -173,8 +180,14 @@ function AffectedTable({ result, rule, embedded }: Props) {
     columns.push({
       id: 'clicks',
       title: t('auSearchClicks'),
+      header: (
+        <span title={t('auClickScope', { range: range(t, locale, report.current.period) })}>
+          {t('auSearchClicks')}
+        </span>
+      ),
       numeric: true,
-      display: (row) => searchData.values(row.path).row?.clicks.toLocaleString(locale) ?? '–',
+      display: (row) =>
+        row.host ? '–' : (searchData.values(row.path).row?.clicks.toLocaleString(locale) ?? '–'),
     })
   if (!embedded && rule === 'http_error')
     columns.push(
@@ -198,7 +211,8 @@ function AffectedTable({ result, rule, embedded }: Props) {
   return (
     <>
       {error}
-      {labels.status && !labels.data && <div className="audit-foot">{labels.status}</div>}
+      {/* Titles on their way have their line in every row. A block here would move the rows twice. */}
+      {labels.failed && <div className="audit-foot">{labels.status}</div>}
       <div className="toolbar audit-picked-tools">
         <Check
           label={t('auPickPage')}
@@ -210,7 +224,7 @@ function AffectedTable({ result, rule, embedded }: Props) {
             <span className="sub">{t('auSelected', { count: selected.length })}</span>
             <AuditExport key={picked.join()} result={run} affected={rule} picked={picked} />
             <SelectionGuide rows={selected} selection />
-            <InspectionPicker rows={selected} auditId={run.auditId} />
+            <InspectionPicker rows={selected.filter((row) => !row.host)} auditId={run.auditId} />
             {(result.nextCursor || search.cursor) && <span className="sub">{t('auPageOnly')}</span>}
           </>
         )}
@@ -222,11 +236,6 @@ function AffectedTable({ result, rule, embedded }: Props) {
         columns={columns}
         empty={null}
       />
-      {report && (
-        <p className="audit-foot sub">
-          {t('auClickScope', { range: range(t, locale, report.current.period) })}
-        </p>
-      )}
     </>
   )
 }

@@ -1,5 +1,6 @@
 // The lasting link between one installation and the paying organization in the
 // Cloud. The one-day pairings of connect.ts stay readable as history.
+import { ModelTextReason } from './reason-enum.ts'
 import { z } from 'zod'
 import {
   ConnectAgentCall,
@@ -8,7 +9,11 @@ import {
   ConnectAgentReply,
 } from './connect.ts'
 import { CreditTariff } from './supplier-contract.ts'
+import { NotificationEvent } from './automation.ts'
+import { InvitationReceipt, MailAddress, MailHost, ResetCode } from './mail.ts'
+import { HandoverCode } from './site-transfer.ts'
 import { TrackingQuery } from './connect-tracking.ts'
+import { Preferences } from './settings.ts'
 
 const id = z.uuid().toLowerCase()
 const hash = z.string().regex(/^[0-9a-f]{64}$/)
@@ -151,20 +156,161 @@ export const ConnectMailReply = z.discriminatedUnion('state', [
 ])
 export type ConnectMailReply = z.infer<typeof ConnectMailReply>
 
+export const QuestionPlatform = z.enum(['google', 'chat_gpt'])
+export type QuestionPlatform = z.infer<typeof QuestionPlatform>
+export const QuestionMarket = Preferences.pick({ market: true, language: true }).extend({
+  platforms: z.array(QuestionPlatform).min(1).max(2),
+})
+export type QuestionMarket = z.infer<typeof QuestionMarket>
+export const QuestionSourceQuery = z.strictObject({
+  ai: z.boolean().optional().describe('Include AI markets. Requires AI visibility read access.'),
+})
+export const QuestionSources = z.strictObject({
+  aiUnavailable: z.enum(['not_configured', 'unavailable']).optional(),
+  googleQuestions: z.boolean(),
+  aiMarkets: z
+    .array(QuestionMarket)
+    .max(Preferences.shape.market.options.length * Preferences.shape.language.options.length),
+})
+export type QuestionSources = z.infer<typeof QuestionSources>
+export const ConnectMailTemplate = z.enum([
+  'code',
+  'reset',
+  'address',
+  'known',
+  'taken',
+  'changed',
+  'resetAsked',
+  'test',
+])
+export type ConnectMailTemplate = z.infer<typeof ConnectMailTemplate>
+// Older clients validate the account list strictly. Negotiate links separately.
+export const LinkTemplate = z.enum(['invite', 'handover', 'received'])
+export const AlertTemplate = z.enum(['alert', 'digest'])
+export const AlertContent = z.strictObject({
+  type: NotificationEvent,
+  domain: z
+    .string()
+    .regex(/^[a-z0-9.-]+$/)
+    .pipe(MailHost)
+    .refine(
+      (host) => /\.[a-z][a-z0-9-]+$/.test(host) && host.split('.').every((part) => part.length <= 63),
+    ),
+  count: z.int().positive().max(2147483647),
+  originHash: hash.optional(),
+})
+export { ReportConsent } from './mail.ts'
+export const ReportTarget = z.strictObject({
+  organization: id,
+  domain: AlertContent.shape.domain.refine((value) => value.length <= 100),
+  originHash: hash,
+  to: MailAddress,
+})
+export type ReportTarget = z.infer<typeof ReportTarget>
+export const ReportReceipt = z.enum(['missing', 'sent', 'rejected', 'unclear'])
+export const ReportOffer = z.strictObject({
+  templates: z
+    .tuple([z.literal('confirm'), z.literal('report')])
+    .or(z.tuple([]))
+    .default([]),
+})
+export const ConnectMailKinds = z.strictObject({
+  templates: z.array(AlertTemplate).max(2),
+  limits: z.strictObject({
+    accounts: z.int().nonnegative(),
+    alerts: z.int().nonnegative().optional(),
+    invitations: z.int().nonnegative(),
+    notices: z.int().nonnegative(),
+  }),
+})
+export const DeliveryTemplate = z.enum([
+  ...ConnectMailTemplate.options,
+  ...LinkTemplate.options,
+  ...AlertTemplate.options,
+])
+export type DeliveryTemplate = z.infer<typeof DeliveryTemplate>
+export const OriginOffer = z.strictObject({
+  verified: z.boolean(),
+  templates: z.array(LinkTemplate).max(3),
+})
+export const OriginProof = z.strictObject({ signature: z.base64url().length(86) })
+export const originPath = '/.well-known/crawl-foundry-origin'
+const delivery = z.strictObject({
+  action: z.literal('mail-send'),
+  event: id,
+  to: z.string().trim().pipe(MailAddress),
+  language: ConnectMail.shape.language,
+})
+const withCode = ConnectMailTemplate.extract(['code', 'reset', 'address'])
+const linked = delivery.extend({ originHash: hash })
+const customer = delivery.extend(ReportTarget.shape)
+export const ConnectMailSend = z.discriminatedUnion('template', [
+  customer.extend({ template: z.literal('confirm') }),
+  customer.extend({
+    template: z.literal('report'),
+    linkId: z.string().regex(/^[A-Za-z0-9_-]{12}$/),
+    token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  }),
+  delivery.extend({ ...AlertContent.shape, template: z.literal('alert'), count: z.literal(1) }),
+  delivery.extend({ ...AlertContent.shape, template: z.literal('digest') }),
+  linked.extend({ template: z.literal('invite'), token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }),
+  linked.extend({ template: z.literal('handover'), token: HandoverCode }),
+  linked.extend({ template: z.literal('received') }),
+  delivery.extend({ template: z.literal('reset'), code: ResetCode }),
+  delivery.extend({ template: withCode.exclude(['reset']), code: z.string().regex(/^\d{6}$/) }),
+  delivery.extend({ template: ConnectMailTemplate.exclude(withCode.options) }),
+])
+export type ConnectMailSend = z.infer<typeof ConnectMailSend>
+export const ConnectMailSendReply = z.discriminatedUnion('state', [
+  z.strictObject({ state: z.literal('unclear') }),
+  z.strictObject({ state: z.literal('pending') }),
+  z.strictObject({ state: z.literal('sent') }),
+  z.strictObject({
+    state: z.literal('refused'),
+    reason: z
+      .enum(['blocked', 'limit', 'recipient_limit', 'paused', 'unavailable', 'confirmation_pending'])
+      .optional(),
+  }),
+])
+export type ConnectMailSendReply = z.infer<typeof ConnectMailSendReply>
+export const ConnectMailReady = z.strictObject({
+  ready: z.boolean(),
+  templates: z.array(ConnectMailTemplate).max(ConnectMailTemplate.options.length),
+})
+export type ConnectMailReady = z.infer<typeof ConnectMailReady>
+
 export const LinkCall = z.discriminatedUnion('action', [
-  z.strictObject({ action: z.literal('status'), confirmedEpoch: z.boolean().optional() }),
+  z.strictObject({
+    action: z.literal('status'),
+    confirmedEpoch: z.boolean().optional(),
+    catalogue: z.literal(2).optional(),
+  }),
   // Its own call, because neither side accepts a field it does not know. A relay
   // from before answers 400, an installation from before never asks.
   z.strictObject({ action: z.literal('uses') }),
   z.strictObject({ action: z.literal('ranking') }),
-  z.strictObject({ action: z.literal('agent-models') }),
+  z.strictObject({ action: z.literal('agent-models'), files: z.literal(true).optional() }),
+  z.strictObject({ action: z.literal('question-sources'), ai: z.boolean() }),
+  z.strictObject({ action: z.literal('question-model') }),
   ConnectAgentCall.options[1], // agent-turn
-  z.strictObject({ action: z.literal('mail-ready') }),
+  z.strictObject({ action: z.literal('mail-kinds') }),
+  z.strictObject({ action: z.literal('mail-reports') }),
+  ReportTarget.extend({ action: z.literal('mail-consent') }),
+  z.strictObject({ action: z.literal('mail-receipt'), event: id }),
+  // Without negotiation the original clients require a bare boolean.
+  z.strictObject({ action: z.literal('mail-ready'), templates: z.literal(true).optional() }),
+  z.strictObject({ action: z.literal('origin'), origin }),
+  z.strictObject({ action: z.literal('mail-answer'), receipt: InvitationReceipt }),
+  ConnectMailSend,
   z.strictObject({ action: z.literal('tracking'), query: TrackingQuery }),
   ConnectMail,
   z.strictObject({ action: z.literal('rotate'), publicKey }),
   z.strictObject({ action: z.literal('leave') }),
-  z.strictObject({ action: z.literal('price'), usd: z.array(usd).min(1).max(50) }),
+  z.strictObject({
+    action: z.literal('price'),
+    usd: z.array(usd).min(1).max(50),
+    knowledgeParts: z.literal(50).optional(),
+  }),
   z.strictObject({
     action: z.literal('open'),
     operation,
@@ -182,12 +328,19 @@ export const LinkCall = z.discriminatedUnion('action', [
     part,
     path: z.string().max(100),
     body: z.unknown(),
+    reasons: z.literal(true).optional(),
   }),
-  z.strictObject({ action: z.literal('fetch'), operation, part }),
+  // Without `reasons` the reply of a failed part stays as older clients know it.
+  z.strictObject({
+    action: z.literal('fetch'),
+    operation,
+    part,
+    reasons: z.literal(true).optional(),
+  }),
   // A finished supplier task of this order. Free, as often as needed.
   z.strictObject({ action: z.literal('read'), operation, part, task: z.guid().toLowerCase() }),
   // Everything is stored. The relay books the real price and removes its copy.
-  z.strictObject({ action: z.literal('close'), operation }),
+  z.strictObject({ action: z.literal('close'), operation, savedQuestion: z.literal(true).optional() }),
 ])
 export type LinkCall = z.infer<typeof LinkCall>
 export const LinkStatus = z.strictObject({
@@ -267,6 +420,7 @@ export const RefusalReason = z.enum([
 export type RefusalReason = z.infer<typeof RefusalReason>
 const refused = z.strictObject({ state: z.literal('refused'), reason: RefusalReason })
 export const PriceReply = z.strictObject({
+  knowledgeParts: z.literal(50).optional(),
   priceVersion: z.int().positive(),
   maximumCents: z.array(z.int().nonnegative()),
   expiresAt: z.int().positive(),
@@ -281,7 +435,12 @@ export const PartReply = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('pending') }),
   // Nothing was delivered, so this part costs nothing.
   // `free`: the supplier charged nothing either, so the same request may be sent again.
-  z.strictObject({ state: z.enum(['failed', 'lost']), free: z.literal(true).optional() }),
+  z.strictObject({
+    state: z.literal('failed'),
+    free: z.literal(true).optional(),
+    reason: ModelTextReason.optional(),
+  }),
+  z.strictObject({ state: z.literal('lost'), free: z.literal(true).optional() }),
   refused,
 ])
 export type PartReply = z.infer<typeof PartReply>

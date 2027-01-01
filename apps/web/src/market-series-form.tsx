@@ -87,13 +87,58 @@ export function SeriesForm({
     !offers.isError
   )
     return (
-      <>
-        <SeriesReview plan={quote} busy={busy} confirm={() => start(quote)} />
-        <Button variant="ghost" disabled={busy} onClick={() => preview(undefined)}>
-          {t('back')}
-        </Button>
-      </>
+      <SeriesReview
+        plan={quote}
+        busy={busy}
+        confirm={() => start(quote)}
+        back={() => preview(undefined)}
+      />
     )
+  const fields = () => (
+    <fieldset className="ko-options" disabled={disabled} onChange={dismiss}>
+      <legend className="sr">{t('dsNew')}</legend>
+      <div className="rc-inputs">
+        <div className="field">
+          <span>{t('rcCadence')}</span>
+          <Select<MarketSeries['cadence']>
+            label={t('rcCadence')}
+            value={cadence}
+            options={[
+              { value: 'weekly', label: t('rcWeekly') },
+              { value: 'monthly', label: t('rcMonthly') },
+            ]}
+            change={frequency}
+          />
+        </div>
+        <div className="field">
+          <span>{t('rcRuns')}</span>
+          <Select<string>
+            label={t('rcRuns')}
+            value={runs}
+            options={Array.from({ length: 11 }, (_, i) => ({
+              value: String(i + 2),
+              label: String(i + 2),
+            }))}
+            change={count}
+          />
+        </div>
+      </div>
+      {max !== undefined && <MarketRows max={max} value={rows} change={limit} disabled={disabled} />}
+      <Check
+        label={t('rcLater')}
+        checked={date !== null}
+        change={(later) => schedule(later ? '' : null)}
+      />
+      {date === null ? (
+        <span className="sub">{t('rcNow')}</span>
+      ) : (
+        <>
+          <Field type="datetime-local" label={t('rcStart')} value={date} change={schedule} />
+          {!validTime && <Notice tone="amber" title={t('dsDateInvalid')} />}
+        </>
+      )}
+    </fieldset>
+  )
   return (
     <>
       <SeriesTarget {...target} />
@@ -110,51 +155,7 @@ export function SeriesForm({
         <>
           <p>{t('dsIntro')}</p>
           {previous && <Notice tone="amber" title={t('dsReplace')} />}
-          <fieldset className="ko-options" disabled={disabled} onChange={dismiss}>
-            <legend className="sr">{t('dsNew')}</legend>
-            <div className="rc-inputs">
-              <div className="field">
-                <span>{t('rcCadence')}</span>
-                <Select<MarketSeries['cadence']>
-                  label={t('rcCadence')}
-                  value={cadence}
-                  options={[
-                    { value: 'weekly', label: t('rcWeekly') },
-                    { value: 'monthly', label: t('rcMonthly') },
-                  ]}
-                  change={frequency}
-                />
-              </div>
-              <div className="field">
-                <span>{t('rcRuns')}</span>
-                <Select<string>
-                  label={t('rcRuns')}
-                  value={runs}
-                  options={Array.from({ length: 11 }, (_, i) => ({
-                    value: String(i + 2),
-                    label: String(i + 2),
-                  }))}
-                  change={count}
-                />
-              </div>
-            </div>
-            {max !== undefined && (
-              <MarketRows max={max} value={rows} change={limit} disabled={disabled} />
-            )}
-            <Check
-              label={t('rcLater')}
-              checked={date !== null}
-              change={(later) => schedule(later ? '' : null)}
-            />
-            {date === null ? (
-              <span className="sub">{t('rcNow')}</span>
-            ) : (
-              <>
-                <Field type="datetime-local" label={t('rcStart')} value={date} change={schedule} />
-                {!validTime && <Notice tone="amber" title={t('dsDateInvalid')} />}
-              </>
-            )}
-          </fieldset>
+          {fields()}
           {!!error && (
             <Notice
               alert
@@ -168,6 +169,13 @@ export function SeriesForm({
               )}
             />
           )}
+        </>
+      )}
+      <div className="actions end">
+        <Button disabled={disabled} onClick={cancel}>
+          {t('cancel')}
+        </Button>
+        {source && !source.unavailable && !offers.isError && (
           <Button
             disabled={disabled || invalid || offers.isFetching}
             icon={checking ? 'loading' : 'check'}
@@ -175,11 +183,8 @@ export function SeriesForm({
           >
             {t('dsPreview')}
           </Button>
-        </>
-      )}
-      <Button variant="ghost" disabled={disabled} onClick={cancel}>
-        {t('cancel')}
-      </Button>
+        )}
+      </div>
     </>
   )
 }

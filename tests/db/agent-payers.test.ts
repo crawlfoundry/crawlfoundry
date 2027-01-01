@@ -2,11 +2,14 @@
 // A budget is agreed for one of them and works for no other.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { Checks } from '@crawlfoundry/contracts/agent/ai-visibility'
+import { PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
 import { keywordSource } from '@crawlfoundry/core/dataforseo'
 import { agentConnections, connectionBudgets, offerExamples } from '@crawlfoundry/core'
 import { budgetOf } from '../agent.ts'
 import { buying, hiddenAmounts, hosted, sampled, selfHosted, supplierAmounts } from '../purchases.ts'
 import { linkedInstallation } from './connect-linked-fixture.ts'
+import { playedSupplier } from './market-channel-fixture.ts'
 import { supplier } from './market-dispatch-fixture.ts'
 
 await test('an installation with its own account sees the invoice in US dollars', async () => {
@@ -57,6 +60,10 @@ await test('an installation with its own account sees the invoice in US dollars'
     rights: { team: ['read'], sites: ['read'], keywords: ['read'] },
   })
   assert.deepEqual(await supplierAmounts(t.server, org, reader, run), hiddenAmounts)
+  const otherArea = await t.server.connect('mcp', {
+    rights: { team: ['read'], sites: ['read'], keywords: ['read'], audit: ['read', 'buy'] },
+  })
+  assert.deepEqual(await supplierAmounts(t.server, org, otherArea, run), hiddenAmounts)
 })
 
 await test('with example data the balance pays until a real account is entered', async () => {
@@ -80,6 +87,8 @@ await test('with example data the balance pays until a real account is entered',
     payer: 'wallet',
   })
 
+  const records = await t.server.call(program, 'sites_my_records', { view: 'budget' })
+  assert.partialDeepStrictEqual(records.body.data, { budget: { state: 'active' } })
   // The operator entered an account. The invoice of a supplier is no longer covered.
   offerExamples(t.app, () => false)
   const state = async () => {
@@ -95,6 +104,63 @@ await test('with example data the balance pays until a real account is entered',
     state: 'waiting_approval',
     reason: 'payer_changed',
   })
+})
+
+await test('AI checks follow the agreed payer and stay visible only to the client', async () => {
+  await using resources = new AsyncDisposableStack()
+  const sample = await sampled(resources)
+  const t = await buying(resources, {
+    ...sample,
+    options: { providers: { ...sample.options.providers, marketSupplier: playedSupplier(sample) } },
+  })
+  const { org, a, b, customerB } = t.fixture
+  const program = await t.server.connect('mcp')
+  const price = async (topic: string) =>
+    t.data(
+      PurchasePreview,
+      await t.server.call(program, 'ai_preview', {
+        action: 'topic',
+        topic,
+        rows: 20,
+        market: 'DE',
+        language: 'de',
+      }),
+    )
+  await t.agree(program, { groups: ['keywords'] })
+  assert.partialDeepStrictEqual(await price('Rosen'), {
+    state: 'needs_approval',
+    reason: 'not_included',
+  })
+  await t.agree(program, { groups: ['ai_visibility'] })
+  const budget = await t.server.call(program, 'sites_my_records', { view: 'budget' })
+  assert.partialDeepStrictEqual(budget.body.data, { budget: { state: 'active', payer: 'wallet' } })
+  const offer = await price('Rosen')
+  assert.partialDeepStrictEqual(offer, { state: 'ready', payer: 'wallet', supplierUsd: null })
+  assert.equal((await t.confirm(program, offer.previewId)).state, 'accepted')
+
+  const list = await t.server.call(program, 'ai_checks_get', {})
+  const visible = t.data(Checks, list)
+  assert.equal(visible.items.length, 1)
+  assert.equal(visible.items[0]?.about, 'Rosen')
+  const grouped = await t.server.connect('mcp', { whole: true })
+  for (const scope of [{ site: a }, { websiteId: a }])
+    assert.deepEqual(t.data(Checks, await t.server.call(grouped, 'ai_checks_get', scope)), visible)
+  const path = `/api/v1/organizations/${org}/ai-checks`
+  const api = await t.server.connect('api')
+  for (const suffix of ['', `?websiteId=${a}`])
+    assert.deepEqual(t.data(Checks, await t.server.rest(api, 'GET', path + suffix)), visible)
+  const other = await t.server.connect('api', { customer: customerB, sites: [b] })
+  assert.deepEqual(t.data(Checks, await t.server.rest(other, 'GET', path)).items, [])
+  assert.equal((await t.server.rest(other, 'GET', path + `?websiteId=${a}`)).status, 404)
+
+  offerExamples(t.app, () => false)
+  const changed = await price('Tulpen')
+  assert.partialDeepStrictEqual(changed, {
+    state: 'needs_approval',
+    payer: 'supplier',
+    reason: 'payer_changed',
+  })
+  assert.equal((await t.confirm(program, changed.previewId)).state, 'waiting_approval')
 })
 
 await test('an installation that buys through Connect pays from there', async () => {

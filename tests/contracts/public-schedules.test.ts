@@ -168,9 +168,16 @@ await test('A finite public audit series requires matching operator and interact
       assert.deepEqual(grant.received, ['/robots.txt', verificationPath])
       await Promise.all([tick(), tick()])
       assert.equal((await state(id))?.state, 'queued')
-      // A series without a selection keeps the original slot input.
+      // The same series before the file option kept the original slot input.
+      const legacy = await pg.query(
+        `SELECT jobs.slot_input(jsonb_populate_record(NULL::app.public_https_schedule,
+          to_jsonb(p)||'{"assets":false}'::jsonb)) AS input
+         FROM app.public_https_schedule p WHERE approval_id=$1`,
+        [input.approvalId],
+      )
+      assert.deepEqual(legacy.rows, [{ input: { mode: 'http', pageLimit: 2 } }])
       assert.deepEqual((await pg.query('SELECT input FROM jobs.operation WHERE id=$1', [id])).rows, [
-        { input: { mode: 'http', pageLimit: 2 } },
+        { input: { mode: 'http', pageLimit: 2, assets: true } },
       ])
       assert.equal(
         (await pg.query("SELECT FROM pgboss.job WHERE name='audit-v1' AND id=$1", [id])).rowCount,
@@ -315,7 +322,7 @@ await test('A finite public audit series requires matching operator and interact
             [id, next.approvalId],
           )
         ).rows,
-        [{ input: { mode: 'http', pageLimit: 3, sitemap: true, scope } }],
+        [{ input: { mode: 'http', pageLimit: 3, sitemap: true, scope, assets: true } }],
       )
       await processAudit(worker, samples(undefined, current.fetch), id)
       const fetched = current.received.slice(2)

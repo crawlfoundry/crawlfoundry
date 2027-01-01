@@ -8,12 +8,15 @@ import {
   Segments,
   Select,
   usePageFit,
+  ToolButton,
   type HeaderTabs,
+  pageScroller,
 } from '@crawlfoundry/ui'
 import {
   type Filter,
   type KeywordId,
   type KeywordList,
+  eligibleKeywords,
   type KeywordRow,
   type KeywordStatus,
   type Library,
@@ -22,7 +25,7 @@ import {
 import { usePage, type Search } from './context.ts'
 import { useLibrary } from './keyword-library-query.ts'
 import { ResultPanel, useCommand } from './feature-state.tsx'
-import { AddKeywords } from './keyword-dialogs.tsx'
+import { AddKeywords } from './keyword-add.tsx'
 import { SelectionActions } from './keyword-library-actions.tsx'
 import { useKeywordOrders } from './keyword-orders.tsx'
 import { PricedOrder } from './keyword-library-price.tsx'
@@ -43,6 +46,7 @@ import {
   type ListChangeEvent,
   type ListStart,
 } from './keyword-lists-dialogs.tsx'
+import { manyAddress } from './rankings-data.ts'
 import { MatrixView } from './keyword-library-matrix.tsx'
 import { ColumnsDialog } from './keyword-library-columns.tsx'
 import { KeywordBoard } from './keyword-library-board.tsx'
@@ -391,14 +395,12 @@ function Contents({ base }: { base: Library }) {
     if (mode === 'topics')
       return (
         <MatrixView
-          axis="status"
-          changeAxis={() => undefined}
           filter={scope}
-          onDrillDown={(topic, _axis, column) =>
+          onDrillDown={(topic, column) =>
             navigate({
               kbMode: undefined,
               page: undefined,
-              kbTopic: topic ?? '~',
+              kbTopic: manyAddress([topic]),
               kbStatus: column ?? undefined,
             })
           }
@@ -420,12 +422,7 @@ function Contents({ base }: { base: Library }) {
               enrich={
                 canEdit &&
                 unmeasuredRows.length > 0 && (
-                  <PricedOrder
-                    status={orders}
-                    rows={unmeasuredRows}
-                    disabled={inline.pending}
-                    label={t('klEnrichCount', { count: n(unmeasuredRows.length) })}
-                  />
+                  <PricedOrder status={orders} rows={unmeasuredRows} disabled={inline.pending} matrix />
                 )
               }
               table={
@@ -453,7 +450,6 @@ function Contents({ base }: { base: Library }) {
   const activeList = lists.find((l) => l.name === filter.list)
   const tabs = withRoom(useModeTabs(), orders.figures)
   function renderHeader() {
-    // One primary action at a time: buying figures wins while the page lacks them.
     // The chosen town comes first, its missing values are what the table is open for.
     const buyLocal = town.buy && !town.loading && !selectedCount && mode === 'table'
     const enrich = canEdit && missingOnPage.length > 0 && !selectedCount && mode === 'table' && !buyLocal
@@ -463,6 +459,7 @@ function Contents({ base }: { base: Library }) {
         tabs={tabs}
         actions={
           <>
+            {/* What comes and goes or still gets its price stands first, so nothing beside it moves. */}
             <OrderStatus status={orders} />
             <TownLoad
               town={town}
@@ -476,34 +473,36 @@ function Contents({ base }: { base: Library }) {
               }
             />
             {enrich && (
-              <span className="kl-enrich" title={t('klEnrichHint', { count: n(missingOnPage.length) })}>
-                <PricedOrder status={orders} rows={missingOnPage} disabled={inline.pending} />
+              <span
+                className="kl-enrich"
+                title={t('klEnrichHint', {
+                  count: n(eligibleKeywords(missingOnPage, 'metrics').eligible.length),
+                })}
+              >
+                <PricedOrder
+                  head="icon"
+                  status={orders}
+                  rows={missingOnPage}
+                  disabled={inline.pending}
+                />
               </span>
             )}
-            <Button
-              variant="ghost"
-              icon="tag"
-              className="icon-only"
-              aria-label={t('klTagsManage')}
-              title={t('klTagsManage')}
-              onClick={() => open({ kind: 'tags' })}
-            />
             {exportScope && <ExportButton {...exportScope} picked={chosen} />}
-            {canEdit && (
-              <Button
-                {...(enrich ||
-                buyLocal ||
-                selectedCount ||
-                (base.total === 0 && !filtered && !filter.list)
-                  ? {}
-                  : { variant: 'primary' as const })}
-                icon="plus"
-                onClick={() => open({ kind: 'add' })}
-              >
-                {t('klAddKeywords')}
-              </Button>
-            )}
+            <ToolButton icon="tag" label={t('klTagsManage')} onClick={() => open({ kind: 'tags' })} />
           </>
+        }
+        main={
+          canEdit && (
+            <Button
+              {...(selectedCount || (base.total === 0 && !filtered && !filter.list)
+                ? {}
+                : { variant: 'primary' as const })}
+              icon="plus"
+              onClick={() => open({ kind: 'add' })}
+            >
+              {t('klAddKeywords')}
+            </Button>
+          )
         }
       />
     )
@@ -781,7 +780,7 @@ function useFillWindow() {
       }
       below = Math.min(64, below)
       node.style.minHeight =
-        Math.max(360, window.innerHeight - (box.top + window.scrollY) - below) + 'px'
+        Math.max(360, window.innerHeight - (box.top + pageScroller().scrollTop) - below) + 'px'
     }
     measure()
     window.addEventListener('resize', measure)

@@ -34,7 +34,7 @@ await test('shared values form one group, unrelated phrases never do', async (su
       assert.equal(await phrase(text), base, text)
     for (const [a, b] of [
       ['arzt mit termin', 'arzt ohne termin'],
-      ['bmw e46', 'bmw e64'],
+      ['wfx e46', 'wfx e64'],
       ['c', 'c++'],
       ['c++', 'c#'],
       ['iphoneケース', 'iphone'],

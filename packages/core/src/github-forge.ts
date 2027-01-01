@@ -1,3 +1,4 @@
+import type { ProjectHint } from '@crawlfoundry/contracts/repository'
 import type { RepositoryFiles, RepositoryListing } from '@crawlfoundry/contracts/repository-source'
 import { z } from 'zod'
 import { digest } from './digest.ts'
@@ -20,8 +21,9 @@ import {
   deployment,
   gitCommit,
   latestVercelPreview,
+  detectProject,
   listFiles,
-  patchDigest,
+  inspectedPatch,
   readFiles,
   tip,
   type Checks,
@@ -55,11 +57,18 @@ export {
   type GithubGrant,
 } from './github-app.ts'
 
+export const MergeMethod = z.enum(['merge', 'squash', 'rebase'])
+export const MergeBlock = z.enum(['merge_unreadable', 'merge_restricted'])
+export const MergePolicy = z.union([MergeMethod, MergeBlock])
+type Method = z.infer<typeof MergeMethod>
+type Policy = z.infer<typeof MergePolicy>
+
 const Change = z.object({
   runId: z.uuid(),
   operationKey: z.uuid(),
   expiresAt: id,
   action: z.enum(['draft', 'merge']),
+  mergeMethod: MergeMethod.optional(),
   base: sha,
   head: sha,
   diffDigest: z.string().regex(/^[a-f0-9]{64}$/),
@@ -73,11 +82,15 @@ export { Change as GithubChange, Proposal as GithubProposalSchema }
 export type ApprovedChange = Readonly<z.infer<typeof Change>>
 type Deployment = Readonly<{ url: string; head: string; deploymentId: number }> | null
 type Effect = Readonly<{
+  reason?: z.infer<typeof MergeBlock> | undefined
   status: 'applied' | 'blocked' | 'acceptance_unknown'
   pullNumber: number | null
   mergeCommit: string | null
 }>
 type Inspection = Readonly<{
+  mergePolicy?: Policy | undefined
+  before?: RepositoryFiles | undefined
+  files?: RepositoryFiles | undefined
   quarantined?: true
   base: string
   head: string
@@ -96,6 +109,7 @@ export type PullStatus = Readonly<{
 }>
 export type GithubForge = Readonly<{
   verifyInstallation(connection: GithubConnection, grant: GithubGrant): Promise<void>
+  detectProject?(connection: GithubConnection, signal?: AbortSignal): Promise<ProjectHint | null>
   readVersion(connection: GithubConnection): Promise<string>
   listFiles(connection: GithubConnection, signal?: AbortSignal): Promise<RepositoryListing>
   readFiles(
@@ -132,6 +146,9 @@ const Pull = z.object({
   state: z.enum(['open', 'closed']),
   draft: z.boolean(),
   merged: z.boolean(),
+  merged_by: z.object({ id }).nullish(),
+  mergeable: z.boolean().nullish(),
+  mergeable_state: z.string().nullish(),
   body: z.string(),
   user: z.object({ id }),
   head: Ref,
@@ -180,6 +197,87 @@ async function currentRefs(api: Api, c: GithubConnection, runId: string, base: s
   requireEvidence((await tip(api, branch(runId))) === head && (await tip(api, c.baseBranch)) === base)
 }
 
+// Active rulesets and classic protection can both apply to the same branch.
+const protectionQuery = `query Protection($owner:String!, $repo:String!, $ref:String!) {
+  repository(owner:$owner, name:$repo) {
+    databaseId
+    ref(qualifiedName:$ref) {
+      target { oid }
+      branchProtectionRule { requiresLinearHistory lockBranch }
+    }
+  }
+}`
+
+async function protectedMethods(api: Api, c: GithubConnection, base: string, allowed: Set<Method>) {
+  const rules = checked(
+    z.array(
+      z.object({
+        type: z.string().min(1),
+        parameters: z.object({ allowed_merge_methods: z.array(MergeMethod).optional() }).optional(),
+      }),
+    ),
+    await api('/rules/branches/' + c.baseBranch),
+  )
+  const ref = z.object({
+    target: z.object({ oid: z.literal(base) }),
+    branchProtectionRule: z
+      .object({ requiresLinearHistory: z.boolean(), lockBranch: z.boolean() })
+      .nullable(),
+  })
+  const repository = z.object({ databaseId: z.literal(c.repositoryId), ref })
+  const { data } = checked(
+    z.object({ errors: z.never().optional(), data: z.object({ repository }) }),
+    await api('/graphql', 'POST', {
+      query: protectionQuery,
+      variables: { owner: c.owner, repo: c.repo, ref: 'refs/heads/' + c.baseBranch },
+    }),
+  )
+  const classic = data.repository.ref.branchProtectionRule
+  requireEvidence(classic || rules.length)
+  if (classic?.lockBranch) allowed.clear()
+  if (classic?.requiresLinearHistory) allowed.delete('merge')
+  for (const { type, parameters } of rules) {
+    if (type === 'required_linear_history') allowed.delete('merge')
+    if (type === 'merge_queue' || type === 'update') allowed.clear()
+    if (type === 'pull_request') {
+      requireEvidence(parameters?.allowed_merge_methods)
+      for (const method of allowed)
+        if (!parameters.allowed_merge_methods.includes(method)) allowed.delete(method)
+    }
+  }
+}
+
+async function mergePolicy(api: Api, c: GithubConnection, base: string): Promise<Policy> {
+  try {
+    const project = checked(
+      z.object({
+        id: z.literal(c.repositoryId),
+        full_name: z.literal(c.owner + '/' + c.repo),
+        allow_merge_commit: z.boolean(),
+        allow_squash_merge: z.boolean(),
+        allow_rebase_merge: z.boolean(),
+      }),
+      await api(''),
+    )
+    const branch = checked(
+      z.object({
+        name: z.literal(c.baseBranch),
+        commit: z.object({ sha: z.literal(base) }),
+        protected: z.boolean(),
+      }),
+      await api('/branches/' + c.baseBranch),
+    )
+    const allowed = new Set<Method>()
+    if (project.allow_merge_commit) allowed.add('merge')
+    if (project.allow_squash_merge) allowed.add('squash')
+    if (project.allow_rebase_merge) allowed.add('rebase')
+    if (branch.protected) await protectedMethods(api, c, base, allowed)
+    return allowed.values().next().value ?? 'merge_restricted'
+  } catch {
+    return 'merge_unreadable'
+  }
+}
+
 async function inspect(
   options: GithubOptions,
   c: GithubConnection,
@@ -188,19 +286,23 @@ async function inspect(
 ): Promise<Inspection> {
   const api = await session(options, c, 'review')
   const base = await tip(api, c.baseBranch)
+  const policy = c.access === 'merge' ? { mergePolicy: await mergePolicy(api, c, base) } : {}
   if (options.quarantine && proposal && (await absent(api, runId))) {
     requireEvidence(!(await findPull(api, c, options.botId, runId)))
-    const { head, diffDigest, checks } = await prepare(
+    const { head, diffDigest, checks, update, before } = await prepare(
       api,
       options.quarantine,
       { connection: c, runId, proposal },
       base,
     )
     return {
+      ...policy,
       base,
       head,
       diffDigest,
       checks,
+      before,
+      files: update.tree,
       pullNumber: null,
       pullStatus: 'absent',
       mergeCommit: null,
@@ -208,15 +310,18 @@ async function inspect(
     }
   }
   const head = await tip(api, branch(runId))
-  const diffDigest = await patchDigest(api, c, base, head)
+  const { diffDigest, files, before } = await inspectedPatch(api, c, base, head)
   const pull = await findPull(api, c, options.botId, runId)
   if (pull) requireEvidence(pull.head.sha === head && pull.base.sha === base)
   const state = await checks(api, head)
   await currentRefs(api, c, runId, base, head)
   return {
+    ...policy,
     base,
     head,
     diffDigest,
+    files,
+    before,
     checks: state,
     pullNumber: pull?.number ?? null,
     pullStatus: !pull
@@ -234,6 +339,23 @@ async function inspect(
 
 const unknownEffect = { status: 'acceptance_unknown', pullNumber: null, mergeCommit: null } as const
 const blocked = { status: 'blocked', pullNumber: null, mergeCommit: null } as const
+
+// Manual and automatic merges must both preserve the reviewed single commit.
+async function mergedTree(api: Api, pull: Pull, method?: Method) {
+  requireEvidence(pull.state === 'closed' && !pull.draft && pull.merged && pull.merge_commit_sha)
+  const original = await gitCommit(api, pull.head.sha)
+  const { parents, tree } = await gitCommit(api, pull.merge_commit_sha)
+  requireEvidence(
+    original.parents.length === 1 &&
+      original.parents[0]?.sha === pull.base.sha &&
+      tree.sha === original.tree.sha &&
+      parents[0]?.sha === pull.base.sha &&
+      (parents.length === 1
+        ? method !== 'merge'
+        : parents.length === 2 && parents[1]?.sha === pull.head.sha && (!method || method === 'merge')),
+  )
+  return pull.merge_commit_sha
+}
 
 // A missing pull or a missing merge receipt is never evidence that a write
 // did not happen. Recovery issues no write and never relies on an HTTP echo.
@@ -264,16 +386,11 @@ async function reconcile(
     }
     requireEvidence(
       change.pullNumber === pull.number &&
-        pull.state === 'closed' &&
-        !pull.draft &&
-        pull.merged &&
-        pull.merge_commit_sha,
+        pull.base.sha === change.base &&
+        pull.merged_by?.id === options.botId,
     )
-    const { parents } = await gitCommit(api, pull.merge_commit_sha)
-    requireEvidence(
-      parents.length === 2 && parents[0]?.sha === change.base && parents[1]?.sha === change.head,
-    )
-    return { status: 'applied', pullNumber: pull.number, mergeCommit: pull.merge_commit_sha }
+    const mergeCommit = await mergedTree(api, pull, change.mergeMethod ?? 'merge')
+    return { status: 'applied', pullNumber: pull.number, mergeCommit }
   } catch {
     return unknownEffect
   }
@@ -311,6 +428,7 @@ async function apply(
   }
   const now = options.now ?? Date.now
   const { base, head, runId, action, pullNumber } = change
+  let reason: Effect['reason']
   try {
     requireEvidence(
       now() < change.expiresAt &&
@@ -318,6 +436,18 @@ async function apply(
         (action === 'draft' ? !pullNumber : c.access === 'merge' && pullNumber),
     )
     const read = await session(options, c, 'review')
+    const checkPolicy = async (current?: Pull) => {
+      if (c.access !== 'merge') return
+      const policy = await mergePolicy(read, c, base)
+      if (policy === 'merge_unreadable') reason = policy
+      else if (
+        policy !== change.mergeMethod ||
+        (current && (current.mergeable !== true || current.mergeable_state !== 'clean'))
+      )
+        reason = 'merge_restricted'
+      requireEvidence(!reason)
+    }
+    if (action === 'draft') await checkPolicy()
     const beforeWrite = async () => {
       requireEvidence((await authorize()) === true && now() < change.expiresAt)
       sent = true
@@ -338,13 +468,13 @@ async function apply(
       settled = true
     }
     await currentRefs(read, c, runId, base, head)
-    requireEvidence((await patchDigest(read, c, base, head)) === change.diffDigest)
+    requireEvidence((await inspectedPatch(read, c, base, head)).diffDigest === change.diffDigest)
     const beforeSend = async () => {
       await currentRefs(read, c, runId, base, head)
       await beforeWrite()
     }
-    const pull = await livePull()
     if (action === 'draft') {
+      const pull = await livePull()
       if (pull) {
         requireEvidence(pull.body === marker(change))
         return reconcile(options, c, change)
@@ -362,38 +492,40 @@ async function apply(
         }),
       )
     } else {
-      requireEvidence(
-        pull &&
-          pull.head.sha === head &&
-          pull.base.sha === base &&
-          pull.state === 'open' &&
-          !pull.merged &&
-          (await checks(read, head)) === 'passed',
-      )
+      const openPull = async () => {
+        const pull = await livePull()
+        requireEvidence(
+          pull &&
+            pull.head.sha === head &&
+            pull.base.sha === base &&
+            pull.state === 'open' &&
+            !pull.merged &&
+            (await checks(read, head)) === 'passed',
+        )
+        return pull
+      }
+      const pull = await openPull()
       if (pull.draft) {
+        await checkPolicy()
         const ready = await session(options, c, 'draft')
         await beforeSend()
         await ready('/graphql', 'POST', { query: readyQuery, variables: { id: pull.node_id } })
       }
+      const current = await openPull()
+      requireEvidence(current.node_id === pull.node_id && !current.draft)
+      await checkPolicy(current)
       const merge = await session(options, c, 'merge')
-      const current = await livePull()
-      requireEvidence(
-        current &&
-          current.node_id === pull.node_id &&
-          current.state === 'open' &&
-          !current.draft &&
-          !current.merged &&
-          current.head.sha === head &&
-          current.base.sha === base &&
-          (await checks(read, head)) === 'passed',
-      )
       await beforeSend()
       await decide(() =>
-        merge('/pulls/' + current.number + '/merge', 'PUT', { sha: head, merge_method: 'merge' }),
+        merge('/pulls/' + current.number + '/merge', 'PUT', {
+          sha: head,
+          merge_method: change.mergeMethod,
+        }),
       )
     }
   } catch {
-    if (!sent || (settled && (await nothingDone(options, c, change)))) return blocked
+    if (!sent || (settled && (await nothingDone(options, c, change))))
+      return reason ? { ...blocked, reason } : blocked
   }
   return reconcile(options, c, change)
 }
@@ -421,6 +553,10 @@ export function createGithubForge(options: GithubOptions): GithubForge {
   }
   return {
     verifyInstallation: (connection, grant) => verifyInstallation(options, connection, grant),
+    async detectProject(connection, signal) {
+      const c = checked(Connection, connection)
+      return detectProject(await session(options, c, 'source', signal), c)
+    },
     async readVersion(connection) {
       const c = checked(Connection, connection)
       return tip(await session(options, c, 'source'), c.baseBranch)
@@ -430,13 +566,12 @@ export function createGithubForge(options: GithubOptions): GithubForge {
       const api = await session(options, c, 'review')
       const pull = await findPull(api, c, options.botId, runId, pullNumber)
       if (!pull) return null
-      requireEvidence(!pull.merged || pull.merge_commit_sha)
       return {
         status: pull.merged ? 'merged' : pull.state,
         number: pull.number,
         base: pull.base.sha,
         head: pull.head.sha,
-        mergeCommit: pull.merged ? pull.merge_commit_sha : null,
+        mergeCommit: pull.merged ? await mergedTree(api, pull) : null,
       }
     },
     async listFiles(connection, signal) {

@@ -1,19 +1,20 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useRef, useState, type ReactNode } from 'react'
 import { ownerOf } from '@crawlfoundry/contracts/documents'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import type { MarketSeries, MarketSeriesCommand } from '@crawlfoundry/contracts/market-series'
-import { Badge, Button, Dialog, Notice } from '@crawlfoundry/ui'
+import { Badge, Button, Dialog, Layers, Notice, Pager, Segments, ToolButton } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
 import { usePage } from './context.ts'
-import { Pages } from './documents.tsx'
 import { useCommand, useDeadlines } from './evidence.tsx'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { regionParams } from './keyword-region.ts'
 import { useOrderUpdates } from './keyword-orders.tsx'
 import { sameTarget, validSeries, type Target } from './market-series-data.ts'
 import { SeriesForm } from './market-series-form.tsx'
-import { SeriesReview, SeriesTarget, SeriesTerms } from './market-series-review.tsx'
+import { SeriesDates, SeriesReview, SeriesTarget, SeriesTerms } from './market-series-review.tsx'
 import { OrderSummary } from './market-purchase.tsx'
+import { pagerText } from './overview-pager.ts'
+import { Paged } from './paged.tsx'
 import { intervals, utc } from './series-cadence.tsx'
 import { useSiteOptions } from './site-options.ts'
 
@@ -30,8 +31,9 @@ const reasons = {
   budget: 'rcFunds',
   overlap: 'rcOverlap',
 } as const
-type Screen = { kind: 'new' } | { kind: 'resume' | 'end' | 'edit'; plan: MarketSeries }
+type Screen = { kind: 'new' } | { kind: 'resume' | 'end' | 'edit' | 'inspect'; plan: MarketSeries }
 type Action = MarketSeriesCommand['action']
+const shownRows = 3
 
 // compact: an icon in the page head, named by its tooltip.
 export function MarketSeriesPanel({ compact, ...target }: Target & { compact?: boolean }) {
@@ -49,14 +51,7 @@ export function MarketSeriesPanel({ compact, ...target }: Target & { compact?: b
   return (
     <>
       {compact ? (
-        <Button
-          variant="ghost"
-          icon="history"
-          className="icon-only page-tool"
-          title={t('dsTitle')}
-          aria-label={t('dsTitle')}
-          onClick={() => show(true)}
-        />
+        <ToolButton icon="history" label={t('dsTitle')} onClick={() => show(true)} />
       ) : (
         <Button icon="history" onClick={() => show(true)}>
           {t('dsTitle')}
@@ -74,8 +69,11 @@ export function MarketSeriesPanel({ compact, ...target }: Target & { compact?: b
 }
 
 function Schedules({ target, close }: { target: Target; close: () => void }) {
-  const { t, client, site, feed, generation } = usePage()
-  const [page, turn] = useState(1)
+  const { t, locale, client, site, feed, generation } = usePage()
+  const [leaf, turn] = useState(1)
+  // The server hands out thirty at once, the window shows a few of them.
+  const page = Math.floor(((leaf - 1) * shownRows) / 30) + 1
+  const first = ((leaf - 1) * shownRows) % 30
   const [screen, show] = useState<Screen>()
   const [success, saved] = useState(false)
   const { run, busy, error, retryable, dismiss } = useCommand()
@@ -134,6 +132,7 @@ function Schedules({ target, close }: { target: Target; close: () => void }) {
             updated.totalExternalUsd !== totalExternalUsd ||
             updated.rows !== plan.rows ||
             updated.simulated !== plan.simulated ||
+            (plan.payer !== undefined && updated.payer !== plan.payer) ||
             updated.priceVersion !== plan.priceVersion ||
             updated.cadence !== plan.cadence ||
             updated.maximumRuns !== plan.maximumRuns ||
@@ -144,7 +143,7 @@ function Schedules({ target, close }: { target: Target; close: () => void }) {
           locked.current = false
           // A lost response can follow a commit. Re-read the list without replaying the command.
           show(undefined)
-          if (action === 'start' && page !== 1) turn(1)
+          if (action === 'start' && leaf !== 1) turn(1)
           else refresh()
         }
       },
@@ -162,8 +161,8 @@ function Schedules({ target, close }: { target: Target; close: () => void }) {
       : undefined
   const cancel = () => navigate()
   const back = (
-    <Button variant="ghost" disabled={busy} onClick={cancel}>
-      {t('cancel')}
+    <Button disabled={busy} onClick={cancel}>
+      {t(screen?.kind === 'inspect' ? 'back' : 'cancel')}
     </Button>
   )
   const blocked = busy || query.isFetching
@@ -190,37 +189,52 @@ function Schedules({ target, close }: { target: Target; close: () => void }) {
               {t('dsNew')}
             </Button>
             <div className="feature-row split">
-              <strong>{t('dsAll', { site: site.domain })}</strong>
-              <Button
+              <strong className="grow truncate" title={site.domain}>
+                {t('dsAll', { site: site.domain })}
+              </strong>
+              <ToolButton
                 icon="refresh"
-                variant="link"
+                label={t('koCheck')}
                 disabled={blocked}
                 onClick={() => {
                   navigate()
                   refresh()
                 }}
-              >
-                {t('koCheck')}
-              </Button>
+              />
             </div>
             <ResultPanel query={query}>
               {({ items, total }) => (
                 <>
                   {!total && <p className="sub">{t('dsEmpty')}</p>}
-                  {items.map((plan) => (
-                    <Entry
-                      key={plan.id}
-                      plan={plan}
-                      busy={blocked}
-                      open={(kind) => {
-                        if (kind === 'resume') refresh()
-                        navigate({ kind, plan })
+                  {total > 0 && (
+                    <div className="rc-entries" data-full={total > shownRows || undefined}>
+                      {items.slice(first, first + shownRows).map((plan) => (
+                        <Entry
+                          key={plan.id}
+                          plan={plan}
+                          busy={blocked}
+                          open={(kind) => {
+                            if (kind === 'resume') refresh()
+                            navigate({ kind, plan })
+                          }}
+                          pause={() => change('pause', plan)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                  {total > shownRows && (
+                    <Pager
+                      compact
+                      page={leaf}
+                      pageSize={shownRows}
+                      total={total}
+                      sizes={[shownRows]}
+                      change={(next) => {
+                        if (!busy) turn(next.page)
                       }}
-                      pause={() => change('pause', plan)}
-                      close={close}
+                      text={pagerText(t, locale)}
                     />
-                  ))}
-                  {!busy && <Pages limit={30} page={page} total={total} change={turn} />}
+                  )}
                 </>
               )}
             </ResultPanel>
@@ -240,17 +254,25 @@ function Schedules({ target, close }: { target: Target; close: () => void }) {
           </>
         ) : screen.kind === 'resume' ? (
           <>
-            <SeriesReview plan={current} busy={blocked} confirm={() => change('resume', current)} />
-            {back}
+            <SeriesReview
+              plan={current}
+              busy={blocked}
+              confirm={() => change('resume', current)}
+              back={cancel}
+            />
           </>
+        ) : screen.kind === 'inspect' ? (
+          <Inspect plan={current} busy={blocked} back={back} close={close} />
         ) : (
           <>
             <SeriesTarget {...current.selection} />
             <Notice tone="amber" title={t('rcEndHint')} />
-            <Button disabled={blocked} onClick={() => change('end', current)}>
-              {t('rcEndConfirm')}
-            </Button>
-            {back}
+            <div className="actions end">
+              {back}
+              <Button disabled={blocked} onClick={() => change('end', current)}>
+                {t('rcEndConfirm')}
+              </Button>
+            </div>
           </>
         )}
       </div>
@@ -263,20 +285,87 @@ function Entry({
   busy,
   open,
   pause,
+}: {
+  plan: MarketSeries
+  busy: boolean
+  open: (kind: 'resume' | 'end' | 'edit' | 'inspect') => void
+  pause: () => void
+}) {
+  const { t, locale } = usePage()
+  const { state, selection, reason } = plan
+  if (state === 'quoted') return null
+  const [label, tone] = states[state]
+  const { domain } = selection
+  const editable = state === 'active' || state === 'paused' || state === 'blocked'
+  return (
+    <article aria-label={domain} className="rc-entry">
+      <div className="rc-entry-text">
+        <SeriesTarget {...selection} />
+        <span className="sub">
+          {t(intervals[plan.cadence])} ·{' '}
+          {t('rcProgress', { sent: plan.admitted, total: plan.maximumRuns })}
+        </span>
+        {plan.nextAt && (
+          <span className="sub">
+            {t('rcNext')} · {utc(plan.nextAt, locale)}
+          </span>
+        )}
+        {reason && <span className="sub">{t(reasons[reason])}</span>}
+        {state === 'paused' && !plan.canResume && (
+          <span className="sub">{t('rcResumeUnavailable')}</span>
+        )}
+      </div>
+      <div className="rc-entry-side">
+        <span>
+          <Badge tone={tone}>{t(label)}</Badge>
+          {plan.simulated && <Badge tone="blue">{t('koSimulated')}</Badge>}
+        </span>
+        <span>
+          {editable && (
+            <>
+              {state === 'active' && (
+                <ToolButton icon="pause" label={t('rcPause')} disabled={busy} onClick={pause} />
+              )}
+              {plan.canResume && (
+                <ToolButton
+                  icon="play"
+                  label={t('rcResume')}
+                  disabled={busy}
+                  onClick={() => open('resume')}
+                />
+              )}
+              <ToolButton icon="edit" label={t('dsEdit')} disabled={busy} onClick={() => open('edit')} />
+              <ToolButton icon="close" label={t('rcEnd')} disabled={busy} onClick={() => open('end')} />
+            </>
+          )}
+          <ToolButton
+            icon="list"
+            label={t('rcInspect')}
+            disabled={busy}
+            onClick={() => open('inspect')}
+          />
+        </span>
+      </div>
+    </article>
+  )
+}
+
+// What a schedule costs, when it runs and what came of it.
+function Inspect({
+  plan,
+  busy,
+  back,
   close,
 }: {
   plan: MarketSeries
   busy: boolean
-  open: (kind: 'resume' | 'end' | 'edit') => void
-  pause: () => void
+  back: ReactNode
   close: () => void
 }) {
   const { t, locale, go, path, site } = usePage()
-  const { state, selection, reason, runs } = plan
-  if (state === 'quoted') return null
-  const [label, tone] = states[state]
-  const { domain, market } = selection
-  const editable = state === 'active' || state === 'paused' || state === 'blocked'
+  const { runs } = plan
+  const { domain, market } = plan.selection
+  const [part, show] = useState<'price' | 'dates' | 'runs'>(runs.length ? 'runs' : 'price')
   function finish(id: string) {
     close()
     go(path, {
@@ -289,56 +378,52 @@ function Entry({
     })
   }
   return (
-    <article aria-label={domain} className="rc-entry stack compact">
-      <div className="feature-row split">
-        <SeriesTarget {...selection} />
-        <Badge tone={tone}>{t(label)}</Badge>
-        {plan.simulated && <Badge tone="blue">{t('koSimulated')}</Badge>}
-      </div>
-      <span>
-        {t(intervals[plan.cadence])} ·{' '}
-        {t('rcProgress', { sent: plan.admitted, total: plan.maximumRuns })}
-      </span>
-      {plan.nextAt && (
-        <span>
-          {t('rcNext')} · {utc(plan.nextAt, locale)}
-        </span>
-      )}
-      {reason && <p className="sub">{t(reasons[reason])}</p>}
-      {state === 'paused' && !plan.canResume && <p className="sub">{t('rcResumeUnavailable')}</p>}
-      {editable && (
-        <div className="actions">
-          {state === 'active' && (
-            <Button disabled={busy} onClick={pause}>
-              {t('rcPause')}
-            </Button>
-          )}
-          {plan.canResume && (
-            <Button disabled={busy} onClick={() => open('resume')}>
-              {t('rcResume')}
-            </Button>
-          )}
-          <Button disabled={busy} onClick={() => open('edit')}>
-            {t('dsEdit')}
-          </Button>
-          <Button disabled={busy} onClick={() => open('end')}>
-            {t('rcEnd')}
-          </Button>
-        </div>
-      )}
-      <details className="rc-history">
-        <summary>{t('rcInspect')}</summary>
-        <div className="stack compact">
-          <SeriesTerms plan={plan} />
-          {!runs.length && <p>{t('rcNoRuns')}</p>}
-          {runs.map(({ scheduledAt, order }) => (
-            <div key={order.id}>
-              <strong>{t('rcPlanned', { date: utc(scheduledAt, locale) })}</strong>
-              <OrderSummary order={order} finish={finish} busy={busy} exact />
-            </div>
-          ))}
-        </div>
-      </details>
-    </article>
+    <>
+      <SeriesTarget {...plan.selection} />
+      <Segments
+        label={t('rcInspect')}
+        value={part}
+        change={show}
+        options={[
+          { value: 'runs', label: t('dsRuns') },
+          { value: 'price', label: t('evStepPrice') },
+          { value: 'dates', label: t('dsStepDates') },
+        ]}
+      />
+      <Layers
+        at={part}
+        of={[
+          {
+            key: 'runs',
+            node: runs.length ? (
+              <Paged items={runs}>
+                {(shown) => (
+                  <div className="stack compact">
+                    {shown.map(({ scheduledAt, order }) => (
+                      <div key={order.id}>
+                        <strong>{t('rcPlanned', { date: utc(scheduledAt, locale) })}</strong>
+                        <OrderSummary order={order} finish={finish} busy={busy} exact />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Paged>
+            ) : (
+              <p>{t('rcNoRuns')}</p>
+            ),
+          },
+          {
+            key: 'price',
+            node: (
+              <div className="stack compact">
+                <SeriesTerms plan={plan} />
+              </div>
+            ),
+          },
+          { key: 'dates', node: <SeriesDates slots={plan.slots} /> },
+        ]}
+      />
+      <div className="actions end">{back}</div>
+    </>
   )
 }

@@ -1,3 +1,4 @@
+import { amountOf } from './order-money-data.ts'
 import { useState, type ReactNode } from 'react'
 import {
   agentCatalog,
@@ -8,7 +9,7 @@ import {
   type ConfigureAgent,
   type ModelPolicy,
 } from '@crawlfoundry/contracts/agents'
-import { Button, ChoiceCard, Dialog, Field, Notice, TextArea } from '@crawlfoundry/ui'
+import { Button, ChoiceCard, Dialog, Field, Notice, StepDialog, TextArea } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { AgentProblem } from './agent-problem.tsx'
 import { AgentStateNotice, useAgentState } from './agent-state.tsx'
@@ -24,6 +25,7 @@ import {
   rightLabel,
   rights,
 } from './agents-labels.ts'
+import { Paged } from './paged.tsx'
 import { useBinned } from './trash-api.ts'
 
 export function configureOf(agent: AgentRow): ConfigureAgent {
@@ -58,10 +60,8 @@ function Actions({ busy, close, children }: { busy: boolean; close: () => void; 
 // custom agent with its own name. An agent already in the team stays visible.
 // The monthly budget in euros as typed. Null while it is not a valid amount.
 export function budgetCents(value: string) {
-  const cents = Math.round(Number(value.trim().replace(',', '.')) * 100)
-  return value.trim() !== '' && Number.isFinite(cents) && cents >= 0 && cents <= agentLimits.budgetCents
-    ? cents
-    : null
+  const cents = amountOf(value)
+  return cents != null && cents <= agentLimits.budgetCents ? cents : null
 }
 export function BudgetField({ value, change }: { value: string; change: (value: string) => void }) {
   const { t, locale } = usePage()
@@ -121,83 +121,101 @@ export function AddAgent({
       change={() => choose(value)}
     />
   )
+  const groups = [
+    { title: t('agStandard'), of: standard },
+    { title: t('agSpecialists'), of: specialists },
+    { title: t('agOwn'), of: ['custom'] as AgentType[] },
+  ]
+  const choices = groups.flatMap(({ title, of }) => of.map((value) => ({ title, value })))
+  function submit() {
+    if (!type || !valid) return
+    const agent = {
+      ...newAgent(type),
+      name: custom ? named : null,
+      instructions: instructions.trim(),
+    }
+    if (add) {
+      add(agent)
+      close()
+      return
+    }
+    if (cents === null) return
+    command.run(
+      () =>
+        commands.configure({
+          ...agent,
+          workspaceId: null,
+          workTypes: [],
+          state: 'active',
+          budgetCents: cents,
+          model,
+        }),
+      close,
+    )
+  }
   return (
-    <Dialog title={t('agAdd')} closeLabel={t('close')} close={() => !command.busy && close()}>
-      <form
-        className="stack"
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (!type || !valid) return
-          const agent = {
-            ...newAgent(type),
-            name: custom ? named : null,
-            instructions: instructions.trim(),
-          }
-          if (add) {
-            add(agent)
-            close()
-            return
-          }
-          if (cents === null) return
-          command.run(
-            () =>
-              commands.configure({
-                ...agent,
-                workspaceId: null,
-                workTypes: [],
-                state: 'active',
-                budgetCents: cents,
-                model,
-              }),
-            close,
-          )
-        }}
-      >
-        <p className="sub">{t('agAddHint')}</p>
-        {standard.length > 0 && (
-          <fieldset className="ac-catalog">
-            <legend>{t('agStandard')}</legend>
-            {standard.map(option)}
-          </fieldset>
-        )}
-        <fieldset className="ac-catalog">
-          <legend>{t('agSpecialists')}</legend>
-          {specialists.map(option)}
-        </fieldset>
-        <fieldset className="ac-catalog">
-          <legend>{t('agOwn')}</legend>
-          {option('custom')}
-        </fieldset>
-        {custom && (
-          <Field
-            type="text"
-            label={t('agName')}
-            value={name}
-            change={setName}
-            minLength={agentLimits.nameMin}
-            maxLength={agentLimits.nameMax}
-            placeholder={t('agNameHint')}
-          />
-        )}
-        {type && (
-          <TextArea
-            label={t('agInstructions')}
-            value={instructions}
-            change={write}
-            rows={2}
-            maxLength={agentLimits.instructions}
-            placeholder={t('agInstructionsHint')}
-          />
-        )}
-        {type && !add && <BudgetField value={budget} change={setBudget} />}
-        <AgentProblem error={command.error} />
-        <Actions busy={command.busy} close={close}>
-          <Button type="submit" variant="primary" icon="plus" disabled={!valid || command.busy}>
-            {t('agAdd')}
-          </Button>
-        </Actions>
-      </form>
-    </Dialog>
+    <StepDialog
+      title={t('agAdd')}
+      closeLabel={t('close')}
+      close={close}
+      busy={command.busy}
+      wide
+      steps={[
+        {
+          id: 'type',
+          label: t('evStepChoice'),
+          ready: !!type,
+          content: (
+            <>
+              <p className="sub">{t('agAddHint')}</p>
+              <Paged items={choices} most={10}>
+                {(shown) => (
+                  <div className="stack compact">
+                    {[...Map.groupBy(shown, ({ title }) => title)].map(([title, some]) => (
+                      <fieldset key={title} className="ac-catalog">
+                        <legend>{title}</legend>
+                        {some.map(({ value }) => option(value))}
+                      </fieldset>
+                    ))}
+                  </div>
+                )}
+              </Paged>
+            </>
+          ),
+        },
+        {
+          id: 'details',
+          label: t('evStepOptions'),
+          content: (
+            <>
+              {type && <strong>{t(agentName[type])}</strong>}
+              {custom && (
+                <Field
+                  type="text"
+                  label={t('agName')}
+                  value={name}
+                  change={setName}
+                  minLength={agentLimits.nameMin}
+                  maxLength={agentLimits.nameMax}
+                  placeholder={t('agNameHint')}
+                />
+              )}
+              <TextArea
+                label={t('agInstructions')}
+                value={instructions}
+                change={write}
+                rows={3}
+                maxLength={agentLimits.instructions}
+                placeholder={t('agInstructionsHint')}
+              />
+              {!add && <BudgetField value={budget} change={setBudget} />}
+              <AgentProblem error={command.error} />
+            </>
+          ),
+        },
+      ]}
+      finish={{ label: t('agAdd'), icon: 'plus', ready: valid, run: submit }}
+    />
   )
 }
 
@@ -246,8 +264,10 @@ export function ModelDialog({
         </div>
       </Dialog>
     )
+  const keyOf = (model: (typeof view.models)[number]) => model.provider + '/' + model.model
+  const models = view.models.filter((model) => model.available)
   const save = () => {
-    const picked = view.models.find((model) => model.provider + '/' + model.model === value)
+    const picked = view.models.find((model) => keyOf(model) === value)
     const policy: ModelPolicy | undefined =
       value === 'auto'
         ? { policy: 'auto' }
@@ -278,18 +298,29 @@ export function ModelDialog({
             checked={value === 'auto'}
             change={() => choose('auto')}
           />
-          {view.models
-            .filter((model) => model.available)
-            .map((model) => (
-              <ChoiceCard
-                key={model.provider + model.model}
-                name="model"
-                title={model.label}
-                description={t(providerLabel[model.provider])}
-                checked={value === model.provider + '/' + model.model}
-                change={() => choose(model.provider + '/' + model.model)}
-              />
-            ))}
+          <Paged
+            items={models}
+            most={5}
+            start={Math.max(
+              0,
+              models.findIndex((model) => keyOf(model) === current),
+            )}
+          >
+            {(shown) => (
+              <div className="ac-models">
+                {shown.map((model) => (
+                  <ChoiceCard
+                    key={keyOf(model)}
+                    name="model"
+                    title={model.label}
+                    description={t(providerLabel[model.provider])}
+                    checked={value === keyOf(model)}
+                    change={() => choose(keyOf(model))}
+                  />
+                ))}
+              </div>
+            )}
+          </Paged>
         </fieldset>
         {view.models.some((model) => model.available === null) && (
           <p className="sub">{t('agAvailabilityUnknown')}</p>
@@ -317,9 +348,8 @@ export function BudgetDialog({ agent, close }: { agent: AgentRow; close: () => v
   const commands = useAgentCommands()
   const command = useCommand('budget-' + agent.agentId)
   const [value, setValue] = useState(String(agent.budgetCents / 100))
-  const cents = Math.round(Number(value.trim().replace(',', '.')) * 100)
-  const valid =
-    value.trim() !== '' && Number.isFinite(cents) && cents >= 0 && cents <= agentLimits.budgetCents
+  const cents = budgetCents(value)
+  const valid = cents !== null
   return (
     <Dialog
       title={t('agBudgetOf', { agent: displayName(t, agent) })}

@@ -2,8 +2,6 @@ import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   ChangedPageList,
   ChangedPagesQuery,
-  DepthList,
-  DepthQuery,
   SeenPagesQuery,
   type SeenPageList,
   type TrafficBasis,
@@ -11,12 +9,17 @@ import {
 import { pageSizes } from '@crawlfoundry/contracts/agent/common'
 import { ruleLevel, type Rule } from '@crawlfoundry/contracts/evidence'
 import { auditReader, auditStats, type Database, type Principal } from '@crawlfoundry/database'
-import { depthWindow, isWhole, topology } from './audit-insights.ts'
-import { auditPages, ordinalsOf, pairOf, readRun } from './audit-reader.ts'
-import { listed, portion, windowOf } from './listing.ts'
+import { pairOf } from './audit-comparison.ts'
+import { auditPages, readRun } from './audit-reader.ts'
+import { portion, windowOf } from './listing.ts'
 import { partOf } from './person-or-grant.ts'
 import { pathKey, searchByPage } from './search-reader.ts'
 
+// The clicks a page needs to belong to the most visited quarter of all pages with clicks.
+export function popular(clicks: number[]) {
+  const ranked = clicks.filter((n) => n > 0).sort((a, b) => b - a)
+  return ranked[Math.ceil(ranked.length / 4) - 1] ?? Infinity
+}
 // Pages of a run beside what they earn in search. The clicks belong to another area, so
 // `reader` names who may read them. Without them a filter on clicks has no effect and the
 // answer says why, so nobody takes an empty list for a good result.
@@ -34,7 +37,9 @@ export async function trafficOf(db: Database, reader: Principal | undefined, sit
     basis,
     known: true,
     pages,
-    of(path: string) {
+    of(path: string, host?: string) {
+      // searchByPage only covers the site's own host.
+      if (host) return unknown
       const page = byPath.get(pathKey(path))
       if (page) {
         const { clicks, impressions, clicksBefore } = page
@@ -44,63 +49,6 @@ export async function trafficOf(db: Database, reader: Principal | undefined, sit
       return limited ? unknown : { clicks: 0, impressions: 0, clicksBefore: null }
     },
   }
-}
-
-export async function auditLinkDepth(
-  db: Database,
-  actor: Principal,
-  site: WorkspaceId,
-  input: DepthQuery,
-  reader?: Principal,
-) {
-  const query = DepthQuery.parse(input)
-  const window = windowOf(query)
-  const { minDepth, minImpressions, sort = minImpressions ? 'impressions' : 'depth' } = query
-  const traffic = await trafficOf(db, reader, site)
-  return readRun(db, actor, site, query.audit, 'pages', DepthList, async ({ tx, s, run, about }) => {
-    const { auditId, pagesChecked } = run.summary
-    const basis = { ...about, traffic: traffic.basis }
-    const network = await topology(tx, s, auditId, null)
-    if (!network) return { ...basis, distribution: null, ...listed(window, 0, []) }
-    // Everything beyond the click depth needs the addresses of all chosen pages.
-    const whole = minDepth !== undefined || sort === 'impressions'
-    const { rows, total, ...found } = depthWindow(
-      network,
-      pagesChecked,
-      { bucket: query.bucket, filter: query.filter, page: whole ? '1' : String(window.page) },
-      isWhole(run.summary),
-      whole ? pagesChecked : window.size,
-    )
-    const chosen = rows.filter(
-      ({ graph }) => minDepth === undefined || graph.depth === null || graph.depth >= minDepth,
-    )
-    const places = await auditReader.addressesOf(tx, s, auditId, ordinalsOf(chosen))
-    const items = chosen.flatMap(({ ordinal, graph }) => {
-      const place = places.get(ordinal)
-      if (!place) return []
-      const { clicks, impressions } = traffic.of(place.path)
-      const { depth, sources, destinations, contentSources, authority } = graph
-      return [{ ...place, depth, sources, destinations, contentSources, authority, clicks, impressions }]
-    })
-    const seen =
-      traffic.known && minImpressions
-        ? items.filter((row) => (row.impressions ?? 0) >= minImpressions)
-        : items
-    if (sort === 'impressions') seen.sort((a, b) => (b.impressions ?? -1) - (a.impressions ?? -1))
-    return {
-      ...basis,
-      distribution: {
-        checked: found.checked,
-        buckets: found.buckets,
-        median: found.median,
-        p90: found.p90,
-        max: found.max,
-        withoutSources: found.noSources,
-        orphans: found.orphanCandidates,
-      },
-      ...(whole ? portion(window, seen) : listed(window, total, seen)),
-    }
-  })
 }
 
 // The list of pages beside their clicks, which are read only where somebody asks for them.
@@ -117,7 +65,7 @@ export async function auditSeenPages(
   const traffic = await trafficOf(db, reader, site)
   const read = async (range: Pick<SeenPagesQuery, 'audit' | 'limit' | 'offset'>) => {
     const found = await auditPages(db, actor, site, { ...filter, ...range })
-    const items = found.items.map((page) => ({ ...page, ...traffic.of(page.path) }))
+    const items = found.items.map((page) => ({ ...page, ...traffic.of(page.path, page.host) }))
     return { ...found, items, traffic: traffic.basis }
   }
   if (!minClicks || !traffic.known) return read({})
@@ -157,12 +105,15 @@ export async function auditChangedPages(
     const { tx, s, run } = context
     const { earlier, compared } = await pairOf(context, query.before, 'pages')
     const pages = await auditStats.changedPages(tx, s, earlier.summary.auditId, run.summary.auditId)
+    const ids = pages.map((page) => page.urlId)
+    const hosts = await auditReader.pageHosts(tx, s, run.summary.auditId, ids)
     const rows = pages
       .map((page) => ({
         ...page,
+        ...hosts.get(page.urlId),
         new: query.state === 'fixed' ? [] : page.new.filter(counts),
         fixed: query.state === 'new' ? [] : page.fixed.filter(counts),
-        ...traffic.of(page.path),
+        ...traffic.of(page.path, hosts.get(page.urlId)?.host),
       }))
       .filter(
         (row) =>

@@ -25,6 +25,96 @@ function result(items: unknown[]) {
   return { ...scope, target: domain, total_count: items.length, items_count: items.length, items }
 }
 
+await test('all domain lists keep a missing total unknown, even with usable rows', () => {
+  const keyword_data = { ...scope, keyword: 'Rose' }
+  const hit = { ...scope, type: 'organic', domain: rival, url: 'https://' + rival, rank_group: 1 }
+  const examples = {
+    totals: { metrics },
+    pages: { page_address: 'https://' + domain, metrics },
+    rivals: { domain: rival, intersections: 1 },
+    history: { year: 2024, month: 2, metrics },
+    lostKeywords: { keyword_data },
+    gap: { keyword_data, first_domain_serp_element: hit },
+  }
+  for (const type of Object.keys(examples) as (keyof typeof examples)[]) {
+    const target = type === 'gap' ? { target1: rival, target2: domain } : { target: domain }
+    const read = (items: unknown[] | null, change = {}) =>
+      readDomainReport(
+        type,
+        selection,
+        { ...scope, ...target, total_count: null, items_count: items?.length ?? 0, items, ...change },
+        day,
+        1,
+        type === 'gap' ? rival : undefined,
+      )
+    for (const items of [null, [], [examples[type]]]) {
+      const out = read(items)
+      assert.equal(out.report.rows.length, items?.length ?? 0, type)
+      assert.ok(!('total' in out), type)
+    }
+    assert.throws(() => read(null, { items_count: 1 }))
+    assert.throws(() => read([examples[type]], { total_count: 0 }))
+    assert.throws(() => read(null, { total_count: 1 }))
+  }
+})
+
+await test('lost keywords never inherit a live or guessed rank', () => {
+  const { body } = domainReportParams('lostKeywords', domain, 3, day)
+  assert.equal(body.historical_serp_mode, 'lost')
+  assert.deepEqual(body.item_types, ['organic'])
+  assert.deepEqual(body.filters, ['ranked_serp_element.serp_item.rank_group', '<=', 100])
+  assert.deepEqual(body.order_by, ['ranked_serp_element.serp_item.rank_group,asc'])
+  const read = (element: unknown) =>
+    readDomainReport(
+      'lostKeywords',
+      selection,
+      result([
+        {
+          keyword_data: { ...scope, keyword: 'Rose' },
+          ranked_serp_element: element,
+        },
+      ]),
+      day,
+      3,
+    ).report.rows
+  assert.deepEqual(read(null), [{ phrase: 'Rose', url: null, position: null }])
+  const url = 'https://' + domain + '/rose'
+  const hit = { type: 'organic', domain, url }
+  assert.deepEqual(read({ is_lost: true, serp_item: hit }), [{ phrase: 'Rose', url, position: null }])
+  assert.deepEqual(read({ is_lost: true, serp_item: { ...hit, rank_group: 8 } }), [
+    { phrase: 'Rose', url, position: 8 },
+  ])
+  assert.throws(() => read({ is_lost: false, serp_item: hit }))
+  assert.throws(() => read({ is_lost: true, serp_item: { ...hit, domain: rival } }))
+})
+
+await test('lost keywords count unusable hits separately from the supplier limit', () => {
+  const row = (hit: object, lost = true) => ({
+    keyword_data: { ...scope, keyword: 'Rose' },
+    ranked_serp_element: { is_lost: lost, serp_item: { domain, type: 'organic', ...hit } },
+  })
+  const answer = result([
+    row({ rank_group: 101 }),
+    row({ rank_group: 100 }),
+    row({ is_malicious: true }),
+    row({}, false),
+    row({ url: 'https://other.example/rose' }),
+    { ...row({}), language_code: 'en' },
+    null,
+  ])
+  const read = (change = {}) =>
+    readDomainReport('lostKeywords', selection, { ...answer, ...change }, day, 7)
+  assert.deepEqual(read(), {
+    report: { type: 'lostKeywords', rows: [{ phrase: 'Rose', url: null, position: 100 }] },
+    total: 7,
+    skipped: 6,
+    partial: true,
+  })
+  assert.equal(read({ total_count: 70 }).skipped, 6)
+  assert.throws(() => read({ target: rival }))
+  assert.throws(() => read({ items_count: 1 }))
+})
+
 await test('history uses completed UTC months and detects gaps, duplicates and extra months', () => {
   const { body } = domainReportParams('history', domain, 2, day)
   assert.equal(body.date_from, '2024-01-01')

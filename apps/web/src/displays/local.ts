@@ -1,5 +1,7 @@
+import type { Compact } from '../display/compact.ts'
 import { lines, stack } from '../display/charts.ts'
 import { h, svg, type Child } from '../display/dom.ts'
+import { distance } from '../display/format.ts'
 import { measurer, measureWords } from '../display/measure.ts'
 import {
   button,
@@ -23,7 +25,19 @@ import type { Words } from '../display/words.ts'
 import type { PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
 
 const sold = 'vaItem_grid_point'
+const directionWords = {
+  centre: ['Mitte', 'Centre'],
+  N: ['Norden', 'North'],
+  NE: ['Nordosten', 'North-east'],
+  E: ['Osten', 'East'],
+  SE: ['Südosten', 'South-east'],
+  S: ['Süden', 'South'],
+  SW: ['Südwesten', 'South-west'],
+  W: ['Westen', 'West'],
+  NW: ['Nordwesten', 'North-west'],
+} as const satisfies Words
 const words = {
+  ...directionWords,
   ...rankWords,
   ...measureWords,
   title: ['Lokale Rankings', 'Local rankings'],
@@ -42,61 +56,40 @@ const words = {
   top10: ['Top 10', 'Top 10'],
   found: ['Gefunden', 'Found'],
   average: ['Mittlere Position', 'Average position'],
-  ofPoints: ['{hits, number} von {count, number} Punkten', '{hits, number} of {count, number} points'],
+  ofPoints: ['{hits} von {count} Punkten', '{hits} of {count} points'],
   showPoints: ['Alle Punkte zeigen', 'Show all points'],
-  showOthers: ['Wer vorne steht', 'Who leads here'],
-  others: ['Wer im Raster vorne steht', 'Who leads in the grid'],
+  leaders: ['Wer vorne steht', 'Who leads here'],
   website: ['Name', 'Name'],
   own: ['Eigener Eintrag', 'Own entry'],
   openMap: ['Karte für {name} zeigen', 'Show the map for {name}'],
   mapOf: ['Karte: {name}', 'Map: {name}'],
-  mode: ['Was die Karte zeigt', 'What the map shows'],
-  now: ['Position', 'Position'],
+  mode: ['Karte zeigt', 'Map shows'],
   moved: ['Änderung', 'Change'],
   point: ['Punkt {point}', 'Point {point}'],
   notMeasured: ['nicht gemessen', 'not measured'],
-  partly: [
-    '{shown, number} von {count, number} Punkten geladen',
-    '{shown, number} of {count, number} points loaded',
-  ],
+  partly: ['{shown} von {count} Punkten geladen', '{shown} of {count} points loaded'],
   loadAll: ['Alle Punkte laden', 'Load all points'],
-  results: ['Wer hier vorne steht', 'Who leads at this point'],
   showResults: ['Ergebnisse an diesem Punkt', 'Results at this point'],
-  noResults: [
-    'Für diesen Punkt sind keine Ergebnisse gespeichert.',
-    'No results are stored for this point.',
-  ],
-  rating: ['{value} Sterne, {count, number} Bewertungen', '{value} stars, {count, number} reviews'],
+  noResults: ['Hier ist nichts gespeichert.', 'Nothing saved here.'],
+  rating: ['{value} Sterne, {count} Bewertungen', '{value} stars, {count} reviews'],
   improved: ['Besser', 'Better'],
   same: ['Gleich', 'Same'],
   declined: ['Schlechter', 'Worse'],
   outside: ['Beide Male nicht gefunden', 'Found neither time'],
   gap: ['Nicht vergleichbar', 'Not comparable'],
-  noBase: [
-    'Es gibt noch keine ältere Messung zum Vergleichen.',
-    'There is no older measurement to compare with yet.',
-  ],
+  noBase: ['Keine frühere Messung.', 'No earlier measurement.'],
   comparedWith: ['Vergleich mit dem {date}', 'Compared with {date}'],
   largest: ['Größte Veränderungen', 'Largest changes'],
   course: ['Verlauf', 'Course'],
   series: ['Messreihe', 'Series'],
-  nothing: ['Hier ist noch nichts gemessen.', 'Nothing is measured here yet.'],
-  centre: ['Mitte', 'Centre'],
-  N: ['Norden', 'North'],
-  NE: ['Nordosten', 'North-east'],
-  E: ['Osten', 'East'],
-  SE: ['Südosten', 'South-east'],
-  S: ['Süden', 'South'],
-  SW: ['Südwesten', 'South-west'],
-  W: ['Westen', 'West'],
-  NW: ['Nordwesten', 'North-west'],
+  nothing: ['Noch keine Messung.', 'No measurements yet.'],
   north: ['Norden ist oben', 'North is up'],
   radius: ['Radius {value}', 'Radius {value}'],
   worse: ['Ab 11', 'From 11'],
-  spread: ['Verteilung der Punkte', 'Distribution of the points'],
+  spread: ['Verteilung der Punkte', 'Point distribution'],
   noGrid: [
-    'Zu dieser Messung gibt es kein gespeichertes Raster mehr. Nenne im Gespräch Ort und Keywords, dann bekommst du einen Preis.',
-    'There is no saved grid for this measurement any more. Name the place and the keywords in the chat to get a price.',
+    'Raster nicht mehr gespeichert. Nenne Ort und Keywords im Chat.',
+    'Grid no longer saved. Give the place and keywords in chat.',
   ],
 } as const satisfies Words
 type V = View<keyof typeof words | typeof sold>
@@ -126,7 +119,7 @@ type Places = {
     change: { top3: Pair; top10: Pair; found: Pair } | null
   })[]
 }
-type Direction = 'centre' | 'N' | 'NE' | 'E' | 'SE' | 'S' | 'SW' | 'W' | 'NW'
+type Direction = keyof typeof directionWords
 type Subject = { key: string; name: string; own: boolean }
 type One = Measured & {
   subject: Subject
@@ -271,7 +264,13 @@ type Spot = { key: number; x: number; y: number; text: Child; tint: number; labe
 type Extent = { metres: number } | { radius: number }
 // Points around a centre with north at the top. There is no map below it, because a display
 // loads nothing from other servers.
-function map({ t, f }: V, label: string, spots: Spot[], extent: Extent, choose?: (key: number) => void) {
+function map(
+  { t, locale }: V,
+  label: string,
+  spots: Spot[],
+  extent: Extent,
+  choose?: (key: number) => void,
+) {
   const reach = Math.max(...spots.flatMap(({ x, y }) => [Math.abs(x), Math.abs(y)]), 1e-9)
   // Points next to each other never touch.
   const near = spots.reduce((least, a, index) => {
@@ -343,16 +342,19 @@ function map({ t, f }: V, label: string, spots: Spot[], extent: Extent, choose?:
       'figcaption',
       { class: 'sub' },
       bar
-        ? h('span', { class: 'bar', style: { width: `${bar * part}%` } }, f.distance(bar))
-        : 'radius' in extent && h('span', null, t('radius', { value: f.distance(extent.radius) })),
+        ? h('span', { class: 'bar', style: { width: `${bar * part}%` } }, distance(locale, bar))
+        : 'radius' in extent && h('span', null, t('radius', { value: distance(locale, extent.radius) })),
       h('span', null, t('north')),
     ),
   )
 }
 const spotName = (
-  { t, f }: V,
+  { t, locale }: V,
   { point, direction, metres }: Pick<Point, 'point' | 'direction' | 'metres'>,
-) => [t('point', { point }), t(direction), metres > 0 && f.distance(metres)].filter(Boolean).join(', ')
+) =>
+  [t('point', { point }), t(direction), metres > 0 && distance(locale, metres)]
+    .filter(Boolean)
+    .join(', ')
 const placeName = ({ t, f }: V, place: Place) =>
   place === null || place === undefined
     ? t('notMeasured')
@@ -376,7 +378,7 @@ function counted(view: V, items: { position: Place }[]) {
   const measured = items.filter(({ position }) => position !== null)
   const upTo = (most: number) =>
     measured.filter(({ position }) => typeof position === 'number' && position <= most).length
-  return rankStack(view, view.t('now'), {
+  return rankStack(view, view.t('position'), {
     measured: measured.length,
     top3: upTo(3),
     top10: upTo(10),
@@ -405,14 +407,38 @@ const movedStack = ({ t, f }: V, items: Moved[]) =>
     f.number,
   )
 
+const pointQuery = ({ input }: V, measurementId: unknown) => ({
+  measurementId,
+  ...(input.subject !== undefined && { subject: input.subject }),
+})
+function mapActions(
+  view: V,
+  go: Go,
+  measurementId: unknown,
+  points: 'showPoints' | 'loadAll' | null,
+  rivals = true,
+) {
+  const { t, tool, can } = view
+  if (!can(tool)) return []
+  return [
+    points &&
+      button(
+        t(points),
+        () => go(tool, { view: 'points', ...pointQuery(view, measurementId) }, readAll),
+        { kind: 'primary' },
+      ),
+    rivals && button(t('leaders'), () => go(tool, { view: 'competitors', measurementId })),
+  ]
+}
+
 function points(view: V, answer: Answer<Points>, go: Go): Paint {
   const { t, f, can, draw, tool, input } = view
   const { subject, items } = answer.data
   const total = answer.page?.total ?? items.length
   const spots = items.length ? flat(items) : []
   const { measurementId } = input
-  const question = { measurementId, ...(input.subject !== undefined && { subject: input.subject }) }
-  let mode: 'now' | 'moved' = 'now'
+  const question = pointQuery(view, measurementId)
+  let mode: 'position' | 'moved' = 'position'
   let failure: Child
   let compared: Compared | undefined
   let busy = false
@@ -451,7 +477,7 @@ function points(view: V, answer: Answer<Points>, go: Go): Paint {
       ...(point.url ? [h('p', { class: 'sub' }, pathOf(point.url))] : []),
       ...(list.length
         ? [
-            h('h2', null, t('results')),
+            h('h2', null, t('leaders')),
             h(
               'ol',
               { class: 'results' },
@@ -515,7 +541,7 @@ function points(view: V, answer: Answer<Points>, go: Go): Paint {
     shown = items[0]
     describe()
   }
-  async function show(next: 'now' | 'moved') {
+  async function show(next: 'position' | 'moved') {
     if (busy || next === mode) return
     if (next === 'moved' && !compared) {
       busy = true
@@ -546,23 +572,13 @@ function points(view: V, answer: Answer<Points>, go: Go): Paint {
             t('comparedWith', { date: f.day(compared.base.measuredAt) }),
         ],
         answer,
-        actions: [
-          total > items.length &&
-            can(tool) &&
-            button(t('loadAll'), () => go(tool, { ...question, view: 'points' }, 'all'), {
-              kind: 'primary',
-            }),
-          can(tool) &&
-            button(t('showOthers'), () =>
-              go(tool, { view: 'competitors', measurementId: input.measurementId }),
-            ),
-        ],
+        actions: mapActions(view, go, measurementId, total > items.length ? 'loadAll' : null),
       },
       can(tool) &&
         items.length > 0 &&
         choice(
           t('mode'),
-          (['now', 'moved'] as const).map((value) => ({ value, text: t(value) })),
+          (['position', 'moved'] as const).map((value) => ({ value, text: t(value) })),
           mode,
           show,
         ),
@@ -597,12 +613,8 @@ const compass: Record<Direction, [x: number, y: number]> = {
   NW: [-0.72, 0.72],
 }
 function measurement(view: V, answer: Answer<One>, go: Go): Paint {
-  const { t, f, can, tool, input } = view
+  const { t, f } = view
   const { data } = answer
-  const question = {
-    measurementId: data.id,
-    ...(input.subject !== undefined && { subject: input.subject }),
-  }
   const frame = measuring(view, go, () => data.id)
   return () =>
     frame(
@@ -610,14 +622,7 @@ function measurement(view: V, answer: Answer<One>, go: Go): Paint {
         title: data.phrase,
         about: [...about(view, data), !data.subject.own && data.subject.name],
         answer,
-        actions: [
-          can(tool) &&
-            button(t('showPoints'), () => go(tool, { ...question, view: 'points' }, 'all'), {
-              kind: 'primary',
-            }),
-          can(tool) &&
-            button(t('showOthers'), () => go(tool, { view: 'competitors', measurementId: data.id })),
-        ],
+        actions: mapActions(view, go, data.id, 'showPoints'),
       },
       null,
       h(
@@ -716,7 +721,7 @@ function places(view: V, answer: Answer<Places>, go: Go): Paint {
               },
             ],
             items,
-            { label: t('title'), id: (item) => name(item) + item.surface },
+            { label: t('title') },
           )
         : notice(t('nothing')),
     )
@@ -745,7 +750,7 @@ function measurements(
                   can(tool)
                     ? button(
                         h('b', null, item.phrase),
-                        () => go(tool, { view: 'points', measurementId: item.id }, 'all'),
+                        () => go(tool, { view: 'points', measurementId: item.id }, readAll),
                         {
                           kind: 'link',
                           key: 'open-' + item.id,
@@ -777,7 +782,7 @@ function measurements(
               },
             ],
             rows,
-            { label: t('title'), id: ({ id }) => id },
+            { label: t('title') },
           )
         : notice(t('nothing')),
     )
@@ -789,7 +794,7 @@ function rivals(view: V, answer: Answer<Rivals>, go: Go): Paint {
   const frame = measuring(view, go, () => input.measurementId)
   return () =>
     frame(
-      { title: t('others'), about: [answer.site?.domain], answer },
+      { title: t('leaders'), about: [answer.site?.domain], answer },
       null,
       items.length
         ? table<Rivals['items'][number]>(
@@ -809,7 +814,7 @@ function rivals(view: V, answer: Answer<Rivals>, go: Go): Paint {
                               measurementId: input.measurementId,
                               ...(!own && { subject: key }),
                             },
-                            'all',
+                            readAll,
                           ),
                         { kind: 'link', key: 'subject-' + key, label: t('openMap', { name }) },
                       )
@@ -833,13 +838,13 @@ function rivals(view: V, answer: Answer<Rivals>, go: Go): Paint {
               },
             ],
             items,
-            { label: t('others'), id: ({ key }) => key },
+            { label: t('leaders') },
           )
         : notice(t('nothing')),
     )
 }
 function comparison(view: V, answer: Answer<Compared>, go: Go): Paint {
-  const { t, f, can, tool, input } = view
+  const { t, f, input } = view
   const { base, subject, top3, top10, averagePosition, items } = answer.data
   const moved = items.filter(({ status }) => status === 'improved' || status === 'declined')
   const pair = (label: 'top3' | 'top10', { current, previous, eligible }: Pair) => ({
@@ -855,23 +860,7 @@ function comparison(view: V, answer: Answer<Compared>, go: Go): Paint {
         title: t('moved'),
         about: [subject.name, base && t('comparedWith', { date: f.day(base.measuredAt) })],
         answer,
-        actions: [
-          can(tool) &&
-            button(
-              t('showPoints'),
-              () =>
-                go(
-                  tool,
-                  {
-                    view: 'points',
-                    measurementId: input.measurementId,
-                    ...(input.subject !== undefined && { subject: input.subject }),
-                  },
-                  'all',
-                ),
-              { kind: 'primary' },
-            ),
-        ],
+        actions: mapActions(view, go, input.measurementId, 'showPoints', false),
       },
       null,
       base
@@ -898,7 +887,7 @@ function comparison(view: V, answer: Answer<Compared>, go: Go): Paint {
                   },
                 ],
                 moved.slice(0, 8),
-                { label: t('largest'), id: ({ point }) => String(point) },
+                { label: t('largest') },
               ),
           ]
         : notice(t('noBase')),
@@ -955,7 +944,7 @@ function course(view: V, answer: Answer<Course>, go: Go): Paint {
 }
 
 // Where in a town a website or a business is found, point by point.
-export default display({
+export default /* @__PURE__ */ display({
   shows: ['local_get'],
   calls: ['local_get', 'local_preview', 'purchases_confirm'],
   catalog: [sold],
@@ -983,3 +972,26 @@ export default display({
       }
     }),
 })
+
+export const compact: Compact = (answer, { t, f, locale }) => {
+  const data = typed<One | Points | Places | Rivals>(answer).data
+  const title = t('local')
+  if ('subject' in data) {
+    const rows =
+      'directions' in data
+        ? data.directions.map(
+            ({ direction, averagePosition }) =>
+              [directionWords[direction][locale === 'de' ? 0 : 1], averagePosition] as const,
+          )
+        : data.items.map((row) => [f.number(row.point), row.position] as const)
+    return { title, label: t('point'), metric: t('position'), rank: true, rows }
+  }
+  return {
+    title,
+    label: t('location'),
+    metric: t('found'),
+    rows: (data.items ?? []).map((row) =>
+      'figures' in row ? [row.location, row.figures.found] : [row.name, row.found],
+    ),
+  }
+}

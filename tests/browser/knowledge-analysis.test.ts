@@ -7,43 +7,71 @@ import { product } from './product.ts'
 
 await test('a person picks the pages, sees one maximum price and buys with one click', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
-  const { site, page, click, dialog, accept, screens } = p
+  const { site, page, click, screens } = p
   const main = page.getByRole('main')
   const says = (text: string | RegExp) => page.getByText(text, { exact: true }).first().waitFor()
+  const pane = main.getByRole('region', { name: 'Wissen hinzufügen' })
   const start = (price: string) =>
-    dialog.getByRole('button', { name: 'Auswerten · ' + price, exact: true })
+    pane.getByRole('button', { name: 'Auswerten · ' + price, exact: true })
+  const ways = pane.getByRole('group', { name: 'Was willst du hinzufügen?' })
+  // Price and button are on screen without scrolling, wherever the choice above them ends.
+  const reachable = async (price: string) => {
+    for (const size of [
+      { width: 1440, height: 900 },
+      { width: 1280, height: 720 },
+    ]) {
+      await page.setViewportSize(size)
+      await page.evaluate(() => window.scrollTo(0, 0))
+      const button = await start(price).boundingBox()
+      assert.ok(button)
+      const end = button.y + button.height
+      assert.ok(end <= size.height, 'the button ends at ' + end + ' of ' + size.height)
+      const [list, side] = await Promise.all(
+        ['.kx-grid', '.kx-side'].map((part) => main.locator(part).boundingBox()),
+      )
+      assert.ok(list && side)
+      assert.ok(Math.abs(list.y + list.height - side.y - side.height) <= 1, 'both end together')
+    }
+  }
   const played = await playAnalysis(page)
   await page.goto(site.origin + '/#/wissen?site=' + site.fixture.a)
 
-  // The empty page says what it costs before anybody asks.
-  await says(/^Wir lesen 100 Seiten für höchstens 0,10\s€/)
-  assert.equal(await main.getByRole('button', { name: 'Website auswerten' }).count(), 1)
+  // The empty page has one action, and no price is asked for before somebody wants the website.
+  await says('Was macht dein Unternehmen aus?')
+  assert.equal(await main.getByRole('button', { name: 'Wissen hinzufügen' }).count(), 1)
   await screens('analysis-empty')
-  await click('Website auswerten')
-  const group = (name: string) => dialog.getByRole('checkbox', { name: new RegExp('^' + name) })
+  await click('Wissen hinzufügen')
+  assert.deepEqual(played.asked, [])
+  await ways.getByRole('button', { name: 'Website' }).click()
+  const group = (name: string) => pane.getByRole('checkbox', { name: new RegExp('^' + name) })
   await group('Startseite').waitFor()
-  assert.equal(await dialog.getByRole('checkbox', { checked: true }).count(), 4)
-  await dialog.getByText(/^34 Seiten, höchstens 0,04\s€$/).waitFor()
-  await dialog.getByText(/Höchstens 100 Seiten auf einmal/).waitFor()
+  assert.equal(await pane.getByRole('checkbox', { checked: true }).count(), 4)
+  // Everything about the price stands in the same pane: how many, what it costs, who pays.
+  const size = pane.getByRole('group', { name: 'Wie viele Seiten?' })
+  assert.deepEqual(await size.getByRole('button').allTextContents(), ['100', 'Alle 139'])
+  await start('0,10 €').waitFor()
+  await pane.getByText('Guthaben von Studio Nord', { exact: true }).waitFor()
+  await pane.getByText('Unveränderte Seiten', { exact: true }).waitFor()
+  await reachable('0,10 €')
   await screens('analysis-pages')
+  await size.getByRole('button', { name: 'Alle 139' }).click()
+  await start('0,14 €').waitFor()
+  assert.deepEqual(played.asked.at(-1), { language: 'de', pages: 500 })
+  await size.getByRole('button', { name: '100', exact: true }).click()
+  await start('0,10 €').waitFor()
   await group('Ratgeber').uncheck()
   await group('Weitere').uncheck()
-  assert.equal(await dialog.getByText(/Höchstens 100 Seiten auf einmal/).count(), 0)
-  await accept('Weiter')
-  await dialog.getByText('40 Seiten auswerten', { exact: true }).waitFor()
-  await dialog.getByText('Guthaben von Studio Nord', { exact: true }).waitFor()
-  await dialog.getByText(/^Unveränderte Seiten kosten nichts\. Wie viele es sind/).waitFor()
+  await pane.getByText('40 Seiten', { exact: true }).waitFor()
+  await start('0,04 €').waitFor()
   assert.deepEqual(played.asked.at(-1), { language: 'de', groups: ['company', 'offer'] })
-  await dialog.getByText(/ersten 5.500 Zeichen/).waitFor()
+  await reachable('0,04 €')
   await screens('analysis-price')
-  // Going back keeps the choice, and without a group there is nothing to buy.
-  await accept('Zurück')
-  assert.equal(await group('Ratgeber').isChecked(), false)
+  // Without a group there is nothing to buy.
   await group('Startseite').uncheck()
   await group('Angebote').uncheck()
-  assert.ok(await dialog.getByRole('button', { name: 'Weiter' }).isDisabled())
+  await pane.getByText('Keine Seiten gewählt', { exact: true }).waitFor()
+  assert.ok(await pane.getByRole('button', { name: 'Auswerten', exact: true }).isDisabled())
   await group('Angebote').check()
-  await accept('Weiter')
 
   // A price of the past is asked for again and never paid unseen.
   played.refuse = 'conflict'
@@ -52,7 +80,7 @@ await test('a person picks the pages, sees one maximum price and buys with one c
   assert.equal(played.started.length, 1)
   const asked = played.asked.length
   await start('0,04 €').dblclick()
-  await dialog.waitFor({ state: 'detached' })
+  await pane.waitFor({ state: 'detached' })
   assert.equal(played.started.length, 2, 'a double click buys once')
   assert.ok(played.asked.length >= asked)
   const [first, second] = played.started as { previewId: string; confirmed: true }[]
@@ -69,7 +97,8 @@ await test('a person picks the pages, sees one maximum price and buys with one c
   await gardenShop(site)
   await says('5 Aussagen offen')
   await says('3 Aussagen gefunden')
-  assert.ok(await main.getByRole('button', { name: 'Website auswerten' }).isDisabled())
+  // A page or a text can come in while the website is read.
+  assert.ok(await main.getByRole('button', { name: 'Hinzufügen', exact: true }).isEnabled())
   assert.equal(await main.locator('.kx-strip').getByRole('button', { name: 'Abbrechen' }).count(), 0)
   played.status = { ...played.status, run: { ...run, processed: 43, proposed: 3, canCancel: true } }
   await screens('analysis-strip')
@@ -82,7 +111,7 @@ await test('a person picks the pages, sees one maximum price and buys with one c
   await page.reload()
   await stopped.getByText(/50 Seiten gelesen · 3 neue Aussagen/).waitFor()
   await stopped.getByText(/^Kosten: 0,02\s€\.$/).waitFor()
-  assert.ok(await main.getByRole('button', { name: 'Website auswerten' }).isEnabled())
+  assert.ok(await main.getByRole('button', { name: 'Hinzufügen', exact: true }).isEnabled())
 
   // The next one runs through. What it read, skipped and cost stands at the end of the page.
   const next = played.begin()
@@ -106,15 +135,127 @@ await test('a person picks the pages, sees one maximum price and buys with one c
   await screens('analysis-failed')
   await main.locator('.kx-strip').getByRole('button', { name: 'Erneut versuchen' }).click()
   await group('Startseite').waitFor()
-  await accept('Abbrechen')
+  await pane.getByRole('button', { name: 'Schließen' }).click()
+  await pane.waitFor({ state: 'detached' })
   await main.locator('.kx-strip').getByRole('button', { name: 'Schließen' }).click()
   assert.equal(await main.locator('.kx-strip').count(), 0)
   p.clean()
 })
 
+await test('only the current Connect price can start the selected pages', async () => {
+  await using p = await product(undefined, undefined, undefined, { open: false })
+  const { site, page, click } = p
+  const played = await playAnalysis(page)
+  let latest = ''
+  played.preview = (_, pages = 100) => {
+    const { offer: base } = offer()
+    assert.ok(base)
+    if (pages === 500 && !played.started.length) latest = base.previewId
+    return AnalysisPreview.parse({
+      status: 'ready',
+      choices: [{ group: 'guide', pages: 500, maximumCents: 50 }],
+      offer: {
+        ...base,
+        connectPayer: 'Agentur Nord',
+        pages,
+        groups: pages / 10,
+        maximumCents: pages / 10,
+      },
+    })
+  }
+  await page.goto(site.origin + '/#/wissen?site=' + site.fixture.a)
+  await click('Wissen hinzufügen')
+  const pane = page.getByRole('region', { name: 'Wissen hinzufügen' })
+  await pane.getByRole('button', { name: 'Website', exact: true }).click()
+  const size = pane.getByRole('group', { name: 'Wie viele Seiten?' })
+  const buy = pane.getByRole('button', { name: /^Für höchstens/ })
+  await pane.getByText('Connect · Guthaben von Agentur Nord', { exact: true }).waitFor()
+  await pane.getByRole('button', { name: 'Für höchstens 0,10 € auswerten' }).waitFor()
+  assert.deepEqual(await size.getByRole('button').allTextContents(), ['100', '250', '500'])
+  const release = Promise.withResolvers<void>()
+  const preview = '**/company/website/preview'
+  await page.route(
+    preview,
+    async (route) => {
+      await release.promise
+      await route.fallback()
+    },
+    { times: 1 },
+  )
+  try {
+    const pending = page.waitForRequest(preview)
+    await size.getByRole('button', { name: '250' }).click()
+    assert.deepEqual((await pending).postDataJSON(), { language: 'de', pages: 250 })
+    assert.ok(await buy.isDisabled())
+    assert.deepEqual(played.started, [])
+  } finally {
+    release.resolve()
+  }
+  await pane.getByRole('button', { name: 'Für höchstens 0,25 € auswerten' }).waitFor()
+  await size.getByRole('button', { name: '500' }).click()
+  await pane.getByRole('button', { name: 'Für höchstens 0,50 € auswerten' }).click()
+  await pane.waitFor({ state: 'detached' })
+  assert.ok(latest)
+  assert.deepEqual(played.started, [{ previewId: latest, maximumCents: 50, confirmed: true }])
+  p.clean()
+})
+
+await test('a late status for a reader shows progress without claiming a free run', async () => {
+  await using p = await product(undefined, undefined, undefined, { open: false })
+  const { site, page, context } = p
+  await gardenShop(site)
+  const played = await playAnalysis(page)
+  const run = analysisRun({ state: 'cancelled', processed: 50, skipped: 0, chargedCents: 2 })
+  const completed = analysisRun()
+  played.status = { run, completed }
+  await page.goto(site.origin + '/#/wissen?site=' + site.fixture.a)
+  const strip = page.locator('main .kx-strip').filter({ hasText: 'Du hast die Auswertung beendet' })
+  const foot = page.locator('main .kx-foot')
+  await strip.getByText(/^Kosten: 0,02\s€\.$/).waitFor()
+  await foot.filter({ hasText: /0,04\s€/ }).waitFor()
+
+  const reader = await context.request.post(site.origin + '/api/v1/demo', {
+    headers: { origin: site.origin },
+    data: { profile: 'reader' },
+  })
+  assert.ok(reader.ok())
+  const hidden = { maximumCents: null, chargedCents: null }
+  played.status = { run: { ...run, ...hidden }, completed: { ...completed, ...hidden } }
+  const status = '**/company/website/status'
+  const release = Promise.withResolvers<void>()
+  await page.route(
+    status,
+    async (route) => {
+      await release.promise
+      await route.fallback()
+    },
+    { times: 1 },
+  )
+  try {
+    const pending = page.waitForRequest(status)
+    await page.reload()
+    await pending
+    assert.equal(
+      await page
+        .locator('main')
+        .getByText(/0,0[24]\s€/)
+        .count(),
+      0,
+    )
+  } finally {
+    release.resolve()
+  }
+  await strip.getByText(/50 Seiten gelesen · 5 neue Aussagen/).waitFor()
+  await foot.filter({ hasText: /86 Seiten, davon 38 unverändert/ }).waitFor()
+  assert.doesNotMatch((await strip.innerText()) + (await foot.innerText()), /€|Kosten|nichts berechnet/)
+  assert.deepEqual(played.asked, [])
+  assert.deepEqual(played.started, [])
+  p.clean()
+})
+
 await test('what keeps an analysis from starting is named with the next step', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
-  const { site, page, click, dialog, accept } = p
+  const { site, page, click } = p
   const main = page.getByRole('main')
   const played = await playAnalysis(page)
   const root = site.origin + '/#/wissen?site=' + site.fixture.a
@@ -122,9 +263,14 @@ await test('what keeps an analysis from starting is named with the next step', a
   const blocked = (status: AnalysisPreview['status']) => () =>
     AnalysisPreview.parse({ status, choices: [], offer: null })
   await page.goto(root)
-  await main.getByRole('button', { name: 'Website auswerten' }).waitFor()
+  const pane = main.getByRole('region', { name: 'Wissen hinzufügen' })
+  const ways = pane.getByRole('group', { name: 'Was willst du hinzufügen?' })
+  const website = async (first: 'Wissen hinzufügen' | 'Hinzufügen') => {
+    await main.getByRole('button', { name: first, exact: true }).click()
+    await ways.getByRole('button', { name: 'Website' }).click()
+  }
 
-  // Writing always works, so it is the other way out on the empty page.
+  // Everything else that can be added stays one click away.
   for (const [status, text, next] of [
     ['no_audit', /^Dafür braucht es zuerst ein Site Audit\./, 'Zum Site Audit'],
     ['no_pages', /^Im letzten Site Audit steht keine lesbare Seite\./, 'Zum Site Audit'],
@@ -136,15 +282,17 @@ await test('what keeps an analysis from starting is named with the next step', a
   ] as const) {
     played.preview = blocked(status)
     await page.reload()
+    await website('Wissen hinzufügen')
     await says(text)
-    await main.getByRole('button', { name: 'Selbst eintragen' }).waitFor()
-    assert.equal(await main.getByRole('button', { name: 'Website auswerten' }).count(), 0, status)
+    assert.equal(await pane.getByRole('button', { name: /^Auswerten/ }).count(), 0, status)
+    assert.ok(await ways.getByRole('button', { name: 'Adresse' }).isEnabled())
     if (next) await main.getByRole('button', { name: next }).waitFor()
     if (status === 'no_audit') await verifyLayout(page, 'analysis blocked')
   }
   await accessibility(page)
   played.preview = blocked('no_audit')
   await page.reload()
+  await website('Wissen hinzufügen')
   await click('Zum Site Audit')
   await page.waitForURL(/\/audit$/)
 
@@ -152,25 +300,34 @@ await test('what keeps an analysis from starting is named with the next step', a
   await gardenShop(site)
   played.preview = (groups) => offer(groups, { status: 'balance' })
   await page.goto(root)
-  await click('Website auswerten')
-  const pages = dialog.getByRole('region', { name: 'Seiten' })
-  await pages.getByText(/^Dein Guthaben reicht nicht\. Nötig sind bis zu 0,10\s€\.$/).waitFor()
-  await accept('Weiter')
-  await dialog.getByText('100 Seiten auswerten', { exact: true }).waitFor()
-  assert.ok(await dialog.getByRole('button', { name: /^Auswerten · / }).isDisabled())
+  await website('Hinzufügen')
+  await pane.getByText(/^Dein Guthaben reicht nicht\. Nötig sind bis zu 0,10\s€\.$/).waitFor()
+  await pane.getByText('100 Seiten', { exact: true }).waitFor()
+  assert.ok(await pane.getByRole('button', { name: /^Auswerten · / }).isDisabled())
   await page.keyboard.press('Escape')
+  await pane.waitFor({ state: 'detached' })
 
-  // A price that runs out is asked for again while the window is open.
+  // An older relay sells a hundred pages at most, and those stay on offer.
+  played.preview = (groups, most) =>
+    most === 500 ? blocked('closed')() : offer(groups, {}, most ?? 100)
+  await page.reload()
+  await website('Hinzufügen')
+  await pane.getByRole('button', { name: /^Auswerten · 0,10\s€$/ }).waitFor()
+  await pane.getByText(/Höchstens 100 Seiten auf einmal/).waitFor()
+  assert.equal(await pane.getByRole('group', { name: 'Wie viele Seiten?' }).count(), 0)
+
+  // A price that runs out is asked for again while the pane is open.
   let left = 1500
-  played.preview = (groups) => {
-    const next = offer(groups)
-    if (next.offer) next.offer.expiresAt = Date.now() + left
+  played.preview = (groups, most) => {
+    const next = offer(groups, {}, most)
+    // The first question only counts the pages. The price on screen is the second one.
+    if (!next.offer || most === 500) return next
+    next.offer.expiresAt = Date.now() + left
     left = 200_000
     return next
   }
   await page.reload()
-  await click('Website auswerten')
-  await accept('Weiter')
+  await website('Hinzufügen')
   await says('Der Preis war abgelaufen oder hat sich geändert. Hier ist der neue.')
   await page.keyboard.press('Escape')
   assert.deepEqual(played.started, [])
@@ -184,17 +341,12 @@ await test('what keeps an analysis from starting is named with the next step', a
   const asked = played.asked.length
   await page.goto(root)
   await says('5 Aussagen offen')
-  for (const name of [
-    'Website auswerten',
-    'Alle bestätigen',
-    'Durchgehen',
-    'Notiz oder Datei hinzufügen',
-  ])
+  for (const name of ['Hinzufügen', 'Wissen hinzufügen', 'Alle bestätigen', 'Durchgehen'])
     assert.equal(await main.getByRole('button', { name, exact: true }).count(), 0, name)
   await main.getByRole('button', { name: 'Familienbetrieb seit 1987', exact: true }).click()
-  const pane = main.getByRole('region', { name: 'Marke' })
-  await pane.getByText('Seit 1987 sind wir ein Familienbetrieb.', { exact: true }).waitFor()
-  assert.equal(await pane.locator('.kx-do button').count(), 0)
+  const detail = main.getByRole('region', { name: 'Marke' })
+  await detail.getByText('Seit 1987 sind wir ein Familienbetrieb.', { exact: true }).waitFor()
+  assert.equal(await detail.locator('.kx-do button').count(), 0)
   assert.equal(played.asked.length, asked, 'no price without the right')
   await accessibility(page)
   p.clean()

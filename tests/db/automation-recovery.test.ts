@@ -4,9 +4,16 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Cents, type WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { CreateScheduleInput } from '@crawlfoundry/contracts/automation'
+import { deliverMail } from '@crawlfoundry/core/mail'
 import { automationService, policy } from '@crawlfoundry/core'
 import { reconcileAutomationCompletions, runAutomationPlannerTick } from '@crawlfoundry/core/worker'
-import { listScopes, openDatabase, type Database, type Principal } from '@crawlfoundry/database'
+import {
+  listScopes,
+  mail as outbox,
+  openDatabase,
+  type Database,
+  type Principal,
+} from '@crawlfoundry/database'
 import { restore } from '@crawlfoundry/database/migrate'
 import { marketSupplier } from './market-channel-fixture.ts'
 import { checkFunctionAccess } from './migration-catalog.ts'
@@ -123,14 +130,25 @@ await test('digest mails', async (suite) => {
   await using cleanup = new AsyncDisposableStack()
   cleanup.defer(() => worker.close())
   const svc = automationService(t.app)
-  const plan = await svc.createSchedule(await stamped(t.app, owner, a), a, audit)
-  const collect = (who: string, count: number) =>
+  const plan = await svc.createSchedule(await stamped(t.app, owner, a), a, {
+    ...audit,
+    rules: [
+      {
+        event: 'finished',
+        enabled: true,
+        channels: ['email'],
+        bundling: 'daily_08',
+        recipients: [owner.subject, editor.subject, reader.subject],
+      },
+    ],
+  })
+  const collect = (who: string, count: number, schedule = plan.id) =>
     t.admin.query(
       `INSERT INTO app.automation_notification(workspace_id,organization_id,schedule_id,recipient_user_id,
-         event,title,message,email_digest_status,email_digest_due_at,created_at)
-       SELECT $1,$2,$3,$4,'finished','Lauf abgeschlossen',repeat('x',300),'pending',1,n
+         rule_id,event,title,message,email_digest_status,email_digest_due_at,created_at)
+       SELECT $1,$2,$3,$4,(SELECT id FROM app.automation_rule WHERE schedule_id=$3),'finished','Lauf abgeschlossen',repeat('x',300),'pending',1,n
        FROM generate_series(1,$5::int) n`,
-      [a, org, plan.id, who, count],
+      [a, org, schedule, who, count],
     )
   const open = async (who: string) =>
     (
@@ -142,8 +160,8 @@ await test('digest mails', async (suite) => {
     ).rows
   const mails = async () =>
     (
-      await t.admin.query<{ recipient: string; text_body: string }>(
-        "SELECT recipient,text_body FROM app.mail_outbox WHERE purpose='automation' ORDER BY recipient",
+      await t.admin.query<{ id: string; recipient: string; text_body: string }>(
+        "SELECT id,recipient,text_body FROM app.mail_outbox WHERE purpose='automation' ORDER BY recipient",
       )
     ).rows
 
@@ -159,6 +177,7 @@ await test('digest mails', async (suite) => {
   })
 
   await suite.test('a long digest is shortened and a broken one holds back nobody', async () => {
+    await outbox.setOrigin(t.app, 'https://studio.example')
     await collect(owner.subject, 700)
     await collect(reader.subject, 1)
     await collect(editor.subject, 1)
@@ -171,16 +190,131 @@ await test('digest mails', async (suite) => {
     await assert.rejects(reconcileAutomationCompletions(worker), AggregateError)
     const sent = await mails()
     assert.equal(sent.length, 2)
-    const long = sent.find((mail) => mail.text_body.length > 1000)!
-    assert.ok(long.text_body.length <= 100_000)
-    const listed = long.text_body.split('\n- ').length - 1
-    assert.ok(long.text_body.endsWith(`… und ${700 - listed} weitere Meldungen in Crawl Foundry.`))
+    const long = sent.find((mail) => mail.recipient === 'owner@demo.example')!
+    assert.equal(long.text_body, '')
+    const messages: string[] = []
+    const send = (_: unknown, mail: { text: string }) => {
+      messages.push(mail.text)
+      return Promise.resolve()
+    }
+    const results = await Promise.all([
+      deliverMail(worker, long.id, Buffer.alloc(32), {}, send),
+      deliverMail(worker, long.id, Buffer.alloc(32), {}, send),
+    ])
+    assert.deepEqual(results.sort(), ['same', 'sent'])
+    assert.equal(await deliverMail(worker, long.id, Buffer.alloc(32), {}, send), 'same')
+    assert.equal(messages.length, 1)
+    assert.ok(messages[0]!.length <= 100_000)
+    assert.match(messages[0]!, /garten\.example.*Audit.*Lauf abgeschlossen\nxxx/)
+    assert.match(messages[0]!, /und [1-9]\d+ weitere Meldungen in Crawl Foundry/)
+    assert.match(messages[0]!, /https:\/\/studio\.example\//)
+    assert.match(messages[0]!, /Alarme in deinem Konto abbestellen/)
+    const editorMail = sent.find((row) => row.id !== long.id)!
+    assert.equal(await deliverMail(worker, editorMail.id, Buffer.alloc(32), {}, async () => {}), 'sent')
     assert.deepEqual(await open(owner.subject), [{ status: 'sent', mailed: true, n: 700 }])
     assert.deepEqual(await open(editor.subject), [{ status: 'sent', mailed: true, n: 1 }])
     assert.deepEqual(await open(reader.subject), [{ status: 'pending', mailed: false, n: 1 }])
     await rename(address.rows[0]!.email)
     await reconcileAutomationCompletions(worker)
     assert.equal((await mails()).length, 3)
+    const pending = (await mails()).find((row) => row.recipient === address.rows[0]!.email)!
+    await t.admin.query('DELETE FROM app.assignment WHERE user_id=$1 AND target=$2', [reader.subject, a])
+    assert.equal(await deliverMail(worker, pending.id, Buffer.alloc(32), {}, send), 'same')
+    assert.equal(messages.length, 1)
+    assert.deepEqual(await open(reader.subject), [{ status: 'sent', mailed: false, n: 1 }])
+  })
+
+  await suite.test('only live schedules remain in an already queued digest', async () => {
+    await t.admin.query('DELETE FROM app.automation_notification')
+    await t.admin.query('DELETE FROM app.mail_outbox')
+    const second = await svc.createSchedule(await stamped(t.app, owner, a), a, {
+      ...audit,
+      name: 'Removed',
+      rules: [
+        {
+          event: 'finished',
+          enabled: true,
+          channels: ['email'],
+          bundling: 'daily_08',
+          recipients: [owner.subject],
+        },
+      ],
+    })
+    await collect(owner.subject, 1)
+    await collect(owner.subject, 1, second.id)
+    await reconcileAutomationCompletions(worker)
+    const rows = await mails()
+    assert.equal(rows.length, 1)
+    await t.admin.query(
+      "UPDATE jobs.automation_schedule SET state='paused',deleted_at=billing.now_ms() WHERE id=$1",
+      [second.id],
+    )
+    const sent: string[] = []
+    assert.equal(
+      await deliverMail(worker, rows[0]!.id, Buffer.alloc(32), {}, (_, item) => {
+        sent.push(item.text)
+        return Promise.resolve()
+      }),
+      'sent',
+    )
+    assert.match(sent[0]!, /Audit/)
+    assert.doesNotMatch(sent[0]!, /Removed/)
+    assert.deepEqual(await open(owner.subject), [
+      { status: 'sent', mailed: false, n: 1 },
+      { status: 'sent', mailed: true, n: 1 },
+    ])
+  })
+
+  await suite.test('the sixth immediate alert joins the next digest', async () => {
+    await t.admin.query('DELETE FROM app.automation_notification')
+    await t.admin.query('DELETE FROM app.mail_outbox')
+    const immediate = await svc.createSchedule(await stamped(t.app, owner, a), a, {
+      ...audit,
+      name: 'Immediate',
+      rules: [
+        {
+          event: 'finished',
+          enabled: true,
+          channels: ['email'],
+          bundling: 'immediate',
+          recipients: [owner.subject],
+        },
+      ],
+    })
+    await t.admin.query(
+      `INSERT INTO jobs.automation_run(id,schedule_id,slot_at,workspace_id,organization_id,status,
+      cost_cents,created_at,finished_at,alert_state)
+      SELECT gen_random_uuid(),id,billing.now_ms()-n*1000,workspace_id,organization_id,'completed',
+        0,billing.now_ms()-n*1000,billing.now_ms(),'pending'
+      FROM jobs.automation_schedule CROSS JOIN generate_series(1,7) n WHERE id=$1`,
+      [immediate.id],
+    )
+    await reconcileAutomationCompletions(worker)
+    assert.equal((await mails()).length, 5)
+    assert.deepEqual(await open(owner.subject), [
+      { status: 'pending', mailed: false, n: 2 },
+      { status: 'sent', mailed: false, n: 5 },
+    ])
+    const full: string[] = []
+    assert.equal(
+      await deliverMail(worker, (await mails())[0]!.id, Buffer.alloc(32), {}, (_, item) => {
+        full.push(item.text)
+        return Promise.resolve()
+      }),
+      'sent',
+    )
+    assert.match(
+      full[0]!,
+      /Automatisierter Lauf beendet.*\n\nWebsite: garten\.example\nZeitplan: Immediate/,
+    )
+    assert.match(full[0]!, /https:\/\/studio\.example\//)
+    assert.match(full[0]!, /abbestellen/)
+    await reconcileAutomationCompletions(worker, () => Date.now() + 86400000)
+    assert.equal((await mails()).length, 6)
+    const summary = await t.admin.query(
+      "SELECT cardinality(alert_ids) AS size FROM app.mail_outbox WHERE person_template='digest'",
+    )
+    assert.deepEqual(summary.rows, [{ size: 2 }])
   })
 
   await suite.test('a full mail queue keeps the digest for later', async () => {
@@ -195,6 +329,10 @@ await test('digest mails', async (suite) => {
     assert.deepEqual(await open(owner.subject), [{ status: 'pending', mailed: false, n: 2 }])
     await t.admin.query("DELETE FROM app.mail_outbox WHERE purpose='message'")
     await reconcileAutomationCompletions(worker)
+    assert.equal(
+      await deliverMail(worker, (await mails())[0]!.id, Buffer.alloc(32), {}, async () => {}),
+      'sent',
+    )
     assert.deepEqual(await open(owner.subject), [{ status: 'sent', mailed: true, n: 2 }])
     assert.equal((await mails()).length, 1)
   })

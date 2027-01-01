@@ -4,3 +4,12 @@
   padding: 0;
   border: 0;
 }
+form .btn.local-chat-guide {
+  width: fit-content;
+  padding: 0;
+}
+.local-chat-address {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 120px;
+  gap: 12px;
+}

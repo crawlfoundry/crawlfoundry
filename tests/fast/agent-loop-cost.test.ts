@@ -2,8 +2,15 @@ import { ProviderResponse } from '@crawlfoundry/core/providers'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
+import { priceProof } from '@crawlfoundry/core/agent-model-catalog'
+import { modelTariff } from '@crawlfoundry/core/platform-catalog'
+import { agentRequest } from '@crawlfoundry/core/connect-agent'
+import { fileSpecs } from '@crawlfoundry/core/agent-catalog'
+import { ConnectAgentProfile } from '@crawlfoundry/contracts/connect'
 import { AgentRunId } from '@crawlfoundry/contracts/agents'
 import {
+  defaultAgentModel,
+  platformPrice,
   linkedAgents,
   reconcileConnect,
   playbookVersion,
@@ -22,6 +29,123 @@ import {
   task,
   type Script,
 } from './agent-loop-fixture.ts'
+
+await test('Connect keeps old tool lists and only offers file tools to opted-in makers', () => {
+  const profile = ConnectAgentProfile.parse({
+    model: defaultAgentModel,
+    priceHash: 'a'.repeat(64),
+    playbookVersion,
+    role: 'maker',
+    type: 'content_maker',
+    name: null,
+    instructions: '',
+    workTypes: [],
+    knowledge: false,
+    company: false,
+    evidence: [],
+  })
+  const files = (agent: ConnectAgentProfile) =>
+    agentRequest({
+      action: 'agent-turn',
+      operation: randomUUID(),
+      round: 1,
+      profile: agent,
+      messages: [{ role: 'user', content: 'Work on the assigned page' }],
+    }).tools.filter((t) => fileSpecs.some((file) => file.name === t.name))
+  assert.deepEqual(files(profile), [])
+  assert.deepEqual(files({ ...profile, files: true }), fileSpecs)
+  assert.deepEqual(files({ ...profile, role: 'reviewer', type: 'reviewer', files: true }), [])
+})
+
+const projectTools: NonNullable<ReturnType<typeof fakeStore>['store']['catalog']> = (_, project) => {
+  assert.ok(project)
+  return Promise.resolve(
+    fileSpecs.map((spec) => ({
+      ...spec,
+      effect: spec.name === 'read_files' ? ('read' as const) : ('platform' as const),
+      untrusted: true,
+      run: () => Promise.resolve({ ok: true as const, data: 'x'.repeat(4000) }),
+    })),
+  )
+}
+
+await test('an older relay can still run a maker without the new profile field', async () => {
+  const agent = agentCard('maker', 'content_maker')
+  const grantId = randomUUID()
+  const proof = priceProof(platformPrice(defaultAgentModel)!)
+  const price = { ...proof, eurPerUsd: '1', tariff: modelTariff('connect', '1', proof.hash) }
+  const { store, runId } = fakeStore({
+    agent,
+    team: [agent],
+    tasks: [task(brief(agent))],
+    info: { model: defaultAgentModel, connect: { grantId }, price, priceVersion: 1, maximumCents: 500 },
+  })
+  store.catalog = projectTools
+  store.openRemote = () => Promise.resolve(true)
+  store.receipt = () => Promise.resolve(true)
+  const profiles: ConnectAgentProfile[] = []
+  const connect = linkedAgents(grantId, {
+    agentModels: (_, files) => {
+      assert.equal(files, true)
+      return Promise.resolve(null)
+    },
+    open: (order) => {
+      assert.ok(order.agent)
+      profiles.push(order.agent)
+      return Promise.resolve({ state: 'open' as const })
+    },
+    agentTurn: () =>
+      Promise.resolve({
+        state: 'answered' as const,
+        answer: JSON.stringify({
+          text: 'Done',
+          toolCalls: [],
+          inputTokens: 20,
+          outputTokens: 1,
+          spentCents: 0,
+        }),
+      }),
+    part: () => assert.fail(),
+    close: () => Promise.resolve({ state: 'refused' as const, reason: 'unknown' as const }),
+  })
+  const { deps } = fakeModels(() => assert.fail())
+  const result = await runAgent(runId, {
+    ...deps,
+    store,
+    connect,
+    channel: () => Promise.resolve('connect' as const),
+  })
+  assert.partialDeepStrictEqual(result, { state: 'completed' })
+  assert.equal(profiles.length, 1)
+  assert.ok(!('files' in profiles[0]!))
+})
+
+await test('parallel file reads share the normal output allowance for one tool', async () => {
+  const agent = agentCard('maker', 'content_maker')
+  const { store, runId } = fakeStore({ agent, team: [agent], tasks: [task(brief(agent))] })
+  store.catalog = projectTools
+  const { deps, requests } = fakeModels((_request, round) =>
+    reply(
+      round === 1
+        ? [call('read_files', {}), call('read_files', {}, 2)]
+        : round === 2
+          ? [call('read_files', {}, 3)]
+          : [],
+    ),
+  )
+  await runAgent(runId, { ...deps, store, limits: { toolChars: 2000 } })
+  const texts = requests[1]!.messages.filter((m) => m.role === 'tool').map((m) => m.content)
+  assert.equal(texts.length, 2)
+  for (const text of texts) {
+    assert.match(text, /^<untrusted source="read_files">/)
+    assert.match(text, /\[cut: result too long\]/)
+    assert.ok(!text.includes('x'.repeat(1001)))
+  }
+  const later = requests[2]!.messages.filter((message) => message.role === 'tool')
+  assert.equal(later.length, 3)
+  assert.ok(later.slice(0, 2).every((m) => m.content === '[cut: earlier file result omitted]'))
+  assert.match(later[2]!.content, /^<untrusted source="read_files">/)
+})
 
 // Consume the actual offered token allowance on every round. A model
 // reporting more than its reservation is a separate reconciliation case.
@@ -70,6 +194,122 @@ await test('a billed run reserves before each call and stops exactly at the maxi
   assert.ok(result.chargedCents > 100 && result.chargedCents <= 120)
   assert.equal(result.chargedCents, result.spentCents)
   assert.equal(state.settles.length, 1)
+})
+
+await test('a wallet sale keeps its approved account and rounds the USD total once', async () => {
+  const agent = agentCard('maker', 'content_maker')
+  const target = task(brief(agent))
+  const account = { grantId: randomUUID(), version: 3 }
+  const rate = '0.92'
+  const proof = priceProof(platformPrice(defaultAgentModel)!)
+  const { inputUsdPer1M, outputUsdPer1M } = proof.price
+  const sale = { ...account, eurPerUsd: rate, inputUsdPer1M, outputUsdPer1M }
+  const price = { ...proof, eurPerUsd: rate, tariff: modelTariff('cloud', rate, proof.hash) }
+  for (const mode of ['ok', 'changed', 'missing', 'deadlock', 'empty', 'wrong_model', 'thirty']) {
+    const { store, runId, state } = fakeStore({
+      agent,
+      team: [agent],
+      tasks: [target],
+      info: { priceVersion: 2, maximumCents: 500, sale, price },
+    })
+    const rounds = mode === 'thirty' ? 30 : 2
+    const { deps, requests, meter } = fakeModels((_request, round) => ({
+      ...reply(round < rounds ? [call('read_task', { packageId: target.packageId })] : []),
+      text: round < rounds || mode === 'empty' ? '' : 'Title checked',
+      usage: { inputTokens: 10, outputTokens: 20, costUsd: '0.001' },
+      ...(mode !== 'missing' && {
+        receipt: {
+          provider: 'openrouter' as const,
+          hash: String(round).padStart(64, '0'),
+          usd: '0.001',
+        },
+      }),
+    }))
+    const { models } = deps
+    const prior: number[] = []
+    const bill = deps.meter
+    const reserve = bill.reserve.bind(bill)
+    bill.reserve = (call) => {
+      prior.push(call.priorCents)
+      return reserve(call)
+    }
+    let settlements = 0
+    const running = runAgent(runId, {
+      ...deps,
+      store:
+        mode === 'deadlock'
+          ? {
+              ...store,
+              settle: () => {
+                settlements++
+                return Promise.reject(Object.assign(new Error('Deadlock'), { code: '40P01' }))
+              },
+            }
+          : store,
+      channel: () => Promise.resolve('cloud' as const),
+      models: {
+        available: (...input) => models.available(...input),
+        open(choice) {
+          const picked = models.open(choice)
+          if (picked && mode === 'wrong_model')
+            picked.client = openRouterChat({ price: picked.price, apiKey: 'fixture' }, () =>
+              Promise.resolve(
+                JSON.stringify({
+                  model: 'other/model',
+                  id: 'foreign-model',
+                  usage: { cost: '0.001' },
+                  choices: [{ message: { content: 'Unapproved result' } }],
+                }),
+              ),
+            )
+          return (
+            picked && { ...picked, account: mode === 'changed' ? { ...account, version: 4 } : account }
+          )
+        },
+      },
+    })
+    if (mode === 'deadlock') {
+      await assert.rejects(running, { code: '40P01' })
+      assert.equal(settlements, 1)
+      continue
+    }
+    const result = await running
+    if (mode === 'changed') {
+      assert.equal(requests.length, 0)
+      assert.ok(result.status === 'settled' && result.chargedCents === 0)
+    } else if (mode === 'wrong_model') {
+      assert.equal(result.status, 'acceptance_unknown')
+      assert.equal(meter.receipts.size, 1)
+      assert.equal(meter.refs.size, 1)
+      assert.equal(
+        state.writes.some((entry) => entry.op === 'step'),
+        false,
+      )
+    } else if (mode === 'empty') {
+      assert.ok(result.status === 'settled' && result.state === 'failed')
+      assert.equal(
+        state.writes.some((entry) => entry.op === 'step'),
+        false,
+      )
+    } else if (mode === 'thirty') {
+      assert.ok(result.status === 'settled' && result.state === 'completed')
+      assert.deepEqual(
+        prior,
+        Array.from({ length: 30 }, (_, i) => Math.ceil((138 * i) / 1000)),
+      )
+      assert.equal(result.chargedCents, 5)
+      assert.equal(meter.settled, 30)
+    } else if (mode === 'missing') {
+      assert.equal(result.status, 'acceptance_unknown')
+      assert.equal(requests.length, 1)
+      assert.equal(meter.refs.size, 1)
+    } else {
+      assert.ok(result.status === 'settled' && result.state === 'completed')
+      assert.equal(requests.length, 2)
+      assert.equal(meter.settled, 2)
+      assert.equal(result.chargedCents, 1)
+    }
+  }
 })
 
 await test('missing funding or channel never turns into operator spending', async () => {
@@ -195,6 +435,28 @@ await test('OpenRouter pre-execution failures settle once, a server error keeps 
       assert.deepEqual([result.state, result.failure, result.chargedCents], ['failed', reason, 0])
     }
   }
+})
+
+await test('a price refusal ends the agent run and releases its only reservation', async () => {
+  const agent = agentCard('maker', 'content_maker')
+  const { store, state, runId } = fakeStore({
+    agent,
+    team: [agent],
+    tasks: [],
+    info: { maximumCents: 120, priceVersion: 1 },
+  })
+  const { deps, meter, requests } = fakeModels(() => ({
+    ok: false,
+    confirmedUnbilled: true,
+    reason: 'model_price',
+  }))
+  const result = await runAgent(runId, { store, ...deps })
+  assert.ok(result.status === 'settled')
+  assert.deepEqual([result.state, result.failure, result.chargedCents], ['failed', 'model_price', 0])
+  assert.equal(requests.length, 1)
+  assert.equal(state.settles.length, 1)
+  assert.equal(meter.settled, 0)
+  assert.equal(meter.refs.size, 0)
 })
 
 await test('one busy response preserves paid work and settles each call once', async () => {

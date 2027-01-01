@@ -1,3 +1,4 @@
+import { ModelTextReason } from './reason-enum.ts'
 import { z } from 'zod'
 import { PlatformCatalog } from './agent-model-catalog.ts'
 import { Market, Phrase, Statistics, normalize } from './keywords.ts'
@@ -82,6 +83,7 @@ export const ConnectAgentProfile = z.strictObject({
   knowledge: z.boolean(),
   // Company knowledge of the website. Only names tools the relay already has.
   company: z.boolean(),
+  files: z.literal(true).optional(),
 })
 export type ConnectAgentProfile = z.infer<typeof ConnectAgentProfile>
 const toolCalls = z
@@ -181,6 +183,7 @@ export const ConnectAgentReply = z.discriminatedUnion('kind', [
       .strictObject({
         round: agentRound,
         state: z.enum(['sent', 'ready', 'failed', 'lost', 'budget']),
+        reason: ModelTextReason.optional(),
         reply: z
           .strictObject({
             text: z.string(),

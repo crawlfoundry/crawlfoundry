@@ -202,7 +202,7 @@ await test('one row per kind of job, filters and search agree with the overview'
     await garden.keywords({ start: time, end: time + 5, kind: 'serp', client: 'claude' })
     await bikes.market({ start: time, end: time + 5, usd: '0.02' })
     await bikes.query({ start: time, end: time + 5, planned: true })
-    await bikes.query({ start: now - 5 * 60_000 })
+    await bikes.query({ start: now - 8 * 60_000 })
     const ids = {
       gone: await event(t, time, { actor: 'deleted-person', target: 'Ärmel GmbH' }),
       site: await event(t, time, { action: 'assign', subject: b, target: 'radhaus.example' }),

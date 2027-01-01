@@ -28,6 +28,15 @@ export const RelaySettings = z.strictObject({
       password: MailSettingsInput.shape.password.unwrap(),
       origin: AllowedOrigin,
     })
+    .or(
+      z.strictObject({
+        origin: AllowedOrigin,
+        sender: MailSettingsInput.shape.sender,
+        apiKey: z.string().regex(/^re_[A-Za-z0-9_-]{16,256}$/),
+        addressKey: z.string().regex(/^[a-f0-9]{64}$/),
+        webhookSecret: z.string().regex(/^whsec_[A-Za-z0-9+/]{24,128}={0,2}$/),
+      }),
+    )
     .refine(({ sender }) => !/(?:@|\.)get-crawlfoundry\.com$/i.test(sender))
     .optional(),
   seranking: RankingAccess.optional(),

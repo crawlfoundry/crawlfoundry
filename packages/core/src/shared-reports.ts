@@ -6,6 +6,9 @@ import { DocumentId, DocumentTitle, Report, ReportChapter } from '@crawlfoundry/
 import { calendarDay, shiftDay, type Baseline } from '@crawlfoundry/contracts/monitoring'
 import {
   ReportPreview,
+  AnswerQuery,
+  ReportAnswers,
+  ReportReply,
   ReportSchedule,
   ScheduleCommand,
   ReleaseState,
@@ -14,6 +17,7 @@ import {
   SharedReportKey,
   SharedReportsQuery,
   SharedReportIndex,
+  reportEdition,
   ReportPartKey,
   composeReport,
   measurementSource,
@@ -32,6 +36,7 @@ import {
 import { ScheduleId } from '@crawlfoundry/contracts/automation'
 import {
   automation,
+  reportLibrary,
   reportReadings,
   sharedReports,
   type Database,
@@ -78,14 +83,14 @@ export function change(db: Database, actor: Principal, id: WorkspaceId, command:
 
 // Customer access is an organization permission and never a workspace read grant.
 // A second transaction catches a withdrawal or assignment change during the read.
-async function read<S extends z.ZodType>(
+async function read<T extends SharedReport | SharedReportIndex>(
   db: Database,
   actor: Principal,
   organization: OrganizationId,
-  schema: S,
+  schema: z.ZodType<T>,
   page: number,
   key: string | null,
-): Promise<z.output<S>> {
+): Promise<T> {
   requireSession(actor)
   const team = OrganizationId.parse(organization)
   const load = () =>
@@ -96,7 +101,8 @@ async function read<S extends z.ZodType>(
     })
   const before = await load()
   const current = await load()
-  if (JSON.stringify(before) !== JSON.stringify(current)) throw new Fault('conflict')
+  const edition = (value: T) => JSON.stringify('key' in value ? reportEdition(value) : value)
+  if (edition(before) !== edition(current)) throw new Fault('conflict')
   return current
 }
 
@@ -106,6 +112,41 @@ export function list(db: Database, actor: Principal, organization: OrganizationI
 
 export function detail(db: Database, actor: Principal, organization: OrganizationId, key: string) {
   return read(db, actor, organization, SharedReport, 1, SharedReportKey.parse(key))
+}
+
+export async function reply(
+  db: Database,
+  actor: Principal,
+  org: OrganizationId,
+  key: string,
+  input: ReportReply,
+) {
+  requireSession(actor)
+  const command = ReportReply.parse(input)
+  const team = OrganizationId.parse(org)
+  const ref = SharedReportKey.parse(key)
+  return db.write(actor, async (tx) => {
+    const current = await sharedReports.forCustomer(tx, team, 1, ref)
+    if (current == null || SharedReport.parse(current).key !== ref) throw new Fault('not_found')
+    const result = await sharedReports.reply(tx, team, ref, command)
+    if ('error' in result) throw new Fault(result.error)
+    return result
+  })
+}
+
+export function answers(
+  db: Database,
+  actor: Principal,
+  site: WorkspaceId,
+  reports: DocumentId[] | DocumentId,
+) {
+  if (actor.kind === 'chat' || actor.kind === 'own_agent') throw new Fault('forbidden')
+  const { ids } = AnswerQuery.parse({ ids: Array.isArray(reports) ? reports : [reports] })
+  return moduleQuery('reports', db, actor, site, ReportAnswers, async (tx, s) => {
+    if (!Array.isArray(reports) && !(await reportLibrary.view(tx, s, reports)))
+      throw new Fault('not_found')
+    return sharedReports.answers(tx, s, ids)
+  })
 }
 
 export function schedule(db: Database, actor: Principal, id: WorkspaceId, report: DocumentId) {

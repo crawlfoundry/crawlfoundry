@@ -36,7 +36,11 @@ export async function pages<T>(
 ): Promise<{ items: T[]; total: number; next: string | null }> {
   const start = offset(page)
   // Usually the page asked for is a page of the service.
-  const fits = page.limit >= least && page.limit <= most && start % page.limit === 0
+  const fits =
+    page.limit >= least &&
+    page.limit <= most &&
+    start % page.limit === 0 &&
+    start < lastPage * page.limit
   const size = fits ? page.limit : most
   let number = Math.floor(start / size) + 1
   if (number > lastPage) throw wrong('cursor', 'invalid_value')

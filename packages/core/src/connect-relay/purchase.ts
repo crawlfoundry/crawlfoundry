@@ -1,4 +1,10 @@
-import type { LinkCall, PartReply, RefusalReason } from '@crawlfoundry/contracts/connect-link'
+import {
+  QuestionSources,
+  type LinkCall,
+  type PartReply,
+  type RefusalReason,
+} from '@crawlfoundry/contracts/connect-link'
+import { locationCodes } from '../providers/dataforseo-products.ts'
 import { agentLine, agentModel, agentPath, profileHash } from './agents.ts'
 import { relayModels } from '../platform-catalog.ts'
 import { creditCents } from '../ranking-sale.ts'
@@ -9,7 +15,7 @@ import { logError, logEvent } from '../log.ts'
 import { usdCostCents } from '../pricing.ts'
 import { purchasing, serviceStop, untilStop } from '../purchase-stop.ts'
 import { channelCents, markupPercent, purchaseCharge } from '../wallet-purchase.ts'
-import { checkRequest, isSold, sold, type Product } from './catalogue.ts'
+import { checkRequest, isSold, sold, type Product, type QuestionSelection } from './catalogue.ts'
 import type { RelayConfig } from './config.ts'
 import { gate } from './gate.ts'
 import { connectLinks, type Database } from '@crawlfoundry/database'
@@ -30,7 +36,8 @@ const lookupMs = (path: string) =>
   path === agentPath || path.startsWith('text/') ? 240_000 : 86_400_000
 
 // What an order costs in the end. Only delivered answers count for the customer.
-// An answer nobody collected before the order ran out is free.
+// An answer nobody collected before the order ran out is free. An order closed early
+// still pays for it, otherwise a buyer could cause supplier costs without limit.
 export function settlement(sale: SaleView, expired: boolean) {
   const rate = sale.offer.supplier === 'seranking' ? sale.offer.ranking : undefined
   // Credits count only once the installation has collected the answer, also when it gave up early.
@@ -110,6 +117,8 @@ export function purchases({
     if (config.rateUntil <= Date.now()) return no('blocked')
     return {
       priceVersion: config.priceVersion,
+      // Older installations accept only the original signed fields.
+      ...(call.knowledgeParts && { knowledgeParts: call.knowledgeParts }),
       maximumCents: call.usd.map((usd) => channelCents('connect', usd, config.eurPerUsd)),
       expiresAt: Math.min(Date.now() + 300_000, config.rateUntil),
     }
@@ -120,6 +129,14 @@ export function purchases({
     return account && config.seranking ? store.ranking(account, digest(config.seranking.apiKey)) : null
   }
 
+  function matchesPrice(call: Call<'open'>, rate: Awaited<ReturnType<typeof ranking>> | null) {
+    const { credits, priceVersion, maximumCents, usd } = call
+    return rate && credits
+      ? priceVersion === rate.priceVersion &&
+          maximumCents === creditCents('connect', credits, rate.eurPer1000Units)
+      : priceVersion === config.priceVersion &&
+          maximumCents === channelCents('connect', usd, config.eurPerUsd)
+  }
   async function open(caller: Caller, state: LinkState, call: Call<'open'>) {
     const { operation, product, supplier: seller, usd, maximumCents, priceVersion } = call
     const creditSale = seller === 'seranking'
@@ -140,19 +157,16 @@ export function purchases({
     ])
     if (state !== 'active') return no('link')
     const account = config.accounts[seller]
-    if (!isSold(product, seller) || !account || (!creditSale && config.rateUntil <= Date.now()))
-      return no('blocked')
+    if (!isSold(product, seller) || !account) return no('blocked')
+    const expired = !creditSale && config.rateUntil <= Date.now()
+    if (expired && seller !== 'dataforseo') return no('blocked')
     const rate = creditSale ? await ranking() : null
     if (creditSale && !rate) return no('blocked')
     if (!creditSale && !units(usd)) return no('invalid')
     // A repetition after a price change still finds its order.
-    const known =
-      rate && credits
-        ? priceVersion === rate.priceVersion &&
-          maximumCents === creditCents('connect', credits, rate.eurPer1000Units)
-        : priceVersion === config.priceVersion &&
-          maximumCents === channelCents('connect', usd, config.eurPerUsd)
-    if (!known && !(await store.sale(caller, operation))) return no('price')
+    const known = matchesPrice(call, rate)
+    if ((expired || !known) && !(await store.sale(caller, operation)))
+      return no(expired ? 'blocked' : 'price')
     const reservation = {
       operation,
       hash: body,
@@ -175,6 +189,10 @@ export function purchases({
       },
     }
     const reply = await record(() => store.open(caller, reservation))
+    return reservationReply(reply)
+  }
+
+  function reservationReply(reply: Awaited<ReturnType<RelayStore['open']>> | undefined) {
     if (!reply) return no('busy')
     if (reply.state !== 'refused') return { state: 'open' as const }
     if (reply.reason === 'supply') logEvent('warn', 'connect.supply_limit_reached')
@@ -200,6 +218,7 @@ export function purchases({
           outcome.state === 'lost' ? [] : outcome.receipts,
           outcome.state === 'answered' ? outcome.answer : null,
           outcome.state === 'answered' ? outcome.tokens : undefined,
+          outcome.state === 'failed' ? outcome.reason : undefined,
         )
       } catch (error) {
         if (attempt >= 6) throw error
@@ -213,6 +232,8 @@ export function purchases({
     const part = await store.partRead(caller, operation, n)
     if (part.state === 'unknown') return no('unknown')
     if (part.state === 'sent') return { state: 'pending' }
+    if (part.state === 'failed' && part.priceChanged && part.costUsd === '0')
+      return { state: 'failed', free: true, reason: 'model_price' }
     if (part.state !== 'answered')
       return { state: part.state, ...(part.costUsd !== null && !units(part.costUsd) && { free: true }) }
     if (part.answer === null) return no('closed')
@@ -243,6 +264,48 @@ export function purchases({
     )
   }
 
+  async function questionOffers(caller: Caller) {
+    if ((await store.seen(caller, false)) !== 'active') return null
+    const { products, rights } = await store.status(caller, offers())
+    const allowed = new Set<string>()
+    for (const product of ['keywordDiscovery', 'visibility']) {
+      const current = rights
+        .filter((r) => r.link === caller.link && r.product === product)
+        .sort((a, b) => b.version - a.version)[0]
+      if (!current?.keep || !current.export) continue
+      if (products.some((p) => p.product === product && p.supplier === 'dataforseo' && !p.blocked))
+        allowed.add(product)
+    }
+    return allowed
+  }
+
+  async function questionSources(caller: Caller, ai: boolean) {
+    const allowed = await questionOffers(caller)
+    if (!allowed) return null
+    const read = ai && allowed.has('visibility')
+    const rows = read ? await supplier.questionMarkets().catch(() => null) : []
+    const current = read ? await questionOffers(caller) : allowed
+    if (!current) return null
+    return QuestionSources.parse({
+      googleQuestions: allowed.has('keywordDiscovery') && current.has('keywordDiscovery'),
+      aiMarkets: current.has('visibility') ? (rows ?? []) : [],
+      ...(current.has('visibility') && rows === null && { aiUnavailable: 'unavailable' }),
+    })
+  }
+
+  async function checkMarket({ location, language, platform }: QuestionSelection) {
+    const markets = await untilStop(supplier.questionMarkets(), stop, null).catch(() => null)
+    if (stop.aborted) return no('busy')
+    if (!markets) return no('supplier')
+    const offered = markets.some(
+      (m) =>
+        locationCodes[m.market] === location &&
+        m.language === language &&
+        (!platform || m.platforms.includes(platform)),
+    )
+    return offered ? null : no('invalid')
+  }
+
   async function send(
     caller: Caller,
     state: LinkState,
@@ -254,7 +317,8 @@ export function purchases({
     if (!sale) return no('unknown')
     // Knowledge checks the buyer again before a separate, billable fetch.
     const result = async (): Promise<PartReply> => {
-      if (path !== 'text/knowledge') return fetch(caller, { operation, part: n })
+      if (path !== 'text/knowledge' && path !== 'text/comparison')
+        return fetch(caller, { operation, part: n })
       const job = running.get(id(sale.saleId, n))
       if (job) await Promise.race([job, pause(patience)])
       return { state: 'pending' }
@@ -297,6 +361,10 @@ export function purchases({
     let handed = false
     try {
       if (stop.aborted) return no('busy')
+      if ('questions' in line && line.questions) {
+        const refusal = await checkMarket(line.questions)
+        if (refusal) return refusal
+      }
       const check = supplier.covers(sale.offer.supplier, path, line.maximumUsd, stop)
       const covered = await untilStop(check, stop, false).catch((error: unknown) => {
         if (!stop.aborted) logError('connect.supplier_check_failed', error)
@@ -350,7 +418,8 @@ export function purchases({
     const leave = await enter(caller.link, patience)
     if (!leave) return no('busy')
     try {
-      const raw = await supplier.read(call.task, stop)
+      const raw = await supplier.read(part.path, call.task, stop)
+      if (raw === null) return no('unknown')
       return answered(ownTags(raw, { ...part, n: call.part }))
     } catch {
       return { state: 'pending' }
@@ -372,7 +441,8 @@ export function purchases({
       }),
     )
   }
-  async function close(caller: Caller, { operation }: Call<'close'>) {
+  async function close(caller: Caller, { operation, savedQuestion }: Call<'close'>) {
+    if (savedQuestion) await store.confirmQuestion(caller, operation)
     for (let attempt = 0; attempt < 3 && !stop.aborted; attempt++) {
       const sale = await store.sale(caller, operation)
       if (!sale) return no('unknown')
@@ -434,8 +504,21 @@ export function purchases({
     const room = Math.min(link.availableCents ?? 0, (link.monthlyLimit ?? Infinity) - link.monthCents)
     return most === 0 || most < room ? most : null
   }
-  const offers = () =>
-    (Object.keys(sold) as Product[]).flatMap((product) =>
+  // Only the offer is versioned. Rights and withdrawals still cover every past purchase.
+  const original: Product[] = [
+    'keywordMetrics',
+    'organic',
+    'keywordDiscovery',
+    'area',
+    'domainSnapshot',
+    'marketLinks',
+    'visibility',
+    'text',
+    'agent',
+  ]
+  const offers = (catalogue: 1 | 2 = 2) => {
+    const list = catalogue === 1 ? original : (Object.keys(sold) as Product[])
+    return (config.rateUntil <= Date.now() ? [] : list).flatMap((product) =>
       sold[product].flatMap((seller) => {
         // Older installations know only the USD catalogue. Credits have their own signed reply.
         if (seller === 'seranking') return []
@@ -443,8 +526,10 @@ export function purchases({
         return accountHash ? [{ product, supplier: seller, accountHash }] : []
       }),
     )
+  }
   return {
     price,
+    questionSources,
     ranking,
     open,
     send,

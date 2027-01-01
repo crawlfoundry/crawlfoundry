@@ -125,6 +125,34 @@ await test('Polar for customers asks for the tax once', async () => {
   await guide.window.getByText('genau diese neun Haken').waitFor()
   await guide.paste('key', sim.key)
   await guide.says('Der Schlüssel gehört zum echten Konto.')
+
+  // An import stores the sealed access without a recorded test, product or webhook.
+  const db = new Client({ connectionString: site.urls.migrate })
+  await db.connect()
+  await db.query(
+    "UPDATE billing.payment_account SET tested_at=NULL,test_outcome=NULL,test_reason=NULL WHERE provider='polar' AND mode='live'",
+  )
+  await db.end()
+  sim.products.clear()
+  sim.requests.length = 0
+  const checks: string[] = []
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().includes('/operator/payments/'))
+      checks.push(new URL(request.url()).pathname)
+  })
+  await page.goto(site.origin + '/admin/payments/polar-live')
+  await guide.title('Gespeicherten Schlüssel prüfen')
+  await guide.looks('import')
+  assert.equal(sim.requests.length, 0)
+  sim.faults.push(403)
+  await guide.window.getByRole('button', { name: 'Jetzt prüfen' }).press('Enter')
+  await guide.says('organizations:read fehlt.')
+  await guide.press('Nochmal prüfen')
+  await guide.says('Der Schlüssel gehört zum echten Konto.')
+  assert.ok(!(await page.content()).includes(sim.key))
+  assert.deepEqual(checks, Array(2).fill('/api/v1/operator/payments/check'))
+  assert.ok(sim.requests.every(({ method }) => method === 'GET'))
+  assert.equal(sim.products.size, 0)
   await guide.next()
   await guide.title('Den Rest legen wir an')
   await guide.says('Zahlungen gleichen wir einmal am Tag ab.')

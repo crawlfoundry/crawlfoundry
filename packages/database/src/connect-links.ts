@@ -53,6 +53,7 @@ export type SaleView = {
   }[]
 }
 export type PartView = {
+  priceChanged?: boolean
   state: 'sent' | 'answered' | 'failed' | 'lost' | 'unknown'
   saleId: string
   tags: string[]
@@ -133,7 +134,7 @@ export function relayStore(db: Database) {
       outcome: 'sent' | 'failed' | 'retry' | 'exhausted',
       receipt: string | null,
     ) =>
-      call<'sent' | 'failed' | 'retry' | 'exhausted' | null>(
+      call<'sent' | 'sent_warn' | 'failed' | 'retry' | 'exhausted' | null>(
         sql`billing.connect_mail_finish(${by(c)},${event}::uuid,${outcome},${receipt})`,
       ),
     mailPreference: (tokenHash: string, resume: boolean) =>
@@ -187,12 +188,21 @@ export function relayStore(db: Database) {
       receipts: Receipt[],
       answer: string | null,
       tokens?: { inputTokens: number; outputTokens: number },
+      reason?: 'model_price',
     ) =>
       call<boolean>(
-        tokens
-          ? sql`billing.connect_agent_part_close(${saleId}::uuid,${n}::integer,${costUsd}::numeric,${json(receipts)},${answer}::text,${tokens.inputTokens}::integer,${tokens.outputTokens}::integer)`
-          : sql`billing.connect_part_close(${saleId}::uuid,${n}::integer,${state},${costUsd}::numeric,${json(receipts)},${answer}::text)`,
+        reason === 'model_price' &&
+          state === 'failed' &&
+          costUsd === '0' &&
+          answer === null &&
+          !receipts.length
+          ? sql`billing.connect_price_refusal(${saleId}::uuid,${n}::integer)`
+          : tokens
+            ? sql`billing.connect_agent_part_close(${saleId}::uuid,${n}::integer,${costUsd}::numeric,${json(receipts)},${answer}::text,${tokens.inputTokens}::integer,${tokens.outputTokens}::integer)`
+            : sql`billing.connect_part_close(${saleId}::uuid,${n}::integer,${state},${costUsd}::numeric,${json(receipts)},${answer}::text)`,
       ),
+    confirmQuestion: (c: Caller, operation: string) =>
+      call<boolean>(sql`billing.confirm_question(${by(c)},${operation}::uuid)`),
     partRead: (c: Caller, operation: string, n: number) =>
       call<PartView>(sql`billing.connect_part_read(${by(c)},${operation}::uuid,${n}::integer)`),
     partTask: (c: Caller, operation: string, n: number, task: string) =>
@@ -227,7 +237,7 @@ export const cloudLinks = {
   decide: (tx: Tx, org: Organization, id: string, decision: PairDecision) =>
     read(
       tx,
-      PairOutcome.shape.state,
+      PairOutcome.shape.state.or(z.literal('limit_reached')),
       decision.approve
         ? sql`billing.connect_pair_decide(${stamped(org)},${id}::uuid,true,${decision.monthlyLimit}::integer,
             ${decision.dailyLimit}::integer,${decision.label})`

@@ -9,12 +9,20 @@ import {
   type PublicationReason,
   type RepositoryPreviews,
 } from '@crawlfoundry/contracts/repository'
-import type { RepositoryDraft } from '@crawlfoundry/contracts/repository-source'
+import { contentGate, requireDecision } from './content-gate.ts'
+import type { RepositoryDraft, RepositoryFiles } from '@crawlfoundry/contracts/repository-source'
 import type { Database, Principal } from '@crawlfoundry/database'
 import { agents } from '@crawlfoundry/database'
 import * as store from '@crawlfoundry/database/repository'
 import { digest, Fault } from './access.ts'
-import type { ApprovedChange, GithubForge, GithubGrant, PullStatus } from './github-forge.ts'
+import {
+  MergeMethod,
+  type ApprovedChange,
+  type GithubForge,
+  type GithubGrant,
+  type PullStatus,
+} from './github-forge.ts'
+import { normalizedPatch } from './github-repository.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { unlisted } from './repository-change.ts'
 import { changeTopic } from './repository-title.ts'
@@ -70,9 +78,11 @@ export type RepositoryIntegration = Readonly<{
   previews?(organizationId: OrganizationId): Promise<RepositoryPreviews>
 }>
 
+type Gate = Awaited<ReturnType<typeof contentGate>>
+type Checked = { files: RepositoryFiles; before: RepositoryFiles; seal: string; changed?: true }
 type Session = {
-  read(): Promise<Context>
-  move(ctx: Context, event: store.Transition): Promise<void>
+  read(checked?: Checked): Promise<Context>
+  move(ctx: Context, event: store.Transition, inspection?: Inspection): Promise<Gate | undefined>
   // What the title of a new pull request may say about this change.
   topic(ctx: Context): Promise<ApprovedChange['topic']>
   integration: RepositoryIntegration
@@ -93,6 +103,7 @@ function ticket(
   c: Context,
   p: Pick<Publication, 'operationKey' | 'base' | 'head' | 'diffDigest' | 'expiresAt'>,
   quarantined = false,
+  mergeMethod?: ApprovedChange['mergeMethod'],
 ) {
   // c.digest covers the entire installation binding, task, run, brief and proposal.
   // This route cannot buy work. Its additional cost ceiling is always zero cents.
@@ -108,22 +119,25 @@ function ticket(
     p.expiresAt,
     p.operationKey,
     quarantined ? 'quarantine' : 'branch',
+    ...(mergeMethod ? [mergeMethod] : []),
   ]
   return createHmac('sha256', key).update(JSON.stringify(snapshot)).digest('base64url')
 }
 
-function fromQuarantine(integration: RepositoryIntegration, c: Context, p: Publication) {
-  return digest(ticket(integration.approvalKey, c, p, true)) === p.ticketHash
+// Recover the signed choices from the existing receipt. Old tickets can still be reconciled.
+function plan(integration: RepositoryIntegration, c: Context, p: Publication) {
+  for (const mergeMethod of [...MergeMethod.options, undefined]) {
+    for (const quarantined of [false, true]) {
+      if (digest(ticket(integration.approvalKey, c, p, quarantined, mergeMethod)) === p.ticketHash)
+        return { quarantined, mergeMethod }
+    }
+  }
+  return undefined
 }
 
 function current(integration: RepositoryIntegration, c: Context) {
   const p = c.publication
-  if (
-    !p?.current ||
-    (digest(ticket(integration.approvalKey, c, p)) !== p.ticketHash &&
-      !fromQuarantine(integration, c, p))
-  )
-    throw new Fault('conflict')
+  if (!p?.current || !plan(integration, c, p)) throw new Fault('conflict')
   return p
 }
 
@@ -157,7 +171,12 @@ async function invalidate(session: Session, c: Context, reason: Reason) {
   return view(c, 'stale', { reason })
 }
 
-function mismatch(result: Inspection, p?: Publication): Reason | null {
+function mismatch(
+  c: Context,
+  result: Inspection,
+  p?: Publication,
+  method?: ApprovedChange['mergeMethod'],
+): Reason | null {
   if (
     p &&
     (result.base !== p.base ||
@@ -168,6 +187,11 @@ function mismatch(result: Inspection, p?: Publication): Reason | null {
     return 'revision'
   if (result.pullStatus === 'closed' || result.pullStatus === 'merged') return 'rejected'
   if ((result.pullStatus === 'absent') !== (result.pullNumber === null)) return 'revision'
+  if (c.connection.access === 'merge') {
+    if (!result.mergePolicy || result.mergePolicy === 'merge_unreadable') return 'merge_unreadable'
+    if (result.mergePolicy === 'merge_restricted' || (p && result.mergePolicy !== method))
+      return 'merge_restricted'
+  }
   return result.checks === 'blocked' ? 'checks' : null
 }
 
@@ -189,10 +213,18 @@ async function moved(session: Session, c: Context, base = c.change?.base) {
   return (await remote(() => session.integration.forge.readVersion(c.connection))) !== base
 }
 
-function inspect(session: Session, c: Context) {
-  return remote(() =>
-    session.integration.forge.inspectResult(c.connection, c.runId, proposal(c), draft(c)),
-  )
+async function inspect(session: Session, c: Context): Promise<Inspection> {
+  const { forge, readFiles } = session.integration
+  const result = await remote(() => forge.inspectResult(c.connection, c.runId, proposal(c), draft(c)))
+  if (result.before && result.files) return result
+  // A legacy broker returns only the digest. Accept local files only if both versions match.
+  if (!readFiles || !c.change) throw new Fault('unavailable')
+  const files = c.change.files.toSorted((a, b) => (a.path < b.path ? -1 : 1))
+  const { base, head, diffDigest } = result
+  const paths = files.map((file) => file.path)
+  const before = [...(await remote(() => readFiles(c.connection, base, paths)))]
+  if (normalizedPatch(base, head, [before, files]) !== diffDigest) throw new Fault('conflict')
+  return { ...result, files, before }
 }
 
 async function checkedSite(
@@ -262,13 +294,23 @@ async function publishes(session: Session, c: Context, base: string) {
 async function follow(session: Session, c: Context) {
   const p = c.publication
   const { forge } = session.integration
-  const pull = await remote(() => forge.readPull(c.connection, c.runId, p?.pullNumber ?? null))
+  const expected = p ?? c.previous
+  const pull = await remote(() => forge.readPull(c.connection, c.runId, expected?.pullNumber ?? null))
   if (!pull || pull.status === 'open') return null
   const { mergeCommit } = pull
+  // An unverified merge receipt cannot become an external merge on the next read.
+  if (mergeCommit && p?.state === 'merge_pending') return null
   if (!mergeCommit) {
     if (p) await session.move(c, { state: 'stale', reason: 'closed', external: true })
     return view(c, 'stale', { reason: 'closed', pullNumber: pull.number })
   }
+  if (
+    !expected ||
+    expected.head !== pull.head ||
+    expected.base !== pull.base ||
+    (expected.pullNumber != null && expected.pullNumber !== pull.number)
+  )
+    return p ? invalidate(session, c, 'revision') : status(c)
   const known = p?.pullNumber ? c : await adopt(session, c, { ...pull, mergeCommit })
   await session.move(known, { state: 'merged', mergeCommit, external: true })
   return view(known, 'merged')
@@ -316,7 +358,7 @@ async function review(session: Session, c: Context, proposalId: string) {
   if (!result) return invalidate(session, c, 'revision')
   if (result.quarantined && (c.connection.access === 'read' || result.pullNumber !== null))
     return invalidate(session, c, 'rejected')
-  const reason = mismatch(result)
+  const reason = mismatch(c, result)
   if (reason) return invalidate(session, c, reason)
   const i = session.integration
   const { base, head, diffDigest, pullNumber } = result
@@ -332,11 +374,14 @@ async function review(session: Session, c: Context, proposalId: string) {
     operationKey: randomUUID(),
     expiresAt: Date.now() + 86_400_000,
   }
-  const token = ticket(i.approvalKey, c, frozen, result.quarantined)
-  await session.move(c, { state: 'review', ...frozen, ticketHash: digest(token) })
+  const method = c.connection.access === 'merge' ? MergeMethod.parse(result.mergePolicy) : undefined
+  const token = ticket(i.approvalKey, c, frozen, result.quarantined, method)
+  const gate = await session.move(c, { state: 'review', ...frozen, ticketHash: digest(token) }, result)
+  if (!gate) throw new Fault('conflict')
   return view(c, 'review', {
     pullNumber,
     review: {
+      content: gate.content,
       token,
       expiresAt: frozen.expiresAt,
       checks: result.checks === 'passed',
@@ -350,25 +395,31 @@ async function review(session: Session, c: Context, proposalId: string) {
 // The forge calls this immediately before EACH remote effect, including the
 // draft-to-ready transition. A revoked session, moved preview or changed task
 // after our initial read cannot inherit the earlier decision.
-async function authorize(session: Session, c: Context, p: Publication) {
+async function authorize(session: Session, c: Context, p: Publication, checked: Checked) {
   try {
     if (
       p.state === 'merge_pending' &&
       (!p.previewId || (await checkedPreview(session.integration, c, p)) !== p.previewId)
     )
       return false
-    const live = current(session.integration, await session.read())
-    return live.state === p.state && live.operationKey === p.operationKey && live.expiresAt > Date.now()
+    const live = current(session.integration, await session.read(checked))
+    return (
+      !live.outdated &&
+      live.state === p.state &&
+      live.operationKey === p.operationKey &&
+      live.expiresAt > Date.now()
+    )
   } catch {
     return false
   }
 }
 
-async function resolveEffect(session: Session, c: Context, p: Publication, send: boolean) {
+async function resolveEffect(session: Session, c: Context, p: Publication, send?: Checked) {
   const opening = p.state === 'draft_pending'
   const { base, head, diffDigest, pullNumber, expiresAt, operationKey } = p
   // Only a title. Without it the change still goes out under the neutral one.
   const topic = opening && send ? await session.topic(c).catch(() => undefined) : undefined
+  const approved = plan(session.integration, c, p)
   const change: ApprovedChange = {
     ...(topic && { topic }),
     base,
@@ -380,7 +431,8 @@ async function resolveEffect(session: Session, c: Context, p: Publication, send:
     action: opening ? 'draft' : 'merge',
     runId: c.runId,
     proposal: proposal(c),
-    ...(opening && fromQuarantine(session.integration, c, p) ? { quarantined: true } : {}),
+    ...(approved?.mergeMethod && { mergeMethod: approved.mergeMethod }),
+    ...(opening && approved?.quarantined ? { quarantined: true } : {}),
   }
   const forge = session.integration.forge
   const unknown = () => view(c, p.state, { reason: 'unknown' })
@@ -390,7 +442,7 @@ async function resolveEffect(session: Session, c: Context, p: Publication, send:
       ? await forge.applyApproved(
           c.connection,
           change,
-          () => authorize(session, c, p),
+          () => authorize(session, c, p, send),
           opening ? draft(c) : undefined,
         )
       : await forge.reconcile(c.connection, change)
@@ -399,10 +451,12 @@ async function resolveEffect(session: Session, c: Context, p: Publication, send:
   }
   // Only a refusal before dispatch can release the pending operation. A failed
   // read says nothing about whether an earlier write reached the repository.
-  if (send && result.status === 'blocked') return invalidate(session, c, 'rejected')
+  if (send && result.status === 'blocked')
+    return invalidate(session, c, send.changed ? 'content' : (result.reason ?? 'rejected'))
   if (result.status !== 'applied' || !result.pullNumber) return unknown()
   if (opening) {
     await session.move(c, { state: 'draft', pullNumber: result.pullNumber })
+    if (p.outdated) return view(c, 'stale', { reason: 'revision', pullNumber: result.pullNumber })
     return view(c, 'draft', { pullNumber: result.pullNumber })
   }
   if (!result.mergeCommit || result.pullNumber !== p.pullNumber) return unknown()
@@ -410,29 +464,53 @@ async function resolveEffect(session: Session, c: Context, p: Publication, send:
   return view(c, 'merged')
 }
 
-async function sendOnce(session: Session, c: Context, p: Publication, event: store.Intent) {
-  await session.move(c, event)
+function inspectedFiles(c: Context, result: Inspection) {
+  return result.files ?? c.change?.files ?? []
+}
+
+async function sendOnce(
+  session: Session,
+  c: Context,
+  p: Publication,
+  result: Inspection,
+  event: store.Intent,
+) {
+  const gate = await session.move(c, event, result)
+  if (!gate && event.state === 'merge_pending') return invalidate(session, c, 'content')
+  if (!gate) throw new Fault('conflict')
   const pending = await session.read()
   const receipt = current(session.integration, pending)
   if (receipt.operationKey !== p.operationKey || receipt.state !== event.state)
     throw new Fault('conflict')
+  if (receipt.outdated) return invalidate(session, pending, 'revision')
   if (receipt.state === 'draft') return view(pending, 'draft')
-  return resolveEffect(session, pending, receipt, true)
+  return resolveEffect(session, pending, receipt, {
+    files: inspectedFiles(c, result),
+    before: result.before ?? [],
+    seal: gate.seal,
+  })
 }
 
-async function approve(session: Session, c: Context, p: Publication, token: string) {
+async function approve(
+  session: Session,
+  c: Context,
+  p: Publication,
+  { token, override }: Extract<RepositoryAction, { action: 'approve' }>,
+) {
   if (p.state !== 'review' || !timingSafeEqual(Buffer.from(digest(token)), Buffer.from(p.ticketHash)))
     throw new Fault('conflict')
   if (p.expiresAt <= Date.now()) return invalidate(session, c, 'expired')
   if (await moved(session, c, p.base)) return invalidate(session, c, 'revision')
   const result = await inspect(session, c)
-  if ((result.quarantined === true) !== fromQuarantine(session.integration, c, p))
+  const approved = plan(session.integration, c, p)
+  if (!approved || (result.quarantined === true) !== approved.quarantined)
     return invalidate(session, c, 'revision')
-  const reason = mismatch(result, p)
+  const reason = mismatch(c, result, p, approved.mergeMethod)
   if (reason) return invalidate(session, c, reason)
   if ((await checkedPreview(session.integration, c, result)) === false)
     return invalidate(session, c, 'preview')
-  return sendOnce(session, c, p, {
+  return sendOnce(session, c, p, result, {
+    ...(override && { override }),
     state: p.pullNumber ? 'draft' : 'draft_pending',
     ticketHash: digest(token),
   })
@@ -443,7 +521,9 @@ async function merge(session: Session, c: Context, p: Publication) {
   if (p.expiresAt <= Date.now()) return invalidate(session, c, 'expired')
   if (await moved(session, c, p.base)) return invalidate(session, c, 'revision')
   const result = await inspect(session, c)
-  const reason = result.quarantined ? 'revision' : mismatch(result, p)
+  const reason = result.quarantined
+    ? 'revision'
+    : mismatch(c, result, p, plan(session.integration, c, p)?.mergeMethod)
   if (reason) return invalidate(session, c, reason)
   const previewId = await checkedPreview(session.integration, c, result)
   if (previewId === false) return invalidate(session, c, 'preview')
@@ -451,7 +531,7 @@ async function merge(session: Session, c: Context, p: Publication) {
   if (previewId === 'unreadable') return view(c, 'draft', { reason: 'preview' })
   if (previewId === 'missing' || result.checks === 'pending')
     return view(c, 'draft', { reason: 'waiting' })
-  return sendOnce(session, c, p, { state: 'merge_pending', previewId })
+  return sendOnce(session, c, p, result, { state: 'merge_pending', previewId })
 }
 
 async function recheck(session: Session, c: Context, p: Publication) {
@@ -483,8 +563,7 @@ async function act(session: Session, action: RepositoryAction) {
   const c = await session.read()
   if (action.action === 'status') return status(c)
   if (action.action === 'review') return review(session, c, action.proposalId)
-  if (action.action === 'approve')
-    return approve(session, c, current(session.integration, c), action.token)
+  if (action.action === 'approve') return approve(session, c, current(session.integration, c), action)
   const p = c.publication
   const again = action.action === 'reconcile'
   if (!p) {
@@ -505,9 +584,9 @@ async function act(session: Session, action: RepositoryAction) {
   // original unchanged authorization may progress from draft to merge. After
   // the merge only the website is read, which needs no authorization.
   if (!p.recoverable && p.state !== 'merged') current(session.integration, c)
-  if (p.state === 'draft_pending') return resolveEffect(session, c, p, false)
+  if (p.state === 'draft_pending') return resolveEffect(session, c, p)
   if (p.state === 'merge_pending') {
-    const result = await resolveEffect(session, c, p, false)
+    const result = await resolveEffect(session, c, p)
     return result.reason === 'unknown' ? ((await follow(session, c)) ?? result) : result
   }
   // Repeating a receipt check must never advance a confirmed draft or start a crawl.
@@ -565,6 +644,34 @@ export function repositoryScope(db: Database, actor: Principal, site: WorkspaceI
     await store.settings(tx, s)
     return { workspaceId: s.site, stamp: s.stamp }
   })
+}
+
+const integrations = new WeakMap<Database, RepositoryIntegration>()
+export function offerReconciliation(db: Database, integration?: RepositoryIntegration) {
+  if (integration) integrations.set(db, integration)
+}
+export async function reconcile(db: Database, actor: Principal, site: WorkspaceId, task: PackageId) {
+  const integration = integrations.get(db)
+  if (!integration?.approvalKey || !integration.forge) throw new Fault('not_configured')
+  return repositoryService(db, integration).act(actor, site, task, { action: 'reconcile' })
+}
+
+async function observe(session: Session) {
+  const context = await session.read()
+  const receipt = context.publication
+  if (!receipt) return status(context)
+  switch (receipt.state) {
+    case 'draft_pending':
+    case 'merge_pending':
+      return resolveEffect(session, context, receipt)
+    case 'draft':
+      return receipt.pullNumber ? ((await follow(session, context)) ?? status(context)) : status(context)
+    case 'merged':
+      return recheck(session, context, receipt)
+    case 'review':
+    case 'verified':
+      return status(context)
+  }
 }
 
 export function repositoryService(db: Database, integration: RepositoryIntegration) {
@@ -633,6 +740,12 @@ export function repositoryService(db: Database, integration: RepositoryIntegrati
           throw error
         })
       }
+      const hint =
+        target && integration.forge.detectProject
+          ? await integration.forge
+              .detectProject(target.connection, AbortSignal.timeout(6000))
+              .catch(() => null)
+          : null
       const settings = await moduleCommand('agents', db, actor, site, async (tx, s) => {
         if (target && s.stamp !== target.stamp) throw new Fault('forbidden')
         // GitHub just confirmed this one project for the person.
@@ -642,7 +755,7 @@ export function repositoryService(db: Database, integration: RepositoryIntegrati
           const row = { installationId, account, kind: null, all: false, projects }
           if ((await store.confirmAccount(tx, s, row)) !== 'stored') throw new Fault('forbidden')
         }
-        const result = await store.change(tx, s, input.revision, target?.connection ?? null)
+        const result = await store.change(tx, s, input.revision, target?.connection ?? null, hint)
         if (!result) throw new Fault('conflict')
         return result
       })
@@ -660,30 +773,60 @@ export function repositoryService(db: Database, integration: RepositoryIntegrati
       )
       return { reachable, checkedAt: Date.now() }
     },
-    act(actor: Principal, site: WorkspaceId, task: PackageId, raw: RepositoryAction) {
-      const id = PackageId.parse(task)
-      return act(
-        {
-          integration,
-          read: () =>
-            moduleCommand('agents', db, actor, site, async (tx, s) => {
-              const c = await store.read(tx, s, id)
-              if (!c) throw new Fault('not_found')
-              return { ...c, actor: s.actor, stamp: s.stamp }
-            }),
-          topic: (c) =>
-            moduleCommand('agents', db, actor, site, async (tx, s) => {
-              const { language, rule } = await store.topic(tx, s, id)
-              return changeTopic(language, rule, c.instruction.pages)
-            }),
-          move: (c, event) =>
-            moduleCommand('agents', db, actor, site, async (tx, s) => {
-              if (s.stamp !== c.stamp || !(await store.move(tx, s, c, event)))
-                throw new Fault('conflict')
-            }),
-        },
-        RepositoryAction.parse(raw),
+    async act(actor: Principal, site: WorkspaceId, task: PackageId, raw: RepositoryAction) {
+      const program = actor.kind !== 'session'
+      if (
+        program &&
+        (actor.kind === 'own_agent' ||
+          actor.area !== 'actions' ||
+          actor.right !== 'run' ||
+          raw.action !== 'reconcile')
       )
+        throw new Fault('forbidden')
+      const id = PackageId.parse(task)
+      const work: Session = {
+        integration,
+        read: (checked) =>
+          moduleCommand('agents', db, actor, site, async (tx, s) => {
+            const c = await store.read(tx, s, id)
+            if (!c) throw new Fault('not_found')
+            if (checked) {
+              const gate = await contentGate(tx, s, c.instruction.pages, checked.files, checked.before)
+              if (gate.seal !== checked.seal) {
+                checked.changed = true
+                throw new Fault('conflict')
+              }
+            }
+            return { ...c, actor: s.actor, stamp: s.stamp }
+          }),
+        topic: (c) =>
+          moduleCommand('agents', db, actor, site, async (tx, s) => {
+            const { language, rule } = await store.topic(tx, s, id)
+            return changeTopic(language, rule, c.instruction.pages)
+          }),
+        move: (c, event, inspection) =>
+          moduleCommand('agents', db, actor, site, async (tx, s) => {
+            if (s.stamp !== c.stamp) throw new Fault('conflict')
+            const gate = inspection
+              ? await contentGate(
+                  tx,
+                  s,
+                  c.instruction.pages,
+                  inspectedFiles(c, inspection),
+                  inspection.before,
+                )
+              : undefined
+            if (gate && 'ticketHash' in event && event.state !== 'review')
+              requireDecision(gate.content, event.override)
+            const proof = gate && { seal: gate.seal, checksum: gate.content.checksum }
+            if (!(await store.move(tx, s, c, event, proof))) {
+              if (event.state === 'merge_pending') return undefined
+              throw new Fault('conflict')
+            }
+            return gate
+          }),
+      }
+      return program ? observe(work) : act(work, RepositoryAction.parse(raw))
     },
   }
 }

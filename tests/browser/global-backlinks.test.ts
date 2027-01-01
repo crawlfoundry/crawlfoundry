@@ -7,6 +7,7 @@ import { Browse, Index, Stored } from '@crawlfoundry/contracts/documents'
 import { MarketQuote } from '@crawlfoundry/contracts/market-orders'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 await test('only proven global links travel with the selected market, including detail, reuse and export', async () => {
   await using p = await product(undefined, undefined, undefined, { marketPurchases: { manual: true } })
@@ -178,7 +179,7 @@ await test('only proven global links travel with the selected market, including 
   await dialog.getByText(/weltweiten Index/).waitFor()
   await accept('Gespeicherten Stand öffnen')
   await visible('1 von 1 Links')
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await page.getByText(/links come from a worldwide index/).waitFor()
   assert.deepEqual(commands, [api + 'quote-market'])
   p.clean()

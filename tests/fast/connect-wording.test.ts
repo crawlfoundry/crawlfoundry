@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { failureCause } from '@crawlfoundry/contracts/order-attention'
-import { balanceWording } from '../../apps/web/src/connect-messages.ts'
+import { balanceWording, payerText } from '../../apps/web/src/balance-wording.ts'
 import { failureLabel, freeLabel } from '../../apps/web/src/failure-reasons.ts'
 import { messages, translator, type Label } from '../../apps/web/src/messages.ts'
 
@@ -18,7 +18,7 @@ await test('the words for a paid balance need nothing the screens do not provide
     }
 })
 
-await test('only a linked installation reads them, and no supplier appears in them', () => {
+await test('a linked installation reads balance wording without a supplier name', () => {
   for (const locale of ['de', 'en'] as const) {
     const own = translator(locale),
       linked = translator(locale, true)
@@ -26,6 +26,45 @@ await test('only a linked installation reads them, and no supplier appears in th
     assert.equal(linked('overview'), own('overview'))
     for (const paid of Object.values(balanceWording))
       assert.doesNotMatch(messages[paid].join(' '), /DataForSEO|OpenRouter/i, paid)
+  }
+})
+
+await test('market terms use the quoted payer even after changing accounts', () => {
+  for (const locale of ['de', 'en'] as const) {
+    const own = translator(locale)
+    const cloud = translator(locale, 'cloud')
+    assert.equal(cloud('mlDirectBilling'), own('mlCloudBilling'))
+    assert.equal(cloud('dvBuyTerms'), own('cnEach'))
+    assert.equal(cloud('dvNoPlatformCharge'), own('cnBilled'))
+    for (const t of [own, cloud, translator(locale, true)]) {
+      for (const key of ['mlDirectBilling', 'mlUsdBilling'] as const) {
+        assert.equal(t(key, undefined, 'wallet'), own('mlCloudBilling'))
+        assert.equal(t(key, undefined, 'connect'), own('cnPaidBalance'))
+        assert.equal(t(key, undefined, 'supplier'), own(key))
+      }
+      const host = { host: 'shop.example' }
+      assert.equal(t('mlConsent', host, 'wallet'), own('cnTransfer'))
+      assert.equal(t('mlConsent', host, 'supplier'), own('mlConsent', host))
+      assert.equal(t('mlConsent', host, 'connect'), own('cnTransfer'))
+      for (const key of ['koOwn', 'koOwnBilling', 'odBudgetNote', 'rkOperatorCost'] as const)
+        assert.equal(t(key, undefined, 'supplier'), own(key))
+    }
+  }
+})
+
+await test('purchase previews name the balance, the own account or the simulation', () => {
+  for (const locale of ['de', 'en'] as const) {
+    for (const linked of [true, false, 'cloud'] as const) {
+      const t = translator(locale, linked)
+      const name = 'Team'
+      for (const channel of ['wallet', 'cloud'] as const)
+        assert.equal(payerText(t, channel, name), t('ppBalanceOf', { name }))
+      for (const channel of ['supplier', 'operator', 'selfhost'] as const)
+        assert.equal(payerText(t, channel, name), t('ppOwnAccess'))
+      assert.equal(payerText(t, 'connect', name), t('cnBalanceAt'))
+      for (const channel of ['wallet', 'connect', 'supplier'] as const)
+        assert.equal(payerText(t, channel, name, true), t('ppTestBalance', { name }))
+    }
   }
 })
 

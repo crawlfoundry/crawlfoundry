@@ -6,7 +6,7 @@ If you have ranking or link data from another tool, you can import it for a webs
 
 The buttons **Import domain data** and **Import link data** are in the view of a saved snapshot. Open an order under **Activity** and select its result. Links from Search Console have an import of their own on the **Backlinks** page, and so do [local rankings](area-tracking.md#import-a-measurement).
 
-1. Choose the domain and the country, language, device and place. They must match the file. The period in the page head must include the day of the measurement.
+1. Choose the domain and the country, language, device and place. They must match the file. Choose a period that includes the measurement date.
 2. Paste the data or choose a file in CSV, TSV or JSON. **CSV template** contains all columns.
 3. Enter source, day and depth. Choose **Single measurement** for one day and **Historical data** for a point of an older series. Mark excerpts and split files as **Partial data**.
 4. Check the preview and select **Save snapshot**. Every import becomes a snapshot of its own.

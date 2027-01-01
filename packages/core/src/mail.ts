@@ -15,6 +15,7 @@ import {
 } from '@crawlfoundry/contracts/mail'
 import { outboundPolicy } from '@crawlfoundry/contracts/network'
 import { mail, type Database, type Principal, type Tx } from '@crawlfoundry/database'
+import { detailedAlert } from './alert-mail.ts'
 import { Fault } from './fault.ts'
 import { openSealed, seal } from './sources.ts'
 
@@ -161,6 +162,10 @@ export async function removeMailSettings(
 const handoverPrefix = 'cf-handover-v1:'
 const handoverContext = (address: string) => Buffer.from('crawl-foundry/handover/v1/' + address)
 
+export function sealedBody(key: Buffer, to: string, text: string) {
+  return handoverPrefix + seal(mailKey(key), text, handoverContext(to))
+}
+
 // Only the delivery worker needs the link while the invitation waits in the outbox.
 export function handoverMail(
   key: Buffer,
@@ -186,7 +191,7 @@ export function handoverMail(
     subject:
       language === 'de' ? 'Crawl Foundry · Website übernehmen' : 'Crawl Foundry · Receive a website',
     to,
-    text: handoverPrefix + seal(mailKey(key), text, handoverContext(to)),
+    text: sealedBody(key, to, text),
   }
 }
 
@@ -233,10 +238,19 @@ export async function sendTestMail(db: Database, actor: Principal): Promise<Mail
 
 // Other modules call this inside their own transaction. Without a configured
 // server it returns null and nothing is stored or sent.
-export async function enqueueMail(tx: Tx, queue: Database['queue'], message: MailMessage) {
+export async function enqueueMail(tx: Tx, queue: Database['queue'] | null, message: MailMessage) {
   const queued = await mail.enqueue(tx, queue, MailMessage.parse(message))
   if (queued && 'issue' in queued) throw new Fault('limit_reached')
   return queued
+}
+
+// Comparison only. Never use the result as a delivery address.
+export function mailLimitAddress(to: string) {
+  const [local, domain] = to.trim().toLowerCase().split('@')
+  const name = local!.split('+')[0]!
+  return domain === 'gmail.com' || domain === 'googlemail.com'
+    ? name.replaceAll('.', '') + '@gmail.com'
+    : name + '@' + domain
 }
 
 export class MailError extends Error {
@@ -256,6 +270,8 @@ export type SmtpConfig = {
   password: string | null
   sender: string
 }
+// 7 MB becomes less than 9.6 MB with base64 and CRLF.
+export const reportPdfBytes = 7_000_000
 export type SmtpMessage = {
   unsubscribe?: string
   id: string
@@ -266,7 +282,13 @@ export type SmtpMessage = {
   senderName?: string | null
   replyTo?: string | null
   // The content is base64, as it travels.
-  attachment?: { name: string; type: string; content: string } | null
+  attachment?: {
+    name: string
+    type: string
+    content: string
+    bytes?: number | undefined
+    read?: (position: number) => Promise<string | null>
+  } | null
 }
 export type SmtpOptions = {
   // Tests and the local development stack resolve to a loopback relay.
@@ -274,6 +296,7 @@ export type SmtpOptions = {
   // Plain SMTP is accepted only for a loopback relay.
   plaintext?: boolean
   receipt?: (id: string) => void
+  reportTooLarge?: () => void | Promise<void>
   timeout?: number
 }
 
@@ -308,7 +331,7 @@ function encodeWord(value: string) {
 }
 const folded = (value: string) => value.match(/.{1,76}/g)?.join('\r\n') ?? ''
 const base64 = (value: string) => folded(Buffer.from(value, 'utf8').toString('base64'))
-export function composeMail(sender: string, m: SmtpMessage, now = Date.now()) {
+function envelope(sender: string, m: SmtpMessage, now = Date.now()) {
   const domain = header(sender).split('@').pop() ?? 'localhost'
   const name = m.senderName?.replace(/["\\<>]/g, '').trim()
   const head = [
@@ -348,15 +371,49 @@ export function composeMail(sender: string, m: SmtpMessage, now = Date.now()) {
   const plain = part('text/plain', m.text)
   const body = m.html ? multipart('alternative', plain, part('text/html', m.html)) : plain
   const { attachment: file } = m
-  if (!file) return [...head, ...body].join('\r\n')
+  if (!file) return { start: [...head, ...body].join('\r\n'), end: '' }
   const attached = [
     'Content-Type: ' + header(file.type),
     'Content-Disposition: attachment; filename="' + header(file.name).replace(/["\\]/g, '') + '"',
     'Content-Transfer-Encoding: base64',
     '',
-    folded(file.content.replace(/\s/g, '')),
   ]
-  return [...head, ...multipart('mixed', body, attached)].join('\r\n')
+  const lines = [...head, ...multipart('mixed', body, attached)]
+  return { start: lines.slice(0, -1).join('\r\n') + '\r\n', end: '\r\n' + lines.at(-1) }
+}
+
+export function composeMail(sender: string, m: SmtpMessage, now = Date.now()) {
+  const { start, end } = envelope(sender, m, now)
+  return start + (m.attachment ? folded(m.attachment.content.replace(/\s/g, '')) : '') + end
+}
+
+type FilePart = NonNullable<SmtpMessage['attachment']>
+function exceedsLimit(file: FilePart, overhead: number, ehlo: string) {
+  const bytes = file.bytes ?? Buffer.byteLength(file.content.replace(/\s/g, ''), 'base64')
+  const chars = 4 * Math.ceil(bytes / 3)
+  const size = overhead + chars + 2 * Math.max(0, Math.ceil(chars / 76) - 1)
+  const limit = Number(/^SIZE[ \t]+(\d+)[ \t]*$/im.exec(ehlo)?.[1])
+  return bytes > reportPdfBytes || (limit > 0 && size > limit)
+}
+
+// SQL returns 4096 complete MIME lines at a time. Await each write before reading more.
+async function writeReport(socket: Socket, file: FilePart) {
+  let part = file.content
+  let sent = 0
+  for (;;) {
+    const raw = part.replace(/\s/g, '')
+    const bytes = Buffer.byteLength(raw, 'base64')
+    sent += bytes
+    if (!bytes || (file.bytes !== undefined && sent > file.bytes)) throw new MailError('setup')
+    await new Promise<void>((ok, fail) => {
+      socket.write(folded(raw), (error) => (error ? fail(new MailError('connection')) : ok()))
+    })
+    if (file.bytes === undefined || sent === file.bytes) return
+    const next = await file.read?.(sent + 1)
+    if (!next) throw new MailError('rejected')
+    socket.write('\r\n')
+    part = next
+  }
 }
 
 type Reply = { code: number; text: string }
@@ -434,7 +491,11 @@ function opened(socket: Socket, event: 'connect' | 'secureConnect') {
 // Minimal SMTP submission. TLS is verified against the configured host name.
 // The password only travels after TLS is established.
 export async function sendSmtp(config: SmtpConfig, message: SmtpMessage, options: SmtpOptions = {}) {
-  return submission(config, message, options)
+  const tooLarge = await submission(config, message, options)
+  if (tooLarge && options.reportTooLarge) {
+    await options.reportTooLarge()
+    await submission(config, { ...message, attachment: null }, options)
+  }
 }
 
 export async function checkSmtp(
@@ -471,12 +532,51 @@ async function submission(
     }, options.timeout ?? 60000)
   })
   try {
-    await Promise.race([exchange(config, message, options, phase, controller.signal), deadline])
+    return await Promise.race([exchange(config, message, options, phase, controller.signal), deadline])
   } catch (error) {
     throw new MailError(error instanceof MailError ? error.failure : 'unavailable', phase.uncertain)
   } finally {
     clearTimeout(timer)
   }
+}
+
+async function submitData(
+  socket: Socket,
+  smtp: ReturnType<typeof channel>,
+  sender: string,
+  message: SmtpMessage,
+  ehlo: string,
+  options: SmtpOptions,
+  phase: { uncertain: boolean },
+) {
+  let file = options.reportTooLarge && message.attachment
+  let body = envelope(sender, message)
+  if (file && exceedsLimit(file, Buffer.byteLength(body.start + body.end) + 2, ehlo)) {
+    await options.reportTooLarge?.()
+    file = null
+    body = envelope(sender, { ...message, attachment: null })
+  }
+  await smtp.command('DATA', [354], 'rejected')
+  if (file) {
+    socket.write(body.start)
+    await writeReport(socket, file)
+  } else socket.write(body.end ? composeMail(sender, message) : body.start)
+  // Only the terminating dot can leave acceptance uncertain.
+  phase.uncertain = true
+  socket.write((file ? body.end : '') + '\r\n.\r\n')
+  const reply = await smtp.reply()
+  if (reply.code === 250) return reply
+  phase.uncertain = reply.code < 400 || reply.code >= 600
+  if (
+    file &&
+    reply.code >= 500 &&
+    reply.code < 600 &&
+    (/^5\.[23]\.4\b/m.test(reply.text) ||
+      (reply.code === 552 && !/^(?:5\.\d+\.\d+\b)|quota|mailbox full/i.test(reply.text)) ||
+      /message (?:size|too (?:large|big))|size limit/i.test(reply.text))
+  )
+    return 'size'
+  throw new MailError(reply.code >= 500 ? 'rejected' : 'unavailable')
 }
 
 async function exchange(
@@ -534,23 +634,16 @@ async function exchange(
     await smtp.command('MAIL FROM:<' + header(config.sender) + '>', [250], 'rejected')
     if (!message) {
       socket.write('QUIT\r\n')
-      return
+      return false
     }
     await smtp.command('RCPT TO:<' + header(message.to) + '>', [250, 251], 'rejected')
-    await smtp.command('DATA', [354], 'rejected')
-    // Base64 bodies never start a line with a dot, so no dot stuffing is needed.
-    const body = composeMail(config.sender, message)
-    phase.uncertain = true
-    socket.write(body + '\r\n.\r\n')
-    const accepted = await smtp.reply()
-    if (accepted.code !== 250) {
-      phase.uncertain = accepted.code < 400 || accepted.code >= 600
-      throw new MailError(accepted.code >= 500 ? 'rejected' : 'unavailable')
-    }
+    const accepted = await submitData(socket, smtp, config.sender, message, ehlo.text, options, phase)
+    if (accepted === 'size') return true
     // Keep only a recognized queue ID, never the SMTP response.
     const receipt = /\bqueued as ([a-z0-9_-]{1,100})(?:\s|$)/i.exec(accepted.text)?.[1]
     if (receipt) options.receipt?.(receipt)
     socket.write('QUIT\r\n')
+    return false
   } catch (error) {
     throw error instanceof MailError ? error : new MailError('unavailable')
   } finally {
@@ -583,26 +676,44 @@ export async function deliverMail(
   if ('connect' in job) return waitForNotice(db, job.id, job.attempt)
   const { sealed, ...settings } = job.settings
   let outcome: 'sent' | MailFailure = 'sent'
+  let tooLarge = false
+  let uncertain = false
   try {
+    const alert = job.alert && detailedAlert(job.alert)
     const password = sealed === null ? null : String(openSealed(key, sealed, passwordContext))
     await send(
       { ...settings, password },
       {
         id: job.id,
         to: job.to,
-        subject: job.subject,
-        text: job.text.startsWith(handoverPrefix)
-          ? String(openSealed(key, job.text.slice(handoverPrefix.length), handoverContext(job.to)))
-          : job.text,
+        subject: alert ? 'Crawl Foundry · ' + alert[0] : job.subject,
+        text: alert
+          ? alert[1]
+          : job.text.startsWith(handoverPrefix)
+            ? String(openSealed(key, job.text.slice(handoverPrefix.length), handoverContext(job.to)))
+            : job.text,
         html: job.html,
         senderName: job.senderName ?? null,
         replyTo: job.replyTo ?? null,
-        attachment: job.attachment,
+        attachment:
+          job.reportPdf && job.attachment
+            ? { ...job.attachment, read: (pos) => mail.reportPart(db, job.id, job.attempt, pos) }
+            : job.attachment,
       },
-      options,
+      job.reportPdf
+        ? {
+            ...options,
+            reportTooLarge: async () => {
+              if (!(await mail.reportLink(db, job.id, job.attempt))) throw new MailError('rejected')
+              tooLarge = true
+            },
+          }
+        : options,
     )
   } catch (error) {
     outcome = error instanceof MailError ? error.failure : 'setup'
+    uncertain = error instanceof MailError && error.uncertain
   }
-  return mail.finish(db, id, job.attempt, outcome)
+  if (job.reportPdf) return mail.finish(db, id, job.attempt, outcome, { tooLarge, uncertain })
+  return mail.finish(db, id, job.attempt, uncertain ? 'uncertain' : outcome)
 }

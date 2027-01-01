@@ -1,4 +1,5 @@
 import { strongFrom } from '@crawlfoundry/contracts/backlink-check'
+import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import type {
   BacklinkAnchorRow,
   BacklinkDomainRow,
@@ -43,6 +44,16 @@ export type BacklinkRows = {
   pages: BacklinkPageRow
 }
 export type AnyBacklink = BacklinkRows[BacklinkTableName]
+export function disavowText(rows: readonly AnyBacklink[]) {
+  const domains = new Set<string>()
+  for (const row of rows) {
+    const host = 'domain' in row ? row.domain : 'from' in row ? URL.parse(row.from)?.hostname : null
+    const domain = WebsiteDomain.safeParse(host).data
+    if (!domain) return null
+    domains.add(domain)
+  }
+  return domains.size ? Array.from(domains, (domain) => 'domain:' + domain + '\n').join('') : null
+}
 type Context = {
   t: Translate
   locale: Locale

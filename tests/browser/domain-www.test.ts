@@ -13,14 +13,14 @@ await test('a www website offers its first fetch and never blames missing rights
   const ws = site.fixture.a
   const db = new Client({ connectionString: site.urls.migrate })
   await db.connect()
-  await db.query("UPDATE app.workspace SET domain='www.x-trem1.example' WHERE id=$1", [ws])
+  await db.query("UPDATE app.workspace SET domain='www.rad-werk1.example' WHERE id=$1", [ws])
   await db.end()
 
   const main = page.getByRole('main')
   const empty = main.locator('.empty-state')
   const rights = main.getByText('Freischalten kann')
   await page.goto(site.origin + '/#/domain?site=' + ws)
-  await empty.getByRole('heading', { name: 'Noch keine Marktdaten für x-trem1.example' }).waitFor()
+  await empty.getByRole('heading', { name: 'Noch keine Marktdaten für rad-werk1.example' }).waitFor()
   await empty.getByRole('button', { name: /€/ }).waitFor()
   assert.equal(await rights.count(), 0)
 

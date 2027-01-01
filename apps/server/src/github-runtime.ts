@@ -44,7 +44,11 @@ function caller(path: string) {
       // The first question of all carries no profile.
       wire.send({ profile: command.op === 'hello' ? null : profile, command })
       while (true) {
-        const reply = Reply.parse(await wire.receive(grows.includes(command.op) ? 8_388_608 : undefined))
+        const reply = Reply.parse(
+          await wire.receive(
+            command.op === 'inspect' ? 300_000 : grows.includes(command.op) ? 8_388_608 : undefined,
+          ),
+        )
         if ('error' in reply) throw new Fault(reply.error)
         if ('result' in reply)
           return results[command.op].parse(reply.result) as z.output<(typeof results)[T['op']]>
@@ -80,9 +84,18 @@ function reader(call: GithubCall): GithubRuntime['reader'] {
 
 function forge(call: GithubCall): Omit<RepositoryIntegration['forge'], 'verifyInstallation'> {
   return {
+    detectProject: (connection, signal) => call({ op: 'detect', connection }, undefined, signal),
     readVersion: (connection) => call({ op: 'version', connection }),
-    inspectResult: (connection, runId, proposal, draft) =>
-      call({ op: 'inspect', connection, runId, proposal, ...(draft && { draft }) }),
+    async inspectResult(connection, runId, proposal, draft) {
+      const request = { op: 'inspect' as const, connection, runId, proposal, ...(draft && { draft }) }
+      try {
+        return await call({ ...request, versions: true })
+      } catch (error) {
+        // Only a read may retry the previous command shape during rollout.
+        if (!(error instanceof Fault && error.code === 'unavailable')) throw error
+        return call(request)
+      }
+    },
     readPull: (connection, runId, pullNumber) => call({ op: 'pull', connection, runId, pullNumber }),
     readPreview: (connection, head) => call({ op: 'preview', connection, head }),
     readDeployment: (connection, head) => call({ op: 'deployment', connection, head }),

@@ -1,3 +1,5 @@
+import { keywordDemand, demandColumns } from './question-demand.ts'
+import { questionMarks, questionPatterns } from '@crawlfoundry/contracts/question-text'
 import { searchPosition } from './search-position.ts'
 import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
@@ -19,6 +21,7 @@ import {
   ListName,
   ListRules,
   Position,
+  SerpType,
   Reading,
   Description,
   TagName,
@@ -55,17 +58,30 @@ export const newest = sql`observed_at DESC,(source='provider') DESC`
 const readingProjection = sql`jsonb_build_object('kind',kind,'observedAt',observed_at,'source',source,
  'costCents',CASE WHEN source='provider' THEN NULL ELSE 0 END,'value',value)`
 const metricsProjection = sql`${readingProjection}||${secondName}`
+// A paid page can answer other questions without proving absence. The few such readings have an
+// index of their own (keyword_reading_unknown), so nobody unpacks every stored page to find them.
+const measured = (site: string) => sql`(position IS NOT NULL OR (keyword_id,observed_at,profile) NOT IN (
+  SELECT u.keyword_id,u.observed_at,u.profile FROM data.keyword_reading u
+  WHERE u.workspace_id=${site} AND u.kind='serp' AND u.value ? 'unknown'))`
 const positionExtras = sql`CASE WHEN value ? 'features' THEN jsonb_build_object('features',value->'features') ELSE '{}'::jsonb END`
 const positionProjection = sql`jsonb_build_object('observedAt',observed_at,'source',source,'organic',position,'absolute',absolute,'url',landing,'depth',depth)
  || ${positionExtras}`
 const compactProjection = sql`jsonb_build_object('observedAt',observed_at,'source',source,'organic',position,'absolute',absolute,'url',nullif(landing,''),'depth',depth,'compact',true)`
 const keywordProjection = sql`k.id,k.phrase,k.topic,k.target_page AS "targetPage",k.priority,k.note,k.source,k.adopted_at AS "adoptedAt",k.market,k.language,k.device,nullif(k.location,'') AS location,k.engine,k.lists,
  k.status,k.tags,k.tracked,k.created_at AS "createdAt",k.updated_at AS "updatedAt",k.version`
-const projection = sql`${keywordProjection},m.metrics,p.latest AS position,p.prior AS previous`
+const projection = sql`${keywordProjection},${demandColumns},qdm.searches::double precision AS volume,m.metrics,p.latest AS position,p.prior AS previous`
+// Held rankings still supply the paid page under the same reading rights.
+export const resultReadings = (s: Scope) => sql`(
+  SELECT keyword_id,observed_at,profile,source,kind,position,absolute,landing,depth,value
+  FROM data.keyword_reading WHERE workspace_id=${s.site} AND kind='serp'
+  UNION ALL
+  SELECT keyword_id,observed_at,profile,'provider','serp',NULL,NULL,NULL,depth,value
+  FROM data.rank_doubt WHERE workspace_id=${s.site} AND value ? 'unknown'
+)`
 function rankReadings(s: Scope, since?: number, depth?: number) {
   const period = since === undefined ? sql`` : sql`AND observed_at >= ${since}`
   const exact = depth === undefined ? sql`` : sql`AND depth = ${depth}`
-  return sql`FROM data.keyword_reading WHERE workspace_id=${s.site} AND keyword_id=k.id AND kind='serp' ${period} ${exact}`
+  return sql`FROM ${resultReadings(s)} r WHERE keyword_id=k.id ${period} ${exact}`
 }
 export function positionSeries(
   s: Scope,
@@ -83,7 +99,7 @@ export function positionSeries(
   return sql`(
     SELECT observed_at,source,depth,${positionProjection} AS obs
     FROM data.keyword_reading
-    WHERE workspace_id=${s.site} AND keyword_id=${keywordId} AND kind='serp' ${period} ${exact}
+    WHERE workspace_id=${s.site} AND keyword_id=${keywordId} AND kind='serp' AND ${measured(s.site)} ${period} ${exact}
     ${cap}
   ) UNION ALL (
     SELECT observed_at,source,depth,${compactProjection} AS obs
@@ -100,9 +116,8 @@ function dailyPositions(source: SQL, limit: 2 | 12) {
   return sql`SELECT DISTINCT ON (observed_at / 86400000) observed_at,source,depth,obs
     FROM (${source}) combined ORDER BY observed_at / 86400000 DESC,${newest} LIMIT ${limit}`
 }
-// Whole workspace: metrics and the two newest positions of every keyword are
-// resolved once per statement (cf_metrics, cf_positions) instead of per row,
-// so tables, sums, lists and the matrix scale to many keywords.
+// Whole workspace: metrics and the two newest positions of every keyword are resolved once per
+// statement (cf_metrics, cf_positions), so tables, sums, lists and the matrix scale.
 function wholeSet(q: { addresses?: string[] | undefined; id?: KeywordId | undefined }) {
   return !q.addresses && !q.id
 }
@@ -114,7 +129,7 @@ export function rankingSeries(site: string, since?: number, rankDepth?: number, 
   const ids = selection ? sql`ARRAY(SELECT id FROM chosen)` : sql`NULL::uuid[]`
   return sql`${chosen} SELECT keyword_id,observed_at,source,position,absolute,landing,depth,
        ${positionExtras} AS extras
-     FROM data.keyword_reading WHERE workspace_id=${site} AND kind='serp' ${selected} ${period} ${exact}
+     FROM data.keyword_reading WHERE workspace_id=${site} AND kind='serp' AND ${measured(site)} ${selected} ${period} ${exact}
      UNION ALL
      SELECT keyword_id,observed_at,source,position,absolute,nullif(landing,''),depth,'{"compact":true}'::jsonb
      FROM data.keyword_positions(${site},${ids},${since === undefined ? sql`NULL::bigint` : sql`${since}::bigint`},${rankDepth === undefined ? sql`NULL::integer` : sql`${rankDepth}::integer`},NULL::integer)`
@@ -160,10 +175,8 @@ export function recentCtes(
 export function withRecent(ctes: SQL[]) {
   return ctes.length ? sql`WITH ${sql.join(ctes, sql`,`)} ` : sql``
 }
-// Whole-set reads keep tens of thousands of metric rows in memory instead of
-// temporary files and can hash them against the selection. While a site grows
-// quickly, the statistics still promise a handful of rows. A nested loop would
-// then compare every keyword with every position and end at the statement timeout.
+// Whole-set reads hash tens of thousands of rows in memory. While a site grows, the statistics
+// promise a handful, and a nested loop would end at the statement timeout.
 export async function roomy(tx: Tx) {
   await tx.execute(sql`SET LOCAL work_mem='64MB'`)
   await tx.execute(sql`SET LOCAL enable_nestloop=off`)
@@ -204,7 +217,7 @@ export function recent(
     FROM jsonb_array_elements(measurements.value->'results') hit
     WHERE hit->>'organic' IS NOT NULL AND hit->'cut' IS NULL AND hit->>'url'=ANY(${sql.param(addresses)}::text[])
     ORDER BY position LIMIT 1
- ) page ON true`
+ ) page ON true WHERE page.position IS NOT NULL OR NOT measurements.value ? 'unknown'`
     : daily
       ? sql`SELECT observed_at,source,obs FROM (${dailyPositions(positionSeries(s, sql`k.id`, since, rankDepth), 2)}) daily`
       : sql`SELECT observed_at,source,obs FROM (${positionSeries(s, sql`k.id`, since, rankDepth, 2)}) combined ORDER BY ${newest} LIMIT 2`
@@ -223,7 +236,8 @@ function parseRow(row: unknown) {
     })
     .parse(row)
   if (!row || typeof row !== 'object') throw new Error('Missing keyword row')
-  return KeywordRow.parse({ ...row, ...times })
+  const parsed = KeywordRow.parse({ ...row, ...times })
+  return { ...parsed, volume: parsed.metrics?.value.volume ?? parsed.volume ?? null }
 }
 export const latestOrganic = sql`(p.latest).organic`
 export const priorOrganic = sql`p.previous_position`
@@ -252,6 +266,8 @@ const ranges: Record<RangeField, SQL> = {
   potential: sql`round(${volume}*${topClickRate}::numeric/100)`,
   momentum,
   competition,
+  aiRequests: sql`(SELECT max(d.estimate) FROM data.question_demand d WHERE d.workspace_id=k.workspace_id
+    AND d.market=k.market AND d.language=k.language AND d.key=data.rank_fold(k.normalized) AND d.engine='chatgpt')`,
   // Joined only with a place, and no filter names it without one.
   local: town.localOrder.localVolume,
 }
@@ -288,8 +304,19 @@ function numericSql(
       return sql`${expr}=${c.value}`
   }
 }
+// One anchored expression for the language of the row. No joins or per-row normalization.
+export const questionSql = sql`(CASE WHEN strpos(${questionMarks},right(k.normalized,1))>0 AND k.normalized<>'' THEN true
+  ELSE CASE k.language ${sql.join(
+    Object.entries(questionPatterns).map(
+      ([language, pattern]) => sql`WHEN ${language} THEN k.normalized ~ ${pattern}`,
+    ),
+    sql` `,
+  )} ELSE false END END)`
+
 function conditionSql(c: ListCondition): SQL {
   switch (c.field) {
+    case 'question':
+      return c.operator === 'yes' ? questionSql : sql`NOT ${questionSql}`
     case 'phrase':
       if (c.operator === 'contains') return sql`strpos(k.normalized,${normalize(c.value)})>0`
       if (c.operator === 'not_contains') return sql`strpos(k.normalized,${normalize(c.value)})=0`
@@ -369,8 +396,23 @@ async function listFilterClause(tx: Tx, s: Scope, q: Pick<BulkFilter, 'list' | '
   }
   return undefined
 }
+// Unknown observations match neither side of the filter.
+function serpClause(s: Scope, q: BulkFilter, { type, present }: NonNullable<BulkFilter['serp']>) {
+  const bit = SerpType.options.indexOf(type)
+  const legacy = { ai_overview: 'ai', featured_snippet: 'snippet', local_pack: 'local' }
+  const state = Object.hasOwn(legacy, type)
+    ? sql.identifier(legacy[type as keyof typeof legacy])
+    : sql`NULL::text`
+  return sql`(SELECT CASE WHEN r.serp IS NOT NULL THEN (r.serp & (1::bigint << ${bit}))<>0
+      WHEN ${state}='absent' THEN false WHEN ${state} IN ('own','other','present') THEN true END
+    FROM data.rank_point r WHERE r.workspace_id=${s.site} AND r.keyword_id=k.id
+      ${q.since === undefined ? sql`` : sql`AND r.observed_at>=${q.since}`}
+      ${q.rankDepth === undefined ? sql`` : sql`AND r.depth=${q.rankDepth}`}
+    ORDER BY r.day DESC,r.observed_at DESC,r.profile DESC LIMIT 1)=${present}`
+}
 export async function buildFilter(tx: Tx, s: Scope, q: BulkFilter) {
   const clauses = [sql`k.workspace_id=${s.site}`]
+  if (q.question !== undefined) clauses.push(q.question ? questionSql : sql`NOT ${questionSql}`)
   if (q.text) clauses.push(sql`strpos(k.normalized,${normalize(q.text)})>0`)
   if (q.url) clauses.push(sql`${searchPosition(sql`(p.latest).url`, q.url)}>0`)
   if (q.focus) clauses.push(focuses[q.focus])
@@ -392,6 +434,7 @@ export async function buildFilter(tx: Tx, s: Scope, q: BulkFilter) {
   else if (q.intent) clauses.push(sql`${intentCol}=${q.intent}`)
   if (q.priority === 'none') clauses.push(sql`k.priority IS NULL`)
   else if (q.priority) clauses.push(sql`k.priority=${q.priority}`)
+  if (q.serp) clauses.push(serpClause(s, q, q.serp))
   if (q.positionBand) clauses.push(bandClauses[q.positionBand])
   if (q.market) clauses.push(sql`k.market=${q.market}`)
   if (q.device) clauses.push(sql`k.device=${q.device}`)
@@ -481,7 +524,7 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
   const histories = q.daily
     ? sql`, page_points AS MATERIALIZED (
       SELECT keyword_id,observed_at,source,depth,${positionProjection} AS obs
-      FROM data.keyword_reading WHERE workspace_id=${s.site} AND kind='serp' AND keyword_id=ANY(${ids})
+      FROM data.keyword_reading WHERE workspace_id=${s.site} AND kind='serp' AND ${measured(s.site)} AND keyword_id=ANY(${ids})
       UNION ALL
       SELECT keyword_id,observed_at,source,depth,${compactProjection} AS obs
       FROM data.keyword_positions(${s.site},${ids})
@@ -538,11 +581,11 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
   SELECT (SELECT to_jsonb(x) FROM (${metaSql}) x) AS meta,
     ${town.monthlyDemand(sql`SELECT trend,1 AS keywords FROM sel`)} AS demand,
     (SELECT coalesce(jsonb_agg(r ORDER BY r.cf_rank),'[]') FROM (
-      SELECT ${keywordProjection},
+      SELECT ${keywordProjection},${demandColumns},qdm.searches::double precision AS volume,
       CASE WHEN m.value IS NOT NULL THEN (SELECT ${metricsProjection} FROM (SELECT m.*) reading) END AS metrics,
       ${latest} AS position,to_jsonb(p.prior)||p.prior_extras AS previous${history}${tracking}${town.localRow(q)},p.cf_rank
       FROM visible p JOIN data.keyword k ON k.workspace_id=${s.site} AND k.id=p.id
-      LEFT JOIN cf_metrics m ON m.keyword_id=p.id${town.localJoin(s, q)}) r) AS items`)
+      LEFT JOIN cf_metrics m ON m.keyword_id=p.id${town.localJoin(s, q)}${keywordDemand}) r) AS items`)
   const result = z
     .object({
       meta: z.unknown(),
@@ -609,7 +652,7 @@ export async function rankingsForPage(tx: Tx, s: Scope, url: string, since?: num
   const addresses = spellings(url)
   const position = sql`(p.latest->>'organic')::int`
   const rows = await tx.execute(sql`SELECT ${projection},count(*) OVER()::int AS total
-   FROM data.keyword k ${recent(s, { addresses, since })} WHERE k.workspace_id=${s.site}
+   FROM data.keyword k ${keywordDemand} ${recent(s, { addresses, since })} WHERE k.workspace_id=${s.site}
    AND ${position} IS NOT NULL
    ORDER BY ${position},k.id LIMIT 100`)
   return {
@@ -625,7 +668,7 @@ export async function rankingsForPage(tx: Tx, s: Scope, url: string, since?: num
 }
 export async function detail(tx: Tx, s: Scope, id: KeywordId) {
   const result = await tx.execute(
-    sql`SELECT ${projection} FROM data.keyword k ${recent(s, { id })} WHERE k.workspace_id=${s.site} AND k.id=${id}`,
+    sql`SELECT ${projection} FROM data.keyword k ${keywordDemand} ${recent(s, { id })} WHERE k.workspace_id=${s.site} AND k.id=${id}`,
   )
   if (!result.rows.length) return undefined
   const entry = doubted(parseRow(result.rows[0]), await doubts(tx, s, [id]))
@@ -645,7 +688,7 @@ export async function detail(tx: Tx, s: Scope, id: KeywordId) {
     own.rows.map((v) => Reading.options[0].parse(v.obs)),
   )
   const last = await tx.execute(
-    sql`SELECT ${readingProjection} AS obs FROM data.keyword_reading WHERE workspace_id=${s.site} AND keyword_id=${id} AND kind='serp' ORDER BY ${newest} LIMIT 1`,
+    sql`SELECT ${readingProjection} AS obs FROM ${resultReadings(s)} r WHERE keyword_id=${id} ORDER BY ${newest} LIMIT 1`,
   )
   return {
     workspaceId: s.site,
@@ -663,8 +706,7 @@ export async function detail(tx: Tx, s: Scope, id: KeywordId) {
 export async function results(tx: Tx, s: Scope, q: KeywordResultsQuery) {
   const { rows } = await tx.execute(sql`
     SELECT ${positionProjection} AS position, ${readingProjection} AS results
-    FROM data.keyword_reading
-    WHERE workspace_id=${s.site} AND keyword_id=${q.id} AND kind='serp'
+    FROM ${resultReadings(s)} r WHERE keyword_id=${q.id}
       AND observed_at=${q.observedAt} AND source=${q.source} AND depth>=${q.minimumDepth}
       AND EXISTS (SELECT FROM data.keyword WHERE workspace_id=${s.site}
                   AND id=${q.id} AND version=${q.version})
@@ -740,6 +782,7 @@ export async function bulkSelect(
     )
     return { status: 'ok' as const, rows: res.rows.map(parseKeyword) }
   }
+  await roomy(tx)
   const filter = await buildFilter(tx, s, selection.filter)
   const joins = recent(s, selection.filter)
   const except = selection.except?.length
@@ -775,11 +818,11 @@ export async function matrix(tx: Tx, s: Scope, query: KeywordMatrixQuery) {
   const joins = recent(s, query.filter)
   const grouped = await tx.execute(sql`
     WITH ${sql.join([...recentCtes(s, query.filter), sql`base AS (`], sql`,`)}
-      SELECT k.topic,(${bucket}) AS bucket,coalesce(${volume},0)::bigint AS vol
+      SELECT k.topic,(${bucket}) AS bucket,${volume} AS vol
       FROM data.keyword k ${joins} WHERE ${filter}
     ),
     agg AS (
-      SELECT topic,bucket,count(*)::int AS cnt,coalesce(sum(vol),0)::bigint AS vol
+      SELECT topic,bucket,count(*)::int AS cnt,sum(vol)::bigint AS vol
       FROM base GROUP BY topic,bucket
     )
     SELECT topic,
@@ -792,36 +835,37 @@ export async function matrix(tx: Tx, s: Scope, query: KeywordMatrixQuery) {
     ORDER BY topic IS NULL ASC,lower(topic) ASC
     LIMIT 200
   `)
+  const sum = z.coerce.number().int().nonnegative().nullable()
   const rawRow = z.strictObject({
     all_total: z.int(),
-    all_volume: z.coerce.number(),
+    all_volume: sum,
     topic: Description.nullable(),
     total: z.int().nonnegative(),
-    volume: z.coerce.number().int().nonnegative(),
+    volume: sum,
     cells: z.array(
       z.strictObject({
         column: z.string(),
         count: z.int().nonnegative(),
-        volume: z.coerce.number().int().nonnegative(),
+        volume: sum,
       }),
     ),
   })
-  const rows = grouped.rows.map((item) => {
-    const parsed = rawRow.parse(item)
+  const groups = rawRow.array().parse(grouped.rows)
+  const rows = groups.map((parsed) => {
     const byCol = new Map(parsed.cells.map((cell) => [cell.column, cell]))
     return {
       topic: parsed.topic,
       total: parsed.total,
       volume: parsed.volume,
-      cells: columns.map((column) => byCol.get(column) ?? { column, count: 0, volume: 0 }),
+      cells: columns.map((column) => byCol.get(column) ?? { column, count: 0, volume: null }),
     }
   })
   return {
     workspaceId: s.site,
     axis: query.axis,
     columns,
-    total: grouped.rows.length ? rawRow.parse(grouped.rows[0]).all_total : 0,
-    volume: grouped.rows.length ? rawRow.parse(grouped.rows[0]).all_volume : 0,
+    total: groups[0]?.all_total ?? 0,
+    volume: groups[0]?.all_volume ?? null,
     rows,
   }
 }

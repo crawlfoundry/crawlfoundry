@@ -31,14 +31,14 @@ export function askIdeas(
   return seRankingGet(send, key, ideaProducts[product], query)
 }
 
-const Answer = z.object({ keywords: z.array(z.unknown()).max(20000) })
+const Answer = z.object({ keywords: z.array(z.unknown()).max(20000).nullable() })
 export type Idea = { phrase: string; stats: Statistics | null }
 // The found keywords, and how many rows cannot be read. Null: the whole answer cannot be read.
 export function readIdeas({ limit }: IdeaRequest, answer: SeRankingAnswer) {
   if (answer.state !== 'answered') return null
   let rows: unknown[]
   try {
-    rows = Answer.parse(JSON.parse(answer.raw)).keywords
+    rows = Answer.parse(JSON.parse(answer.raw)).keywords ?? []
   } catch {
     return null
   }

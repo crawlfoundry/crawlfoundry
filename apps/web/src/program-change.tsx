@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { ConnectionBudget } from '@crawlfoundry/contracts/agent/budgets'
 import type { Connection } from '@crawlfoundry/contracts/agent/connections'
 import type { Organization } from '@crawlfoundry/contracts/organization'
@@ -42,7 +42,7 @@ type Props = {
 }
 // Reach, rights and budget of one connection. Whatever allows more money is a new agreement
 // with its wording, whatever allows less applies at once.
-export function RightsDialog(props: Props) {
+export function RightsDialog({ children, ...props }: Props & { children?: ReactNode }) {
   const { t } = useSessionPage()
   const budget = useBudget(props.organization, props.connection.id)
   // What is back to what counts already is lost by nobody.
@@ -56,6 +56,7 @@ export function RightsDialog(props: Props) {
           <Rights {...props} money={budget.data} touch={touch} />
         )}
       </div>
+      {children}
     </Dialog>
   )
 }

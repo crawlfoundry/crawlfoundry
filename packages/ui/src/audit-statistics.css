@@ -51,30 +51,13 @@
     grid-column: 1 / -1;
   }
 }
-/* Overview rows of two, three and two cards: six tracks, spans per position. */
+/* Overview cards in pairs of equal height. */
 .as-grid.mosaic {
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-}
-.as-grid.mosaic > * {
-  grid-column: span 3;
-}
-.as-grid.mosaic > :nth-child(3),
-.as-grid.mosaic > :nth-child(4),
-.as-grid.mosaic > :nth-child(5) {
-  grid-column: span 2;
-}
-@container audit (max-width:1100px) {
-  .as-grid.mosaic > :nth-child(3),
-  .as-grid.mosaic > :nth-child(4) {
-    grid-column: span 3;
-  }
-  .as-grid.mosaic > :nth-child(5) {
-    grid-column: 1 / -1;
-  }
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 @container audit (max-width:800px) {
-  .as-grid.mosaic > * {
-    grid-column: 1 / -1;
+  .as-grid.mosaic {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @container audit (max-width:1100px) {
@@ -198,20 +181,14 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.as-change.teal,
-.as-delta.teal {
+.as-change.teal {
   color: var(--viz-up-text);
 }
-.as-change.red,
-.as-delta.red {
+.as-change.red {
   color: var(--viz-down-text);
 }
 .as-change.neutral {
   color: var(--sub);
-}
-.as-delta {
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
 }
 
 /* Bars and dots */
@@ -320,7 +297,9 @@
 .as-breakdown {
   display: grid;
   gap: 2px;
-  margin-top: 6px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
   font-size: 13px;
 }
 .as-breakdown li {
@@ -331,9 +310,17 @@
   min-height: 30px;
 }
 .as-breakdown.bars li {
-  grid-template-columns: 8px minmax(0, 1fr) minmax(48px, 32%) auto minmax(2.6em, auto);
+  grid-template-columns: 8px minmax(0, 1fr) minmax(48px, 46%) auto minmax(2.6em, auto);
 }
-@container (max-width:320px) {
+/* On a phone the title of a trend breaks, so the period stays inside the card. */
+.as-root .panel-title:has(> .period-picker) > h2 {
+  flex: 0 1 auto;
+  /* It breaks between words only. Then the period folds before the title turns into a column. */
+  min-width: min-content;
+  overflow-wrap: break-word;
+  white-space: normal;
+}
+@container (max-width: 360px) {
   .as-breakdown.bars li {
     grid-template-columns: 8px minmax(0, 1fr) auto minmax(2.6em, auto);
     row-gap: 4px;
@@ -425,7 +412,7 @@
 }
 .as-parts li {
   display: grid;
-  grid-template-columns: minmax(7em, 1fr) minmax(60px, 1.3fr) 3.2em;
+  grid-template-columns: minmax(5em, 1fr) minmax(24px, 1.3fr) 3.2em;
   align-items: center;
   gap: 10px;
   min-height: 28px;
@@ -498,28 +485,14 @@
 .as-tiles .sub {
   font-size: 12px;
 }
-.as-fix-list,
 .as-categories {
   display: grid;
   gap: 2px;
 }
-.as-fix-list .btn.row,
 .as-categories .btn.row {
   min-height: 40px;
   padding-inline: 8px;
   font-weight: 450;
-}
-.as-fix-list .btn.row {
-  display: grid;
-  grid-template-columns: 8px 5.5em minmax(0, 1fr) auto auto;
-  align-items: center;
-}
-.as-severity {
-  font-size: 11px;
-  font-weight: 620;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--sub);
 }
 /* A rule the previous run did not check: a quiet word instead of a change. */
 .as-fresh {
@@ -574,31 +547,6 @@
   }
 }
 
-/* Comparison */
-.as-compare-pick {
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  padding: 0 17px 12px;
-}
-.as-compare-pick .as-label-head {
-  margin: 0;
-}
-.as-compare-section h3 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 14px 17px 8px;
-  font-size: 14.5px;
-  border-top: 1px solid var(--line);
-}
-.as-compare-section.red h3 {
-  border-top-color: var(--viz-bad);
-}
-.as-compare-section.amber h3 {
-  border-top-color: var(--viz-warn);
-}
-
 /* Organization */
 /* Fixed columns: date and coverage note need more room than a number. */
 .as-org th:nth-child(1) {
@@ -649,6 +597,12 @@
 }
 
 /* Audit rules without a notice: one quiet line above the cards. */
+.as-rule {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px 24px;
+  align-items: start;
+}
 .as-alert-bar {
   display: flex;
   flex-wrap: wrap;
@@ -667,4 +621,25 @@
 }
 .as-figures .btn.link.as-figure-link {
   justify-content: flex-start;
+}
+
+/* An exception of the audit: where it holds, why and who set it, with its button beside it. */
+.ax-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  & > div {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+  }
+  & strong {
+    overflow-wrap: anywhere;
+  }
+  & p {
+    margin: 0;
+  }
 }

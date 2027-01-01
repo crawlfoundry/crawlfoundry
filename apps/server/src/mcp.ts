@@ -119,8 +119,21 @@ const connectedMethods = new Set([
   'skills/list',
   'skills/get',
 ])
+// The tool checks its arguments itself, so that its answer names the fields. This only checks the
+// frame around them.
+const ToolCall = z.looseObject({
+  method: z.literal('tools/call'),
+  params: z.looseObject({ arguments: z.unknown() }),
+})
+function frameOf(raw: unknown): Rpc {
+  const call = ToolCall.safeParse(raw).data
+  if (!call) return programInput(Rpc, raw)
+  const { arguments: given, ...params } = call.params
+  const body = programInput(Rpc, { ...call, params })
+  return given === undefined ? body : { ...body, params: { ...body.params, arguments: given } }
+}
 function checkBody(request: Request, raw: unknown, allowed = methods) {
-  const body = programInput(Rpc, raw)
+  const body = frameOf(raw)
   const meta = Params.safeParse(body.params?._meta).data
   checkRouting(request, body, meta?.[PROTOCOL_VERSION_META_KEY])
   if (!allowed.has(body.method)) {
@@ -148,7 +161,7 @@ function unknownTool(name: unknown, tools: readonly { name: string }[]) {
 
 // A key of one website keeps its tools and its header with the name of the client.
 async function websiteKey(services: Services, actor: Principal, request: Request, raw: unknown) {
-  if (actor.kind === 'own_agent') throw new Fault('forbidden')
+  if (actor.kind === 'own_agent' || actor.kind === 'chat') throw new Fault('forbidden')
   const tools = await toolsFor(services, actor)
   return (): Accepted => {
     const checked = checkBody(request, raw)

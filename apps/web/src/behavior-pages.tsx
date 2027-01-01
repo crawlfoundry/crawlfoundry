@@ -1,6 +1,7 @@
 import { useState, type Ref } from 'react'
 import type { Behavior } from '@crawlfoundry/contracts/sources'
 import { Badge, Button, DataTable, Icon, Panel, type Column } from '@crawlfoundry/ui'
+import { MeasurementExport } from './measurement-export.tsx'
 import { usePage } from './context.ts'
 import { range } from './analytics-labels.ts'
 import { minimum, rankedPages, reachLabel, type Reviewed } from './behavior-data.ts'
@@ -15,17 +16,19 @@ const messages = {
 } as const
 
 export function BehaviorPages({
+  id,
   data,
   page,
   title,
   open,
 }: {
+  id: string
   data: Behavior
   page: string
   title: Ref<HTMLSpanElement>
   open: (row: Reviewed, control: HTMLButtonElement) => void
 }) {
-  const { t, locale } = usePage()
+  const { t, locale, client } = usePage()
   const [order, sort] = useState({ column: 'hint', descending: true })
   const [expand, toggle] = useState(false)
   const list = rankedPages(data.summaries ?? [], order, locale)
@@ -123,9 +126,31 @@ export function BehaviorPages({
         </span>
       }
       tools={
-        <span className="bh-period">
-          {data.period ? range(t, locale, data.period) : t('scPeriod')} · {t('bhDevices')}
-        </span>
+        <>
+          <span className="bh-period">
+            {data.period ? range(t, locale, data.period) : t('scPeriod')} · {t('bhDevices')}
+          </span>
+          <MeasurementExport
+            title={t('bhPages')}
+            file="behavior"
+            period={data.period}
+            partial={!!data.partial || !!data.dailyLimit || !!data.syncing}
+            metrics={[
+              ['views', t('bhViews')],
+              ['reach_pct', t('bhReach') + ' (%)'],
+              ['clicks', t('bhClicks')],
+              ['dead', t('bhNoTarget')],
+              ['rage', t('bhSequences')],
+            ]}
+            rows={list.map((r) => ({
+              name: r.path,
+              values: [r.views, r.reach === null ? null : 100 * r.reach, r.clicks, r.dead, r.rage],
+            }))}
+            verify={async (signal) =>
+              JSON.stringify(await client.behavior({ id, page: null }, signal)) === JSON.stringify(data)
+            }
+          />
+        </>
       }
     >
       <div className="bh-guide">

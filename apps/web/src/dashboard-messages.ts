@@ -43,6 +43,17 @@ export const dashboardMessages = {
   dbHidden: ['Nicht verfügbar', 'Unavailable'],
   dbSearch: ['Search Console', 'Search Console'],
   dbAgents: ['Agenten', 'Agents'],
+  dbJobsSince: ['Seit {date} (UTC)', 'Since {date} (UTC)'],
+  dbAgentPeriod: [
+    'Fertige Läufe mit Start ab {date} (UTC)',
+    'Completed runs started since {date} (UTC)',
+  ],
+  dbCancelHint: [
+    'Du stoppst nur, was noch nicht versendet wurde. Bereits versendete Anfragen kosten wie vereinbart. Bei der Recherche zahlst du nur für Antworten.',
+    'Only unsent requests stop. Sent requests are billed as agreed. For research you pay only for answers.',
+  ],
+  dbSent: ['Versendet: {count}', 'Sent: {count}'],
+  dbSentUnknown: ['Anzahl versendeter Anfragen unbekannt', 'Number of sent requests unknown'],
   dbBounce: ['Absprung', 'Bounce'],
   dbDuration: ['Ø Dauer', 'Avg. duration'],
   dbCTR: ['CTR', 'CTR'],
@@ -66,7 +77,6 @@ export const dashboardMessages = {
   ],
   dbAnyService: ['Alle Dienste', 'All services'],
   dbOpenTool: ['{service} für {domain} öffnen', 'Open {service} for {domain}'],
-  dbOpen: ['Öffnen', 'Open'],
   dbJobQuery: ['Auftrag oder Website', 'Job or website'],
   dbReset: ['Zurücksetzen', 'Reset'],
   dbNoResults: [
@@ -76,6 +86,72 @@ export const dashboardMessages = {
   dbBlockedCopy: [
     'Nach 212 Seiten hat die robots.txt den Zugriff gesperrt. Prüfe die Freigabe für den Crawler.',
     'Robots.txt blocked access after 212 pages. Check whether the crawler has access.',
+  ],
+  sfAll: ['Alle', 'All'],
+  sfFilter: ['Websites nach Aufträgen filtern', 'Filter websites by jobs'],
+  sfMonth: ['Letzte 30 Tage', 'Last 30 days'],
+  sfWaitsForYou: ['Wartet auf dich', 'Waiting for you'],
+  sfWaitsNote: [
+    '{count, plural, one {Ein Agent wartet} other {# Agenten warten}} auf deine Antwort oder Freigabe. Öffne den Auftrag.',
+    '{count, plural, one {One agent is waiting} other {# agents are waiting}} for your answer or approval. Open the job.',
+  ],
+  sfDoneMonth: ['Erledigt · 30 Tage', 'Completed · 30 days'],
+  sfNeedsYou: ['Braucht dich', 'Needs you'],
+  sfOpenNote: [
+    'Unvollständig geliefert oder ohne Bestätigung beendet. Klicke, um die Websites dazu zu sehen.',
+    'Partly delivered or closed without confirmation. Click to see the websites.',
+  ],
+  sfFailedNote: [
+    'Noch nicht erfolgreich wiederholt. Klicke, um die Websites zu sehen. Der Grund steht im Auftrag.',
+    'No successful retry yet. Click to see the websites. The job tells you why.',
+  ],
+  sfCosts: ['{amount} sichtbare Kosten in 30 Tagen', '{amount} in visible costs over 30 days'],
+  sfTopTen: ['in den Top 10', 'in the top 10'],
+  sfNamesYou: ['nennen dich', 'name you'],
+  sfPagesOpen: ['Seiten zu tun', 'pages to improve'],
+  sfDomains: ['Domains', 'domains'],
+  sfReady: ['fertig', 'ready'],
+  sfUnmeasured: [
+    'Noch nicht gemessen. Der erste Audit bringt den ersten Wert.',
+    'Not measured yet. The first audit brings the first figure.',
+  ],
+  sfModuleOff: ['Für diese Website ausgeschaltet', 'Switched off for this website'],
+  sfEmpty: ['Noch kein Wert. Öffne den Bereich.', 'No figure yet. Open this service.'],
+  sfFailed: ['Fehlgeschlagen. Öffne den Auftrag.', 'Failed. Open the job.'],
+  sfPartial: ['Nur teilweise geliefert', 'Partially delivered'],
+  sfNoRight: ['Für dich nicht freigegeben', 'Not shared with you'],
+  sfHealthGood: [
+    '{value} von 100, gut. Nächster Schritt: weiter beobachten.',
+    '{value} out of 100, good. Next step: keep watching it.',
+  ],
+  sfHealthFair: [
+    '{value} von 100, mittel. Nächster Schritt: offene Warnungen im Audit ansehen.',
+    '{value} out of 100, fair. Next step: look at the open warnings in the audit.',
+  ],
+  sfHealthWeak: [
+    '{value} von 100, schwach. Nächster Schritt: die wichtigsten Fehler zuerst beheben.',
+    '{value} out of 100, weak. Next step: fix the most important errors first.',
+  ],
+  sfCompared: ['Verglichen mit der Messung davor', 'Compared with the previous measurement'],
+  sfJobRunning: [
+    '{count, plural, one {läuft} other {# laufen}}',
+    '{count, plural, one {running} other {# running}}',
+  ],
+  sfJobQueued: [
+    '{count, plural, one {wartet} other {# warten}}',
+    '{count, plural, one {queued} other {# queued}}',
+  ],
+  sfJobPartial: [
+    '{count, plural, one {unvollständig} other {# unvollständig}}',
+    '{count, plural, one {incomplete} other {# incomplete}}',
+  ],
+  sfJobOpen: [
+    '{count, plural, one {braucht dich} other {# brauchen dich}}',
+    '{count, plural, one {needs you} other {# need you}}',
+  ],
+  sfJobFailed: [
+    '{count, plural, one {fehlgeschlagen} other {# fehlgeschlagen}}',
+    '{count, plural, one {failed} other {# failed}}',
   ],
   dbToday: ['Heute, {time}', 'Today, {time}'],
   dbYesterday: ['Gestern', 'Yesterday'],

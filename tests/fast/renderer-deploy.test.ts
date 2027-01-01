@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
+import { checkLabImage, labCapacity, labImage, sampledLoad } from '../../deploy/lab.ts'
 import { installerManifest, Published } from '../../deploy/manifest.ts'
 import {
   automaticRenderer,
@@ -35,6 +36,72 @@ await test('only amd64 adds the renderer to the previous installer manifest', ()
   assert.deepEqual(installerManifest('linux/amd64', next), next)
   assert.deepEqual(installerManifest('linux/arm64', next), previous)
   assert.throws(() => installerManifest('linux/amd64', { ...next, renderer: 'registry/team:latest' }))
+})
+
+await test('the optional lab is pinned on amd64 and requires its own image', () => {
+  const ref = (name: string) => 'registry.example/team/' + name + '@' + image
+  const base = Published.parse({
+    platforms: ['linux/amd64', 'linux/arm64'],
+    images: Object.fromEntries(
+      ['app', 'worker', 'browser', 'postgres', 'valkey', 'caddy'].map((name) => [name, ref(name)]),
+    ),
+  })
+  const lab = { ...base, lab: ref('lab'), labSource: 'f'.repeat(64) }
+  assert.deepEqual(installerManifest('linux/arm64', lab), base)
+  assert.deepEqual(installerManifest('linux/amd64', lab), lab)
+  assert.throws(() => checkLabImage(image, () => local))
+  const Labels = { 'org.crawlfoundry.lab': '1', 'org.crawlfoundry.source': lab.labSource }
+  const inspect = () => JSON.stringify({ ...metadata, Config: { Labels } })
+  checkLabImage(image, inspect, lab.labSource)
+  assert.throws(() => checkLabImage(image, inspect, 'b'.repeat(64)))
+})
+
+await test('lab requires one free core and 1.5 GiB before it can pull or start', () => {
+  const bytes = 1536 * 1024 ** 2
+  assert.equal(labCapacity('linux/amd64', 2, 1, bytes), undefined)
+  assert.equal(labCapacity('linux/amd64', 2, 1, bytes - 1), 'memory')
+  assert.equal(labCapacity('linux/amd64', 2, 1.1, bytes), 'cpu')
+  assert.equal(labCapacity('linux/arm64', 2, 1, bytes), 'platform')
+  const calls: string[] = []
+  assert.throws(
+    () =>
+      labImage('auto', undefined, ([command]) => {
+        calls.push(String(command))
+        return command === 'version' ? 'linux/amd64' : '32 1000000'
+      }),
+    /free memory|free CPU core/,
+  )
+  assert.deepEqual(calls, ['version', 'info'])
+})
+
+await test('Windows CPU samples count busy cores and fail closed without elapsed ticks', () => {
+  const times = (idle: number, user: number) => ({ idle, user, nice: 0, sys: 0, irq: 0 })
+  const first = [times(0, 0), times(0, 0)]
+  assert.equal(sampledLoad(first, first), Infinity)
+  assert.equal(sampledLoad(first, [times(100, 0), times(0, 100)]), 1)
+  assert.equal(sampledLoad(first, [times(0, 100), times(0, 100)]), 2)
+})
+
+await test('lab firewall blocks private networks before starting the unprivileged browser', async () => {
+  const lab = await readFile('deploy/templates/lab.yaml', 'utf8')
+  const firewall = await readFile('deploy/templates/lab-firewall.yaml', 'utf8')
+  assert.match(lab, /network_mode: service:lab-firewall/)
+  assert.match(lab, /lab-firewall: \{ condition: service_healthy \}/)
+  assert.doesNotMatch(lab, /cap_add|privileged:/)
+  assert.equal(lab.match(/env_file: \[\.\/secrets\/lab\.env\]/g)?.length, 2)
+  assert.doesNotMatch(firewall, /CF_LAB_SECRET|env_file:|volumes:|ports:|privileged:/)
+  assert.match(firewall, /policy drop/)
+  assert.match(firewall, /init: true/)
+  assert.match(firewall, /meta skuid 0 meta l4proto \{ tcp, udp \} th dport 53 accept/)
+  assert.doesNotMatch(firewall, /ip daddr 127\.0\.0\.11 accept/)
+  // A failed resolver must not end the namespace the browser shares.
+  assert.match(
+    firewall,
+    /nft -f[\s\S]*while :; do\s+dnsmasq[\s\S]*--port=5353[\s\S]*\|\| :\s+sleep 1\s+done/,
+  )
+  assert.match(lab, /CF_LAB_FIREWALL: '1'/)
+  for (const address of ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16'])
+    assert.ok(firewall.includes(address))
 })
 
 await test('renderer validates the local image ID and rejects combined choices', () => {

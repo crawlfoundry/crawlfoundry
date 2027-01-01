@@ -1,5 +1,8 @@
 export const marketSeriesMessages = {
   dsTitle: ['Domain-Zeitpläne', 'Domain schedules'],
+  dsRuns: ['Abrufe', 'Runs'],
+  dsStepDates: ['Termine', 'Dates'],
+  dsStepConsent: ['Termine und Zustimmung', 'Dates and consent'],
   dsNew: ['Regelmäßige Domainanalyse planen', 'Schedule recurring domain analysis'],
   dsIntro: [
     'Jeder Termin ruft einen neuen Domainstand ab. Deine Keyword-Kampagnen bleiben unverändert. Die Vorschau ist kostenlos.',

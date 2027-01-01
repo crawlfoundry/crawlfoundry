@@ -72,11 +72,11 @@ export function useCrawlPrice(rendering: 'auto' | 'all' | 'off' = 'off', pageLim
 const setup = { s: 'providers', setup: 'dataforseo' } as const
 
 // Only operators can follow the link. Everyone else can send it to the operator.
-export function ProviderLinkAction() {
+export function ProviderLinkAction({ variant = 'primary' }: { variant?: 'primary' | 'plain' }) {
   const { t, data, href, go } = useSessionPage()
   const address = href('/betreiber', setup)
   return data.directory?.operator ? (
-    <Button variant="primary" icon="plug" href={address} onClick={() => go('/betreiber', setup)}>
+    <Button variant={variant} icon="plug" href={address} onClick={() => go('/betreiber', setup)}>
       {t('esProviderSetUp')}
     </Button>
   ) : (

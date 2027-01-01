@@ -26,8 +26,8 @@ import { input, respond, sessionOnly, type FailureStatus } from '../transport.ts
 
 // Only the installation operator manages people. The database checks the
 // operator again and never returns passwords, session keys or mailed links.
-export function operatorUserRoutes({ actor, db }: Services, origin: string) {
-  const people = operatorUserService(db, origin)
+export function operatorUserRoutes({ actor, db }: Services, origin: string, key: Buffer) {
+  const people = operatorUserService(db, origin, key)
   const session = sessionOnly(actor)
   const person = (raw: string) => input(Identity.shape.subject, raw)
   const operator = new Hono()

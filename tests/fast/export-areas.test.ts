@@ -6,7 +6,8 @@ import type {
   BacklinkPageRow,
 } from '@crawlfoundry/contracts/backlinks'
 import type { RankingRow } from '@crawlfoundry/contracts/rankings'
-import { backlinkAreas } from '../../apps/web/src/export-backlinks.ts'
+import { backlinkExportKey, sameBacklinkList } from '@crawlfoundry/contracts/backlinks'
+import { backlinkAreas, disavowText } from '../../apps/web/src/export-backlinks.ts'
 import { csvTable } from '../../apps/web/src/export-data.ts'
 import { domainKeywordArea, type DomainKeywordRow } from '../../apps/web/src/export-domain-keywords.ts'
 import { rankingArea } from '../../apps/web/src/export-rankings.ts'
@@ -258,6 +259,37 @@ const link = (extra: Partial<BacklinkLinkRow> = {}): BacklinkLinkRow => ({
   country: null,
   ...extra,
 })
+await test('disavow uses only selected source hosts, one safe line per host', () => {
+  assert.equal(
+    disavowText([site('Blog'), link(), link({ from: 'https://other.example/x' })]),
+    'domain:blog.example\ndomain:other.example\n',
+  )
+  assert.equal(disavowText([site('one'), site('two\ndomain:injected')]), null)
+  assert.equal(disavowText([]), null)
+})
+
+await test('an export stops when a newer list replaces the first page', () => {
+  const first = { domain, listId: 'a'.repeat(64), date: '2026-12-19', total: 40 }
+  assert.ok(sameBacklinkList(first, first))
+  assert.equal(sameBacklinkList(first, { ...first, listId: 'b'.repeat(64) }), false)
+  assert.equal(sameBacklinkList(first, { ...first, date: '2026-12-20' }), false)
+  assert.equal(sameBacklinkList(first, { ...first, total: 41 }), false)
+  assert.equal(sameBacklinkList(first, { ...first, fromLinks: true }), false)
+  const long = { ...first, excerpt: { parts: 12, rows: 12000 } }
+  assert.ok(sameBacklinkList(long, { ...long, total: 1000 }))
+  assert.equal(sameBacklinkList(long, { ...long, listId: 'b'.repeat(64), total: 1000 }), false)
+  assert.equal(sameBacklinkList(long, { ...long, excerpt: { parts: 12, rows: 11999 } }), false)
+})
+
+await test('overlapping exports identify a link by its addresses and keep literal null anchors', () => {
+  assert.equal(backlinkExportKey(link()), backlinkExportKey(link({ anchor: 'different' })))
+  const anchor = { kind: 'empty' as const, links: 1, domains: null, nofollow: null, first: null }
+  assert.notEqual(
+    backlinkExportKey({ ...anchor, anchor: null }),
+    backlinkExportKey({ ...anchor, anchor: 'null' }),
+  )
+})
+
 await test('links and linked pages put dead targets first and write the attribute', () => {
   const area = backlinkAreas.links(context)
   const rows = [

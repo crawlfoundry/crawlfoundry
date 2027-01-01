@@ -20,8 +20,9 @@ export function MarketRows({
   return (
     <>
       <Field
+        type="text"
+        inputMode="numeric"
         optional
-        entry
         label={t('dsRows')}
         value={value}
         placeholder={String(max)}

@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { VisibilitySummary } from '@crawlfoundry/contracts/visibility-summary'
-import { importKeywords, readCitations, readVisibilitySummary } from '@crawlfoundry/core'
+import {
+  dashboard,
+  dashboardStates,
+  importKeywords,
+  readCitations,
+  readVisibilitySummary,
+} from '@crawlfoundry/core'
 import { competitorPoolService } from '@crawlfoundry/core/competitors'
 import { setup } from '../setup.ts'
 import { visibilityRows } from './visibility-rows.ts'
@@ -271,7 +277,7 @@ await test('a brand name comes from the pool, else from saved result titles', as
   await using t = await setup()
   const { a, b, owner, other } = t.fixture
   const pool = competitorPoolService(t.app)
-  const domain = 'garten-schlueter.de'
+  const domain = 'garten-bluehte.example'
   const { ids } = await importKeywords(t.app, owner, a, {
     entries: [{ phrase: 'hochbeet', topic: null }],
     tracked: true,
@@ -288,13 +294,28 @@ await test('a brand name comes from the pool, else from saved result titles', as
   // Without a profile, like an import. A page bought through another account stays hidden.
   await t.admin.query(
     `INSERT INTO data.rank_serp_page(workspace_id,keyword_id,profile,observed_at,items) VALUES ($1,$2,'',1,$3)`,
-    [
-      a,
-      ids[0],
-      JSON.stringify([{ host: 'www.' + domain, title: 'Hochbeete kaufen | Garten Schlüter' }]),
-    ],
+    [a, ids[0], JSON.stringify([{ host: 'www.' + domain, title: 'Hochbeete kaufen | Garten Blühte' }])],
   )
-  assert.equal((await pool.brand(owner, a, { domain })).name, 'Garten Schlüter')
+  assert.equal((await pool.brand(owner, a, { domain })).name, 'Garten Blühte')
   assert.equal((await pool.brand(owner, b, { domain })).name, null)
   await assert.rejects(pool.brand(other, a, { domain }))
+})
+
+await test('services count the same settled answers as visibility', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const rows = visibilityRows(t)
+  const prompt = await rows.question(a, 'Wo gibt es Töpfe?')
+  const at = Date.now() - 60000
+  await rows.answer(a, prompt, 'openai', at, { response: 'GartenHaus.' })
+  await rows.answer(a, prompt, 'gemini', at + 1000, { response: 'Anderswo.' })
+  await rows.count()
+  const { view } = await dashboard(t.app, owner)
+  assert.ok(view)
+  const { items } = await dashboardStates(t.app, owner, { view, workspaceId: a, figures: '1' })
+  const { total } = await readVisibilitySummary(t.app, owner, a, { period: { days: 29 } })
+  assert.ok(total)
+  assert.equal(total.answers, 2)
+  assert.equal(total.mentioned, 1)
+  assert.deepEqual(items?.[0]?.services.visibility, { value: 50, asOf: at + 1000, previous: null })
 })

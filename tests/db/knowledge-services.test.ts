@@ -12,8 +12,11 @@ import {
   exportService,
   exportSources,
   importNote,
+  importSite,
+  registerSite,
   knowledgeProfile,
   readNote,
+  readSource,
   saveNotes,
   saveProfile,
   searchNotes,
@@ -22,8 +25,88 @@ import {
 } from '@crawlfoundry/core'
 import { decideCompany } from '@crawlfoundry/core/company'
 import { readCompanyPage } from '@crawlfoundry/core/company-brief'
+import { fileProcess } from '@crawlfoundry/core/file-process'
 import { work } from '@crawlfoundry/database'
 import { setup } from '../setup.ts'
+
+await test('a folder and a knowledge file use the same import allowance', async () => {
+  await using t = await setup()
+  const { owner, org, a } = t.fixture
+  const site = await registerSite(t.app, owner, a, {
+    domain: 'books.test',
+    organizationId: org,
+    confirmed: true,
+  })
+  const key = randomUUID()
+  const folder = () =>
+    importSite(t.app, owner, site.workspaceId, key, {
+      mode: 'export',
+      pageLimit: 1,
+      files: [{ path: '/', html: '<h1>Books</h1>' }],
+    })
+  const first = await folder()
+  assert.deepEqual(await folder(), first)
+  const file = () => importNote(t.app, owner, a, { name: 'guide.pdf', bytes: Buffer.from('%PDF-1.7') })
+  for (let i = 0; i < 5; i++) await assert.rejects(file(), { code: 'invalid_request' })
+  await assert.rejects(file(), { code: 'rate_limited', details: { retryAfter: 60 } })
+  assert.deepEqual(await folder(), first)
+})
+
+await test('file imports count per person across organizations only when a slot is available', async () => {
+  await using t = await setup()
+  const { a, c, editor, other, foreignOrg } = t.fixture
+  const file = { name: 'guide.pdf', bytes: Buffer.from('%PDF-1.7') }
+  const read = (site: typeof a) => importNote(t.app, editor, site, file)
+  await assert.rejects(read(c), { code: 'not_found' })
+  await t.admin.query(
+    "INSERT INTO app.membership(user_id,organization_id,role,scope,level) VALUES($1,$2,'member','all','edit')",
+    [editor.subject, foreignOrg],
+  )
+
+  const stop = new AbortController()
+  const busy = () =>
+    fileProcess(['-e', 'setInterval(() => {}, 1000)'], Buffer.alloc(0), 64, { signal: stop.signal })
+  const readers = Promise.allSettled([busy(), busy()])
+  try {
+    await assert.rejects(read(a), { code: 'rate_limited', details: { retryAfter: 5 } })
+  } finally {
+    stop.abort()
+    await readers
+  }
+  for (const site of [a, c, a, c, a, c]) await assert.rejects(read(site), { code: 'invalid_request' })
+  await assert.rejects(read(c), { code: 'rate_limited', details: { retryAfter: 60 } })
+  for (let i = 0; i < 3; i++)
+    await assert.rejects(importNote(t.app, other, c, file), { code: 'invalid_request' })
+  await assert.rejects(importNote(t.app, other, c, file), { code: 'rate_limited' })
+})
+
+await test('reading a source checks access and leaves the knowledge unchanged', async () => {
+  await using t = await setup()
+  const { app: db } = t
+  const { a, owner, editor, reader, other } = t.fixture
+  const before = await searchNotes(db, owner, a, {})
+  const file = { name: 'firma.md', bytes: Buffer.from('Über uns') }
+  assert.deepEqual(await readSource(db, editor, a, file), {
+    title: 'firma',
+    origin: 'firma.md',
+    content: 'Über uns',
+  })
+  await assert.rejects(readSource(db, other, a, file), { code: 'not_found' })
+  await assert.rejects(readSource(db, reader, a, file), { code: 'forbidden' })
+  await assert.rejects(readSource(db, editor, a, { url: 'https://127.0.0.1/' }), {
+    code: 'invalid_request',
+  })
+  const bytes = Buffer.alloc(5_000_000, 32)
+  bytes.write('%PDF-1.7\ntrailer << /Encrypt 1 0 R >>')
+  await assert.rejects(readSource(db, editor, a, { name: 'a.pdf', bytes }), {
+    code: 'invalid_request',
+    details: { fields: [{ path: 'file', issue: 'encrypted' }] },
+  })
+  const over = { name: 'a.pdf', bytes: Buffer.concat([bytes, Buffer.of(32)]) }
+  await assert.rejects(readSource(db, editor, a, over), { code: 'too_large' })
+  await assert.rejects(readSource(db, reader, a, over), { code: 'forbidden' })
+  assert.deepEqual(await searchNotes(db, owner, a, {}), before)
+})
 
 await test('knowledge is found, written, changed and exported, and only people mark it as reviewed', async (suite) => {
   await using t = await setup()
@@ -158,6 +241,13 @@ await test('knowledge is found, written, changed and exported, and only people m
       { code: 'too_large' },
     )
 
+    // Three admitted files so far. Rejected permissions and oversized uploads do not count.
+    const unreadable = { name: 'a.pdf', bytes: Buffer.from('%PDF-1.7') }
+    for (let i = 0; i < 3; i++)
+      await assert.rejects(importNote(db, owner, a, unreadable), { code: 'invalid_request' })
+    await assert.rejects(importNote(db, editor, a, unreadable), { code: 'rate_limited' })
+    await assert.rejects(importNote(db, reader, a, unreadable), { code: 'forbidden' })
+
     const worker = await t.worker()
     await work.markSiteCrawl(worker, true)
     const stop = new AbortController()
@@ -182,6 +272,15 @@ await test('knowledge is found, written, changed and exported, and only people m
       const page = await readNote(db, owner, a, documents[0]!.documentId)
       assert.deepEqual([page.title, page.origin], ['Presse', 'https://presse.auditfixture/preis'])
       assert.match(page.content, /## Preis\n\nBester Betrieb 2025\./)
+      // File previews and imports share one limit. Addresses still have all six places.
+      await assert.rejects(readSource(db, owner, b, { name: 'last.md', bytes }), {
+        code: 'rate_limited',
+      })
+      for (let i = 1; i < 6; i++)
+        await readSource(db, owner, a, { url: 'https://presse.auditfixture/page-' + i })
+      await assert.rejects(readSource(db, owner, a, { url: 'https://presse.auditfixture/zweite' }), {
+        code: 'rate_limited',
+      })
       await assert.rejects(importNote(db, editor, a, { url: 'https://10.0.0.1/' }), {
         code: 'invalid_request',
       })

@@ -100,13 +100,14 @@ export function resultPages(
       total,
       rows: await withTowns(
         tx,
-        rows.map(({ phrase, at, position, depth, unreadable, saved_at, value, ...row }) => {
+        rows.map(({ phrase, at, position, depth, unreadable, expired, saved_at, value, ...row }) => {
           const reading = saved_at == null ? null : savedPage(s.domain, saved_at, value)
           const unknown = reading ? reading.unknown : unreadable
           return {
             phrase,
             ...placed(row),
             measuredAt: reading?.at ?? at,
+            ...(!reading && expired && { expired }),
             position: reading ? reading.position : position,
             depth: reading?.depth ?? depth,
             ...(unknown && { unknown }),
@@ -235,7 +236,13 @@ export async function courseCsv(
   const { months, sites } = await resultCourse(db, actor, site, input)
   return [
     '\uFEFF' + csvRow(['phrase', 'website', ...months.map(({ month }) => month)]),
-    ...sites.map(({ host, positions }) => csvRow([input.phrase, host, ...positions])),
+    ...sites.map(({ host, positions }) =>
+      csvRow([
+        input.phrase,
+        host,
+        ...positions.map((rank, i) => rank ?? (months[i]?.unknown ? 'unknown' : null)),
+      ]),
+    ),
   ]
 }
 
@@ -298,6 +305,7 @@ export async function resultsCsv(
       const { hits, at, position, depth, types } = page
       const line = {
         ...{ id: page.lookup ?? '', keyword: id ?? null, ...input, at, asked: depth, depth },
+        ...(page.unknown && { unknown: page.unknown }),
         ...{ position, url: null, types: z.array(SerpType).parse(types) },
       }
       found.push(...(hits.length ? hits.map((hit) => ({ ...line, hit })) : [{ ...line, hit: null }]))
@@ -317,7 +325,7 @@ export function resultOrders(db: Database, deps: DiscoveryDeps) {
     const { payer, availableCents, running, reused, order, items, maximumCents, expiresAt } = found
     return {
       workspaceId: site,
-      payer: payer === 'wallet' ? 'wallet' : 'supplier',
+      payer,
       availableCents,
       current: {
         count: reused.count,
@@ -333,6 +341,7 @@ export function resultOrders(db: Database, deps: DiscoveryDeps) {
           found.supplierUsd === null || !found.eurPerUsd
             ? null
             : { maximumUsd: found.supplierUsd, eurPerUsd: found.eurPerUsd },
+        limit: found.limit ?? null,
         blocked: found.blocked ?? null,
       },
     }

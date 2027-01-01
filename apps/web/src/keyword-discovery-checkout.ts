@@ -22,6 +22,37 @@ export function blockedPrice(price: DiscoveryQuote | DiscoveryPreview) {
   )
 }
 
+export function offerState(current: DiscoveryPreview | undefined) {
+  const estimate = current?.estimatedCents ?? null
+  const rest = current?.budget.remainingCents ?? null
+  const blocked = current && blockedPrice(current)
+  // The operator has not enabled the purchase, and nothing stored replaces it.
+  const off = current?.blocked === 'unavailable'
+  const pending = current?.blocked === 'pending'
+  const nothing = current && current.purchased === 0 && current.maximumCents === 0
+  // Only a missing budget can be raised here. Every other block leaves nothing to start.
+  const none =
+    !!current && ((!!blocked && current.blocked !== 'budget') || (!!nothing && !!current.omitted))
+  return {
+    estimate,
+    rest,
+    blocked,
+    off,
+    pending,
+    nothing,
+    none,
+    available: !!current && !blocked && !off,
+  }
+}
+
+const otherSupplier = (request: QuoteDiscovery, quote: DiscoveryQuote) =>
+  request.kind === 'related' &&
+  !!request.supplier &&
+  (quote.payer !== 'operator' || (quote.supplier ?? 'dataforseo') !== request.supplier)
+
+const confirms = (order: Pick<DiscoveryQuote, 'id' | 'kind' | 'maximumCents'>, quote: DiscoveryQuote) =>
+  order.id === quote.id && order.kind === quote.kind && order.maximumCents === quote.maximumCents
+
 function matches(price: DiscoveryPreview, quote: DiscoveryQuote) {
   return (
     !!price.previewId &&
@@ -103,8 +134,13 @@ export function useDiscoveryCheckout(
       const quote = last?.quote ?? (await discovery.api.quote(run.number, request, price.previewId))
       if (!active()) return
       if (quote.run !== run.number || quote.kind !== request.kind) throw new RequestError('proxy')
-      if (!quote.purchased && !quote.maximumCents) return null
-      if (!matches(price, quote) || blockedPrice(quote)) throw new RequestError('conflict')
+      if (!quote.purchased && !quote.maximumCents) {
+        if (request.kind === 'related' && request.supplier && price.purchased)
+          throw new RequestError('conflict')
+        return null
+      }
+      if (otherSupplier(request, quote) || !matches(price, quote) || blockedPrice(quote))
+        throw new RequestError('conflict')
       let quietCents: number | undefined
       if (typeof consent === 'function') await consent()
       else {
@@ -127,13 +163,7 @@ export function useDiscoveryCheckout(
         key,
         quietCents,
       )
-      if (
-        order.id !== quote.id ||
-        order.run !== run.number ||
-        order.kind !== quote.kind ||
-        order.maximumCents !== quote.maximumCents
-      )
-        throw new RequestError('proxy')
+      if (order.run !== run.number || !confirms(order, quote)) throw new RequestError('proxy')
       retry.current = undefined
       // The purchase runs even if the dialog changed meanwhile, so it is always shown.
       placed(order)

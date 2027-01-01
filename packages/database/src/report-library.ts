@@ -1,6 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
-import type { OrganizationId } from '@crawlfoundry/contracts/access'
+import type { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { DocumentId } from '@crawlfoundry/contracts/documents'
 import {
   ReportDirectory,
@@ -63,10 +63,23 @@ export const siteLanguage = async (tx: Tx, s: Scope) =>
     .enum(['de', 'en'])
     .parse(await value(tx, sql`SELECT language AS value FROM app.workspace WHERE id=${s.site}`))
 
+const totals = z.strictObject({
+  reports: z.int().nonnegative(),
+  drafts: z.int().nonnegative(),
+  scheduled: z.int().nonnegative(),
+  value: z.int().nonnegative(),
+  asOf: z.int().nullable(),
+})
+
+export async function reportCounts(tx: Tx, org: OrganizationId, site: WorkspaceId) {
+  return totals.parse(await value(tx, sql`SELECT app.dashboard_reports(${org},${site}) AS value`))
+}
+
 export async function directory(
   tx: Tx,
   org: OrganizationId,
   { site, limit, cursor, ...wanted }: z.output<typeof ReportDirectoryQuery>,
+  answers = false,
 ) {
   const [at, id] = cursor?.split('.') ?? []
   const rows = z
@@ -74,7 +87,7 @@ export async function directory(
     .parse(
       await value(
         tx,
-        sql`SELECT app.report_directory(${org},${site ?? null}::uuid,${JSON.stringify(wanted)}::jsonb,${at ?? null}::bigint,${id ?? null}::uuid,${limit + 1}::integer) AS value`,
+        sql`SELECT app.report_directory(${org},${site ?? null}::uuid,${JSON.stringify({ ...wanted, answers })}::jsonb,${at ?? null}::bigint,${id ?? null}::uuid,${limit + 1}::integer) AS value`,
       ),
     )
   const items = rows.slice(0, limit)

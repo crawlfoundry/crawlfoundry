@@ -413,128 +413,123 @@ function Steps({ visit, link, close }: SiteWindow & { link: GoogleLink }) {
   const named = (id: string) => linked.find(({ provider }) => provider === id)
 
   return (
-    <>
-      <Guide
-        tone="website"
-        name={name}
-        settled={settled}
-        first={visit.change && settled && (!broken || answer?.google) ? asked?.provider : undefined}
-        steps={(changing) => {
-          const change = changing ? named(changing) : undefined
-          if (change)
-            return [
-              { id: change.provider, label: t('gsAccount'), done: false, pages: [changePage(change)] },
-            ]
-          const steps: GuideStep[] = [
-            {
-              id: 'login',
-              label: t('gsStepSign'),
-              done: result.state === 'ok',
-              pages: [signPage],
-            },
-            {
-              id: 'property',
-              label: t('gsStepMatch'),
-              done: !link.choosable.length && linked.length > 0,
-              pages: [matchPage],
-            },
+    <Guide
+      tone="website"
+      name={name}
+      settled={settled}
+      first={visit.change && settled && (!broken || answer?.google) ? asked?.provider : undefined}
+      steps={(changing) => {
+        const change = changing ? named(changing) : undefined
+        if (change)
+          return [
+            { id: change.provider, label: t('gsAccount'), done: false, pages: [changePage(change)] },
           ]
-          return steps
-        }}
-        end={{
-          title: t('gsLinked', words),
-          why: <DailyWords daily={daily} />,
-          picture: figures,
+        const steps: GuideStep[] = [
+          {
+            id: 'login',
+            label: t('gsStepSign'),
+            done: result.state === 'ok',
+            pages: [signPage],
+          },
+          {
+            id: 'property',
+            label: t('gsStepMatch'),
+            done: !link.choosable.length && linked.length > 0,
+            pages: [matchPage],
+          },
+        ]
+        return steps
+      }}
+      end={{
+        title: t('gsLinked', words),
+        why: <DailyWords daily={daily} />,
+        picture: figures,
+        body: (
+          <>
+            <GuideRecap
+              facts={linked.map(({ provider, source }) => ({
+                id: provider,
+                label: service(provider),
+                value: targetName(source),
+              }))}
+            />
+            {sharing}
+          </>
+        ),
+        left: <GuideQuiet label={t('payFinish')} run={() => close(true)} />,
+        main: numbers,
+      }}
+      overview={(change) => {
+        const issue = broken && (sourceTrouble(broken.source) ?? 'gsNoAccess')
+        const back = answer?.google === 'failed' || answer?.google === 'cancelled'
+        const line: Said | undefined =
+          looked ??
+          (back ? result : undefined) ??
+          (broken && issue
+            ? { state: 'bad', say: t(issue, { ...words, name: service(broken.provider) }) }
+            : undefined)
+        const facts: GuideFact[] = rows.map((shown) => {
+          const { provider } = shown
+          const source = linkedHere(shown)
+          const label = service(provider)
+          const state = shown === broken || !source ? ('late' as const) : ('ok' as const)
+          return {
+            id: provider,
+            label,
+            state,
+            value: source ? targetName(source) : t('gsNotLinked'),
+            action: source ? (
+              <Change label={label} run={() => change(provider)} />
+            ) : (
+              <Change label={label} words={t('gcConfirm')} run={() => signIn([shown])} />
+            ),
+          }
+        })
+        if (first)
+          facts.push({
+            id: 'numbers',
+            label: t('gsLastNumbers'),
+            value: first.source.fetchedAt
+              ? displayDate(first.source.fetchedAt, locale)
+              : t('gsNoNumbers'),
+            ...(broken && { state: 'late' as const }),
+          })
+        const again = { label: t(broken ? 'gdCheckAgain' : 'gsCheckNow'), run: check, busy }
+        const access = broken && (broken.row.state === 'expired' || broken.source.failure === 'access')
+        const anew = {
+          label: t('gsSignAgain'),
+          disabled: login.pending || busy,
+          run: () => {
+            if (broken?.row.state === 'expired' && broken.row.account)
+              login.renew(broken.provider, broken.row.account)
+            else if (broken) change(broken.provider)
+          },
+        }
+        return {
+          title: t(broken ? 'gsBroken' : 'gsLinked', words),
+          why: broken ? t('gsDataStays') : <DailyWords daily={daily} />,
+          picture: <LinkPicture icon="search" state={broken ? 'late' : 'ok'} />,
           body: (
             <>
-              <GuideRecap
-                facts={linked.map(({ provider, source }) => ({
-                  id: provider,
-                  label: service(provider),
-                  value: targetName(source),
-                }))}
-              />
-              {sharing}
+              <GuideFacts facts={facts} />
+              {!broken && sharing}
+              {(busy || line || login.error) && (
+                <GuideResult state={busy ? 'busy' : login.error ? 'bad' : (line?.state ?? 'open')}>
+                  {busy ? t('gdAsking', { name }) : login.error ? t(errorLabel(login.error)) : line?.say}
+                </GuideResult>
+              )}
             </>
           ),
-          left: <GuideQuiet label={t('payFinish')} run={() => close(true)} />,
-          main: numbers,
-        }}
-        overview={(change) => {
-          const issue = broken && (sourceTrouble(broken.source) ?? 'gsNoAccess')
-          const back = answer?.google === 'failed' || answer?.google === 'cancelled'
-          const line: Said | undefined =
-            looked ??
-            (back ? result : undefined) ??
-            (broken && issue
-              ? { state: 'bad', say: t(issue, { ...words, name: service(broken.provider) }) }
-              : undefined)
-          const facts: GuideFact[] = rows.map((shown) => {
-            const { provider } = shown
-            const source = linkedHere(shown)
-            const label = service(provider)
-            const state = shown === broken || !source ? ('late' as const) : ('ok' as const)
-            return {
-              id: provider,
-              label,
-              state,
-              value: source ? targetName(source) : t('gsNotLinked'),
-              action: source ? (
-                <Change label={label} run={() => change(provider)} />
-              ) : (
-                <Change label={label} words={t('gcConfirm')} run={() => signIn([shown])} />
-              ),
-            }
-          })
-          if (first)
-            facts.push({
-              id: 'numbers',
-              label: t('gsLastNumbers'),
-              value: first.source.fetchedAt
-                ? displayDate(first.source.fetchedAt, locale)
-                : t('gsNoNumbers'),
-              ...(broken && { state: 'late' as const }),
-            })
-          const again = { label: t(broken ? 'gdCheckAgain' : 'gsCheckNow'), run: check, busy }
-          const access = broken && (broken.row.state === 'expired' || broken.source.failure === 'access')
-          const anew = {
-            label: t('gsSignAgain'),
-            disabled: login.pending || busy,
-            run: () => {
-              if (broken?.row.state === 'expired' && broken.row.account)
-                login.renew(broken.provider, broken.row.account)
-              else if (broken) change(broken.provider)
-            },
-          }
-          return {
-            title: t(broken ? 'gsBroken' : 'gsLinked', words),
-            why: broken ? t('gsDataStays') : <DailyWords daily={daily} />,
-            picture: <LinkPicture icon="search" state={broken ? 'late' : 'ok'} />,
-            body: (
-              <>
-                <GuideFacts facts={facts} />
-                {!broken && sharing}
-                {(busy || line || login.error) && (
-                  <GuideResult state={busy ? 'busy' : login.error ? 'bad' : (line?.state ?? 'open')}>
-                    {busy
-                      ? t('gdAsking', { name })
-                      : login.error
-                        ? t(errorLabel(login.error))
-                        : line?.say}
-                  </GuideResult>
-                )}
-              </>
-            ),
-            left: <GuideQuiet label={t('gsDrop')} run={() => remove(true)} />,
-            ...(!broken
-              ? { main: again }
-              : access
-                ? { back: again, main: { ...anew, primary: true } }
-                : { back: anew, main: { ...again, primary: true } }),
-          }
-        }}
-        close={() => close(Object.keys(link.joined).length > 0)}
-      />
+          left: <GuideQuiet label={t('gsDrop')} run={() => remove(true)} />,
+          ...(!broken
+            ? { main: again }
+            : access
+              ? { back: again, main: { ...anew, primary: true } }
+              : { back: anew, main: { ...again, primary: true } }),
+        }
+      }}
+      close={() => close(Object.keys(link.joined).length > 0)}
+    >
       {removing && first && (
         <RemovalDialog
           title={t('gsDropGoogle')}
@@ -552,7 +547,7 @@ function Steps({ visit, link, close }: SiteWindow & { link: GoogleLink }) {
           close={() => remove(false)}
         />
       )}
-    </>
+    </Guide>
   )
 }
 // The picture has little room.

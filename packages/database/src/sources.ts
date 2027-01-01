@@ -24,6 +24,7 @@ import {
 import { Day } from '@crawlfoundry/contracts/analytics'
 import {
   dashboardStart,
+  SearchAiDays,
   PeriodBinding,
   type PeriodSeries,
   type ReportData,
@@ -97,7 +98,7 @@ export async function claim(tx: Tx, s: Scope, input: Refresh) {
   const result = await tx.execute(
     sql`SELECT data.claim_source(${s.site},${input.feature},${input.id},${input.automatic}) AS lease`,
   )
-  return Claimed.nullable().parse(result.rows[0]?.lease)
+  return Claimed.extend({ searchAiDays: SearchAiDays.nullish() }).nullable().parse(result.rows[0]?.lease)
 }
 export async function refreshTarget(tx: Tx, s: Scope, input: UpdateRequest) {
   if (!files.includes('report_refresh.sql')) return null

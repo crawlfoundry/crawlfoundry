@@ -41,6 +41,7 @@ import {
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
+import { displayRate, type SupplierSource } from './providers/market-supplier.ts'
 import { analyzeExport } from './import.ts'
 import { confirmedOffer, priceCrawl, type CrawlConfirmation } from './crawl-price.ts'
 import { selected } from './selected-work.ts'
@@ -135,6 +136,7 @@ export function orgVersions({
   directory,
   appearance,
   balanceHidden,
+  aiHidden,
 }: Awaited<ReturnType<typeof sessionScope>>) {
   return {
     orgAccess: digest(
@@ -150,32 +152,37 @@ export function orgVersions({
       JSON.stringify([
         appearance?.version,
         balanceHidden,
+        aiHidden,
         directory.organizations.map((o) => [o.organizationId, o.revision, o.name, o.solo]),
       ]),
     ),
   }
 }
-export async function dashboard(db: Database, actor: Principal) {
+export async function dashboard(db: Database, actor: Principal, supplier?: SupplierSource) {
   if (actor.kind !== 'session') throw new Fault('forbidden')
   const result = await db.read(actor, async (tx) => {
-    const sites = []
     const snapshot = await sessionScope(tx)
-    const { directory, scopes, appearance, balanceHidden, archived } = snapshot
-    for (const scope of scopes) {
-      await bind(tx, scope, 'read')
-      const view = await auditQueries.overview(tx, scope)
-      sites.push({
-        ...view,
-        ...(view.crawlPriceVersion && renderingEnabled() && { crawlRendering: true }),
-        ...(archived?.has(scope.site) && { archived: true }),
-      })
-    }
+    const { directory, scopes, appearance, balanceHidden, aiHidden, archived } = snapshot
+    const rates = new Map(
+      scopes.flatMap((s) => {
+        if (!s.writable || archived?.has(s.site)) return []
+        const rate = displayRate(supplier, s)
+        return rate ? [[s.site, rate] as const] : []
+      }),
+    )
+    const sites = (await auditQueries.overviews(tx, scopes)).map((view) => ({
+      ...view,
+      ...(view.canStart && rates.has(view.workspaceId) && { eurPerUsd: rates.get(view.workspaceId) }),
+      ...(view.crawlPriceVersion && renderingEnabled() && { crawlRendering: true }),
+      ...(archived?.has(view.workspaceId) && { archived: true }),
+    }))
     return Dashboard.parse({
       identity: { subject: actor.subject, name: actor.name, session: digest(actor.sessionId) },
       sites,
       directory,
       ...(appearance && { appearance }),
       ...(balanceHidden && { balanceHidden }),
+      ...(aiHidden && { aiHidden }),
       ...orgVersions(snapshot),
       view: currentView(scopes),
     })
@@ -361,8 +368,15 @@ async function admit(
   return accepted(id, operationId)
 }
 
+export function publicAccess(actor: Principal, right: 'run' | 'read') {
+  if (
+    actor.kind !== 'session' &&
+    (actor.kind === 'own_agent' || actor.area !== 'audit' || actor.right !== right)
+  )
+    throw new Fault('forbidden')
+}
 export function publicStatus(db: Database, actor: Principal, site: WorkspaceId) {
-  if (actor.kind !== 'session') throw new Fault('forbidden')
+  publicAccess(actor, 'read')
   return workspaceQuery(db, actor, site, PublicStatus, async (tx, s) => {
     const status = await admissions.publicStatus(tx, s)
     return renderingEnabled() ? { ...status, rendering: true as const } : status
@@ -496,7 +510,16 @@ export async function startSiteCrawl(
   personOrGrant(actor)
   const id = WorkspaceId.parse(site)
   const request = RequestKey.parse(key)
-  const { pageLimit, scope, crawl, urls, rendering, subdomains, ...seen } = SiteCrawl.parse(body)
+  const {
+    pageLimit,
+    scope,
+    crawl,
+    urls,
+    rendering,
+    subdomains,
+    assets = true,
+    ...seen
+  } = SiteCrawl.parse(body)
   // Rule set 11. Samples per template unless the member chose every page or none.
   const input = AuditJobInput.parse({
     mode: 'http',
@@ -508,6 +531,7 @@ export async function startSiteCrawl(
     ...(crawl && { crawl }),
     ...(urls && { urls }),
     ...(rendering && rendering !== 'auto' && { rendering }),
+    ...(assets && { assets: true }),
   })
   const consent = { maximum: 0, priceVersion: 1 }
   // Plan 13a. The choice of subdomains lives beside the job (crawl_hosts.sql), so it
@@ -555,7 +579,8 @@ export async function importSite(
   const hash = digest(JSON.stringify(subset ? { files, subset } : files))
   const consent = { maximum: 0, priceVersion: 1 }
   const target = await workspaceCommand(db, actor, siteId, async (tx, s) => {
-    if (!(await evidence.origin(tx, s)).offline) throw new Fault('invalid_request')
+    if (!(await evidence.origin(tx, s)).offline)
+      throw new Fault('invalid_request', { fields: [{ path: 'siteId', issue: 'offline_required' }] })
     const existing = await admissions.replayImport(
       tx,
       s,
@@ -569,13 +594,19 @@ export async function importSite(
     }
     if (existing?.conflict) throw new Fault('conflict')
     if (existing?.rejected) throw new Fault('limit_reached')
-    return { domain: s.domain, access: s.stamp, prior: existing?.operationId }
+    return {
+      domain: s.domain,
+      access: s.stamp,
+      prior: existing?.operationId,
+      org: s.org,
+      actor: s.actor,
+    }
   })
   if (target.prior) return accepted(siteId, target.prior)
   return admit(db, actor, siteId, request, audit, consent, Date.now, {
     ...target,
     hash,
-    result: await analyzeExport(target.domain, input),
+    result: await analyzeExport(target.domain, input, target),
   })
 }
 

@@ -6,7 +6,7 @@ Mit IndexNow sagst du Suchmaschinen, welche Seiten deiner Website neu, geändert
 
 Du brauchst ein Konto mit Bearbeitungsrecht und Zugang zu den Dateien deiner Website. Der Betreiber muss nichts hinterlegen.
 
-1. Öffne die Einstellungen der Website, dann **Verbindungen**, und wähle bei IndexNow **IndexNow einrichten**.
+1. Öffne die Einstellungen der Website, dann **Verbindungen**, und wähle bei IndexNow **Verbinden**.
 2. Wähle **Schlüsseldatei anlegen** und lade die Datei herunter.
 3. Lege sie unverändert in das Hauptverzeichnis deiner Website. Sie muss unter der angezeigten Adresse direkt erreichbar sein, ohne Weiterleitung.
 4. Wähle **Datei prüfen**. Findet Crawl Foundry die Datei, sind Meldungen möglich.
@@ -17,7 +17,7 @@ Die Datei beweist den Suchmaschinen, dass die Meldungen von dir kommen. Lass sie
 
 Öffne das **Action Center**, dann **Meldungen**. Jede Änderung, die in den letzten sechs Wochen live gegangen ist, geht hier denselben Weg: live, gemeldet, bei Google, gemessen. Wo etwas fehlt, steht der Knopf dafür.
 
-- **Melden** öffnet die Seiten einer Änderung. Einzelne Seiten kannst du weglassen. **Seiten melden** oben nimmt alle offenen, eine Auswahl nur die gewählten Änderungen. Fehlt die Schlüsseldatei noch, legst du sie im selben Fenster an.
+- **Melden** öffnet die Seiten einer Änderung. Einzelne Seiten kannst du weglassen. Der Knopf nennt die Anzahl, etwa **3 Seiten melden**. Ohne Auswahl meldest du alle offenen Änderungen, sonst nur die ausgewählten. Fehlt die Schlüsseldatei noch, legst du sie im selben Fenster an.
 - **Bei Google prüfen** fragt deine verbundene Search Console, ob eine Seite im Index ist und wann Google sie zuletzt abgerufen hat. Ist eine Seite nicht im Index, siehst du den Grund und das Datum der Prüfung. Google nimmt keine Meldung einzelner Seiten an, die Prüfung zeigt also nur den Stand und beschleunigt nichts.
 - Google erlaubt je Property 2.000 Prüfungen in 24 Stunden. Die Zeile unter der Tabelle nennt den heutigen Verbrauch.
 - Angekommen ist eine Änderung, wenn alle ihre Seiten im Index sind und Google sie nach der Änderung abgerufen hat. Meldungen und Prüfungen von vor der Änderung zählen nicht.
@@ -25,7 +25,7 @@ Die Datei beweist den Suchmaschinen, dass die Meldungen von dir kommen. Lass sie
 
 Crawl Foundry meldet nichts von selbst. Auch ein [verbundenes Programm](mcp.md) mit dem Recht `run` im Bereich Audit kann melden. `actions_get` mit `view: reports` liest dieselbe Tabelle, mit `open` nur, was noch auf eine Meldung oder auf Google wartet.
 
-Geht eine Änderung aus dem Action Center live, nennen `actions_get` und `actions_list` mit `view: changes` ihre Seiten unter `next`. `report_pages` heißt, dass `index_now_submit` sie melden kann, `place_key_file`, dass die Schlüsseldatei noch fehlt. Der Vorschlag bleibt 14 Tage oder bis die Seiten gemeldet sind. Ihn sehen nur Personen, die bearbeiten dürfen, und Verbindungen mit dem Recht `run` im Bereich Audit.
+Geht eine Änderung aus dem Action Center live, nutze `actions_get` mit `view: change` und `taskId` für die einzelne Änderung. Die Liste erhältst du mit `actions_list` und `view: changes`. Die Seiten stehen unter `next`. `report_pages` heißt, dass `index_now_submit` sie melden kann, `place_key_file`, dass die Schlüsseldatei noch fehlt. Der Vorschlag bleibt 14 Tage oder bis die Seiten gemeldet sind. Ihn sehen nur Personen, die bearbeiten dürfen, und Verbindungen mit dem Recht `run` im Bereich Audit.
 
 | Werkzeug           | Was es tut                                                                        | Recht  | REST unter `/api/v1/sites/{siteId}`               |
 | ------------------ | --------------------------------------------------------------------------------- | ------ | ------------------------------------------------- |

@@ -1,12 +1,22 @@
 /* A guided setup (GuideDialog): on the left what to do, on the right where to find it. Size and
    place are the same on every page, so nothing moves on the way through. */
-dialog.guide {
+.guide {
   --x: 32px;
   --edge: color-mix(in srgb, var(--primary) 20%, var(--line));
+}
+dialog.guide {
   width: min(1040px, calc(100vw - 28px));
   height: min(560px, calc(100dvh - 28px));
   max-height: none;
   overflow: hidden;
+}
+/* Reserve room for mail setup before the operator opens it. */
+dialog:has(.rs-ways) {
+  width: min(760px, calc(100vw - 28px));
+  min-height: min(560px, calc(100dvh - 28px));
+}
+dialog:has(.rs-ways) > .dialog-page.guide {
+  --x: 20px;
 }
 .guide-view {
   position: relative;
@@ -107,6 +117,10 @@ dialog.guide {
 .guide-say {
   grid-area: say;
   padding: 28px var(--x) 8px;
+}
+.guide-say > .btn {
+  float: inline-start;
+  margin-inline-end: 8px;
 }
 .guide-say h2 {
   margin: 0;
@@ -607,11 +621,17 @@ dialog.guide {
 }
 
 @media (max-width: 690px) {
-  dialog.guide {
+  .guide {
     --x: 20px;
+  }
+  dialog.guide {
     width: calc(100vw - 20px);
     max-width: none;
     height: min(760px, calc(100dvh - 20px));
+  }
+  dialog:has(.rs-ways) {
+    max-height: calc(100dvh - 20px);
+    min-height: min(760px, calc(100dvh - 20px));
   }
   /* The picture stands on top and is always the same height, so the heading keeps its place. */
   .guide-view {

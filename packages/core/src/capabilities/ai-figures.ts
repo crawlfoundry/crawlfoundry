@@ -23,10 +23,9 @@ import { appSpeaks, isAppProvider } from '@crawlfoundry/contracts/visibility'
 import type { VisibilitySummary } from '@crawlfoundry/contracts/visibility-summary'
 import {
   answersNamed,
-  answerTable,
+  answerMatrix,
   listRivals,
   readAnswerChanges,
-  readAnswerResults,
   readBrandReport,
   readOwnBrand,
   readTopics,
@@ -177,7 +176,7 @@ export const shareOfVoice = capability({
   },
 })
 
-type Cell = Awaited<ReturnType<typeof answerTable>>[number]
+type Cell = Awaited<ReturnType<typeof answerMatrix>>['table'][number]
 const fits = (state: string | undefined) => (row: Cell) =>
   !state || (state === 'mentioned' ? row.mentioned : state === 'cited' ? row.cited : !row.mentioned)
 // The most linked domains of one question a tool shows.
@@ -205,8 +204,7 @@ export const results = capability({
   async run(call, { topic, provider, day, state, gap, ...input }) {
     const { query, period } = await selection(call, input)
     const asked = { ...query, ...(topic && { topic }), ...(day && { day }) }
-    const { days, day: shown } = await readAnswerResults(call.db, call.actor, call.site.id, asked)
-    const table = await answerTable(call.db, call.actor, call.site.id, asked)
+    const { days, day: shown, table } = await answerMatrix(call.db, call.actor, call.site.id, asked)
     const rows = [...Map.groupBy(table, ({ prompt }) => prompt).values()].flatMap((all) => {
       if (gap && all.some(({ mentioned }) => mentioned)) return []
       const cells = all.filter((row) => !provider || row.provider === provider)
@@ -428,6 +426,7 @@ export const providers = capability({
   },
   input: AssistantsInput,
   output: Assistants,
+  untrusted: ['assistants.label', 'assistants.model'],
   rest: { method: 'GET', path: '/ai/providers' },
   example: {},
   async run(call, { language }) {
@@ -462,7 +461,7 @@ export const brandReport = capability({
   input: BrandReportInput,
   output: BrandReport,
   rest: { method: 'GET', path: '/ai/brand-report' },
-  untrusted: ['models.examples.question', 'brand'],
+  untrusted: ['models.model', 'models.examples.question', 'brand'],
   example: { brand: sample.brand },
   async run(call, input) {
     const name = input.brand ?? (await ownName(call))

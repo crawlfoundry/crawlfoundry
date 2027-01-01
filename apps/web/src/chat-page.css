@@ -1,0 +1,75 @@
+/* A conversation on a page of its own: the list on the left, the talk beside it. */
+.chat-page {
+  display: grid;
+  grid-template-columns: 296px minmax(0, 1fr);
+  gap: var(--gap);
+  --height: calc(100dvh - var(--header) - 48px);
+  min-height: var(--height);
+}
+/* The list stays in view beside a long conversation. */
+.chat-list {
+  position: sticky;
+  top: calc(var(--header) - var(--clear, 0px) + 20px);
+  display: flex;
+  flex-direction: column;
+  align-self: start;
+  height: var(--height);
+  overflow-y: auto;
+  & > .chat-past,
+  & > .loading {
+    padding: 14px var(--pad);
+  }
+  & > .chat-own {
+    padding: 0 var(--pad) 14px;
+  }
+}
+.chat-talk {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  & > .panel-title h2 {
+    min-width: 0;
+  }
+  & > .dock-body.chat {
+    overflow: visible;
+    /* The field below it, 114px high, and the end of the page. */
+    scroll-margin-bottom: calc(114px + 28px);
+    width: 100%;
+    max-width: 860px;
+    margin-inline: auto;
+    padding: 20px var(--pad);
+    font-size: 15px;
+  }
+  & .chat-turn {
+    scroll-margin-top: calc(var(--header) - var(--clear, 0px) + 20px);
+  }
+  & > .chat-ask {
+    position: sticky;
+    z-index: 1;
+    bottom: 0;
+    border-radius: 0 0 var(--radius, 12px) var(--radius, 12px);
+    & > * {
+      width: 100%;
+      max-width: calc(860px - 2 * var(--pad));
+      margin-inline: auto;
+    }
+  }
+}
+@container (max-width: 1008px) {
+  .chat-page {
+    grid-template-columns: minmax(0, 1fr);
+    --height: calc(100dvh - var(--header) - 20px - 102px);
+  }
+  /* The open conversation comes first, the others follow below it. */
+  .chat-list {
+    position: static;
+    order: 1;
+    height: auto;
+  }
+  .chat-talk > .dock-body.chat {
+    scroll-margin-bottom: calc(114px + 102px);
+  }
+  .chat-talk > .chat-ask {
+    bottom: calc(68px + env(safe-area-inset-bottom));
+  }
+}

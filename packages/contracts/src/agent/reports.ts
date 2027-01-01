@@ -57,7 +57,11 @@ const version = z
 
 // What a report shows. Without them the template decides, then the usual choice.
 const choices = {
-  theme: theme.optional().describe('seo shows results, work shows finished tasks.'),
+  theme: theme
+    .optional()
+    .describe(
+      'seo shows results, work shows completed tasks and next steps with page paths and available results.',
+    ),
   depth: depth.optional().describe('full shows everything, changes only what moved.'),
   layout: layout.optional(),
   language: language.optional(),
@@ -214,6 +218,7 @@ export const Links = z.strictObject({
 })
 const delivery = ReportDeliveries.shape.items.element.shape
 export const Deliveries = z.strictObject({
+  way: ReportDeliveries.shape.way,
   items: z.array(
     z.strictObject({
       id: Id,
@@ -222,11 +227,13 @@ export const Deliveries = z.strictObject({
       note: text.nullable(),
       linkId: PublicLinkId.nullable(),
       failure: delivery.failure,
+      pdf: delivery.pdf,
       recipients: delivery.recipients,
     }),
   ),
   // Who gets every new edition while the report repeats.
   editions: z.strictObject({
+    pdf: SaveReportPlan.shape.pdf,
     recipients: z.array(MailAddress),
     note: text.nullable(),
     // These wait for a person and get nothing before.
@@ -267,8 +274,12 @@ const Recipient = z.strictObject({
   // The connection that named it.
   connection: text.nullable(),
   lastSentAt: Instant.nullable(),
+  connect: known.connect,
 })
-export const Recipients = z.strictObject({ items: z.array(Recipient) })
+export const Recipients = z.strictObject({
+  way: ReportRecipients.shape.way,
+  items: z.array(Recipient),
+})
 
 const Look = {
   agency: text,
@@ -455,6 +466,7 @@ const confirm = Code.optional().describe(
   'The code of the answer before, once the user agreed to exactly that.',
 )
 export const SendInput = z.strictObject({
+  pdf: SendReport.shape.pdf.describe('Attach a PDF. Unlike the link, a PDF cannot be revoked.'),
   reportId,
   recipients: list.optional().describe('The usual recipients if left out.'),
   note: plainText(2000).optional().describe('Your text in the mail, such as a short summary.'),
@@ -466,10 +478,13 @@ export const SendInput = z.strictObject({
   confirm,
 })
 const Addressee = z.strictObject({
+  connect: known.connect,
   address: MailAddress,
   state: z.enum(['allowed', 'waiting', 'denied']),
 })
 export const Sending = z.strictObject({
+  way: ReportRecipients.shape.way.unwrap().optional(),
+  pdf: SendReport.shape.pdf,
   // confirm: nothing left yet. waiting: a person has to allow an address first, see link.
   state: z.enum(['confirm', 'waiting', 'sent', 'planned']),
   recipients: z.array(Addressee),
@@ -485,12 +500,15 @@ export const Sending = z.strictObject({
   deliveryId: Id.nullable(),
 })
 export const EditionsInput = z.strictObject({
+  pdf: SendReport.shape.pdf.describe('Attach a PDF. Unlike the link, a PDF cannot be revoked.'),
   reportId,
   recipients: SaveReportPlan.shape.recipients.describe('Empty: nobody gets new editions.'),
   note: plainText(2000).optional(),
   confirm,
 })
 export const Editions = z.strictObject({
+  way: ReportRecipients.shape.way.unwrap().optional(),
+  pdf: SendReport.shape.pdf,
   state: z.enum(['confirm', 'saved']),
   recipients: z.array(Addressee),
   note: text.nullable(),

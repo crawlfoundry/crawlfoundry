@@ -1,8 +1,8 @@
 # SEO-Daten einkaufen
 
-Rankings, Suchergebnisse, Keyword-Kennzahlen, Domainanalysen und Backlinks kommen von DataForSEO. Im Eigenbetrieb verwendest du dort dein eigenes Konto. Die meisten Betreiber [tragen es nur unter **Einstellungen** → **Betreiber** → **Anbieter** ein](providers.md). [Keyword-Kennzahlen kann auch SE Ranking liefern](providers.md#zwei-anbieter-für-seo-daten). Diese Seite erklärt Angebote und Belege, das Konto in einer Datei und den Anschluss eines eigenen Gateways.
+Rankings, Suchergebnisse, Keyword-Kennzahlen, Domainanalysen und Backlinks kommen von DataForSEO. Im Eigenbetrieb kannst du [Connect](connect.md) oder dein eigenes Anbieterkonto nutzen. Dein Konto [trägst du unter **Einstellungen** → **Betreiber** → **Anbieter** ein](providers.md). [Keyword-Kennzahlen kann auch SE Ranking liefern](providers.md#zwei-anbieter-für-seo-daten). Diese Seite erklärt Angebote und Belege, das Konto in einer Datei und den Anschluss eines eigenen Gateways.
 
-Kläre vorher, ob du die Ergebnisse für den Kunden speichern darfst. Vergleiche die [Preise deines Kontos](https://docs.dataforseo.com/v3/appendix/user_data/) mit dem ersten Angebot.
+Kläre vorher, ob du die Ergebnisse für den Kunden speichern darfst. Bei eigenem Zugang vergleiche die [Preise deines Kontos](https://docs.dataforseo.com/v3/appendix/user_data/) mit dem ersten Angebot.
 
 ## DataForSEO in der Cloud
 
@@ -15,6 +15,10 @@ Kläre vorher, ob du die Ergebnisse für den Kunden speichern darfst. Vergleiche
 ## Anbieterzugang für Connect
 
 Öffne **Einstellungen → Betreiber → Crawl Foundry Connect**. Für einen gemeinsamen Zugang gilt die Anleitung oben. Für einen eigenen Zugang verwende das private Verkaufsprofil `connect-relay` und den passenden Einmalcode für Connect. Der Ablauf entspricht dem [Wechsel in der Cloud](#dataforseo-in-der-cloud). Der Wechsel behält die Kontozuordnung, die Signatur und die übrigen Anbieter bei. Übernimm die geprüfte Datei erst nach der Sicherung und starte den Dienst kontrolliert neu. Für die Ersteinrichtung oder den Wechsel des Einkaufskontos brauchst du ein [freigegebenes Verkaufsprofil](https://github.com/crawlfoundry/crawlfoundry/blob/main/docs/cloud-operator.md). Im reinen Kopplungsbetrieb ist kein Verkauf eingerichtet.
+
+## Berichte ohne Treffer
+
+Bestätigt der Anbieter, dass es keine Treffer gibt, speichert Crawl Foundry den leeren Bericht. Der Abruf kann trotzdem Geld kosten. Solange der Bericht aktuell ist, kannst du ihn ohne erneuten Kauf nutzen. Liefert der Anbieter Treffer ohne Gesamtzahl, siehst du diese Treffer trotzdem.
 
 ## Wenn ein Abruf scheitert
 
@@ -41,7 +45,9 @@ Schließe den Verkauf vor einem Wechsel von Schlüssel, Konto oder Preis mit `cl
 
 Sieh zuerst nach gespeicherten Ständen und [lizenzierten Daten](market-library.md), denn jede Aktualisierung kostet den vollen Betrag, auch wenn sich nichts geändert hat. Ein Angebot reserviert kein Geld. Es zeigt Grundpreis, Stückpreis, Menge, Schätzung und Zahler und gilt höchstens fünf Minuten.
 
-- Der Betrag in Euro ist die Schätzung in US-Dollar zu deinem Wechselkurs, aufgerundet auf ganze Cent. Dein Konto zahlt den tatsächlichen Betrag. Der Anbieter kennt keine Preisobergrenze je Anfrage.
+- In der Cloud zahlst du aus dem Guthaben deiner Organisation. Mit Connect zahlst du aus dem Guthaben bei Crawl Foundry. In beiden Fällen zahlst du höchstens den angezeigten Betrag.
+- Mit deinem eigenen Zugang stellt dir der Anbieter den Abruf direkt in Rechnung. Der Eurobetrag ist eine Schätzung für dein Budget, zu deinem Wechselkurs auf volle Cent aufgerundet. Beim Anbieter gibt es keine Preisobergrenze je Abruf.
+- Bei einem Testabruf zahlst du kein echtes Geld. Auch nach einem Wechsel zeigt der Beleg, wer beim Kauf gezahlt hat.
 - Zeilenzahlen sind Obergrenzen. Ranking-Keywords bestellen ab Werk 500 Zeilen, andere Listen 100, der Domain-Verlauf 18 Monate und der Linkverlauf 12 Monate. Darüber hinaus wird nie automatisch nachgeladen.
 - Unmittelbar vor dem Versand prüft Crawl Foundry Preise und Guthaben des Kontos. Passt etwas nicht, stoppt der Auftrag, bevor er etwas kostet.
 - Das Tageslimit richtet sich nach dem UTC-Tag. Für Keyword-Aufträge gilt zusätzlich ein Limit über die letzten 24 Stunden. Ein neuer Auftrag kann deshalb gesperrt sein, obwohl der Tag noch Budget hat.
@@ -53,7 +59,7 @@ Neue Ranking-Aufträge und Zeitpläne bezahlen je Keyword außerdem eine weitere
 
 ## Nach einer Unterbrechung
 
-Öffne **Alle Aufträge** und sieh dir den ursprünglichen Auftrag an. Crawl Foundry sendet eine bezahlte Anfrage nie doppelt.
+Öffne **Alle Aufträge** und sieh dir den ursprünglichen Auftrag an. Crawl Foundry sendet eine bezahlte Anfrage nie doppelt. Die folgenden Kosten gelten für deinen eigenen Anbieterzugang. In der Cloud und mit Connect zahlst du nur für gelieferte Daten.
 
 | Stand                          | Kosten                                                                                                                                                     |
 | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |

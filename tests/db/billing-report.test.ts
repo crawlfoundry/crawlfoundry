@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { organizationService, startAudit } from '@crawlfoundry/core'
+import { CustomerMonth } from '@crawlfoundry/contracts/agent/team'
+import { agentConnections, organizationService, startAudit } from '@crawlfoundry/core'
 import { organizations, readFunds, monthlyUsage } from '@crawlfoundry/database'
+import { agentServer, without } from '../agent.ts'
 import { euro, setup, standard } from '../setup.ts'
 import { completeBillingAudit } from '../billing-audit.ts'
+import { history, past } from './spending-fixture.ts'
 
 await test('first daily cap binds today’s open holds, serialized edits and subsequent partial charges', async () => {
   await using t = await setup({ price: 100 })
@@ -96,6 +99,68 @@ await test('first daily cap binds today’s open holds, serialized edits and sub
   assert.equal((await daily())?.maximum, 180)
 })
 
+await test('a mixed month is rounded once and withheld in full after one purchase right is lost', async () => {
+  await using t = await setup()
+  const { owner, org, a, customerA } = t.fixture
+  await t.admin.query("UPDATE app.customer SET name='Garden' WHERE id=$1", [customerA])
+  const jobs = history(t.admin, {
+    organization: org,
+    workspace: a,
+    customer: customerA,
+    epoch: t.epoch,
+    actor: owner.subject,
+  })
+  const time = { start: Date.UTC(2024, 1, 10), end: Date.UTC(2024, 1, 11) }
+  await past(t.admin, async () => {
+    await jobs.audit({ ...time, cents: 3 })
+    await jobs.keywords({ ...time, state: 'partial', fees: ['0.005'], missing: ['0.02'] })
+    await jobs.keywords({ ...time, unconfirmed: true })
+  })
+  await using server = await agentServer(t)
+  const program = await server.connect('mcp', { whole: true })
+  const request = { view: 'billing', month: '2024-02', customerId: customerA, markupBps: 7000 }
+  const bill = (page: { limit?: number; cursor?: string } = {}) =>
+    server.call(program, 'team_spending', { ...request, ...page })
+  const full = await bill()
+  assert.equal(full.status, 200)
+  // (3 + 0.475) cents plus 70% is 5.9075 cents. Rounding the base first would give 7.
+  const report = CustomerMonth.parse(full.body.data)
+  assert.partialDeepStrictEqual(report, {
+    markupBps: 7000,
+    baseCents: 4,
+    totalCents: 6,
+    undeliveredCents: 2,
+  })
+  assert.deepEqual(
+    report.items.map((l) => [l.service, l.basis, l.costEur]),
+    [
+      ['audit', 'platform', '0.03'],
+      ['metrics', 'direct', '0.00475'],
+      ['metrics', 'undelivered', '0.019'],
+      ['metrics', 'unpriced', null],
+    ],
+  )
+  const first = await bill({ limit: 1 })
+  assert.equal(first.status, 200)
+  assert.deepEqual(CustomerMonth.parse(first.body.data).items, report.items.slice(0, 1))
+  const cursor = (first.body.page as { next: string }).next
+  assert.ok(cursor)
+  const revoked = await t.admin.query(
+    "DELETE FROM app.grant_right WHERE grant_id=$1 AND area='keywords' AND need='buy'",
+    [program.connection.id],
+  )
+  assert.equal(revoked.rowCount, 1)
+  const next = await bill({ limit: 1, cursor })
+  assert.equal(next.status, 400)
+  assert.equal(next.body.error, 'invalid_request')
+  const denied = await bill({ limit: 1 })
+  assert.equal(denied.status, 403)
+  for (const reply of [next, denied]) {
+    assert.equal(reply.body.data, undefined)
+    assert.doesNotMatch(reply.text, /Garden|costEur|baseCents|totalCents|undeliveredCents/)
+  }
+})
+
 await test('customer month includes all 501 captures under the original customer, independent of wallet and current assignment', async () => {
   await using t = await setup()
   const { owner, org, a, customerA, customerB, customerC, editor, reader, apiKey } = t.fixture
@@ -136,6 +201,16 @@ await test('customer month includes all 501 captures under the original customer
     revision: current.revision,
     change: { action: 'assign', workspaceId: a, customerId: customerB },
   })
+  const latest = await t.app.read(owner, (tx) => organizations.info(tx, org))
+  assert.ok(latest)
+  await service.change(who, org, {
+    revision: latest.revision,
+    change: { action: 'customerMarkup', customerId: customerA, markupBps: 1800 },
+  })
+  const next = await service.billingReport(who, org, { customerId: customerA, month: '2024-03' })
+  assert.equal(next.markupBps, 1800)
+  assert.equal(next.totalCents, 2)
+  assert.doesNotMatch(JSON.stringify(await service.view(who, org)), /markup/i)
   const page = await service.billingReport(who, org, request)
   assert.equal(page.customer.name, name)
   assert.deepEqual(
@@ -147,6 +222,62 @@ await test('customer month includes all 501 captures under the original customer
   )
   assert.equal(page.baseCents, 501)
   assert.equal(page.totalCents, 564)
+  await using server = await agentServer(t)
+  const api = await server.connect('api', { whole: true })
+  const path = `/api/v1/organizations/${org}/spending/billing-report?month=2024-02&customerId=`
+  const bill = await server.rest(api, 'GET', path + customerA + '&markupBps=1250')
+  assert.equal(bill.status, 200)
+  assert.deepEqual(bill.body.data, {
+    customer: page.customer,
+    month: page.month,
+    markupBps: page.markupBps,
+    baseCents: page.baseCents,
+    totalCents: page.totalCents,
+    undeliveredCents: page.undeliveredCents,
+    items: page.lines,
+  })
+  assert.deepEqual(bill.body.untrusted, ['customer.name'])
+  assert.equal((await server.rest(api, 'GET', path + customerC)).status, 403)
+  assert.equal((await server.rest(api, 'GET', path + customerA + '&markupBps=-1')).status, 400)
+  const program = await server.connect('mcp', { whole: true })
+  const input = { view: 'billing', customerId: customerA, month: request.month, limit: 1 }
+  const saved = await server.call(program, 'team_spending', input)
+  assert.equal(saved.status, 200)
+  assert.partialDeepStrictEqual(saved.body.data, {
+    markupBps: 1800,
+    baseCents: 501,
+    totalCents: 592,
+    items: [page.lines[0]],
+  })
+  const cursor = (saved.body.page as { next: string }).next
+  assert.ok(cursor)
+  const more = await server.call(program, 'team_spending', { ...input, cursor })
+  assert.partialDeepStrictEqual(more.body.data, { totalCents: 592, items: [page.lines[1]] })
+  const sibling = await server.connect('mcp', { whole: true })
+  const reused = await server.call(sibling, 'team_spending', { ...input, cursor })
+  assert.equal(reused.status, 400)
+  assert.equal(reused.body.error, 'invalid_request')
+  const zero = await server.call(program, 'team_spending', { ...input, markupBps: 0 })
+  assert.partialDeepStrictEqual(zero.body.data, { markupBps: 0, totalCents: 501 })
+  const restricted = await server.connect('mcp', { whole: true, rights: without('audit', 'buy') })
+  const denied = await server.call(restricted, 'team_spending', input)
+  assert.equal(denied.status, 403)
+  assert.doesNotMatch(denied.text, /SUM\(|costEur|totalCents/)
+  await server.end(program)
+  assert.equal((await server.call(program, 'team_spending', { ...input, cursor })).status, 401)
+
+  const first = await server.call(sibling, 'team_spending', input)
+  const nextPage = (first.body.page as { next: string }).next
+  assert.ok(nextPage)
+  await agentConnections.changeConnection(t.app, owner, org, sibling.connection.id, {
+    rights: without('audit', 'buy'),
+  })
+  const stale = await server.call(sibling, 'team_spending', { ...input, cursor: nextPage })
+  assert.deepEqual([stale.status, stale.body.error], [400, 'invalid_request'])
+  assert.partialDeepStrictEqual(stale.body.fields, [{ path: 'cursor', issue: 'invalid_value' }])
+  const fresh = await server.call(sibling, 'team_spending', input)
+  assert.equal(fresh.status, 403)
+  for (const reply of [stale, fresh]) assert.doesNotMatch(reply.text, /SUM\(|costEur|totalCents/)
   assert.doesNotMatch(JSON.stringify(page), /private|example|accessRevision|receipt|actor/)
   assert.equal(
     (await service.billingReport(who, org, { ...request, customerId: customerB })).totalCents,

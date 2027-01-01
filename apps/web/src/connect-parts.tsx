@@ -13,7 +13,7 @@ import { euro, parseEurCents } from './order-money.tsx'
 export const mostCents = 2_147_483_647
 export const amountText = (cents: number) =>
   cents % 100 ? (cents / 100).toFixed(2).replace('.', ',') : String(cents / 100)
-export const parseCents = (text: string) => parseEurCents(text.replace(/[\s€]/g, ''), mostCents) ?? 0
+export const parseCents = (text: string) => parseEurCents(text, mostCents) ?? 0
 // Whole euros of a limit without decimals.
 export const limitText = (cents: number, locale: Locale) =>
   cents % 100

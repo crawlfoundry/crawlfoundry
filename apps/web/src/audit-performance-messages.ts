@@ -186,7 +186,7 @@ export const auditPerformanceMessages = {
   pfFail_blocked: ['Messung: blockiert', 'Lab: blocked'],
   pfFail_navigation: ['Messung: Seite lud nicht', 'Lab: page did not load'],
   pfFail_status: ['Messung: HTTP-Fehler', 'Lab: HTTP error'],
-  pfFail_unavailable: ['Messung: Browser fehlt', 'Lab: no browser'],
+  pfFail_unavailable: ['Labormessung nicht verfügbar', 'Lab measurement unavailable'],
   pfFail_interrupted: ['Messung abgebrochen', 'Lab interrupted'],
   pfScatterAxes: ['LCP s ↑ · Seitengewicht KB →', 'LCP s ↑ · page weight KB →'],
   pfMainMean: ['Main-Thread im Mittel', 'Average main thread'],

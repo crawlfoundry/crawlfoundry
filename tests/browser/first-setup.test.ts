@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import type { BrowserContextOptions, Page } from 'playwright'
 import { Dashboard, SiteCrawlStatus } from '@crawlfoundry/contracts/audit'
 import type { ConnectAction, ConnectView } from '@crawlfoundry/contracts/connect-installation'
+import type { MailSettings } from '@crawlfoundry/contracts/mail'
 import type { SetupSources } from '@crawlfoundry/contracts/provider-settings'
 import type { SetupProgress } from '@crawlfoundry/contracts/session'
 import { issueCode } from '@crawlfoundry/database/operator'
@@ -112,6 +113,7 @@ const progressOf = async (t: Installation, page: Page) => {
   const headers = { origin: t.origin, 'X-Crawl-Session': identity.session }
   const url = t.origin + '/api/v1/operator/setup'
   return {
+    headers,
     read: async () => (await (await page.request.get(url, { headers })).json()) as SetupProgress,
     write: async (data: SetupProgress) =>
       assert.equal((await page.request.post(url, { headers, data })).status(), 200),
@@ -144,13 +146,14 @@ await test('setup keeps the dark system appearance through the first sign-in', a
     const dashboard = Dashboard.parse(
       await (await page.request.get(t.origin + '/api/v1/dashboard')).json(),
     )
-    assert.equal(dashboard.appearance?.choice?.theme, 'dark')
+    // The new account keeps following the device instead of what it showed on this day.
+    assert.equal(dashboard.appearance?.choice?.theme, 'system')
   } finally {
     await end(browser, 'dunkel')
   }
 })
 
-await test('the whole way of a platform without Connect, with a wrong code and in English', async () => {
+await test('the whole way of a platform choosing own accounts, with a wrong code and in English', async () => {
   await using t = await blankInstallation({ web: true })
   const browser = await launch()
   try {
@@ -218,7 +221,10 @@ await test('the whole way of a platform without Connect, with a wrong code and i
     await next(page)
 
     await heading(page, 'Wer liefert Daten, KI und E-Mail?')
-    assert.equal(await page.getByText('Connect').count(), 0)
+    await next(page, 'Eigene Zugänge')
+    await heading(page, 'Wer liefert Daten, KI und E-Mail?')
+    assert.equal(await page.locator('[data-source]').count(), 3)
+    await button(page, 'Connect nutzen').waitFor()
     await look(page, 'daten-ohne')
     // Skipping is always possible, and only then the button says so.
     await next(page, 'Später')
@@ -600,7 +606,86 @@ const today: Sources = {
   providers: [],
 }
 
-for (const { name, offers, offersModels, models, offersSuppliers, supplied, tiles, title, open } of [
+await test('a fresh installation can choose Connect before its first price list', async () => {
+  await using t = await blankInstallation({ web: true })
+  const browser = await launch()
+  try {
+    const context = await browser.newContext({ viewport: desktop })
+    const page = await context.newPage()
+    page.setDefaultTimeout(20_000)
+    await operator(t, page)
+    const server = await progressOf(t, page)
+    await server.write({ ...(await server.read()), mode: 'agency', last: 'sources' })
+    const response = await page.request.get(t.origin + '/api/v1/operator/setup/sources', {
+      headers: server.headers,
+    })
+    assert.equal(response.status(), 200)
+    const sources = (await response.json()) as Sources
+    assert.deepEqual(
+      [sources.available, sources.connected, Object.values(sources.offers).some(Boolean)],
+      [true, false, false],
+    )
+    const headers = { 'X-Crawl-Release': response.headers()['x-crawl-release'] ?? '' }
+    const actions: ConnectAction[] = []
+    let view = none
+    let refuses = true
+    await page.route('**/api/v1/operator/connect', (route) => {
+      if (route.request().method() === 'POST') {
+        const action = route.request().postDataJSON() as ConnectAction
+        if (refuses) return route.fulfill({ headers, json: { issue: 'unavailable', view } })
+        actions.push(action)
+        if (action.action === 'start')
+          view = {
+            ...none,
+            attempt: { url: t.origin + '/admin/connect#asked', expiresAt: Date.now() + 3600000 },
+          }
+        if (action.action === 'collect') view = connected
+        return route.fulfill({ headers, json: { issue: null, view } })
+      }
+      return route.fulfill({ headers, json: view })
+    })
+    await page.goto(t.origin + '/setup')
+    await heading(page, 'Wer liefert Daten, KI und E-Mail?')
+    await button(page, 'Crawl Foundry Connect: Verbinden').waitFor()
+    // What Connect is made for shows as a preview, never as something this installation has.
+    assert.equal(await page.locator('.su-card.solo [data-use]').count(), 0)
+    assert.deepEqual(await page.locator('.su-card.preview li strong').allInnerTexts(), [
+      'SEO-Daten',
+      'KI-Sichtbarkeit',
+      'Texte',
+      'E-Mail',
+    ])
+    await page.getByText('Anfragen und Antworten gehen durch Connect.').waitFor()
+    await look(page, 'connect-start')
+    await next(page, 'Eigene Zugänge')
+    await button(page, 'DataForSEO: Einrichten').waitFor()
+    await button(page, 'SE Ranking: Einrichten').waitFor()
+    assert.equal(await page.locator('[data-source]').count(), 3)
+    await next(page, 'Connect nutzen')
+    // A refused start stays in the card with its reason and one way on.
+    await next(page, 'Crawl Foundry Connect: Verbinden')
+    const refused = page.locator('.su-card').getByRole('alert')
+    await refused.waitFor()
+    assert.notEqual(await refused.innerText(), '')
+    await button(page, 'Crawl Foundry Connect: Erneut verbinden').waitFor()
+    await look(page, 'connect-fehler')
+    refuses = false
+    assert.equal(actions.length, 0)
+    const outgoing = page.waitForURL('**/admin/connect#asked', { waitUntil: 'commit' })
+    await next(page, 'Crawl Foundry Connect: Erneut verbinden')
+    await outgoing
+    await page.waitForURL('**/setup/sources')
+    await page.getByText('Studio Nord, höchstens 100').waitFor()
+    assert.deepEqual([...new Set(actions.map((x) => x.action))], ['start', 'collect'])
+    assert.equal(await page.locator('.su-card.solo [data-use]').count(), 0)
+    await look(page, 'connect-paired')
+    settled()
+  } finally {
+    await end(browser, 'connect-start')
+  }
+})
+
+for (const { name, offers, offersModels, models, offersSuppliers, supplied, tiles, done } of [
   {
     name: 'heute',
     offers: today.offers,
@@ -609,8 +694,7 @@ for (const { name, offers, offersModels, models, offersSuppliers, supplied, tile
     offersSuppliers: today.offersSuppliers,
     supplied: ['Keywords, Rankings, Backlinks'],
     tiles: ['SEO-Daten', 'KI-Sichtbarkeit'],
-    title: 'Wer liefert Daten und KI?',
-    open: 'Daten und KI',
+    done: 'E-Mail fehlt',
   },
   {
     name: 'voll',
@@ -620,8 +704,7 @@ for (const { name, offers, offersModels, models, offersSuppliers, supplied, tile
     offersSuppliers: ['dataforseo' as const, 'seranking' as const],
     supplied: ['DataForSEO Keywords, Rankings, Backlinks', 'SE Ranking Suchvolumen und Schwierigkeit'],
     tiles: ['SEO-Daten', 'KI-Sichtbarkeit', 'Texte', 'Agenten', 'E-Mail'],
-    title: 'Wer liefert Daten, KI und E-Mail?',
-    open: 'Daten, KI, E-Mail',
+    done: 'Über Connect',
   },
 ])
   await test(`Connect is chosen, shows what it offers (${name}) and gives way to own accesses`, async () => {
@@ -636,6 +719,8 @@ for (const { name, offers, offersModels, models, offersSuppliers, supplied, tile
       const answered = await page.request.get(t.origin + '/api/v1/capabilities')
       const headers = { 'X-Crawl-Release': answered.headers()['x-crawl-release'] ?? '' }
       let view = none
+      let ownMail = false
+      const quiet = 'Eigener Mailserver für Kundenberichte'
       const actions: ConnectAction[] = []
       await page.route('**/api/v1/operator/connect', (route) => {
         if (route.request().method() === 'POST') {
@@ -663,7 +748,7 @@ for (const { name, offers, offersModels, models, offersSuppliers, supplied, tile
             uses: Object.fromEntries(
               Object.entries(offers).map(([part, offered]) => [
                 part,
-                offered && view.link ? 'connect' : 'missing',
+                part === 'mail' && ownMail ? 'own' : offered && view.link ? 'connect' : 'missing',
               ]),
             ) as Sources['uses'],
           } satisfies Sources,
@@ -672,19 +757,22 @@ for (const { name, offers, offersModels, models, offersSuppliers, supplied, tile
       const server = await progressOf(t, page)
       await server.write({ ...(await server.read()), mode: 'agency', last: 'sources' })
       await page.goto(t.origin + '/setup')
-      await heading(page, title)
+      await heading(page, 'Wer liefert Daten, KI und E-Mail?')
       const card = page.locator('.su-card.solo')
       assert.deepEqual(await card.locator('li strong').allInnerTexts(), tiles)
       // Only the models that the server names.
       await card.getByText(models, { exact: true }).waitFor()
       // The second supplier of SEO data has its own line only where the server offers it.
       assert.deepEqual(await card.locator('[data-use=seo] small').allTextContents(), supplied)
+      // Emails only go through Connect where it sends them.
+      const through = offers.mail ? 'Anfragen, Texte und E-Mails' : 'Anfragen und Antworten'
+      await card.getByText(through + ' gehen durch Connect.').waitFor()
       const state = name === 'voll' ? 'daten' : 'daten-heute'
       await look(page, state)
 
       // Own accesses take the place of the card, one source each. Emails only have a choice where
       // Connect sends them.
-      await button(page, 'Lieber eigene Zugänge nutzen').click()
+      await button(page, 'Eigene Zugänge').click()
       const sources = page.locator('[data-source]')
       assert.equal(await sources.count(), 3)
       assert.equal(await page.getByText('Eigener Zugang', { exact: true }).count(), offers.mail ? 3 : 2)
@@ -710,20 +798,43 @@ for (const { name, offers, offersModels, models, offersSuppliers, supplied, tile
       await page.waitForURL('**/setup/sources')
       await page.getByText('Studio Nord, höchstens 100').waitFor()
       assert.deepEqual([...new Set(actions.map(({ action }) => action))], ['start', 'collect'])
+      // Without emails from Connect the own mail server asks for them.
+      await button(page, offers.mail ? quiet : 'Eigener Mailserver: Eintragen').waitFor()
+      assert.equal(
+        await page.getByText('Connect verschickt gerade keine E-Mails.').count(),
+        offers.mail ? 0 : 1,
+      )
       await look(page, name === 'voll' ? 'daten-bereit' : 'daten-bereit-heute')
+      // An own mail server sends everything, whatever Connect offers, and says so with its address.
+      await page.route('**/api/v1/operator/mail', async (route) => {
+        const settings = (await (await route.fetch()).json()) as MailSettings
+        const kinds = settings.kinds.map(({ kind }) => ({ kind, way: 'smtp', today: 0, limit: null }))
+        const server = { configured: true, version: 1, host: 'smtp.garten.example', port: 587 }
+        const login = { security: 'starttls', username: null, sender: 'post@garten.example' }
+        await route.fulfill({ headers, json: { ...settings, ...server, ...login, kinds } })
+      })
+      ownMail = true
+      await page.reload()
+      await page.getByText('post@garten.example verschickt alles').waitFor()
+      await button(page, 'Eigener Mailserver: Ändern').waitFor()
+      assert.equal(await page.locator('[data-use="mail"]').count(), 0)
+      await look(page, name === 'voll' ? 'daten-mailserver' : 'daten-mailserver-heute')
+      ownMail = false
+      await page.unroute('**/api/v1/operator/mail')
+      await page.reload()
+      await button(page, offers.mail ? quiet : 'Eigener Mailserver: Eintragen').waitFor()
       await next(page)
       await heading(page, 'Was du selbst verbindest')
       // What Connect leaves out stands here.
       assert.equal(await page.getByText('Agenten und Texte').count(), offers.agents ? 0 : 1)
-      await page
-        .getByText(offers.mail ? 'Eigener Mailserver' : 'E-Mail-Versand', { exact: true })
-        .waitFor()
+      // The mail server stands on the page of the sources and nowhere else.
+      assert.equal(await page.getByText('Eigener Mailserver').count(), 0)
       await look(page, name === 'voll' ? 'selbst-voll' : 'selbst-heute')
       await page.goto(t.origin + '/setup/finish')
       await heading(page, 'Fertig, Rhea')
       const tile = page.locator('[data-tile=sources]')
-      assert.match(await tile.innerText(), new RegExp(open))
-      assert.match(await tile.innerText(), /Über Connect/)
+      assert.match(await tile.innerText(), /Daten, KI, E-Mail/)
+      assert.match(await tile.innerText(), new RegExp(done))
       await look(page, name === 'voll' ? 'fertig-voll' : 'fertig-heute')
       settled()
     } finally {

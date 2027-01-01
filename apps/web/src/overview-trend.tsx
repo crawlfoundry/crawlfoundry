@@ -46,7 +46,8 @@ function SourceCard({
   const metric =
     selected && available.includes(selected) ? selected : (available[0] ?? measures[area][0])
   const prior = comparison(report)
-  const size = windowDays(report.current.period)
+  // The dashed line lies on the same days of the chart, a period or a year apart.
+  const back = prior ? windowDays({ from: prior.period.from, to: report.current.period.from }) - 1 : 0
   const now = new Map(report.current.days.map((day) => [day.date, readings(day)[metric] ?? null]))
   const before = new Map(prior?.days.map((day) => [day.date, readings(day)[metric] ?? null]))
   const dates = Array.from({ length }, (_, i) => shiftDay(from, i))
@@ -56,7 +57,7 @@ function SourceCard({
     value: now.get(date) ?? null,
     ...(undelivered(report.current, date) ? { note: pending } : {}),
   }))
-  const earlier = dates.map((date) => ({ date, value: before.get(shiftDay(date, -size)) ?? null }))
+  const earlier = dates.map((date) => ({ date, value: before.get(shiftDay(date, -back)) ?? null }))
   const title = t(area)
   const figure = (
     <div className="ov-stat">

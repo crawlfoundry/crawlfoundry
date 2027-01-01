@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { randomUUID } from 'node:crypto'
+import { collect } from '@crawlfoundry/core/worker'
 import type { Inspection } from '@crawlfoundry/contracts/google'
 import type { FetchPage } from '@crawlfoundry/contracts/fetch'
 import { ProviderResponse, searchConsole, type ProviderRequest } from '@crawlfoundry/core/providers'
@@ -100,6 +102,130 @@ await test('clicks of a page add up over protocols and jump marks', async () => 
   assert.equal(full.bodies.length, 10)
 })
 
+await test('a sitemap keeps a single direct page address per entry', () => {
+  const page = '<url><loc>' + origin + '/garden</loc></url>'
+  const image = '<url><image><loc>' + origin + '/garden.png</loc></image></url>'
+  const label = '<url><loc><span>Garden</span></loc></url>'
+  const xml = compactSitemap('<urlset>' + image + page + label + '</urlset>')
+  assert.equal(xml, '<urlset><url></url>' + page + '<url></url></urlset>')
+})
+
+await test('sitemap entries keep address order and ignore editorial comments', () => {
+  const first = '<loc>' + origin + '/garden</loc>'
+  const second = '<loc>' + origin + '/roses</loc>'
+  const compact = (body: string) => compactSitemap('<urlset><url>' + body + '</url></urlset>')
+  assert.equal(compact(first + second), '<urlset><url>' + first + second + '</url></urlset>')
+  assert.equal(compact('<loc>' + origin + '/garden<!-- new --></loc>'), compact(first))
+  assert.equal(compact('<priority>0.5</priority>' + first), compact(first))
+  assert.throws(() => compact('<priority>0.5' + first), { message: 'unsupported' })
+})
+
+await test('sitemap addresses survive formatting and image captions', () => {
+  const loc = '<loc>\n  <![CDATA[' + origin + '/garden]]>\n</loc>'
+  for (const before of [
+    '',
+    '<image:title><![CDATA[Garden <br> roses]]></image:title>',
+    '<!-- Garden <b> -->',
+    '<!-- Previous </url> -->',
+    '<image title="Spring > roses"/>',
+  ]) {
+    const namespace = ' xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"'
+    const xml = '<urlset title="A > B"' + namespace + '><url>' + before + loc + '</url></urlset>'
+    assert.equal(compactSitemap(xml), '<urlset' + namespace + '><url>' + loc + '</url></urlset>')
+  }
+})
+
+await test('a complete first child cannot repair a truncated or foreign sitemap index', () => {
+  const child = `<sitemap><loc>${origin}/one.xml</loc></sitemap>`
+  for (const xml of [
+    '<sitemapindex>' + child,
+    '<sitemapindex>' + child + '</urlset>',
+    '<outer><sitemapindex>' + child + '</sitemapindex></outer>',
+    "<sitemapindex xmlns='urn:other'>" + child + '</sitemapindex>',
+    '<sitemapindex>' + child + '</sitemapindex><urlset/>',
+  ])
+    assert.throws(() => compactSitemap(xml), { message: 'unsupported' })
+})
+
+async function sitemapRun(files: Record<string, string>, home: string) {
+  const signal = AbortSignal.timeout(5000)
+  const run = randomUUID()
+  const fetch: FetchPage = ({ path, resource }) => {
+    assert.ok(!path.includes('?'))
+    const text = files[path]
+    const html =
+      resource === 'robots'
+        ? ''
+        : resource === 'sitemap'
+          ? text
+            ? compactSitemap(text)
+            : ''
+          : path === '/'
+            ? home
+            : '<meta name="robots" content="noindex"><link rel="canonical" href="/">'
+    return Promise.resolve({
+      ok: true,
+      path,
+      redirects: 0,
+      html,
+      status: resource === 'sitemap' && !text ? 404 : 200,
+      ...(path === '/' &&
+        home.includes('hreflang') && { headLinks: [{ lang: 'de', href: origin + '/' }] }),
+    })
+  }
+  const result = await collect(origin, run, 10, fetch, signal, {
+    sitemap: sitemapDiscovery(origin, run, 10, fetch, signal),
+  })
+  assert.ok(result.ok)
+  return result.details.pages
+}
+
+await test('a skipped index child leaves sitemap coverage open', async () => {
+  const pages = await sitemapRun(
+    {
+      '/sitemap.xml': `<sitemapindex><sitemap><loc>${origin}/one.xml</loc></sitemap>
+      <sitemap><loc>${origin}/map.xml?page=2</loc></sitemap></sitemapindex>`,
+      '/one.xml': `<urlset><url><loc>${origin}/one</loc></url></urlset>`,
+    },
+    '<title>Home</title>',
+  )
+  assert.equal(pages[0]?.facts?.sitemap, 'limited')
+  assert.equal(pages[0]?.facts?.unlisted, undefined)
+  assert.ok(pages.some((page) => page.path === '/one'))
+})
+
+await test('HTTP sitemap entries never inherit HTTPS page findings', async () => {
+  const pages = await sitemapRun(
+    {
+      '/sitemap.xml': `<urlset><url><loc>http://${domain}/shop</loc></url></urlset>`,
+    },
+    '<a href="/shop">Shop</a>',
+  )
+  assert.equal(pages[0]?.facts?.listing?.otherScheme, 1)
+  const shop = pages.find((page) => page.path === '/shop')
+  assert.ok(shop?.facts?.noindex)
+  assert.equal(shop.facts.fromSitemap, undefined)
+  assert.ok(!shop.issues.some((issue) => ['sitemap_noindex', 'sitemap_canonical'].includes(issue.rule)))
+})
+
+await test('HTML, HTTP and sitemap alternate declarations share one comparison', async () => {
+  const pages = await sitemapRun(
+    {
+      '/sitemap.xml': `<urlset xmlns:xhtml="http://www.w3.org/1999/xhtml"><url><loc>${origin}/</loc>
+      <xhtml:link rel="alternate" hreflang="x-default" href="${origin}/"/>
+      <xhtml:link rel="alternate" hreflang="en" href="${origin}/other"/></url></urlset>`,
+    },
+    `<link rel="alternate" hreflang="de" href="${origin}/">
+      <link rel="alternate" hreflang="en" href="${origin}/en">`,
+  )
+  const home = pages[0]!
+  assert.equal(home.facts?.technical?.defaultAlternate, true)
+  assert.deepEqual(home.facts?.technical?.alternateSources, ['http', 'html', 'sitemap'])
+  assert.ok(home.issues.some((issue) => issue.rule === 'hreflang_duplicate'))
+  assert.ok(!home.issues.some((issue) => issue.rule === 'hreflang_default'))
+  assert.equal(pages.length, 1)
+})
+
 await test('a sitemap names the last change of a page', async () => {
   const entry = (path: string, more = '') => `<url><loc>${origin}${path}</loc>${more}</url>`
   const text = `<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -143,4 +269,19 @@ await test('dates never cost a page of a large sitemap', () => {
     if (!compactSitemap(text).includes('<lastmod>')) checked++
   }
   assert.ok(checked, 'at least one list needs the room')
+})
+
+await test('one doubled address costs a full sitemap only that entry', async () => {
+  const entry = (i: number) =>
+    `<url><loc><![CDATA[${origin}/p${String(i)}]]></loc>${i ? '' : `<loc>${origin}/zweite</loc>`}<lastmod>2026-12-01</lastmod></url>`
+  const text = '<urlset>' + Array.from({ length: 50_000 }, (_, i) => entry(i)).join('') + '</urlset>'
+  const html = compactSitemap(text)
+  const fetch: FetchPage = ({ path }) =>
+    Promise.resolve({
+      ...{ ok: true, status: path === '/sitemap.xml' ? 200 : 404 },
+      ...{ path, html, redirects: 0 },
+    })
+  const found = await sitemapDiscovery(origin, 'run', 60_000, fetch, AbortSignal.timeout(60_000))()
+  assert.ok('paths' in found)
+  assert.equal(found.paths.size, 49_999)
 })

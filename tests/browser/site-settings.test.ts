@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { registerSite } from '@crawlfoundry/core'
 import { OrganizationCommand, type OrganizationChange } from '@crawlfoundry/contracts/organization'
 import { readHeaders } from '../client.ts'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
+
+const settingsAddress = (origin: string, id: string) => origin + '/#/einstellungen?site=' + id
 
 await test('website defaults and customer access use independent confirmations, scoped notifications and read permissions', async () => {
   await using app = await product(undefined, undefined, undefined, { open: false })
@@ -15,7 +19,7 @@ await test('website defaults and customer access use independent confirmations, 
   const cancel = line.getByRole('button', { name: 'Abbrechen' })
   const selection = dialog.getByRole('combobox', { name: 'Kunde', exact: true })
   const change = client.getByRole('button', { name: 'Kunde ändern' })
-  const target = site.origin + '/#/einstellungen?site=' + site.fixture.a
+  const target = settingsAddress(site.origin, site.fixture.a)
   const endpoint = site.origin + '/api/v1/workspaces/' + site.fixture.a + '/context'
   const read = () => context.request.get(endpoint, { headers: readHeaders(site.fixture.apiKey) })
   const changes: OrganizationChange[] = []
@@ -28,8 +32,9 @@ await test('website defaults and customer access use independent confirmations, 
   const edit = root.getByRole('button', { name: 'Name ändern' })
   const naming = root.getByRole('form', { name: 'Name', exact: true })
   const name = naming.getByLabel('Name')
-  // The domain belongs to the audits and never changes.
+  // Only an empty site offers a correction, never a migration of history.
   assert.equal(await root.getByRole('button', { name: 'Domain ändern' }).count(), 0)
+  const correct = root.getByRole('button', { name: 'Domain korrigieren' })
   await edit.click()
   await name.fill('  ')
   assert.equal(await naming.getByRole('button', { name: 'Speichern' }).isDisabled(), true)
@@ -52,13 +57,16 @@ await test('website defaults and customer access use independent confirmations, 
   await line.getByText('Der Zugriff auf diese Website kann sich ändern').waitFor()
   await line.getByText(/Bisherige Leseschlüssel/).waitFor()
   await line.getByText(/gespeicherte Google-URL-Prüfungen/).waitFor()
-  await line.getByText('Weitere Folgen des Wechsels').click()
-  await line.getByText(/Offene Keyword-Angebote/).waitFor()
-  await line.getByText('Weitere Folgen des Wechsels').click()
+  // One effect at a time.
+  const effects = line.getByRole('region', { name: 'Weitere Folgen des Wechsels' })
+  const onward = effects.getByRole('button', { name: 'Nächste Seite' })
+  const offers = effects.getByText(/Offene Keyword-Angebote/)
+  while (!(await offers.isVisible()) && (await onward.isEnabled())) await onward.click()
+  await offers.waitFor()
   const preview = line.getByRole('region', { name: 'Zugriff nach der Änderung' })
   await preview.getByText(/Bisheriger Zugriff unklar/).waitFor()
   await preview.getByText('Jana Wolf').waitFor()
-  await preview.getByText(/Behalten Zugriff/).click()
+  await preview.getByText(/Behalten Zugriff/).waitFor()
   await preview.getByText('Eli Bach').waitFor()
   await screens('site-settings-customer')
   await cancel.click()
@@ -119,14 +127,14 @@ await test('website defaults and customer access use independent confirmations, 
   await client.getByText('Kein Kunde', { exact: true }).waitFor()
   // The dashboard assigns websites without a client and warns the same way.
   await page.goto(site.origin + '/#/org/kunden?org=' + site.fixture.org)
-  const confirm = dialog.getByRole('button', { name: 'Kunden zuordnen' })
+  const next = dialog.getByRole('button', { name: 'Weiter' })
   const unassigned = page.getByRole('main').getByRole('button', { name: 'Kunden zuordnen' })
   const garden = dialog.getByRole('combobox', { name: 'Website', exact: true })
   await unassigned.click()
   await garden.selectOption(site.fixture.a)
   await selection.selectOption(customerId)
   await dialog.getByText(/Warte mit der Zuordnung/).waitFor()
-  assert.equal(await confirm.isDisabled(), true)
+  assert.equal(await next.isDisabled(), true)
   await accept('Abbrechen')
   await unassigned.click()
   await garden.selectOption(site.fixture.a)
@@ -142,8 +150,8 @@ await test('website defaults and customer access use independent confirmations, 
     ['addCustomer', 'assign', 'assign'],
   )
   await page.goto(target)
-  await click('Dunkle Darstellung')
-  await click('Sprache wechseln · EN')
+  await switchTheme(page, 'dark')
+  await switchLanguage(page, 'EN')
   await root.getByRole('group', { name: 'Name', exact: true }).waitFor()
   await root.getByText('Click the pencil to change a detail.').waitFor()
   await screens('site-settings-dark')
@@ -155,7 +163,8 @@ await test('website defaults and customer access use independent confirmations, 
   await page.reload()
   await root.getByRole('group', { name: 'Name', exact: true }).waitFor()
   assert.equal(await edit.count(), 0)
-  await click('Sprache wechseln · EN')
+  assert.equal(await correct.count(), 0)
+  await switchLanguage(page, 'EN')
   await root.getByText(/You can view these settings/).waitFor()
   assert.equal(await root.getByRole('group', { name: 'Client' }).count(), 0)
   assert.equal(await root.getByRole('button', { name: /^(Change .*|Save)$/ }).count(), 0)
@@ -165,5 +174,33 @@ await test('website defaults and customer access use independent confirmations, 
   await visible('Only owners see who has access')
   assert.equal(await page.getByText('This destination is unavailable').count(), 0)
   assert.equal(await root.getByLabel('Client name').count(), 0)
+  app.clean()
+})
+
+await test('an empty website permits a typo correction with a warning about grants', async () => {
+  await using app = await product(undefined, undefined, undefined, { open: false })
+  const { site, page } = app
+  const { org, owner, a } = site.fixture
+  const { workspaceId } = await registerSite(site.db, owner, a, {
+    domain: 'beipsiel.example',
+    organizationId: org,
+    confirmed: true,
+  })
+  await page.goto(settingsAddress(site.origin, workspaceId))
+  const root = page.locator('.site-settings')
+  const correct = root.getByRole('button', { name: 'Domain korrigieren' })
+  await correct.click()
+  const correction = root.getByRole('form', { name: 'Domain korrigieren' })
+  await correction.getByLabel('Domain korrigieren').fill('nicht gültig')
+  assert.equal(await correction.getByRole('button', { name: 'Speichern' }).isDisabled(), true)
+  await correction.getByLabel('Domain korrigieren').fill('beispiel.example')
+  assert.equal(await correction.getByRole('button', { name: 'Speichern' }).isEnabled(), true)
+
+  await correction.getByText(/verlieren verbundene Programme/).waitFor()
+  await correction.getByRole('button', { name: 'Speichern' }).click()
+  await correction.waitFor({ state: 'hidden' })
+  await root.getByText('beispiel.example', { exact: true }).first().waitFor()
+  await page.reload()
+  await root.getByText('beispiel.example', { exact: true }).first().waitFor()
   app.clean()
 })

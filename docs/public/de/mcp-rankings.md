@@ -37,7 +37,11 @@ Veränderungen vergleichen mit dem Stand zu Beginn des Zeitraums. Ein erst spät
 
 Alle diese Ansichten zählen nur beobachtete Keywords. Eine einzelne Messung eines anderen Keywords ändert keine der Kennzahlen. `filter` mit `tracked: false` liest die übrigen.
 
+Mit `band=unranked` erhältst du alle gemessenen Keywords ohne Treffer. `notFound` wählt davon nur Messungen bis Platz 100 aus, `beyond` nur kürzere.
+
 `compared` enthält Sichtbarkeit und Durchschnittsposition vorher und jetzt für dieselben Keywords und sagt, wie viele das sind. Ein später dazugekommenes Keyword sieht deshalb nie wie ein Gewinn aus. `averageOf` ist die Zahl der Keywords mit Platz, auf denen eine Durchschnittsposition beruht. Gesuchte und nicht gefundene Keywords zählt `notFound`, und ein Wettbewerber ohne gespeicherte Ergebnisliste ist `null`.
+
+In `rankings_get` zeigt `view: serp_features` die Arten von Suchergebnissen. Wähle `view: serp_keywords` und `type` für die zugehörigen Keywords. Mit `changed` grenzt du die Treffer ein.
 
 ## Jetzt messen
 
@@ -60,25 +64,33 @@ Ein laufender bezahlter Zeitplan misst, was gerade beobachtet wird. Deshalb nenn
 
 Auch Priorität, Listen und Themen können Keywords in einen Zeitplan bringen, der danach filtert. Kommt ein Lauf dadurch über seine Grenze, fällt er aus, kostet nichts und steht in der Historie des Zeitplans.
 
+## Längere Verläufe und Google-Updates
+
+Mit `from` und `to` wählst du bis zu 732 Tage einschließlich beider Daten. Für **24 Monate** wie in der App nutze die Daten aus [Rankings](periods.md). Für `period` gibt es keine Auswahl `24m`. Das gilt auch für den Export des Verlaufs. Wähle bei großen Dateien weniger Keywords, Wochen oder Monate. Pro Datei sind bis zu 100 MiB möglich. Die Belege für die ersten zehn Plätze reichen weiter 400 Tage zurück.
+
+REST und MCP liefern in `timeline`, `competitor_timeline` und der Keyword-Ansicht `history` auch `googleUpdates`. `googleUpdateCoverage.from` nennt den Beginn der Liste und `asOf` den Stand der letzten Prüfung. Die Liste wird mit neuen Versionen gepflegt und kann Lücken haben. Für passende Einträge siehst du Name, Quelle, Beginn und Ende. Bei laufenden Updates steht `to` auf `null`, bei geschätztem Ende `approximateEnd` auf `true`. Die zeitliche Nähe allein belegt keine Ursache.
+
 ## Fehlende Daten
 
 Ein Tag ohne Messung bleibt leer und ist nie ein Verlust. `missing` nennt jede Lücke mit ihrem Grund. `not_shared` heißt, dass die Vereinbarung mit dem Datenlieferanten Programme nicht einschließt. In der App siehst du diese Positionen trotzdem.
 
+Nutze `rankings_site_read` mit `view: results`, `measurements`, `measurement` oder `export`. Mit `rankings_site_run` brichst du eine Messung ab. Bereits gesendete Abfragen zählen weiter. Einen übernommenen Messwert oder eine Ansicht löschst du mit `rankings_site_delete` und `action: reading_delete` oder `view_delete`. Zum Wiederherstellen nutze `rankings_site_write` mit `action: reading_restore` oder `view_restore`.
+
 ## REST-Pfade
 
-Alle Pfade stehen unter `/api/v1/sites/{siteId}/rankings`.
+Die Pfade der Tabelle beginnen mit `/api/v1/sites/{siteId}/rankings`. Für die Kaufbestätigung gilt der angegebene vollständige Pfad.
 
-| Pfad                                                                                       | Inhalt                                                                        |
-| ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
-| `GET /summary`, `/timeline`, `/movers`, `/groups`, `/cannibalization`                      | Stand, Verlauf, Gewinner und Verlierer, Gruppen, konkurrierende Seiten        |
-| `GET` und `POST /keywords`, `GET`, `PATCH` und `DELETE /keywords/{keywordId}`              | Finden, beobachten, lesen, ändern und Beobachtung beenden                     |
-| `POST /keywords/bulk`                                                                      | Viele ändern                                                                  |
-| `GET /keywords/{keywordId}/history`, `/keywords/{keywordId}/serp`                          | Verlauf, gespeicherte Ergebnisseite eines Tages                               |
-| `GET /diagnosis`, `/suggestions`, `/heatmap`, `/scatter`                                   | Ursachen eines Verlusts, Ideen, Positionen nebeneinander und nach Suchvolumen |
-| `GET /competitors`, `/competitors/timeline`, `/competitors/overlap`, `/competitors/matrix` | Andere Websites in denselben Ergebnissen                                      |
-| `GET /serp-features`, `/serp-features/keywords`                                            | Elemente der Ergebnisseiten                                                   |
-| `POST /readings`, `DELETE /readings/{keywordId}` und `POST …/restore`                      | Ältere Messung übernehmen, Papierkorb und zurück                              |
-| `GET` und `POST /views`, `PATCH` und `DELETE /views/{viewId}` und `POST …/restore`         | Gespeicherte Ansichten                                                        |
-| `GET /measurements`, `/measurements/{runId}`, `POST …/cancel`                              | Läufe mit Fortschritt und Kosten                                              |
-| `POST /measurements/preview`                                                               | Preis einer Messung jetzt, danach bestätigt `POST /purchases`                 |
-| `GET /export`                                                                              | Eine Auswahl als Datei                                                        |
+| Pfad                                                                                       | Inhalt                                                                              |
+| ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| `GET /summary`, `/timeline`, `/movers`, `/groups`, `/cannibalization`                      | Stand, Verlauf, Gewinner und Verlierer, Gruppen, konkurrierende Seiten              |
+| `GET` und `POST /keywords`, `GET`, `PATCH` und `DELETE /keywords/{keywordId}`              | Finden, beobachten, lesen, ändern und Beobachtung beenden                           |
+| `POST /keywords/bulk`                                                                      | Viele ändern                                                                        |
+| `GET /keywords/{keywordId}/history`, `/keywords/{keywordId}/serp`                          | Verlauf, gespeicherte Ergebnisseite eines Tages                                     |
+| `GET /diagnosis`, `/suggestions`, `/heatmap`, `/scatter`                                   | Ursachen eines Verlusts, Ideen, Positionen nebeneinander und nach Suchvolumen       |
+| `GET /competitors`, `/competitors/timeline`, `/competitors/overlap`, `/competitors/matrix` | Andere Websites in denselben Ergebnissen                                            |
+| `GET /serp-features`, `/serp-features/keywords`                                            | Elemente der Ergebnisseiten                                                         |
+| `POST /readings`, `DELETE /readings/{keywordId}` und `POST …/restore`                      | Ältere Messung übernehmen, Papierkorb und zurück                                    |
+| `GET` und `POST /views`, `PATCH` und `DELETE /views/{viewId}` und `POST …/restore`         | Gespeicherte Ansichten                                                              |
+| `GET /measurements`, `/measurements/{runId}`, `POST …/cancel`                              | Läufe mit Fortschritt und Kosten                                                    |
+| `POST /measurements/preview`                                                               | Preis einer Messung jetzt, danach bestätigt `POST /api/v1/sites/{siteId}/purchases` |
+| `GET /export`                                                                              | Eine Auswahl als Datei                                                              |

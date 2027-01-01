@@ -12,7 +12,6 @@ import type { SetupData } from './setup-state.ts'
 import {
   sourceIcons,
   sourceNames,
-  sourcesName,
   supplyOf,
   takesPayments,
   type Supply,
@@ -51,6 +50,7 @@ function servicesFact(t: T, data: Services) {
 }
 function sourcesFact(t: T, supply: Supply) {
   const { all, connected, parts, ready, ways } = supply
+  if (all && !supply.offer.length) return t(supply.linked ? 'cnConnected' : 'fsPairChoice')
   if (all && !connected) return t('fsNotConnected')
   const open = parts.find((part) => !ready[part])
   if (open) return t(missing[open])
@@ -67,7 +67,17 @@ function sourcesArt(t: T, supply: Supply): Tile['art'] {
         {
           label: t('cnName'),
           short: t('fsConnectShort'),
-          text: t(offer.includes('mail') ? 'fsConnectParts' : 'fsConnectFew'),
+          text: t(
+            !offer.length
+              ? 'fsPairOnly'
+              : offer.includes('mail')
+                ? 'fsConnectParts'
+                : offer.includes('answers') && offer.includes('seo')
+                  ? 'fsConnectFew'
+                  : offer.includes('seo')
+                    ? 'fsSeo'
+                    : 'fsAi',
+          ),
           on: connected,
         },
       ],
@@ -163,7 +173,7 @@ export function useTiles(setup: SetupData, wish: Wish = {}): Tile[] {
   const way = registration.data?.chosen ?? registration.data?.way
   const enabled = modules.data?.enabled ?? []
   const all = inOrder(modules.data?.available ?? [])
-  const own = sources.data && supply && ownAccesses(sources.data, supply, way, enabled, setup.github.on)
+  const own = sources.data && supply && ownAccesses(sources.data, supply, enabled, setup.github.on)
   const site = data.sites[0]?.domain
   const tiles: (Tile | false)[] = [
     {
@@ -189,7 +199,7 @@ export function useTiles(setup: SetupData, wish: Wish = {}): Tile[] {
     takesPayments(mode ?? null, live) && paymentsTile(t, live?.provider),
     {
       id: 'sources',
-      label: t(supply ? sourcesName(supply) : 'fsSources'),
+      label: t('fsSources'),
       ready: !!supply?.parts.every((part) => supply.ready[part]),
       fact: supply ? sourcesFact(t, supply) : unknown(t, sources),
       art: supply ? sourcesArt(t, supply) : { kind: 'slots', items: [] },

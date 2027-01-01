@@ -5,7 +5,7 @@ import { Preferences, WebsiteDomain } from './settings.ts'
 import { reasonEnum } from './errors.ts'
 import { BatchOrders, BatchQuote, ConfirmBatch } from './keyword-orders.ts'
 import { KeywordSelection, PublicPage, Statistics } from './keywords.ts'
-import { DecimalAmount } from './order-money.ts'
+import { PurchaseLimit, DecimalAmount } from './order-money.ts'
 import { DataSupplier } from './supplier-names.ts'
 
 export { DataSupplier, supplierNames } from './supplier-names.ts'
@@ -93,6 +93,7 @@ export const KeywordDataQuote = z.strictObject({
   // The binding maximum of everything together in euro cents, whoever bills it.
   maximumCents: Cents,
   // Why the second supplier cannot be paid now. The first one is not affected by it.
+  limit: PurchaseLimit.nullable().optional(),
   blocked: z.literal('limit').nullable(),
   // What the tightest money limit still allows for the second supplier. Null: there is no limit.
   remainingCents: Cents.nullable(),
@@ -173,7 +174,7 @@ export const DomainDataQuote = DomainDataQuery.extend({
   parts: z.array(z.strictObject({ part: DomainPart, units: count })),
   second: SupplierOffer.omit({ keywords: true }).nullable(),
   maximumCents: Cents,
-  ...KeywordDataQuote.pick({ blocked: true, remainingCents: true }).shape,
+  ...KeywordDataQuote.pick({ blocked: true, remainingCents: true, limit: true }).shape,
 })
 export type DomainDataQuote = z.infer<typeof DomainDataQuote>
 export const ConfirmDomainData = ConfirmKeywordData.shape.second.unwrap().extend({
@@ -273,6 +274,8 @@ export const LinkDataQuoteRequest = z.strictObject({
 export const LinkDataQuote = SupplierOffer.omit({ keywords: true }).extend({
   supplier: z.literal('seranking'),
   ...LinkDataQuoteRequest.pick({ domain: true, limit: true }).shape,
+  // The numeric limit already names the number of rows.
+  purchase: z.strictObject({ limit: PurchaseLimit.nullable() }).optional(),
   // Maximum credits per part, in dispatch order.
   parts: z
     .array(z.strictObject({ part: LinkPart, units: count }))

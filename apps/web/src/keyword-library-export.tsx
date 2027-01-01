@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Button } from '@crawlfoundry/ui'
+import { ToolButton } from '@crawlfoundry/ui'
 import {
   largestPage,
   type Filter,
@@ -28,9 +28,7 @@ export function ExportButton(scope: { data: Library; filter: Filter; picked: Pic
   if (!scope.data.total) return null
   return (
     <>
-      <Button icon="download" onClick={() => setOpen(true)}>
-        {t('klExport')}
-      </Button>
+      <ToolButton icon="download" label={t('klExport')} onClick={() => setOpen(true)} />
       {open && <ExportKeywords {...scope} close={() => setOpen(false)} />}
     </>
   )
@@ -57,10 +55,10 @@ export function ExportKeywords({
   const area = useMemo(
     () =>
       keywordArea({
-        ...{ t, locale, domain: site.domain, town },
+        ...{ t, locale, domain: site.domain, town, eurPerUsd: site.eurPerUsd },
         suppliers: leading && { leading, picked: filter.supplier },
       }),
-    [t, locale, site.domain, town, leading, filter.supplier],
+    [t, locale, site.domain, site.eurPerUsd, town, leading, filter.supplier],
   )
   // Reads every page of one unchanged result. A change in between must not
   // drop or repeat a keyword, so it ends the export with a conflict.

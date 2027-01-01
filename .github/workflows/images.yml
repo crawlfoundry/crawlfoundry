@@ -20,12 +20,15 @@ env:
 
 jobs:
   publish:
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: >-
+      github.repository == 'crawlfoundry/crawlfoundry' && github.ref == 'refs/heads/main' &&
+      github.event.repository.default_branch == 'main' && github.event.repository.private == false
     # Protect this environment with a required reviewer.
     environment: published-images
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
+      actions: read
       contents: read
       packages: write
       # Keyless signatures and provenance name this workflow as their author.
@@ -33,7 +36,20 @@ jobs:
       attestations: write
     outputs:
       installer: ${{ steps.images.outputs.installer }}
+      app: ${{ steps.images.outputs.app }}
+      previous: ${{ steps.history.outputs.previous }}
     steps:
+      - name: Require a successful Verify run on this main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs?branch=main&head_sha=$GITHUB_SHA" |
+            jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+              first(.workflow_runs[] | select(
+                .head_sha == $sha and .head_branch == "main" and .head_repository.full_name == $repo and
+                (.event == "push" or .event == "workflow_dispatch")
+              )) | .status == "completed" and .conclusion == "success"'
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -55,7 +71,17 @@ jobs:
       - name: Refuse to replace a published version
         env:
           VERSION: ${{ inputs.version }}
-        run: node tools/check-unpublished.ts "$REGISTRY/crawlfoundry:$VERSION"
+        run: |
+          for name in crawlfoundry computer computer-package; do
+            node tools/check-unpublished.ts "$REGISTRY/$name:$VERSION"
+          done
+      - name: List published installer versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "orgs/$GITHUB_REPOSITORY_OWNER/packages/container/crawlfoundry/versions?per_page=100" \
+            --jq '.[] | .name as $digest | .metadata.container.tags[] |
+              select(test("^[0-9]+[.][0-9]+[.][0-9]+$")) | [., $digest] | @tsv' > "$RUNNER_TEMP/versions"
       - name: Build the package
         shell: bash
         run: |
@@ -67,19 +93,41 @@ jobs:
           corepack enable pnpm
           node tools/inspect-source.mjs
           corepack pnpm install --frozen-lockfile
-          corepack pnpm package
+          CF_IMAGE_VERSIONS="$RUNNER_TEMP/versions" corepack pnpm package
+      - name: Select verified installers for upgrade checks
+        id: history
+        run: |
+          previous=$(jq -ce '
+            [.predecessors[] | {key: .version, value: .publication.installer}] | from_entries |
+            select(.["0.0.5"] and .["0.0.6"])' dist/images/release.json)
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+      - name: Compare the PostgreSQL index with every signed predecessor before pushing
+        env:
+          VERSION: ${{ inputs.version }}
+        run: node tools/release-images.mjs --registry "$REGISTRY" --tag "$VERSION" --check-postgres
       - name: Build and push the images
         id: images
         env:
           VERSION: ${{ inputs.version }}
         run: |
           node tools/release-images.mjs --registry "$REGISTRY" --tag "$VERSION" --attest
+          for name in computer computer-package; do
+            grep -Ex "ghcr[.]io/crawlfoundry/$name@sha256:[0-9a-f]{64}" dist/published-images.txt
+          done
           cat dist/published-images.txt
           installer=$(head -n 1 dist/published-images.txt)
           echo "installer=$installer" >> "$GITHUB_OUTPUT"
+          echo "app=$(grep '^ghcr.io/crawlfoundry/app@sha256:' dist/published-images.txt)" >> "$GITHUB_OUTPUT"
           echo "digest=${installer#*@}" >> "$GITHUB_OUTPUT"
       - name: Sign every image
-        run: xargs -n 1 cosign sign --yes < dist/published-images.txt
+        run: |
+          xargs -n 1 cosign sign --yes < dist/published-images.txt
+          grep -E '/computer(-package)?@sha256:' dist/published-images.txt |
+            while read -r image; do
+              cosign verify "$image" \
+                --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/images.yml@$GITHUB_REF" \
+                --certificate-oidc-issuer https://token.actions.githubusercontent.com
+            done
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.REGISTRY }}/crawlfoundry
@@ -92,12 +140,16 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        source: [fresh, '0.0.5', '0.0.6']
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
       packages: read
     env:
       INSTALLER: ${{ needs.publish.outputs.installer }}
+      PREVIOUS: ${{ fromJSON(needs.publish.outputs.previous)[matrix.source] }}
+      SOURCE: ${{ matrix.source }}
+      VERSION: ${{ inputs.version }}
     steps:
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -110,16 +162,107 @@ jobs:
           cosign verify "$INSTALLER"
           --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/images.yml@$GITHUB_REF"
           --certificate-oidc-issuer https://token.actions.githubusercontent.com
-      - name: Install, restart and remove
+      - name: Install, update, restart and remove
         run: |
+          set -euo pipefail
           # New packages are private until the owner changes their visibility.
           cf() {
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-              -v "$HOME/.docker/config.json:/root/.docker/config.json:ro" "$INSTALLER" "$@"
+              -v "$HOME/.docker/config.json:/root/.docker/config.json:ro" "$image" "$@"
           }
+          origin=http://127.0.0.1:3100
+          image=$INSTALLER
+          if [[ "$SOURCE" != fresh ]]; then
+            image=${PREVIOUS:?}
+            cosign verify "$image" \
+              --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/images.yml@$GITHUB_REF" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          fi
           cf install > /dev/null
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3100/)" = 200
+          if [[ "$SOURCE" != fresh ]]; then
+            curl -fsS "$origin/api/v1/capabilities" | jq -e --arg v "$SOURCE" '.setup and .release == $v'
+            cf code | jq -Rc --arg password "$(openssl rand -hex 24)" '
+              {code: ., email: "owner@example.org", organization: "Upgrade", language: "de", password: $password}' |
+              curl -fsS -o /dev/null -H "Origin: $origin" -H "Content-Type: application/json" \
+                -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" --data-binary @- "$origin/api/v1/setup"
+            image=$INSTALLER
+            cf update --lang de
+            cf status | jq -e --arg v "$VERSION" '.version == $v and .database.installed and .backup == "verified"'
+          fi
           cf stop
           cf start
           curl -fsS http://127.0.0.1:3100/health
+          curl -fsS "$origin/api/v1/capabilities" | jq -e --arg v "$VERSION" --arg source "$SOURCE" \
+            '.release == $v and .setup == ($source == "fresh")'
           cf remove --confirm
+
+  windows:
+    needs: [publish, install]
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Build and check the Windows installer
+        env:
+          CF_INSTALLER: ${{ needs.publish.outputs.installer }}
+          CF_APP: ${{ needs.publish.outputs.app }}
+          CF_VERSION: ${{ inputs.version }}
+        run: ./tools/quickstart/build-windows.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quickstart-${{ github.run_attempt }}
+          path: |
+            .agent-work/staging/quickstart/CrawlFoundry-Setup.exe
+            .agent-work/staging/quickstart/linux.sh
+          include-hidden-files: true
+          if-no-files-found: error
+
+  installers:
+    needs: windows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check Linux and macOS and prepare downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node --test tools/quickstart/linux.test.mjs
+          gh run download "$GITHUB_RUN_ID" -n "quickstart-$GITHUB_RUN_ATTEMPT" -D downloads
+          cd downloads
+          bash -n linux.sh
+          install -m 755 linux.sh CrawlFoundry.command
+          zip -X CrawlFoundry-macOS.zip CrawlFoundry.command
+          sha256sum CrawlFoundry-Setup.exe CrawlFoundry-macOS.zip linux.sh > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            downloads/CrawlFoundry-Setup.exe
+            downloads/CrawlFoundry-macOS.zip
+            downloads/linux.sh
+            downloads/SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installers-${{ inputs.version }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            downloads/CrawlFoundry-Setup.exe
+            downloads/CrawlFoundry-macOS.zip
+            downloads/linux.sh
+            downloads/SHA256SUMS

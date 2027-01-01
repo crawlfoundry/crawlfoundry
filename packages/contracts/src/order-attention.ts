@@ -67,6 +67,8 @@ export const AttentionRanking = z.strictObject({
   ...place,
   request: QuoteRequest,
   phrases: z.array(z.string().max(180)).min(1).max(100),
+  // How many keywords the order had. What is not missing is there.
+  ordered: count.optional(),
 })
 export type AttentionRanking = z.infer<typeof AttentionRanking>
 export const AttentionCrawl = z.strictObject({
@@ -85,7 +87,9 @@ export const AttentionGroup = z.strictObject({
   running: count,
   done: count,
   // What the failed orders cost. Null while an amount is still being clarified.
-  charged: z.strictObject({ cents: count, usd: DecimalAmount }).nullable(),
+  // The dollars of an own supplier account carry their euros at the rate of each order,
+  // unless one of the orders has no rate.
+  charged: z.strictObject({ cents: count, usd: DecimalAmount, usdCents: count.optional() }).nullable(),
 })
 export type AttentionGroup = z.infer<typeof AttentionGroup>
 export const AttentionQuery = OrderQuery.pick({ view: true, workspaceId: true, organizationId: true })

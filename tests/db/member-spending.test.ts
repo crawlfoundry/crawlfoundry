@@ -12,9 +12,10 @@ import {
   startAudit,
 } from '@crawlfoundry/core'
 import { productionSupplier } from '@crawlfoundry/core/market-supplier-secret'
-import { organizations, type Principal } from '@crawlfoundry/database'
+import { listScopes, organizations, type Principal } from '@crawlfoundry/database'
 import { euro, setup, standard, type TestSystem } from '../setup.ts'
 import { beforeMigration } from './before-migration.ts'
+import { change as closeTarget } from './closure-fixture.ts'
 
 type Person = Extract<Principal, { kind: 'session' }>
 const euros = (n: number) => ({ mode: 'limited' as const, maximumCents: n * 100 })
@@ -74,6 +75,128 @@ function people(t: TestSystem) {
   return { service, requests, session, change, allow, mine, team, spendingEvents, invite, join, buy }
 }
 const refused = (code: Fault['code']) => (e: unknown) => e instanceof Fault && e.code === code
+
+await test('archiving between invitation preview and registration pauses the same link', async () => {
+  await using t = await setup()
+  const { owner, org } = t.fixture
+  const p = people(t)
+  const sent = await p.change(owner, {
+    action: 'invite',
+    email: 'archive@demo.example',
+    permission: admin,
+  })
+  const token = sent.invitation!.token
+  const target = { kind: 'organization', target: org }
+  await assert.rejects(
+    p.service.register({ token, name: 'Archive', password: 'ein langes Passwort' }, async () => {
+      await closeTarget(t, owner, org, { ...target, action: 'archive' })
+      return '0'.repeat(64)
+    }),
+    refused('not_found'),
+  )
+  await assert.rejects(p.service.preview(undefined, token), refused('not_found'))
+  await closeTarget(t, owner, org, { ...target, action: 'restore' })
+  await p.join(token, 'Archive')
+  await assert.rejects(p.service.preview(undefined, token), refused('not_found'))
+})
+
+await test('deleting a client removes only that client and its sites from invitations', async () => {
+  await using t = await setup()
+  const { owner, org, a, b, customerA, customerB } = t.fixture
+  const p = people(t)
+  await t.admin.query("UPDATE app.customer SET name='Garden' WHERE id=$1", [customerA])
+  await t.admin.query("UPDATE app.customer SET name='Bikes' WHERE id=$1", [customerB])
+  const invite = async (scope: 'site' | 'customer', targets: string[]) => {
+    const sent = await p.change(owner, {
+      action: 'invite',
+      email: scope + targets.length + '@demo.example',
+      permission: { role: 'member', level: 'read', scope, targets, billing: false },
+    })
+    return sent.invitation!.token
+  }
+  const single = [await invite('site', [a]), await invite('customer', [customerA])]
+  const mixed = [await invite('site', [a, b]), await invite('customer', [customerB, customerA])]
+  const links = [...single, ...mixed]
+  const before = (await p.team(owner)).invitations
+  const target = { kind: 'customer', target: customerA }
+  await closeTarget(t, owner, org, { ...target, action: 'archive' })
+  for (const link of links)
+    await assert.rejects(p.service.preview(undefined, link), refused('not_found'))
+  await closeTarget(t, owner, org, { ...target, action: 'restore' })
+  for (const link of links) assert.equal((await p.service.preview(undefined, link)).mode, 'guest')
+  const deleted = await closeTarget(t, owner, org, {
+    ...target,
+    action: 'delete',
+    confirm: 'Garden',
+    withSites: true,
+  })
+  assert.equal(deleted?.action, 'delete')
+  const remaining = before
+    .filter((i) => i.permission.targets.length === 2)
+    .map((i) => ({
+      ...i,
+      permission: { ...i.permission, targets: [i.permission.scope === 'site' ? b : customerB] },
+    }))
+  assert.deepEqual((await p.team(owner)).invitations, remaining)
+  for (const link of mixed) assert.equal((await p.service.preview(undefined, link)).mode, 'guest')
+  await assert.rejects(
+    p.change(owner, {
+      action: 'invite',
+      email: 'later@demo.example',
+      permission: {
+        role: 'member',
+        level: 'read',
+        scope: 'customer',
+        targets: [customerA],
+        billing: false,
+      },
+    }),
+    { code: 'forbidden' },
+  )
+  const restored = await closeTarget(t, owner, org, { ...target, action: 'restore' })
+  assert.equal(restored?.action, 'restore')
+  assert.deepEqual((await p.team(owner)).invitations, remaining)
+  for (const link of single)
+    await assert.rejects(p.service.preview(undefined, link), refused('not_found'))
+  for (const link of mixed) {
+    const member = await p.join(link, 'Guest')
+    const sites = await t.app.read(member, (tx) => listScopes(tx))
+    assert.deepEqual(
+      sites.map((s) => s.site),
+      [b],
+    )
+    await assert.rejects(p.service.preview(undefined, link), refused('not_found'))
+  }
+})
+
+await test('only closure narrows an invitation and preserves its code requirement', async () => {
+  await using t = await setup()
+  const { rows } = await t.admin.query(
+    `SELECT rolname FROM pg_roles WHERE rolname IN ('cf_app','cf_worker','cf_auth','cf_agent')
+     AND (has_column_privilege(oid,'app.invitation','permission','UPDATE')
+       OR has_function_privilege(oid,'app.remove_invitation_target(uuid,text,uuid)','EXECUTE'))`,
+  )
+  assert.deepEqual(rows, [])
+  const { owner, org, a, b } = t.fixture
+  const p = people(t)
+  const { invitation } = await p.change(owner, {
+    action: 'invite',
+    email: 'code@demo.example',
+    permission: { role: 'member', level: 'read', scope: 'site', targets: [b, a], billing: false },
+  })
+  assert.ok(invitation)
+  // A link issued before Connect was disconnected still requires a code.
+  await t.admin.query('UPDATE app.invitation SET requires_code=true WHERE organization_id=$1', [org])
+  await closeTarget(t, owner, org, {
+    action: 'delete',
+    kind: 'site',
+    target: a,
+    confirm: 'garten.example',
+  })
+  assert.deepEqual((await p.team(owner)).invitations[0]?.permission.targets, [b])
+  assert.equal((await p.service.preview(undefined, invitation.token)).mode, 'guest')
+  await assert.rejects(p.join(invitation.token, 'Guest'), refused('not_found'))
+})
 
 await test('new members may not spend until someone with the right allows it', async () => {
   await using t = await setup({ price: 100 })

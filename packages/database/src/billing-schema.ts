@@ -13,7 +13,7 @@ import {
   check,
   foreignKey,
 } from 'drizzle-orm/pg-core'
-import { billing, organization, money, millis, organizations, users } from './tenant-schema.ts'
+import { app, billing, organization, money, millis, organizations, users } from './tenant-schema.ts'
 
 export const wallets = billing
   .table(
@@ -84,7 +84,7 @@ export const ledgerEvents = billing
       ),
       check(
         'ledger_event_source',
-        sql`(${t.source} is null)=(${t.sourceId} is null) and ${t.source} in ('brief','audit','keyword','connect','market','visibility','agent','discovery','area','local_volume') and (${t.kind} in ('reserve','capture','return'))=(${t.source} is not null)`,
+        sql`(${t.source} is null)=(${t.sourceId} is null) and ${t.source} in ('chat','brief','audit','keyword','connect','market','visibility','agent','discovery','area','local_volume') and (${t.kind} in ('reserve','capture','return'))=(${t.source} is not null)`,
       ),
       check(
         'ledger_event_grant',
@@ -175,8 +175,10 @@ export const limits = billing.table(
     unit: text().notNull(),
     period: text().notNull(),
     maximum: integer().notNull(),
+    setBy: text('set_by'),
   },
   (t) => [
+    check('budget_set_by', sql`${t.setBy} in ('admin','manager')`),
     unique().on(t.kind, t.subject, t.unit, t.period),
     check('budget_unit', sql`${t.unit} in ('cents','jobs','pages')`),
     check('budget_period', sql`${t.period} in ('daily','monthly','lifetime','parallel')`),
@@ -187,6 +189,44 @@ export const limits = billing.table(
     ),
   ],
 )
+export const budgetCeilings = billing
+  .table(
+    'budget_ceiling',
+    {
+      organizationId: organization(),
+      kind: text().notNull(),
+      target: uuid().notNull(),
+      ceilingCents: integer('ceiling_cents').notNull(),
+      setBy: text('set_by'),
+      updatedAt: millis('updated_at').notNull(),
+    },
+    (t) => [
+      primaryKey({ columns: [t.organizationId, t.kind, t.target] }),
+      check('ceiling_kind', sql`${t.kind} in ('customer','workspace')`),
+      check('ceiling_amount', sql`${t.ceilingCents} between 0 and 2147483646`),
+    ],
+  )
+  .enableRLS()
+export const budgetDelegates = app
+  .table(
+    'budget_delegate',
+    {
+      organizationId: organization(),
+      userId: text('user_id').notNull(),
+      incarnation: uuid().notNull(),
+      workspaceId: uuid('workspace_id').notNull(),
+      grantedBy: text('granted_by'),
+      createdAt: millis('created_at').notNull(),
+    },
+    (t) => [
+      primaryKey({
+        name: 'budget_delegate_pk',
+        columns: [t.organizationId, t.userId, t.incarnation, t.workspaceId],
+      }),
+    ],
+  )
+  .enableRLS()
+
 export const counters = billing
   .table(
     'counter',
@@ -249,6 +289,11 @@ export const checkouts = billing
       refundApprovedAt: millis('refund_approved_at'),
       method: text(),
       businessAt: millis('business_at'),
+      returnPath: text('return_path'),
+      returnLink: uuid('return_link'),
+      providerState: text('provider_state'),
+      creditSnapshot: jsonb('credit_snapshot'),
+      celebratedAt: millis('celebrated_at'),
     },
     (t) => [
       unique('checkout_session').on(t.accountId, t.session),

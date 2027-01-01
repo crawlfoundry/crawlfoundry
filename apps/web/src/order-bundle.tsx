@@ -3,9 +3,11 @@ import { Button, Dialog } from '@crawlfoundry/ui'
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import type { BundleOrder } from '@crawlfoundry/contracts/orders'
 import { displayDate, usePage } from './context.ts'
+import { Paged } from './paged.tsx'
 import { MarketLink } from './provider-link.tsx'
 import { useFailureLabel } from './failure-reasons.ts'
 import { BuyReports, useAttention } from './order-attention.tsx'
+import { Balance } from './order-missing.tsx'
 import {
   OrderCost,
   OrderDetails,
@@ -31,6 +33,9 @@ export function BundleDetails({
   const [selected, choose] = useState<SingleOrder>()
   const { report } = useAttention({ workspaceId: order.workspaceId })
   const { domain, delivered, ordered, parts } = order.detail
+  const { chargedCents, actualUsd } = order.detail
+  const charged = !!chargedCents || (!!actualUsd && /[1-9]/.test(actualUsd))
+  const running = parts.filter((part) => part.status === 'queued' || part.status === 'checking').length
   const reports = (report?.groups ?? []).flatMap((group) =>
     group.reports.filter((item) => item.bundle?.id === order.operationId),
   )
@@ -56,10 +61,12 @@ export function BundleDetails({
       closeLabel={t('close')}
     >
       <div className="stack">
-        <div className="feature-row split">
-          <strong>{t('odBundleDone', { done: delivered, total: ordered })}</strong>
-          <OrderCost order={order} />
-        </div>
+        <Balance
+          title={t('odBundleDone', { done: delivered, total: ordered })}
+          done={delivered}
+          running={running}
+          total={ordered}
+        />
         {[...reasons].map(
           ([reason, items]) =>
             reason && (
@@ -68,29 +75,54 @@ export function BundleDetails({
               </p>
             ),
         )}
-        <dl className="confirmation">
-          {parts.map((part) => (
-            <div key={part.operationId}>
-              <dt>
-                <Button variant="link" onClick={() => choose(part)}>
-                  {[
-                    orderTitle(part, t),
-                    !domain && part.detail.domain,
-                    part.detail.report?.rival && t('mrGapFor', { rival: part.detail.report.rival }),
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </Button>
-              </dt>
-              <dd>{t(orderStatusLabel(part.status))}</dd>
-            </div>
-          ))}
-        </dl>
+        <Paged items={parts} most={12}>
+          {(shown) => (
+            <ul className="om-list">
+              {shown.map((part) => (
+                <li key={part.operationId}>
+                  <Button variant="link" onClick={() => choose(part)}>
+                    {[
+                      orderTitle(part, t),
+                      !domain && part.detail.domain,
+                      part.detail.report?.rival && t('mrGapFor', { rival: part.detail.report.rival }),
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Button>
+                  <span
+                    data-tone={
+                      part.status === 'completed'
+                        ? 'good'
+                        : part.status === 'failed'
+                          ? 'warn'
+                          : undefined
+                    }
+                  >
+                    {t(orderStatusLabel(part.status))}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Paged>
         <p className="sub">
           {t('odCreated')} {displayDate(order.createdAt, locale)}
+          {!open && (
+            <>
+              {' · '}
+              <OrderCost order={order} />
+            </>
+          )}
         </p>
         {/* Stays while the ordered parts run, so it can close the dialog itself. */}
-        {reports.length > 0 && <BuyReports group={{ open, reports }} close={close} />}
+        {reports.length > 0 && (
+          <BuyReports
+            group={{ open, reports }}
+            before={<OrderCost order={order} />}
+            charged={charged}
+            close={close}
+          />
+        )}
       </div>
     </Dialog>
   )

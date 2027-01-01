@@ -1,0 +1,115 @@
+/* The switch between assistants and own models. Its row keeps its height with and without a payer. */
+.om-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-height: 36px;
+}
+.om-payer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sub);
+  font-size: 13.5px;
+}
+.om-payer strong {
+  color: var(--fg);
+  font-weight: 560;
+}
+.om-payer svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+/* Both rows of tiles are equally high, so nothing below moves when they change places. */
+.om-who + .dc-tiles,
+.om-wait {
+  min-height: 92px;
+}
+.om-who + .dc-tiles .dc-tile {
+  align-content: start;
+}
+/* A few models fill the row, a long list wraps. */
+.dc-tiles.asked {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+}
+.dc-tiles.asked :is(strong, .sub) {
+  overflow-wrap: anywhere;
+}
+/* The words on the button change with the choice, its width does not. */
+.dc-lead.steady > .btn {
+  justify-content: center;
+  min-width: 14rem;
+}
+.om-box {
+  display: grid;
+  gap: 12px;
+  padding: 13px 14px;
+  border: 1px dashed var(--line);
+  border-radius: 11px;
+}
+.om-box p {
+  margin: 2px 0 0;
+  color: var(--sub);
+  font-size: 13.5px;
+}
+.om-ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 8px;
+}
+.om-ways > .btn.row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 11px;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+.om-ways > .btn.row:hover {
+  border-color: var(--teal);
+}
+.om-ways :is(strong, small) {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.om-ways strong {
+  font-weight: 560;
+}
+.om-ways small {
+  color: var(--sub);
+  font-size: 13px;
+}
+.om-ways svg {
+  width: 17px;
+  height: 17px;
+  color: var(--sub);
+}
+.dc-table td.om-model {
+  width: 60%;
+  overflow-wrap: anywhere;
+}
+.om-model .sub {
+  display: block;
+}
+@media (max-width: 800px) {
+  .dc-lead.steady > .btn {
+    min-width: 0;
+  }
+  .om-who .segment {
+    width: 100%;
+  }
+  .om-who .segment .btn {
+    flex: 1 1 0;
+  }
+}

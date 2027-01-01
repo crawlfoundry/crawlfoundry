@@ -83,13 +83,14 @@ export function statusOf(item: TaskItem): TaskStatus {
 }
 export function rowOf(item: TaskItem): TaskRow {
   const title = item.goal ?? item.title
+  const group = item.source === 'audit' && item.pages.length > 1
   return {
     id: item.packageId,
     number: item.number,
-    title: title && short(title, 160),
+    title: title && !group ? short(title, 160) : title,
     subject: item.subject && item.subject !== title ? short(item.subject, 160) : null,
     source: item.source,
-    pages: item.pages.slice(0, 3),
+    pages: item.pages.slice(0, group ? 5 : 3),
     by: item.requester.kind === 'user' ? 'person' : item.requester.kind,
     priority: item.priority,
     status: statusOf(item),
@@ -129,17 +130,27 @@ const factText = (part: unknown) => (typeof part === 'string' ? part : JSON.stri
 function evidenceOf(task: AnyTask | null) {
   if (!task || !('workspaceId' in task)) return { finding: null, recheck: null }
   const { before, after } = task
+  const group = before.state === 'retained' && 'group' in before ? before.group : undefined
   return {
     finding:
       before.state === 'retained' && before.snapshot
-        ? { checkedAt: instant(before.checkedAt), facts: factsOf(before.snapshot) }
+        ? {
+            checkedAt: instant(before.checkedAt),
+            facts: {
+              ...factsOf(before.snapshot),
+              ...(group && { pageCount: group.pageCount }),
+            },
+          }
         : null,
     recheck:
       after?.state === 'retained'
         ? {
             checkedAt: instant(after.checkedAt),
             outcome: after.outcome,
-            facts: after.snapshot ? factsOf(after.snapshot) : {},
+            facts: {
+              ...(after.snapshot && factsOf(after.snapshot)),
+              ...(group?.remaining !== undefined && { remaining: group.remaining }),
+            },
           }
         : null,
   }
@@ -198,7 +209,7 @@ export const resultOf = (result: TaskResult, own: string | undefined): Result =>
   approvedAt: time(result.approvedAt),
   mine: result.actor === `proposer:${own}`,
 })
-export const runOf = (run: AgentRun): Run => ({
+export const runOf = (run: AgentRun, payer: boolean): Run => ({
   id: run.runId,
   task: run.packageId,
   agent: run.agentId,
@@ -207,8 +218,8 @@ export const runOf = (run: AgentRun): Run => ({
   model: run.model,
   failure: run.failure,
   ...(run.reason && { reason: run.reason }),
-  maximum: euro(run.maximumCents),
-  charged: euro(run.chargedCents),
+  maximum: payer ? euro(run.maximumCents) : null,
+  charged: payer ? euro(run.chargedCents) : null,
   createdAt: instant(run.createdAt),
   finishedAt: time(run.finishedAt),
 })
@@ -230,6 +241,10 @@ export const afterLive = (open: readonly UnreportedChange[], id: string): AfterL
 export function briefOf(reading: TaskReading, own: string | undefined, next: AfterLive): TaskBrief {
   const { item, detail, company, claim } = reading
   const { summary, dismissal, order } = detail
+  const examples = reading.evidence
+    .filter(({ source, ref }) => source === 'site_audit' && ref.startsWith('review:'))
+    .map(({ value }) => value)
+    .join(', ')
   const [result] = detail.results
   const names = namesOf(detail)
   const said = (list: WorkBrief['userInstructions']) =>
@@ -237,7 +252,9 @@ export function briefOf(reading: TaskReading, own: string | undefined, next: Aft
   return {
     task: rowOf(item),
     goal: summary?.goal ?? reading.fix,
-    rationale: summary?.rationale ?? null,
+    rationale: examples
+      ? [summary?.rationale, examples].filter(Boolean).join(' ')
+      : (summary?.rationale ?? null),
     ...evidenceOf(reading.finding),
     evidence: reading.evidence.map(({ label, value, url, observedAt }) => ({
       label,

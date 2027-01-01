@@ -9,7 +9,7 @@ import { PolarGuide } from './payment-guide-polar.tsx'
 import { StripeGuide } from './payment-guide-stripe.tsx'
 import { SellerGuide } from './seller-setup.tsx'
 import { ownAccesses, type OwnAccess } from './setup-accesses.ts'
-import { mailRole, supplyOf } from './setup-supply.ts'
+import { supplyOf } from './setup-supply.ts'
 import type { PaymentSetupWord } from './setup-words.ts'
 import { sourceNames } from './top-up.tsx'
 
@@ -20,14 +20,12 @@ export function ProvidersPage() {
   const { setup, wish } = useFlow()
   const app = usePictureApp()
   const { window, show } = useWindows()
-  const { sources: query, connect, registration, modules, github } = setup
+  const { sources: query, connect, modules, github } = setup
   const sources = query.data
-  const way = registration.data?.chosen ?? registration.data?.way
   const supply = sources && supplyOf(sources, connect.view, wish)
   const rows =
-    sources && supply ? ownAccesses(sources, supply, way, modules.data?.enabled ?? [], github.on) : []
+    sources && supply ? ownAccesses(sources, supply, modules.data?.enabled ?? [], github.on) : []
   const has = (id: OwnAccess['id']) => rows.some((row) => row.id === id && row.on)
-  const role = supply && mailRole(supply, way)
   const panels: PicturePanel[] = [
     { label: t('fsGoogleClicks'), icon: 'search', art: 'searches', state: state(has('google')) },
     { label: t('fsBingClicks'), icon: 'globe', art: 'bing', state: state(has('bing')) },
@@ -42,15 +40,7 @@ export function ProvidersPage() {
           } as const,
         ]
       : []),
-    role
-      ? {
-          label: t('fsMails'),
-          icon: 'mail',
-          art: 'mails',
-          state: state(has('mail')),
-          mails: [t('fsMailInvitation'), t(role === 'extra' ? 'fsMailPassword' : 'fsMailCode')],
-        }
-      : { label: t('monitoring'), icon: 'activity', art: 'visits', state: state(has('google')) },
+    { label: t('monitoring'), icon: 'activity', art: 'visits', state: state(has('google')) },
   ]
   return (
     <Stage
@@ -66,13 +56,12 @@ export function ProvidersPage() {
         <Loading label={t('loading')} />
       ) : (
         <SetupLinks
-          rows={rows.map(({ id, icon, label, text, on, small }) => ({
+          rows={rows.map(({ id, icon, label, text, on }) => ({
             id,
             icon,
             label: t(label),
             text: t(on ? 'cnConnected' : text),
             on,
-            ...(small && { small }),
             action: (
               <Button
                 variant={on ? 'ghost' : 'plain'}

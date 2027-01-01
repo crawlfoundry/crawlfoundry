@@ -79,8 +79,8 @@ await test('one schedule for all questions and providers', async () => {
     .locator('.kv-foot')
     .getByRole('button', { name: /^Nachholen\s*höchstens [\d,]+\s€$/u, disabled: false })
   // Between the price and the consent the limit was used up elsewhere. Nothing was ordered, so the
-  // reason stands in a window of its own, and the button asks for a new price with the next click.
-  async function refused() {
+  // reason stays in the open window, and the next click asks for a new price.
+  async function refused(inWindow = false) {
     const address = '**/visibility-runs'
     let last: unknown
     await page.route(address, async (route) => {
@@ -96,9 +96,18 @@ await test('one schedule for all questions and providers', async () => {
       last = await response.json()
       return route.fulfill({ response })
     })
-    await again.click()
+    if (inWindow) await dialog.getByRole('button', { name: /^Nachholen/u }).click()
+    else await again.click()
     await dialog.getByText('Das konfigurierte Tages- oder Monatslimit verhindert diesen Kauf.').waitFor()
-    await both('vs-retry-refused')
+    if (inWindow) {
+      await dialog
+        .getByRole('alert')
+        .filter({ hasText: /^Nicht gestartet$/ })
+        .waitFor()
+      assert.equal(await dialog.count(), 1)
+      await accept('Verstanden')
+      await dialog.getByText('Fehlende Antworten kosten nichts.').waitFor()
+    } else await both('vs-retry-refused')
     // The page also reads on its own. An answer on its way ends first, or two sides would send it.
     await page.unrouteAll({ behavior: 'wait' })
     await page.keyboard.press('Escape')
@@ -186,6 +195,9 @@ await test('one schedule for all questions and providers', async () => {
   await again.waitFor()
   await both('vs-retry')
   await refused()
+  await runs()
+  await dialog.locator('.kv-run').getByRole('button').first().click()
+  await refused(true)
   // Without enough balance nothing is ordered either, and the window leads to the top-up.
   await page.route('**/visibility-runs', async (route) => {
     const response = await route.fetch()

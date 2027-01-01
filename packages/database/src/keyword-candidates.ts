@@ -4,7 +4,7 @@ import { z } from 'zod'
 import type { BulkFilter, Keyword, KeywordId } from '@crawlfoundry/contracts/keywords'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
-import { buildFilter, recent, recentCtes, volume } from './keyword-library.ts'
+import { buildFilter, recent, recentCtes, roomy, volume } from './keyword-library.ts'
 
 // Each text once, the most searched in the country first. fits: same country and language.
 export async function volumeCandidates(
@@ -13,6 +13,7 @@ export async function volumeCandidates(
   chosen: { ids: KeywordId[] } | { filter: BulkFilter },
   { market, language }: Pick<Keyword, 'market' | 'language'>,
 ) {
+  await roomy(tx)
   const filter = 'filter' in chosen ? chosen.filter : {}
   const picked =
     'filter' in chosen

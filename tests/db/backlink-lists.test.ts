@@ -3,15 +3,19 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import type { BacklinkTableQuery } from '@crawlfoundry/contracts/backlinks'
+import {
+  BacklinkTable,
+  sameBacklinkList,
+  type BacklinkTableQuery,
+} from '@crawlfoundry/contracts/backlinks'
 import { windowEnding } from '@crawlfoundry/contracts/monitoring'
-import { policy } from '@crawlfoundry/core'
+import { exportService, exportSources, policy } from '@crawlfoundry/core'
 import { backlinkService } from '@crawlfoundry/core/backlinks'
 import { competitorInsightService } from '@crawlfoundry/core/competitor-insights'
 import { domainProfileService } from '@crawlfoundry/core/domain-profile'
 import { linkCheckService } from '@crawlfoundry/core/link-checks'
 import { linkInsightService } from '@crawlfoundry/core/link-insights'
-import { openDatabase, work } from '@crawlfoundry/database'
+import { openDatabase, work, type Database } from '@crawlfoundry/database'
 import { agentServer, toQuery } from '../agent.ts'
 import { setup, type TestSystem } from '../setup.ts'
 import { connectSearch } from './index-fixture.ts'
@@ -150,6 +154,72 @@ await test('stored clicks use only the current website and the selected period',
   await assert.rejects(service.view(owner, a, { ...query, domain: 'fremd.example' }), {
     code: 'invalid_request',
   })
+})
+
+await test('two deliveries of equal length on the same day never form one file', async () => {
+  await using t = await setup()
+  const read = reader(t)
+  const delivery = (source: string) =>
+    list(
+      t,
+      1,
+      Array.from({ length: 12 }, (_, i) => link(source + '.example/' + i)),
+    )
+  await delivery('eins')
+  const first = await read({ size: 10 })
+  const second = await read({ size: 10, page: 2 })
+  assert.equal(second.rows.length, 2)
+  assert.ok(sameBacklinkList(first, second))
+  await delivery('zwei')
+  const next = await read({ size: 10, page: 2 })
+  assert.ok(next.rows[0]?.from.includes('zwei.example'))
+  assert.deepEqual([next.date, next.total], [first.date, first.total])
+  assert.notEqual(next.listId, first.listId)
+  assert.equal(sameBacklinkList(first, next), false)
+})
+
+await test('replacing the extra links after the last part stops the backlink file', async () => {
+  await using t = await setup()
+  const { owner, a } = t.fixture
+  const delivery = randomUUID()
+  for (let page = 1; page <= 11; page++) {
+    const rows = Array.from({ length: 100 }, (_, i) => link(`list-${page}.example/${i}`))
+    const { id } = await list(t, 1, rows, { total: 3000 })
+    await t.admin.query('UPDATE data.domain_observation SET delivery=$2,page=$3 WHERE document_id=$1', [
+      id,
+      delivery,
+      page,
+    ])
+  }
+  const extra = (path: string) =>
+    list(t, 1, [link('extra.example/' + path)], { linkScope: 'extra.example' })
+  await extra('old')
+  let replace = false
+  const sources: string[] = []
+  const db: Database = {
+    ...t.app,
+    read: async (actor, run) => {
+      const value = await t.app.read(actor, run)
+      const page = BacklinkTable.safeParse(value).data
+      if (page?.table === 'links') {
+        const from = page.rows[0]?.from ?? ''
+        sources.push(from)
+        replace = from.startsWith('https://list-11.example/')
+      }
+      if (replace && value && typeof value === 'object' && 'allowed' in value) {
+        replace = false
+        await extra('new')
+      }
+      return value
+    },
+  }
+  const files = exportService(t.app, exportSources(db))
+  const input = { kind: 'backlinks.links', filter: { domain, span: 30 } }
+  await assert.rejects(files.create(owner, a, input), { code: 'conflict' })
+  assert.match(sources.at(-2) ?? '', /^https:\/\/list-11\.example\//)
+  assert.equal(sources.at(-1), 'https://extra.example/new')
+  const retry = exportService(t.app, exportSources(t.app))
+  assert.equal((await retry.create(owner, a, input)).rows, 1101)
 })
 
 await test('a selection of links neither hides nor invents a loss', async () => {
@@ -359,6 +429,16 @@ await test('the filters count ten pages of a thousand links quickly', async () =
   assert.equal((await read({ to: 'https://garten.example/3' })).total, 1000)
   const took = performance.now() - started
   assert.ok(took < 6000, `three filters took ${took.toFixed()} ms`)
+  const { id } = await list(t, 1, [link('more.example/last')], { total: 12_000 })
+  await t.admin.query('UPDATE data.domain_observation SET delivery=$2,page=11 WHERE document_id=$1', [
+    id,
+    delivery,
+  ])
+  const head = await read()
+  assert.equal(head.excerpt?.parts, 11)
+  assert.ok(sameBacklinkList(head, await read({ part: 11 })))
+  await list(t, 0, [link('more.example/new')], { linkScope: 'more.example' })
+  assert.equal(sameBacklinkList(head, await read({ rest: 1 })), false)
 })
 
 await test('the links of one domain say how much of them is saved', async () => {

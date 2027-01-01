@@ -57,8 +57,8 @@ export const connectMessages = {
     'Two installations use the same connection',
   ],
   cnCopiedText: [
-    'Neue Käufe sind angehalten. Soll diese Installation weiterlaufen, verbinde sie neu.',
-    'New purchases are paused. If this installation should keep running, connect it again.',
+    'Käufe und E-Mails über Connect sind angehalten. Beende die Kopie und verbinde diese Installation neu, damit du wieder Codes erhältst.',
+    'Purchases and email via Connect are paused. Stop the copy and reconnect this installation to receive codes again.',
   ],
   cnPausedText: [
     'Das zahlende Konto hat neue Käufe angehalten und kann sie wieder freigeben. Die Besuchermessung über Connect und der Abruf von Berichten bleiben möglich.',
@@ -131,6 +131,13 @@ export const connectMessages = {
     'Messung und Käufe · {used} von {limit} im Monat',
     'Measurement and purchases · {used} of {limit} a month',
   ],
+  cnGoogleQuestions: ['Google-Fragen mit Suchen', 'Google questions with searches'],
+  cnAiQuestions: ['KI-Fragen', 'AI questions'],
+  cnOnlyWithRequests: ['Nur mit Anfragen', 'Only with demand'],
+  cnQuestionMarkets: [
+    'Du siehst nur Plattformen für dein Land und deine Sprache.',
+    'Only platforms for your country and language are shown.',
+  ],
   cnNoShare: ['Keine Freigabe', 'No access granted'],
   cnMeasureOnly: ['Nur Messung', 'Measurement only'],
   cnMeasureOnlyText: [
@@ -150,6 +157,8 @@ export const connectMessages = {
   cnProduct_organic: ['Suchergebnisse und Rankings', 'Search results and rankings'],
   cnProduct_keywordDiscovery: ['Keyword-Recherche', 'Keyword research'],
   cnProduct_area: ['Lokale Rankings', 'Local rankings'],
+  cnProduct_localKeywordMetrics: ['Örtliches Suchvolumen', 'Local search volume'],
+  cnProduct_visibility_app: ['Antworten aus ChatGPT und Gemini', 'ChatGPT and Gemini app answers'],
   cnProduct_areaMaps: ['Google-Maps-Rankings', 'Google Maps rankings'],
   cnProduct_domainSnapshot: ['Domainanalysen', 'Domain analyses'],
   cnProduct_marketLinks: ['Backlinks', 'Backlinks'],
@@ -358,8 +367,8 @@ export const connectMessages = {
   cnResume: ['Käufe freigeben', 'Release purchases'],
   cnCutHost: ['{name} trennen', 'Disconnect {name}'],
   cnTwiceText: [
-    'Das passiert nach einem Umzug oder wenn eine Sicherung zusätzlich gestartet wurde. Käufe sind angehalten.',
-    'This happens after a move or when a backup was started as well. Purchases are paused.',
+    'Das passiert nach einem Umzug oder wenn eine Sicherung zusätzlich gestartet wurde. Käufe und E-Mails über Connect sind angehalten, auch Codes.',
+    'This happens after a move or when a backup was started as well. Purchases and email via Connect are paused, including codes.',
   ],
   cnTwiceDo: [
     'Beende die Kopie, die nicht weiterlaufen soll. Öffne danach in der anderen die Seite Connect und verbinde sie neu.',

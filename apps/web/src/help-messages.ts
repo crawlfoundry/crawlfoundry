@@ -256,10 +256,10 @@ export const helpMessages = {
     'Agenten arbeiten nur mit Aussagen, die du bestätigt hast. Geh offene Vorschläge nacheinander durch oder trag selbst etwas ein.',
     'Agents only work with statements you confirmed. Go through open suggestions one by one or enter something yourself.',
   ],
-  hpKnowledgeRead: ['Website auswerten', 'Analyze your website'],
+  hpKnowledgeRead: ['Wissen hinzufügen', 'Add knowledge'],
   hpKnowledgeReadText: [
-    'Ein Modell liest ausgewählte Seiten und schlägt Aussagen mit Zitat vor. Den Höchstpreis siehst du vorher.',
-    'A model reads the pages you pick and suggests statements with quotes. You see the maximum price first.',
+    'Eine Adresse, eine Datei oder eigenen Text liest die App kostenlos. Für die ganze Website siehst du vorher den Höchstpreis.',
+    'The app reads an address, a file or your own text for free. For the whole website you see the maximum price first.',
   ],
   hpKnowledgeAdd: ['Selbst ergänzen', 'Add your own'],
   hpKnowledgeAddText: [

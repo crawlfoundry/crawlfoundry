@@ -22,17 +22,26 @@ export function ExternalTargets({ facts }: { facts: Observations | null | undefi
     ...(listing?.blockedPaths ?? []).map((path) => [path, 'blocked'] as [string, 'blocked']),
     ...(listing?.filePaths ?? []).map((path) => [path, 'files'] as [string, 'files']),
   ]
-  if (!proof.length && !entries.length && !external?.unverified) return null
+  if (!proof.length && !entries.length && !external?.unverified && !external?.oldestMeasurement)
+    return null
+  const time = (at: number) => new Date(at).toLocaleString(locale)
   return (
     <>
-      {(proof.length > 0 || !!external?.unverified) && (
+      {(proof.length > 0 || !!external?.unverified || !!external?.oldestMeasurement) && (
         <Panel className="ax-findings audit-repeated-links" title={t('auExternalTitle')}>
-          {proof.map((item) => (
-            <div className="ax-finding amber" key={item.url + item.state}>
+          {external?.oldestMeasurement !== undefined && (
+            <p className="sub">
+              {t('auExternalOldest')} · {time(external.oldestMeasurement)}
+            </p>
+          )}
+          {proof.map((item, index) => (
+            <div className="ax-finding amber" key={item.url + item.state + index}>
               <div className="ax-finding-main">
                 <strong>
                   <bdi>{item.url}</bdi>
                 </strong>
+                {item.reason && <span className="sub">{t(`auExternalReason_${item.reason}`)}</span>}
+                {item.measuredAt !== undefined && <span className="sub">{time(item.measuredAt)}</span>}
                 {item.status !== undefined && <span className="sub">HTTP {item.status}</span>}
               </div>
               <span className="audit-flags">

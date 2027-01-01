@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import type { Window } from './analytics.ts'
 import { impactDays, ImpactMeasurement } from './agents.ts'
+import { ruleText } from './audit-export.ts'
+import { Rule } from './audit-rules.ts'
 import type { AuditSummary } from './audit.ts'
 import { Report, type ReportChart } from './documents.ts'
 import { belongsTo } from './market-snapshots.ts'
@@ -11,10 +13,10 @@ import {
   type ReportLabel,
   type ReportLanguage,
 } from './report-text.ts'
+import { TaskSource } from './task-work.ts'
 
 // Report sections are composed by the editor and by scheduled editions from the
-// same builders and texts. Inputs are aggregates. Phrases, URLs, answers and
-// link lists never enter a section.
+// same builders and texts. Task details use only a number, a known subject and a site path.
 export const ReportPartKey = z.enum([
   'audit',
   'monitoring',
@@ -59,6 +61,7 @@ export type ReportPart = {
   section: ReportSection
   // Keep the unit fixed across the chart.
   viewsOnly?: boolean
+  compareGroups?: boolean
   days?: { date: string; value: number | null }[]
   // A comparison was wanted, and the stored days before do not suffice for it.
   uncompared?: boolean
@@ -463,7 +466,27 @@ type SearchProof =
       outcome: string
       snapshot: { url: string; query: string | null; criterion: string; span: number }
     }
-type Task = { workspaceId: string; decision: string | null; decidedAt: number | null; state: string }
+type Task = {
+  workspaceId: string
+  number?: number | undefined
+  decision: string | null
+  decidedAt: number | null
+  state: string
+}
+export const ReportTaskEntry = z.strictObject({
+  number: z.int().positive(),
+  source: TaskSource,
+  rule: Rule.nullable().catch(null),
+  path: z
+    .string()
+    .max(1024)
+    .regex(/^\/(?!\/)[^?#@\\\s]*$/u)
+    .nullable()
+    .catch(null),
+  createdAt: z.int().positive(),
+  decidedAt: z.int().positive().nullable(),
+})
+export type ReportTaskEntry = z.infer<typeof ReportTaskEntry>
 export type ReportWorkItem =
   | (Task & { kind?: 'audit' | undefined; before: AuditProof; after: AuditProof | null })
   | (Task & { kind: 'search'; before: SearchProof; after: SearchProof | null })
@@ -508,7 +531,7 @@ function workEvidence(site: ReportWorkSite, task: ReportWorkItem) {
   return { source, valid }
 }
 
-// Keep links to individual tasks in the editor only. Documents freeze aggregate values.
+// Keep links to individual tasks in the editor only.
 export function reportWork<T extends ReportWorkItem>(
   site: ReportWorkSite,
   tasks: readonly T[],
@@ -608,26 +631,119 @@ export function reportImpact(
 
 // A chart holds at most as many.
 const impactRows = 24
+type WorkRow = (ImpactRow | { date: string; number: number; reason: 'open' | 'unmeasured' }) & {
+  entry?: ReportTaskEntry
+  checked?: ReportLabel
+}
+const checkedWork = new Map<string, ReportLabel>([
+  ['fixed', 'rpWorkFixed'],
+  ['still_present', 'rpWorkRemains'],
+  ['improved', 'rpBetter'],
+  ['unchanged', 'rpStable'],
+  ['worse', 'rpWorse'],
+])
+
+function taskRows(
+  steps: readonly ReportTaskEntry[],
+  impact: ImpactRow[],
+  proofs: ReturnType<typeof reportWork>,
+  period?: Window,
+) {
+  const measured = new Map(impact.map((row) => [row.number, row]))
+  const checks = new Map(proofs.filter((row) => row.checked).map((row) => [row.task.number, row]))
+  const finished: WorkRow[] = []
+  const open: WorkRow[] = []
+  for (const entry of steps) {
+    const { number, createdAt, decidedAt } = entry
+    if (period && day(createdAt) > period.to) continue
+    if (decidedAt === null) {
+      open.push({ entry, number, date: period?.to ?? day(createdAt), reason: 'open' })
+      continue
+    }
+    const date = day(decidedAt)
+    if (period && date > period.to) continue
+    const result = measured.get(number)
+    const proof = checks.get(number)
+    if (period && date < period.from && !result && !proof) continue
+    const checked = proof && checkedWork.get(proof.task.state)
+    finished.push({
+      ...(result ?? { number, date: proof?.checked ?? date, reason: 'unmeasured' as const }),
+      entry,
+      ...(checked && { checked }),
+    })
+  }
+  // Keep both groups visible even when the table cannot show every task.
+  const room = Math.max(impactRows / 2, impactRows - open.length)
+  return [...finished.slice(0, room), ...open, ...finished.slice(room)]
+}
+
+function taskCells(
+  { entry, checked }: WorkRow,
+  language: ReportLanguage,
+  date: (value: string) => string,
+) {
+  if (!entry) return
+  const t = reportText(language)
+  const labels = {
+    audit: 'rsSrcAudit',
+    search: 'rsChSearch',
+    free: 'rpImpactTask',
+    link: 'rsChLinks',
+    spam: 'rsChLinks',
+    ranking: 'rsSrcRankings',
+    gap: 'rsChRivals',
+    market: 'rsSrcDomains',
+    answer_lab: 'rsChAi',
+    study: 'rsChRivals',
+    comparison: 'rsChWork',
+  } as const
+  const subject = entry.rule ? ruleText(entry.rule, language).title : t(labels[entry.source])
+  const done = entry.decidedAt
+  const status = done === null ? t('rpWorkNext') : t('rpWorkDone', { date: date(day(done)) })
+  const page = entry.path ?? t('rpImpactNoPage')
+  return [
+    '#' + entry.number + ' · ' + subject,
+    page,
+    [status, checked && t(checked)].filter(Boolean).join(' · '),
+  ]
+}
+
 // Each task keeps its own two figures. Two tasks may share a page, so nothing is added up.
 // The chart holds the same rows as numbers, the document draws them into the table.
-function impactLists(all: ImpactRow[], language: ReportLanguage) {
+function impactLists(all: WorkRow[], language: ReportLanguage) {
   const t = reportText(language)
   const missing = {
     measuring: 'rpImpactPending',
     no_pages: 'rpImpactNoPage',
     missing_days: 'rpImpactIncomplete',
+    open: 'rpWorkNext',
+    unmeasured: 'rpWorkUnmeasured',
   } as const
-  const date = (value: string) =>
-    new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeZone: 'UTC' }).format(Date.parse(value))
+  const formatter = new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeZone: 'UTC' })
+  const date = (value: string) => formatter.format(Date.parse(value))
   const count = (value: number) => value.toLocaleString(language)
   const rows = all.slice(0, impactRows)
-  const names = rows.map(({ number, done, date: reported }) =>
-    !number
+  const cells = rows.map((row) => taskCells(row, language, date))
+  const total = all.length > impactRows ? { total: all.length } : {}
+  const shorten = (text: string) => (text.length > 300 ? text.slice(0, 299).toWellFormed() + '…' : text)
+  if (rows.every((row) => row.reason === 'open' || row.reason === 'unmeasured'))
+    return {
+      table: {
+        columns: [t('rpImpactTask'), t('rpWorkPage'), t('rpWorkState')],
+        numeric: [],
+        rows: cells.map((row) => row?.map(shorten) ?? []),
+        ...total,
+      },
+    }
+  const names = rows.map(({ number, entry, date: reported, ...rest }) => {
+    if (entry) return '#' + entry.number
+    const done = 'done' in rest ? rest.done : undefined
+    return !number
       ? date(done ?? reported)
       : done
         ? t('rpImpactName', { number, date: date(done) })
-        : '#' + number,
-  )
+        : '#' + number
+  })
   const table = {
     columns: [
       ...[t('rpImpactTask'), t('rpImpactBefore'), t('rpImpactAfter')],
@@ -635,16 +751,19 @@ function impactLists(all: ImpactRow[], language: ReportLanguage) {
     ],
     numeric: [1, 2, 3],
     rows: rows.map((row, i) => {
-      const task = names[i] ?? ''
+      const [subject, page, status] = cells[i] ?? []
+      const task = subject
+        ? shorten([subject, row.reason !== 'open' && status, page].filter(Boolean).join(' · '))
+        : (names[i] ?? '')
       if (row.reason)
         return [
           ...[task, '–', '–', '–'],
-          row.due ? t('rpImpactFrom', { date: date(row.due) }) : t(missing[row.reason]),
+          'due' in row && row.due ? t('rpImpactFrom', { date: date(row.due) }) : t(missing[row.reason]),
         ]
       const change = row.change.toLocaleString(language, { signDisplay: 'exceptZero' })
       return [task, count(row.before.clicks), count(row.after.clicks), change, '–']
     }),
-    ...(all.length > impactRows && { total: all.length }),
+    ...total,
   }
   const values = (side: 'before' | 'after') =>
     rows.map((row) => (row.reason === null ? row[side].clicks : null))
@@ -663,20 +782,28 @@ export function workPart(
   rows: ReturnType<typeof reportWork>,
   { language }: Context,
   impact: ReturnType<typeof reportImpact> = [],
+  steps?: readonly ReportTaskEntry[],
+  period?: Window,
 ): ReportPart | undefined {
   const t = reportText(language)
+  const tasks: WorkRow[] = steps ? taskRows(steps, impact, rows, period) : impact
   const days = rows.flatMap(({ applied, checked }) =>
     [applied, checked].filter((date) => date !== undefined),
   )
-  days.push(...impact.map((item) => item.date))
+  days.push(...tasks.map((item) => item.date))
   days.sort()
   const from = days[0],
     to = days.at(-1)
   if (!from || !to) return
   const metrics: ReportMetric[] = []
   const count = (value: number) => value.toLocaleString(language)
-  const applied = rows.filter((row) => row.applied).length
+  const applied = steps
+    ? tasks.filter(({ entry }) => entry?.decidedAt && (!period || day(entry.decidedAt) >= period.from))
+        .length
+    : rows.filter((row) => row.applied).length
   if (applied) metrics.push({ label: t('rpWorkApplied'), value: count(applied) })
+  const pending = tasks.filter((row) => row.reason === 'open').length
+  if (pending) metrics.push({ label: t('rpWorkOpen'), value: count(pending) })
   const labels = {
     http: ['rpWorkHttp', 'rpFixedHttp'],
     rendered: ['rpWorkRendered', 'rpFixedRendered'],
@@ -704,7 +831,7 @@ export function workPart(
       })
   }
   // Tasks are counted, not clicks: two tasks may share a page.
-  const measured = impact.filter((item) => item.reason === null)
+  const measured = tasks.filter((item) => item.reason === null)
   if (measured.length)
     metrics.push(
       { label: t('rpImpact'), value: count(measured.length) },
@@ -716,17 +843,18 @@ export function workPart(
     period: { from, to },
     section: {
       part: 'work',
-      ...(impact.length > 0 && impactLists(impact, language)),
-      heading: t('rpWork'),
+      ...(tasks.length > 0 && impactLists(tasks, language)),
+      heading: t(steps ? 'rsChWork' : 'rpWork'),
       source: t('rpSourceWork'),
       date: to,
       text: lines(
-        t('rpWorkDetail'),
+        pending > 0 && t('rpWorkPending'),
+        (applied > 0 || rows.length > 0) && t('rpWorkDetail'),
         rows.some((row) => row.source === 'export') && t('rpWorkLocal'),
         search.length > 0 && t('rpSearchImpact'),
-        impact.length > 0 && t('rpImpactDetail'),
+        tasks.some((row) => row.reason !== 'open' && row.reason !== 'unmeasured') && t('rpImpactDetail'),
       ),
-      metrics,
+      metrics: metrics.slice(0, 12),
     },
   }
 }

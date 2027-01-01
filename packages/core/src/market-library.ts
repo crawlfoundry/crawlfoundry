@@ -15,6 +15,12 @@ import { documents, type Database, type Principal, type Scope, type Tx } from '@
 import { Fault } from './access.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 
+const libraries = new WeakMap<Database, MarketLibrary>()
+export function offerLibrary(db: Database, library: MarketLibrary | undefined) {
+  if (library) libraries.set(db, library)
+}
+export const libraryOf = (db: Database) => libraries.get(db)
+
 function matches(item: Entry, query: MarketSelection) {
   const { info, body } = item
   return (
@@ -34,6 +40,35 @@ async function options(
   supplier?: SupplierSource,
 ) {
   if (!s.writable) throw new Fault('forbidden')
+  const { items, total, enabled } = await entriesFor(tx, s, query, library)
+  const shop = await purchasing(tx, s, query, supplier)
+  const gateway = library?.gateway(s, query)?.offer
+  return {
+    workspaceId: s.site,
+    enabled: enabled || !!gateway || !!shop.purchase || !!shop.order,
+    ...shop,
+    ...(gateway && { gateway }),
+    items,
+    total,
+  }
+}
+export function availableEntries(
+  db: Database,
+  actor: Principal,
+  workspace: WorkspaceId,
+  query: MarketSelection,
+) {
+  return moduleQuery(
+    ownerOf[query.kind],
+    db,
+    actor,
+    workspace,
+    z.strictObject({ ...MarketOffers.shape }).pick({ items: true, total: true, enabled: true }),
+    (tx, s) => entriesFor(tx, s, query, libraryOf(db)),
+  )
+}
+
+async function entriesFor(tx: Tx, s: Scope, query: MarketSelection, library?: MarketLibrary) {
   const allowed = library?.(s, query.kind) ?? []
   const entries = allowed.filter((item) => matches(item, query))
   const status = await documents.libraryState(tx, s, query.kind, entries)
@@ -46,16 +81,7 @@ async function options(
     maximumCents: 0 as const,
     documentId: status.get(id) === 'saved' ? id : null,
   }))
-  const shop = await purchasing(tx, s, query, supplier)
-  const gateway = library?.gateway(s, query)?.offer
-  return {
-    workspaceId: s.site,
-    enabled: allowed.length > 0 || !!gateway || !!shop.purchase || !!shop.order,
-    ...shop,
-    ...(gateway && { gateway }),
-    items,
-    total: available.length,
-  }
+  return { enabled: allowed.length > 0, items, total: available.length }
 }
 
 export function marketOffers(

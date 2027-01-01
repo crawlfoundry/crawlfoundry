@@ -4,10 +4,16 @@ export const orderMessages = {
   odTracking: ['Rankings', 'Rankings'],
   odDomain: ['Domain-Daten', 'Domain data'],
   odLinks: ['Linkdaten', 'Link data'],
+  odDomainCheck: ['Domain-Prüfung', 'Domain check'],
   odQuery: ['KI-Abfrage', 'AI request'],
   odBrief: ['Text über die Firma', 'Text about the company'],
   odReviewAnswer: ['Antwort auf eine Rezension', 'Answer to a review'],
   odWebsiteAnalysis: ['Auswertung der Website', 'Website analysis'],
+  odContentComparison: ['Content-Vergleich', 'Content comparison'],
+  odComparisonLittle: [
+    'Für den Vergleich gab es zu wenig Text. Prüfe die ausgewählten Seiten.',
+    'There was too little text to compare. Check the selected pages.',
+  ],
   odReview: ['Rezension', 'Review'],
   odReviewAnswerLittle: [
     'Es kam kein Text heraus, der zu den bestätigten Angaben passt.',
@@ -69,10 +75,6 @@ export const orderMessages = {
   odPlatform: ['Bei Crawl Foundry abgerechnet', 'Charged by Crawl Foundry'],
   odBilling: ['Abrechnung', 'Billing'],
   odEstimate: ['Schätzung', 'Estimate'],
-  odRounding: [
-    'Summen in USD sind auf volle Cent aufgerundet.',
-    'USD totals are rounded up to the next cent.',
-  ],
   odLimit: ['Max. {price}', 'Up to {price}'],
   odExternal: ['Anbieterbetrag', 'Provider charge'],
   odDirect: ['Direktabrechnung', 'Direct billing'],
@@ -83,8 +85,8 @@ export const orderMessages = {
     'The configured exchange rate determines your budget usage in euros. Your balance stays unchanged.',
   ],
   odAnswerKept: [
-    'Der Anbieter hat geliefert und berechnet, wir konnten die Antwort noch nicht lesen. Sie bleibt 30 Tage gespeichert und wird nach dem nächsten Update kostenlos erneut gelesen.',
-    'The provider delivered and charged, but we could not read the answer yet. It is kept for 30 days and read again for free after the next update.',
+    'Wir konnten die Antwort des Anbieters noch nicht lesen. Sie bleibt 30 Tage gespeichert und wird nach dem nächsten Update kostenlos erneut gelesen.',
+    'We could not read the answer from the provider yet. It is kept for 30 days and read again for free after the next update.',
   ],
   odChargedWithoutData: [
     'Der Anbieter hat den Abruf berechnet. Die Daten konnten nicht übernommen werden.',
@@ -126,4 +128,5 @@ export const orderMessages = {
   odPerson: ['Person', 'Person'],
   odConnections: ['Alle Verbindungen', 'All connections'],
   odGrantId: ['Verbindungs-ID', 'Connection ID'],
+  odAnswerLab: ['Such-Labor', 'Search lab'],
 } as const

@@ -629,8 +629,24 @@
 .ax-list li:first-child {
   border-top: 0;
 }
+/* Path and title share one line, so every row is equally high. */
 .ax-list .ax-page {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
   min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.ax-list .ax-page > * {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ax-list .ax-page > .btn {
+  max-width: 100%;
+  flex-shrink: 0;
 }
 .panel.audit-anchors {
   border-top: 1px solid var(--line);

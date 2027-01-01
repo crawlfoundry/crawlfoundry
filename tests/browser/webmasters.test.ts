@@ -163,6 +163,9 @@ await test('a person connects Bing and IndexNow in place and sees the loading ti
   await guide.press('Fertig')
   await click('Verwalten · Bing Webmaster Tools')
   await guide.press('Trennen')
-  await dialog.last().getByRole('button', { name: 'Verbindung trennen', exact: true }).click()
+  await dialog
+    .locator('.dialog-page')
+    .getByRole('button', { name: 'Verbindung trennen', exact: true })
+    .click()
   await page.getByRole('button', { name: 'Bing Webmaster Tools verbinden', exact: true }).waitFor()
 })

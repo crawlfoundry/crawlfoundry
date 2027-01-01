@@ -97,18 +97,35 @@ await test('an address of an older version marks the nearest step that is at lea
   assert.equal(periodStart('90', Date.parse('2026-12-18T10:30:00Z')), Date.parse('2026-09-19'))
 })
 
-await test('rankings use the same six steps, two months besides, and keep measurements of the running day', () => {
+await test('rankings add two and 24 months and keep measurements of the running day', () => {
   assert.deepEqual(
     ranges.map((range) => rangeDays[range]),
     [...periodSteps],
   )
   assert.deepEqual(
     rankingRanges.filter((range) => !(ranges as readonly string[]).includes(range)),
-    ['2m'],
+    ['2m', '24m'],
   )
   const now = Date.parse('2026-12-18T10:30:00Z')
   const period = periodOf('3m', now)
   assert.deepEqual(period, { from: periodWindow(90, now).current.from, to: '2026-12-18' })
-  assert.deepEqual(previousOf(period), periodWindow(90, now).previous)
+  assert.deepEqual(previousOf(period), { from: '2026-06-20', to: '2026-09-18' })
   assert.deepEqual(periodOf('2m', now), { from: '2026-10-19', to: '2026-12-18' })
+  const long = periodOf('24m', Date.parse('2026-03-01T00:30:00+01:00'))
+  assert.deepEqual(long, { from: '2024-02-29', to: '2026-02-28' })
+  assert.deepEqual(previousOf(long), { from: '2022-02-28', to: '2024-02-28' })
+})
+
+await test('the ranking comparison counts today and ends right before the selected period', () => {
+  const now = Date.parse('2026-01-03T08:00:00Z')
+  const week = periodOf('7d', now)
+  assert.deepEqual(week, { from: '2025-12-27', to: '2026-01-03' })
+  assert.deepEqual(previousOf(week), { from: '2025-12-19', to: '2025-12-26' })
+  for (const range of rankingRanges) {
+    const current = periodOf(range, now)
+    const previous = previousOf(current)
+    assert.equal(days(current), rangeDays[range] + 1)
+    assert.equal(days(previous), days(current))
+    assert.equal(Date.parse(previous.to) + day, Date.parse(current.from))
+  }
 })

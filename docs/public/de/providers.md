@@ -12,6 +12,8 @@ Du kannst jederzeit aufhören. Was geprüft ist, bleibt gespeichert, und das Fen
 
 Google, Bing, GitHub und der E-Mail-Versand haben die gleichen Fenster. Bei Google und Bing prüft Crawl Foundry sofort, ob Kennung und Geheimnis zusammenpassen. Danach meldest du dich einmal selbst an. Diese Probe belegt den Zugang, und erst dann steht dort, dass er für alle Websites gilt.
 
+Für den [Website-Chat](chat.md#chat-einschalten) kannst du als Betreiber ein lokales Modell oder OpenRouter einrichten. Die Organisation wählt die Modelle und legt die Ausgabengrenzen fest. Der Chat ist ab Werk aus.
+
 ### Stand der Einrichtung
 
 Die Übersicht zeigt gespeicherte Ergebnisse. Beim Öffnen fragt Crawl Foundry keinen Anbieter an und es entstehen keine Kosten. Gibt der Anbieter dein Guthaben nicht kostenlos an, entfällt der Schritt, sobald der Schlüssel funktioniert. Aus dem Limit eines Schlüssels lässt sich dein Guthaben nicht ablesen. Für SEO-Daten brauchst du ein Tages- und ein Monatslimit über null. Für KI-Antworten brauchst du ein Monatslimit über null und mindestens ein gewähltes Modell mit gültigem Preis. Für die Chrome-Ladezeiten reicht ein gültiger Schlüssel.
@@ -129,7 +131,7 @@ Neue reguläre Online-Installationen starten mit Google Web. Bei Updates, Wieder
 Sobald du in der Keyword-Recherche mindestens drei Zeichen getippt hast und kurz innehältst, ruft die App Vorschläge ab. Dafür gibt es keine weitere Bestätigung. Startest du eine Recherche, fragt die App auch Varianten deiner Begriffe ab. Verbundene Programme können Vorschläge gezielt anfordern. Google erhält vom Server Suchbegriff, Land und Sprache. Crawl Foundry fügt weder deine Kennung noch die Domain deiner Website oder deine Organisation hinzu. Gib keine vertraulichen Angaben ins Suchfeld ein.
 
 - **Direkt bei Google** braucht kein Konto. Die Quelle kann Anfragen ablehnen oder ihr Format ändern.
-- **Über eigenes Gateway** liefert auch Vorschläge für Videos, Shopping, Nachrichten und Bilder. Das Gateway nimmt `query`, `locale`, `country` und `vertical` als JSON unter `/v1/suggest` mit einem Bearer-Token an.
+- **Über dein eigenes Gateway** liefert auch Vorschläge für Videos, Shopping, Nachrichten und Bilder. Das Gateway nimmt `query`, `locale`, `country` und `vertical` als JSON unter `/v1/suggest` mit einem Bearer-Token an.
 
 Wähle die Quelle unter **Einstellungen** → **Betreiber** → **Anbieter** oder auf dem Installationsrechner. Für die Keyword-Recherche hat die in der App gespeicherte Quelle Vorrang. Entfernst du sie, gilt wieder die Wahl der Installation. Mit den folgenden Befehlen wählst du Google Web, prüfst den Dienst oder entfernst die Quelle der Installation.
 

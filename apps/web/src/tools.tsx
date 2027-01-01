@@ -82,9 +82,12 @@ export function Tools() {
       // Its own name was filled in and leaves with the website.
       setBegin(draft.brand === last?.domain ? { ...draft, brand: '' } : draft)
       setWithout(!own)
-      go('/tools', { tool: selected, site: own?.workspaceId }, true)
+      go('/tools', { tool: selected, site: own?.workspaceId, tpModels: search.tpModels }, true)
     },
   }
+  const own = search.tpModels === 'own'
+  const ask = (models: boolean) =>
+    go('/tools', { ...search, tpModels: models ? 'own' : undefined }, true)
   return (
     <div className="stack">
       {header(selected)}
@@ -93,9 +96,9 @@ export function Tools() {
           {kind !== 'prompt' ? (
             <DomainCheck key={kind} kind={kind} />
           ) : websites.chosen ? (
-            <SitePrompts key={websites.chosen.workspaceId} begin={begin} websites={websites} />
+            <SitePrompts key={websites.chosen.workspaceId} {...{ begin, websites, own, ask }} />
           ) : (
-            <DomainCheck kind={kind} begin={begin} websites={websites} />
+            <DomainCheck {...{ kind, begin, websites }} asking={{ own, show: ask, models: null }} />
           )}
           {kind === 'brand' && <SavedAnswers />}
           {kind === 'mentions' && last && <SavedCitations key={last.workspaceId} sites={sites} />}

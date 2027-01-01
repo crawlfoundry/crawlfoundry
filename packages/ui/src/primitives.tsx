@@ -1,4 +1,11 @@
-import type { AnchorHTMLAttributes, ButtonHTMLAttributes, MouseEvent } from 'react'
+import {
+  useLayoutEffect,
+  useState,
+  type AnchorHTMLAttributes,
+  type ButtonHTMLAttributes,
+  type MouseEvent,
+} from 'react'
+import { waitForReview, type Review } from './review.ts'
 import {
   ArrowDown,
   ArrowLeft,
@@ -83,6 +90,11 @@ import {
   Ellipsis,
   Bell,
   Star,
+  Printer,
+  ThumbsDown,
+  ThumbsUp,
+  PanelRightClose,
+  Maximize2,
 } from 'lucide-react'
 
 const icons = {
@@ -169,6 +181,11 @@ const icons = {
   more: Ellipsis,
   bell: Bell,
   bug: Bug,
+  print: Printer,
+  like: ThumbsUp,
+  dislike: ThumbsDown,
+  dock: PanelRightClose,
+  enlarge: Maximize2,
 }
 export type SymbolName = keyof typeof icons
 export type Tone = 'neutral' | 'teal' | 'blue' | 'amber' | 'red' | 'purple'
@@ -192,7 +209,46 @@ type ActionProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   // it leaves for the address like any link.
   href?: string | undefined
 }
-export function Button({
+export function useReviewed(value: Review | undefined) {
+  const [shown, show] = useState<Review>()
+  useLayoutEffect(() => {
+    if (value === undefined) {
+      show(undefined)
+      return
+    }
+    return waitForReview((ready) => show(ready ? value : undefined))
+  }, [value])
+  return value !== undefined && shown === value
+}
+
+// Keep focus available during the short wait, including for assistive technology.
+function ReviewedButton({ review, onClick, onKeyDown, ...props }: ActionProps & { review: Review }) {
+  const ready = useReviewed(props.disabled ? undefined : review)
+  return (
+    <PlainButton
+      {...props}
+      aria-disabled={!ready || undefined}
+      onKeyDown={(event) => {
+        if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
+        else onKeyDown?.(event)
+      }}
+      onClick={(event) => {
+        if (!ready || event.detail > 1) event.preventDefault()
+        else onClick?.(event)
+      }}
+    />
+  )
+}
+
+export function Button({ review, ...props }: ActionProps & { review?: Review | undefined }) {
+  return review === undefined ? (
+    <PlainButton {...props} />
+  ) : (
+    <ReviewedButton {...props} review={review} />
+  )
+}
+
+function PlainButton({
   icon,
   children,
   variant = 'plain',

@@ -1,12 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Notice } from '@crawlfoundry/ui'
 import { LoadProblem } from './evidence.tsx'
-import { displayDate } from './context.ts'
 import type { OrganizationPage } from './organization-context.ts'
 import { signupApi } from './signup-api.ts'
 
 // Connect can skip first-site onboarding. Opening a link must never claim a gift.
-export function ConnectWelcome({ data, view, t, locale, generation }: OrganizationPage) {
+export function ConnectWelcome({ data, view, t, generation }: OrganizationPage) {
   const { session } = data.identity
   const { organizationId: id, accessRevision, name } = view.organization
   const cache = useQueryClient()
@@ -34,14 +33,8 @@ export function ConnectWelcome({ data, view, t, locale, generation }: Organizati
   if (state.isError && !state.data) return <LoadProblem query={state} />
   const offer = state.data
   if (offer?.state === 'review') return <Notice icon="clock" title={t('osReviewText')} />
-  if (offer?.state === 'claimed' && offer.qualifyUntil && offer.qualifyUntil > Date.now())
-    return (
-      <Notice
-        icon="wallet"
-        title={t('wgGranted')}
-        description={t('wgUntil', { until: displayDate(offer.qualifyUntil, locale) })}
-      />
-    )
+  if (offer?.state === 'claimed' && claim.isSuccess)
+    return <Notice icon="wallet" title={t('wgGranted')} />
   if (offer?.state !== 'open')
     return claim.isSuccess && offer?.state !== 'claimed' ? (
       <Notice alert title={t('wgUnavailable')} />

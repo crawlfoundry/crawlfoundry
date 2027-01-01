@@ -1,3 +1,4 @@
+import { priceRefresh } from './agent-model-refresh.ts'
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
@@ -17,6 +18,7 @@ import {
   visibleText,
   type Page,
 } from './knowledge-text.ts'
+import { withinPageBudget } from './page-parser.ts'
 import { collectText } from './connect-texts.ts'
 import { RelayUnavailable } from './connect-relay/client.ts'
 import { textCharge, type TextDeps } from './model-texts.ts'
@@ -69,9 +71,10 @@ export async function readKnowledgePages(
       AbortSignal.any([signal, AbortSignal.timeout(20000)]),
       allowed,
     )
-    if (result.ok && result.status === 200 && result.path === path)
-      pages.push({ path, text: visibleText(result.html) })
-    else
+    if (result.ok && result.status === 200 && result.path === path) {
+      const text = withinPageBudget(() => visibleText(result.html))
+      pages.push(text === null ? { path, reason: 'oversize' } : { path, text })
+    } else
       pages.push({
         path,
         reason: !result.ok ? result.reason : result.path !== path ? 'redirect' : 'unreachable',
@@ -206,6 +209,7 @@ async function connected(
   if (reply.state === 'pending') return
   if (reply.state === 'lost') return done('unknown_receipt')
   if (reply.state === 'refused') return done(reply.reason === 'unknown' ? 'interrupted' : 'no_access')
+  if (reply.state === 'failed' && reply.free && reply.reason) return done(reply.reason)
   if (reply.state !== 'answered') return done('invalid_response')
   let items: Proposal[]
   try {
@@ -283,15 +287,16 @@ async function evaluate(db: Database, deps: TextDeps, group: records.Group, page
   const account = deps.hub.profile().ai.openrouter
   if (!account || digest(JSON.stringify(providerSettings.priceBinding(account))) !== plan.binding)
     return done('no_access', '0')
-  const gateway = platformGateway(() => deps.hub.profile(), deps.send)
+  const gateway = platformGateway(() => deps.hub.profile(), deps.send, priceRefresh(db.entry, deps.send))
   const { price } = plan
   const opened = gateway.open({ provider: platformProvider, model: price.model, price })
   if (!opened) return done('no_access', '0')
   const result = await opened.client
     .chat(fitPages(plan, changed), () => records.allowed(db, group, true))
-    .catch(() => ({ ok: false as const, confirmedUnbilled: false, busy: false }))
+    .catch(() => ({ ok: false as const, confirmedUnbilled: false, busy: false, reason: undefined }))
   if (!result.ok) {
     if (!result.confirmedUnbilled) return done('unknown_receipt', null)
+    if (result.reason === 'model_price') return done(result.reason, '0')
     return result.busy ? done('interrupted', '0', undefined, true) : done('no_access', '0')
   }
   const usd = result.usage ? usageUsd(price, result.usage) : null

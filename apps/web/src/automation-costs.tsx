@@ -15,8 +15,8 @@ import { AutoMeter, euroCents } from './automation-helpers.tsx'
 import { displayDate, usePage } from './context.ts'
 import { LoadProblem, useExpired } from './evidence.tsx'
 import type { Label } from './messages.ts'
-import { parseEurCents, shortPrice, usdCeiling } from './order-money.tsx'
-import { lineLabels } from './purchase-preview.tsx'
+import { parseEurCents, Price, shareTexts } from './order-money.tsx'
+import { lineLabels, lineText } from './purchase-preview.tsx'
 
 // The ceilings are PostgreSQL integer columns.
 const maximumCents = 2_147_483_647
@@ -48,6 +48,7 @@ export function useScheduleCosts(
   settings: Settings,
   existing: AutomationSchedule | null | undefined,
   suggestedRunCents: number | undefined,
+  invalidScope = false,
 ) {
   const { data, t, locale } = usePage()
   const { session } = data.identity
@@ -64,7 +65,7 @@ export function useScheduleCosts(
         .map(([name, text]) => [name, parseEurCents(text, maximumCents) || null] as const),
     [free, typed],
   )
-  const invalid = named.some(([, cents]) => cents === null)
+  const invalid = invalidScope || named.some(([, cents]) => cents === null)
   const [attempt, retry] = useReducer((n: number) => n + 1, 0)
   // A new draft withdraws the consent on render, before the next debounced request.
   const draft = useMemo(() => {
@@ -116,11 +117,17 @@ export function useScheduleCosts(
 
   // What the button sends. Recheck the deadline even if a background tab delayed its timer.
   function consent(): SaveSchedule | undefined {
-    if (!access) return undefined
+    if (!access || invalidScope) return undefined
     const { tool: kind, ...input } = draft.input
     if (free && tool !== 'audit' && !existing) return { tool: FreeTool.parse(kind), ...settings }
     const preview = current?.preview
     if (!preview || issue || Date.now() >= deadline) return undefined
+    if (
+      settings.scope?.kind === 'links' &&
+      settings.scope.lostLinks &&
+      !preview.expected.linkLists?.some(({ list }) => list === 'lostLinks')
+    )
+      return undefined
     if (preview.previewId) return { previewId: preview.previewId }
     if (existing) return { ...input, scheduleId: existing.id, version: existing.version }
     return free ? { tool: FreeTool.parse(kind), ...settings } : undefined
@@ -197,28 +204,38 @@ export function FreeOfCharge({ tool }: { tool: AutomationToolKind }) {
 
 // The items of a run as in the dialog for measuring now. The possible second
 // measurement explains itself where its price stands.
-function RunLines({ lines }: { lines: RunLine[] }) {
-  const { t, locale, linked } = usePage()
-  return lines.map((line) => {
+function RunLines({
+  lines,
+  cents,
+  linked,
+}: {
+  lines: RunLine[]
+  // The price of the run, which the lines add up to.
+  cents: number
+  linked: boolean
+}) {
+  const { t, locale } = usePage()
+  const invoiced = linked ? [] : lines.flatMap((line) => line.externalUsd ?? [])
+  const shares = invoiced.length === lines.length ? shareTexts(invoiced, cents, locale) : undefined
+  return lines.map((line, index) => {
     const upTo = line.id === 'recheck'
-    const label = { label: t(lineLabels[line.id]), count: line.quantity }
-    const own = !linked && line.externalUsd !== null
-    const amount =
-      own && line.externalUsd !== null
-        ? usdCeiling(line.externalUsd, locale)
-        : euroCents(line.cents, locale)
+    const amount = shares?.[index] ?? euroCents(line.cents, locale)
     return (
       <div key={line.id} title={upTo ? t('ppRecheckNote') : undefined}>
         <dt>
-          {linked
-            ? // The wallet pays in euro, the unit prices are the supplier's dollars.
-              t(upTo ? 'ppLineCountUpTo' : 'ppLineCount', label)
-            : t(upTo ? 'ppLineUpTo' : 'ppLine', {
-                ...label,
-                price: shortPrice(line.unit, locale, own ? 'USD' : 'EUR'),
-              })}
+          {/* The amounts are in euros, the unit prices of an own account are the supplier's dollars. */}
+          {lineText(t, locale, {
+            label: t(lineLabels[line.id]),
+            quantity: line.quantity,
+            unit: linked || shares ? undefined : line.unit,
+            upTo,
+          })}
         </dt>
-        <dd>{upTo ? t('ppUpTo', { price: amount }) : amount}</dd>
+        <dd>
+          <Price invoice={shares && { usd: line.externalUsd, unit: line.unit, quantity: line.quantity }}>
+            {upTo ? t('ppUpTo', { price: amount }) : amount}
+          </Price>
+        </dd>
       </div>
     )
   })
@@ -290,7 +307,7 @@ export function PriceGrid({ costs }: { costs: Costs }) {
     <>
       <div>
         <dt>{t('autoPayer')}</dt>
-        <dd>{shown?.payer ?? '–'}</dd>
+        <dd>{shown?.paidFrom === 'connect' ? t('cnBalanceAt') : (shown?.payer ?? '–')}</dd>
       </div>
       {shown?.availableCents !== null && (
         <div>
@@ -314,20 +331,38 @@ export function PriceGrid({ costs }: { costs: Costs }) {
           </div>
           {expected && (
             <>
-              {expected.lines && <RunLines lines={expected.lines} />}
-              <div>
-                {costs.tool === 'backlinks' ? (
-                  <>
-                    <dt>{t('autoLinksRows')}</dt>
-                    <dd>{t('autoLinksRowsMax', { count: expected.items })}</dd>
-                  </>
-                ) : (
-                  <>
-                    <dt>{t('autoKeywordsMatched', { count: expected.items })}</dt>
-                    <dd>{t('autoCachedFree', { count: expected.reusedItems })}</dd>
-                  </>
-                )}
-              </div>
+              {expected.lines && (
+                <RunLines
+                  lines={expected.lines}
+                  cents={expected.perRunCents}
+                  linked={shown?.paidFrom === 'connect'}
+                />
+              )}
+              {expected.linkLists ? (
+                expected.linkLists.map(({ list, rows, maximumCents }) => (
+                  <div key={list}>
+                    <dt>{t(list === 'referrers' ? 'autoLinksRows' : 'autoLostRows')}</dt>
+                    <dd>
+                      {t('autoLinksRowsMax', { count: rows })} ·{' '}
+                      {t('ppUpTo', { price: euroCents(maximumCents, locale) })}
+                    </dd>
+                  </div>
+                ))
+              ) : (
+                <div>
+                  {costs.tool === 'backlinks' ? (
+                    <>
+                      <dt>{t('autoLinksRows')}</dt>
+                      <dd>{t('autoLinksRowsMax', { count: expected.items })}</dd>
+                    </>
+                  ) : (
+                    <>
+                      <dt>{t('autoKeywordsMatched', { count: expected.items })}</dt>
+                      <dd>{t('autoCachedFree', { count: expected.reusedItems })}</dd>
+                    </>
+                  )}
+                </div>
+              )}
               {costs.tool !== 'tracking' && payer}
               <div className="is-total">
                 <dt>{t('autoMonthRuns', { count: expected.runsThisMonth })}</dt>
@@ -401,7 +436,17 @@ export function AuditQuota({ costs: { shown, error, retry } }: { costs: Costs })
     <>
       <h3 className="auto-part">
         {t('autoTariffRules')}
-        {quota?.exceeded && <small className="auto-issue">{t('autoQuotaWarn')}</small>}
+        {quota?.exceeded && (
+          <strong role="alert" className="auto-issue">
+            {quota.conflict
+              ? t('autoQuotaMismatch', {
+                  scope: t(quota.conflict.scope === 'site' ? 'autoSiteQuota' : 'autoAccountQuota'),
+                  runs: quota.conflict.runs,
+                  limit: quota.conflict.limit,
+                })
+              : t('autoQuotaWarn')}
+          </strong>
+        )}
       </h3>
       <div className="auto-cost-grid">
         <dl className="auto-cost-box">

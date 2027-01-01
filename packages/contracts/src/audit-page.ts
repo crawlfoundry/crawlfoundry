@@ -1,6 +1,14 @@
 import { z } from 'zod'
-import { Rule, ruleSeverity, type Observations } from './evidence.ts'
-import type { PageInsight } from './audit-insights.ts'
+import {
+  fileRule,
+  indexable,
+  ruleAvailable,
+  ruleSeverity,
+  type Observations,
+  type Rule,
+} from './evidence.ts'
+import { assetIssue, contentWordMinimum, type AssetProof } from './page-relations.ts'
+import { DuplicateRule, type PageInsight } from './audit-insights.ts'
 import { pathOnly } from './fetch.ts'
 import { foreignNote, foreignText } from './content-text.ts'
 
@@ -24,7 +32,7 @@ export function indexability(page: Pick<PageInsight, 'status' | 'facts'>): Index
   if (facts.noindex) return 'noindex'
   const canonical = facts.technical?.canonical
   if (canonical === 'internal' || canonical === 'external') return 'canonicalized'
-  return 'indexable'
+  return indexable(facts) ? 'indexable' : 'unknown'
 }
 
 export const Discovery = z.enum(['start', 'link', 'sitemap', 'unknown'])
@@ -139,6 +147,13 @@ const ruleGroup = {
   device_links_missing: 'links',
   mobile_alternate_invalid: 'crawl',
   viewport_fixed: 'content',
+  soft_404: 'crawl',
+  asset_broken: 'media',
+  asset_large: 'media',
+  asset_empty: 'media',
+  asset_type: 'media',
+  asset_cache: 'media',
+  asset_slow: 'media',
 } as const satisfies Record<Rule, string>
 export type CheckGroup = (typeof ruleGroup)[Rule]
 export const checkGroupOrder: readonly CheckGroup[] = [
@@ -149,23 +164,252 @@ export const checkGroupOrder: readonly CheckGroup[] = [
   'international',
   'structured',
 ]
-// Rule set 9 added the rules from hsts_missing on, rule set 10 those from
-// external_link_broken on, rule set 11 those from rendered_content_delta on, rule
-// set 12 those from http_redirect_missing on, rule set 13 those from
-// device_content_delta on. An older run never checked them, so they neither pass nor
-// fail there. Rule set 11 compares only pages the crawl rendered, see renderChecked.
-const ninth = Rule.options.indexOf('hsts_missing')
-const tenth = Rule.options.indexOf('external_link_broken')
-const eleventh = Rule.options.indexOf('rendered_content_delta')
-const twelfth = Rule.options.indexOf('http_redirect_missing')
-const thirteenth = Rule.options.indexOf('device_content_delta')
-export function ruleChecked(rule: Rule, version: number | null, rendered = true) {
-  const index = Rule.options.indexOf(rule)
-  if (index >= thirteenth) return version === null || version >= 13
-  if (index >= twelfth) return version === null || version >= 12
-  if (index >= eleventh) return (version === null || version >= 11) && rendered
-  return version === null || version >= 10 || (version >= 9 ? index < tenth : index < ninth)
+// A recorded finding is evidence even when the remaining sample was incomplete.
+// For a pass, require the rule's own inputs. Keep data.rule_measured in sync.
+export const ruleChecked = (rule: Rule, version: number | null, rendered = true) =>
+  ruleAvailable(rule, version) && (!rule.startsWith('render') || rendered)
+
+type CheckFacts = Pick<PageInsight, 'status' | 'facts' | 'issues'>
+export type CheckGap = 'page' | 'headers' | 'render' | 'desktop' | 'sample' | 'scope' | 'missing'
+
+function renderGap(rule: Rule, f: Observations): CheckGap | undefined {
+  const r = f.render
+  if (!r || r.failure || f.renderFailure || r.deadline || r.redirect) return 'render'
+  // Missing files or a script error can hide what the page shows a visitor.
+  if (r.incomplete || r.blocked || r.unserved || r.errors || r.hydration) return 'sample'
+  if (rule === 'rendered_links_delta' && r.linksLimited) return 'sample'
+  if (rule === 'render_script_error' && r.ms === undefined) return 'missing'
+  if (rule === 'rendered_metadata_delta' && !f.technical) return 'missing'
+  if (rule === 'rendered_content_delta' && (f.noindex || !f.content)) return 'scope'
+  if (rule === 'rendered_links_delta' && f.links?.body === undefined) return 'sample'
+  return undefined
 }
+
+function sampleGap(rule: Rule, f: Observations): CheckGap | undefined {
+  if (rule.startsWith('render')) return renderGap(rule, f)
+  if (rule.startsWith('device_') || rule === 'mobile_alternate_invalid') {
+    const d = f.device
+    if (!d || d.failure || d.status !== undefined) return 'desktop'
+    if ((d.why === 'separate') !== (rule === 'mobile_alternate_invalid')) return 'scope'
+    if (rule === 'device_content_delta' && (f.noindex || !f.content)) return 'scope'
+    if (rule === 'mobile_alternate_invalid' && !f.technical) return 'missing'
+    const cut = {
+      device_content_delta: d.contentLimited,
+      device_links_missing: d.linksLimited || f.links?.body === undefined,
+      device_structured_missing:
+        d.structuredLimited || !f.structured || f.structured.skipped || f.structured.malformed,
+    }
+    return rule in cut && cut[rule as keyof typeof cut] ? 'sample' : undefined
+  }
+  if (fileRule(rule)) {
+    const files = f.relations?.assets
+    return files?.length &&
+      !f.technical?.assetsIncomplete &&
+      files.every((file) => assetIssue(rule, file) === false)
+      ? undefined
+      : 'sample'
+  }
+  return 'missing'
+}
+
+type GapCheck = (f: Observations) => CheckGap | undefined
+type GapChecks = Partial<Record<Rule, GapCheck>>
+const unless = (measured: unknown, gap: CheckGap) => (measured ? undefined : gap)
+const technicalGap: GapCheck = (f) => unless(f.technical, 'missing')
+const always: GapCheck = () => undefined
+const listedPage = (f: Observations) =>
+  !f.noindex && (f.technical?.canonical === 'none' || f.technical?.canonical === 'self')
+
+const incomingGap =
+  (orphan: boolean): GapCheck =>
+  (f) => {
+    if (f.links?.incoming === undefined) return 'sample'
+    return unless(listedPage(f) && (orphan || f.links.incoming), 'scope')
+  }
+const externalStatusGap: GapCheck = (f) =>
+  unless(f.external?.links && f.external.checked === f.external.links, 'sample')
+const externalLinkGap: GapCheck = (f) =>
+  unless(f.external?.links && f.links?.body !== undefined, 'sample')
+const targetGap: GapCheck = (f) => unless(f.links?.targetsChecked, 'sample')
+const linkChecks: GapChecks = {
+  links_orphan: incomingGap(true),
+  links_weak: incomingGap(false),
+  links_navigation_only: incomingGap(false),
+  depth_high: (f) => unless(listedPage(f) && f.depth !== undefined, 'sample'),
+  external_link_broken: externalStatusGap,
+  external_link_redirect: externalStatusGap,
+  external_link_insecure: externalLinkGap,
+  external_anchor_empty: externalLinkGap,
+  link_environment: externalLinkGap,
+  link_broken: targetGap,
+  link_redirect: targetGap,
+  link_noindex: targetGap,
+  link_canonical: targetGap,
+  link_redirect_broken: targetGap,
+  link_body_missing: (f) =>
+    unless(listedPage(f) && (f.content?.words ?? 0) >= contentWordMinimum && f.links?.body, 'scope'),
+  links_dead_end: (f) => unless(listedPage(f) && f.links?.other, 'scope'),
+  link_script: technicalGap,
+}
+const linkGap: GapCheck = (f) => {
+  const l = f.links
+  if (l?.body === undefined) return 'sample'
+  return unless(l.other || l.body || l.self, 'scope')
+}
+
+const lengthGap =
+  (field: 'titles' | 'descriptions'): GapCheck =>
+  (f) =>
+    unless(f.technical && f[field] === 1, 'scope')
+const duplicateGap =
+  (field: 'titles' | 'descriptions' | 'headings'): GapCheck =>
+  (f) =>
+    unless(listedPage(f) && f[field] === 1, 'scope')
+const contentChecks: GapChecks = {
+  title_missing: always,
+  description_missing: always,
+  heading_missing: always,
+  title_multiple: (f) => unless(f.titles === 1, 'scope'),
+  heading_multiple: (f) => unless(f.headings === 1, 'scope'),
+  description_multiple: (f) => unless(f.descriptions === 1, 'scope'),
+  title_long: lengthGap('titles'),
+  title_short: lengthGap('titles'),
+  description_long: lengthGap('descriptions'),
+  description_short: lengthGap('descriptions'),
+  title_heading_same: (f) => unless(f.technical && f.titles === 1 && f.headings === 1, 'scope'),
+  title_duplicate: duplicateGap('titles'),
+  description_duplicate: duplicateGap('descriptions'),
+  heading_duplicate: duplicateGap('headings'),
+  content_duplicate: (f) =>
+    unless(listedPage(f) && (f.content?.words ?? 0) >= contentWordMinimum, 'scope'),
+  content_thin: (f) => {
+    if (f.content?.uncertainWords) return 'sample'
+    return unless(
+      listedPage(f) && f.content?.main && (f.content.words || !f.technical?.scripts),
+      'scope',
+    )
+  },
+  content_short: (f) => {
+    if (f.content?.uncertainWords) return 'sample'
+    return unless(listedPage(f) && f.content?.words, 'scope')
+  },
+  content_script_only: (f) => unless(listedPage(f) && f.content?.words, 'scope'),
+  viewport_fixed: (f) => {
+    if (f.technical?.viewportWidth) return 'missing'
+    return unless(f.technical?.viewport, 'scope')
+  },
+}
+
+const headerGap: GapCheck = (f) => unless(f.technical?.headers !== undefined, 'headers')
+const responseGap: GapCheck = (f) => unless(f.technical?.response?.ttfb !== undefined, 'headers')
+const sitemapPageGap: GapCheck = (f) => {
+  if (!f.fromSitemap) return 'scope'
+  return unless(f.technical && f.technical.canonical !== 'unresolved', 'missing')
+}
+const sitemapRead: GapCheck = (f) => unless(f.sitemap === 'added' || f.sitemap === 'unchanged', 'sample')
+const sitemapTargets: GapCheck = (f) =>
+  !f.sitemapTargetsChecked || f.listing?.unknownPolicy ? 'sample' : sitemapRead(f)
+const crawlChecks: GapChecks = {
+  noindex: always,
+  hsts_missing: headerGap,
+  security_headers: headerGap,
+  response_slow: responseGap,
+  response_very_slow: responseGap,
+  http_redirect_missing: (f) =>
+    unless(f.http?.state === 'redirect' || f.http?.state === 'temporary', 'sample'),
+  http_redirect_temporary: (f) => unless(f.http?.state === 'redirect', 'sample'),
+  canonical_multiple: (f) =>
+    unless(
+      f.canonicals === 1 &&
+        f.technical &&
+        ['self', 'internal', 'external'].includes(f.technical.canonical),
+      'scope',
+    ),
+  canonical_missing: (f) =>
+    unless(f.technical && !f.noindex && f.technical.canonical !== 'unresolved', 'scope'),
+  canonical_target: (f) =>
+    unless(f.technical?.canonical === 'self' || f.relations?.canonical === 'ok', 'sample'),
+  sitemap_noindex: sitemapPageGap,
+  sitemap_canonical: sitemapPageGap,
+  sitemap_missing: (f) => unless(f.inSitemap && listedPage(f), 'sample'),
+  sitemap_redirect: (f) => unless(f.inSitemap, 'sample'),
+  sitemap_error: (f) => (f.listing?.transport ? 'sample' : sitemapTargets(f)),
+  sitemap_blocked: sitemapTargets,
+  sitemap_unreadable: sitemapRead,
+  redirect_chain: (f) => unless(f.relations?.redirects, 'sample'),
+  soft_404: (f) => {
+    if (!f.content?.words) return 'missing'
+    return f.errorText ? 'sample' : undefined
+  },
+  meta_refresh: (f) => unless(f.technical && !f.technical.invalidRefresh, 'missing'),
+}
+
+const imageGap: GapCheck = (f) => unless(f.technical?.images, 'scope')
+const alternateGap: GapCheck = (f) => {
+  if (f.technical?.incompleteAlternates) return 'sample'
+  return unless(f.technical?.alternates || f.technical?.defaultAlternate, 'scope')
+}
+const languageTargetGap: GapCheck = (f) =>
+  unless(f.relations?.hreflang?.checked && !f.relations.unverified, 'sample')
+const markupGap: GapCheck = ({ structured: s }) =>
+  unless(s?.blocks && !s.skipped && !s.malformed, 'sample')
+const otherChecks: GapChecks = {
+  alt_missing: imageGap,
+  image_unsized: imageGap,
+  html_large: (f) => unless(f.technical?.bytes !== undefined, 'missing'),
+  dom_large: (f) => {
+    const r = f.render
+    if (f.renderFailure || r?.failure || r?.deadline || r?.redirect) return 'sample'
+    if (r?.errors || r?.blocked || r?.unserved) return 'sample'
+    return technicalGap(f)
+  },
+  language_missing: always,
+  hreflang_default: (f) => {
+    if (f.technical?.incompleteAlternates) return 'sample'
+    return unless(f.technical && f.technical.alternates > 1, 'scope')
+  },
+  hreflang_self: alternateGap,
+  hreflang_invalid: alternateGap,
+  hreflang_duplicate: alternateGap,
+  hreflang_target: languageTargetGap,
+  hreflang_return: languageTargetGap,
+  hreflang_canonical: languageTargetGap,
+  jsonld_malformed: markupGap,
+  structured_untyped: markupGap,
+  structured_fields: ({ structured: s }) =>
+    unless(!s?.skipped && !s?.malformed && s?.profiles?.checked && !s.profiles.limited, 'sample'),
+}
+
+const gapChecks: GapChecks = { ...linkChecks, ...contentChecks, ...crawlChecks, ...otherChecks }
+export function checkGap(rule: Rule, page: CheckFacts): CheckGap | undefined {
+  if (page.issues.includes(rule)) return undefined
+  if (rule === 'http_error') return page.status === 200 ? undefined : 'page'
+  const f = page.facts
+  if (!f) return 'page'
+  if (rule === 'response_slow' && page.issues.includes('response_very_slow')) return 'scope'
+  if (rule === 'content_short' && page.issues.includes('content_thin')) return 'scope'
+  if (
+    rule.startsWith('render') ||
+    rule.startsWith('device_') ||
+    rule === 'mobile_alternate_invalid' ||
+    fileRule(rule)
+  )
+    return sampleGap(rule, f)
+  return (gapChecks[rule] ?? (ruleGroup[rule] === 'links' ? linkGap : technicalGap))(f)
+}
+
+export function incomingCheck(page: PageInsight) {
+  const count = page.facts?.links?.incoming
+  if (
+    page.graph?.depth === 0 ||
+    (!page.host && page.path === '/') ||
+    (!page.graph && count === undefined && page.facts?.depth === 0)
+  )
+    return 'start'
+  if (count === undefined) return (page.graph?.sources ?? page.incoming) ? 'present' : 'sample'
+  return count ? 'present' : 'absent'
+}
+
 export function checkGroupRules(group: CheckGroup): Rule[] {
   return (Object.keys(ruleGroup) as Rule[]).filter((rule) => ruleGroup[rule] === group)
 }
@@ -182,6 +426,33 @@ export type PageChange =
   | 'canonical'
   | 'noindex'
   | 'schema'
+function measuredOpposite(rule: Rule, source: PageInsight, other: PageInsight) {
+  if (!fileRule(rule)) return !checkGap(rule, other)
+  const affected = source.facts?.relations?.assets?.filter((file) => assetIssue(rule, file))
+  if (!affected?.length) return false
+  const key = (file: AssetProof) => (rule === 'asset_type' ? file.kind + ':' + file.path : file.path)
+  const clear = new Set(
+    other.facts?.relations?.assets?.filter((file) => assetIssue(rule, file) === false).map(key),
+  )
+  return affected.every((file) => clear.has(key(file)))
+}
+
+export function pageIssueComparison(before: PageInsight, after: PageInsight) {
+  const count = (source: PageInsight, other: PageInsight) => {
+    const changed = source.issues.filter((rule) => !other.issues.includes(rule))
+    const measured = changed.filter((rule) => {
+      const duplicate = DuplicateRule.safeParse(rule)
+      return duplicate.success
+        ? before.comparedDuplicates?.includes(duplicate.data)
+        : measuredOpposite(rule, source, other)
+    })
+    return { changed: measured.length > 0, gap: measured.length !== changed.length }
+  }
+  const earlier = count(before, after)
+  const later = count(after, before)
+  return { changed: earlier.changed || later.changed, gap: earlier.gap || later.gap }
+}
+
 export function pageChanges(before: PageInsight, after: PageInsight): PageChange[] {
   const changed: PageChange[] = []
   const a = before.facts,
@@ -189,8 +460,7 @@ export function pageChanges(before: PageInsight, after: PageInsight): PageChange
   if (before.status !== after.status) changed.push('status')
   if (a && b && a.title !== b.title) changed.push('title')
   if (a && b && a.description !== b.description) changed.push('description')
-  const rules = (p: PageInsight) => [...p.issues].sort().join(',')
-  if (rules(before) !== rules(after)) changed.push('issues')
+  if (pageIssueComparison(before, after).changed) changed.push('issues')
   if (a?.content && b?.content && a.content.words !== b.content.words) changed.push('words')
   if (before.incoming !== after.incoming) changed.push('incoming')
   if (before.outgoing !== after.outgoing) changed.push('outgoing')
@@ -236,7 +506,9 @@ export function agentBrief({
       lines.push(
         `- Language: ${f.technical.lang ?? 'missing'}, hreflang alternates: ${f.technical.alternates}`,
       )
-      lines.push(`- Images: ${f.technical.images}, missing alt: ${f.missingAlt}`)
+      lines.push(
+        `- Images: ${f.technical.clipped?.includes('images') ? 'at least ' : ''}${f.technical.images}, missing alt: ${f.missingAlt}`,
+      )
     }
     if (f.structured) lines.push(`- JSON-LD types: ${f.structured.types.join(', ') || 'none'}`)
   }

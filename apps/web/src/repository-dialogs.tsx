@@ -11,6 +11,7 @@ import { useCommand } from './evidence.tsx'
 import { GithubSetUp } from './github-guide.tsx'
 import { ProviderLink } from './provider-link.tsx'
 import { serviceLinks } from './provider-links.ts'
+import { Paged } from './paged.tsx'
 import {
   useGithubAccounts,
   useRepositoryCommands,
@@ -218,6 +219,18 @@ function Connected({ view, place, from, close, change }: Part & { change: () => 
           <dd>{connection.repo}</dd>
         </div>
         <div>
+          <dt>{t('ghKind')}</dt>
+          <dd>
+            {view.projectHint ? (
+              <>
+                {view.projectHint.kind} <code>{view.projectHint.file}</code>
+              </>
+            ) : (
+              t('ghUnknown')
+            )}
+          </dd>
+        </div>
+        <div>
           <dt>{t('ghAccount')}</dt>
           <dd>{connection.owner}</dd>
         </div>
@@ -320,6 +333,7 @@ function Pick({
       return rows.length ? [{ account, rows }] : []
     })
     .sort((a, b) => order(a.rows[0]!, b.rows[0]!))
+  const entries = groups.flatMap(({ account, rows }) => rows.map((project) => ({ account, project })))
   const owner = ({ repositoryId }: Choice) =>
     accounts
       .flatMap(({ sites }) => sites)
@@ -415,27 +429,31 @@ function Pick({
         change={search}
         maxLength={140}
       />
-      <div className="gk-list" role="group" aria-label={t('ghProject')}>
-        {groups.map(({ account, rows }) => (
-          <fieldset key={account.installationId} className="gk-group">
-            <legend>{account.account}</legend>
-            {rows.map((project) => {
-              const other = owner(project)
-              return (
-                <Radio
-                  key={project.repositoryId}
-                  name={list}
-                  label={project.repo}
-                  note={other && t('ghPickUsed', { domain: other.domain })}
-                  checked={selected(project)}
-                  change={() => choose(project)}
-                />
-              )
-            })}
-          </fieldset>
-        ))}
-        {!groups.length && <p className="gk-none">{t(empty ? 'ghNoAccess' : 'ghPickEmpty')}</p>}
-      </div>
+      <Paged items={entries} most={5} of={term}>
+        {(shown) => (
+          <div className="gk-list" role="group" aria-label={t('ghProject')}>
+            {[...Map.groupBy(shown, ({ account }) => account)].map(([account, rows]) => (
+              <fieldset key={account.installationId} className="gk-group">
+                <legend>{account.account}</legend>
+                {rows.map(({ project }) => {
+                  const other = owner(project)
+                  return (
+                    <Radio
+                      key={project.repositoryId}
+                      name={list}
+                      label={project.repo}
+                      note={other && t('ghPickUsed', { domain: other.domain })}
+                      checked={selected(project)}
+                      change={() => choose(project)}
+                    />
+                  )
+                })}
+              </fieldset>
+            ))}
+            {!shown.length && <p className="gk-none">{t(empty ? 'ghNoAccess' : 'ghPickEmpty')}</p>}
+          </div>
+        )}
+      </Paged>
       <fieldset className="gk-ways">
         <legend>{t('ghApproved')}</legend>
         {ways.map(([value, title, hint]) => (

@@ -54,7 +54,7 @@ async function needs(tx: Tx, scope: Scope, config: SchedulePreview['scope'], loo
     return rates && !rates.simulated ? need(product, rateScope(rates)) : []
   }
   if (config?.kind === 'links') {
-    const plan = await linkEstimate(tx, scope, look.getMarket)
+    const plan = (await linkEstimate(tx, scope, look.getMarket))?.[0]
     return plan && !plan.simulated ? need('marketLinks', plan.scope) : []
   }
   if (config?.kind !== 'visibility') return []

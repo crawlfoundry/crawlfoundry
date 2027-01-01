@@ -24,16 +24,15 @@ import {
   SketchGroup,
   type GuideState,
 } from '@crawlfoundry/ui'
-import { Form } from './form-dialog.tsx'
 import { errorLabel, read, RequestError } from './api.ts'
 import { useWords } from './context.ts'
 import { useGuideFields, type GuideAnswer } from './guide-fields.tsx'
 import { Guide, type GuidePage, type GuideStep } from './guide-flow.tsx'
 import { LetterPicture } from './guide-pictures.tsx'
 import { onDay, press, say } from './guide-say.tsx'
-import { mailApi, useMailSettings } from './mail-store.ts'
+import { RemoveMailServer } from './mail-remove.tsx'
+import { mailApi, mailIssues, useMailSettings } from './mail-store.ts'
 import type { Label } from './messages.ts'
-import { Refusal, refused } from './payment-board.ts'
 
 type Way = {
   sheet?: number | undefined
@@ -61,11 +60,6 @@ const failures: Record<MailFailure, MailCheckReason | 'later'> = {
   auth: 'auth',
   rejected: 'sender',
 }
-const issues = {
-  conflict: 'mailConflict',
-  password_required: 'mailPasswordRequired',
-  not_configured: 'mailNotConfigured',
-} as const satisfies Record<Extract<MailResult, { ok: false }>['issue'], Label>
 // Nothing is sent while a server is only asked, so any address will do.
 const nobody = 'crawlfoundry@example.com'
 const encrypted = (port: number): Server['security'] => (port === 465 ? 'tls' : 'starttls')
@@ -182,7 +176,7 @@ function MailGuide({
     const result = await read(mailApi.$post({ json: input }, { headers }), MailResult)
     if (!result.ok) {
       if (result.issue === 'conflict') await reload()
-      return label(issues[result.issue])
+      return label(mailIssues[result.issue])
     }
     await take(result.settings)
     forget()
@@ -283,7 +277,7 @@ function MailGuide({
       known: server && { state: 'ok', say: t('gxMailAnswers') },
     }),
     title: t('gxMailServerTitle'),
-    why: t(current.connect ? 'mailConnectOn' : 'gxMailServerWhy'),
+    why: t(current.kinds.some(({ way }) => way === 'connect') ? 'mailConnectOn' : 'gxMailServerWhy'),
     todo: [say(t('gxMailFind'))],
     picture: (first) => <ServerPicture first={first} />,
   }
@@ -357,7 +351,7 @@ function MailGuide({
     setAsking(true)
     setDenied(undefined)
     read(mailApi.test.$post({ json: {} }, { headers }), MailResult)
-      .then((result) => (result.ok ? take(result.settings) : setDenied(label(issues[result.issue]))))
+      .then((result) => (result.ok ? take(result.settings) : setDenied(label(mailIssues[result.issue]))))
       .catch((error: unknown) => setDenied(label(errorLabel(error))))
       .finally(() => setAsking(false))
   }
@@ -440,79 +434,61 @@ function MailGuide({
   const works = testState !== 'bad'
   const link = <LinkPicture icon="mail" state={works ? 'ok' : 'late'} />
   return (
-    <>
-      <Guide
-        {...way}
-        name={name}
-        steps={steps}
-        settled={known && done('attempt')}
-        end={{
-          title: t('gxMailDone'),
-          why: t('gxMailDoneWhy'),
-          picture: link,
-          body: <GuideRecap facts={facts} />,
-        }}
-        overview={(change) => ({
-          title: t(works ? 'gdConnected' : 'gxMailBroken', { name }),
-          why: current.connect ? t('mailViaConnect') + ': ' + t('mailConnectStandby') : t('gvForAll'),
-          picture: link,
-          body: (
-            <>
-              <GuideFacts
-                facts={facts.map((fact) => ({
-                  ...fact,
-                  action: (
-                    <GuideQuiet
-                      label={t('gdChange')}
-                      about={`${fact.label}: ${t('gdChange')}`}
-                      run={() => {
-                        forget()
-                        serverFields.reset()
-                        loginFields.reset()
-                        change(fact.id)
-                      }}
-                    />
-                  ),
-                }))}
-              />
-              <GuideResult state={testState}>
-                {testState === 'ok' && test?.finishedAt
-                  ? t('gxMailSentOn', { date: onDay(test.finishedAt, locale) })
-                  : testState === 'busy'
-                    ? t('gxMailHanding')
-                    : (testAnswer?.say ?? t('gxMailTo'))}
-              </GuideResult>
-            </>
-          ),
-          left: <GuideQuiet label={t('gdRemove')} run={() => stop(true)} />,
-          main: {
-            label: t('mailSend'),
-            run: send,
-            busy: testState === 'busy',
-            primary: !works,
-          },
-        })}
-        close={close}
-      />
-      {stopping && (
-        <Form
-          title={t('gdRemoveTitle', { name })}
-          label={t('gdRemove')}
-          ready
-          close={() => stop(false)}
-          run={async () => {
-            const json = { version: current.version, confirmed: true as const }
-            const result = await read(mailApi.remove.$post({ json }, { headers }), MailResult)
-            if (!result.ok) throw new Refusal(issues[result.issue])
-            await take(result.settings)
-            close()
-          }}
-          failure={refused}
-        >
-          <p className="sub">{t(current.connect ? 'mailConnectRemove' : 'mailRemoveConfirm')}</p>
-        </Form>
-      )}
-    </>
+    <Guide
+      {...way}
+      name={name}
+      steps={steps}
+      settled={known && done('attempt')}
+      end={{
+        title: t('gxMailDone'),
+        why: t('gxMailDoneWhy'),
+        picture: link,
+        body: <GuideRecap facts={facts} />,
+      }}
+      overview={(change) => ({
+        title: t(works ? 'gdConnected' : 'gxMailBroken', { name }),
+        why: current.connect ? t('mailViaConnect') + ': ' + t('mailConnectStandby') : t('gvForAll'),
+        picture: link,
+        body: (
+          <>
+            <GuideFacts
+              facts={facts.map((fact) => ({
+                ...fact,
+                action: (
+                  <GuideQuiet
+                    label={t('gdChange')}
+                    about={`${fact.label}: ${t('gdChange')}`}
+                    run={() => {
+                      forget()
+                      serverFields.reset()
+                      loginFields.reset()
+                      change(fact.id)
+                    }}
+                  />
+                ),
+              }))}
+            />
+            <GuideResult state={testState}>
+              {testState === 'ok' && test?.finishedAt
+                ? t('gxMailSentOn', { date: onDay(test.finishedAt, locale) })
+                : testState === 'busy'
+                  ? t('gxMailHanding')
+                  : (testAnswer?.say ?? t('gxMailTo'))}
+            </GuideResult>
+          </>
+        ),
+        left: <GuideQuiet label={t('gdRemove')} run={() => stop(true)} />,
+        main: {
+          label: t('mailSend'),
+          run: send,
+          busy: testState === 'busy',
+          primary: !works,
+        },
+      })}
+      close={close}
+    >
+      {stopping && <RemoveMailServer mail={current} close={() => stop(false)} removed={close} />}
+    </Guide>
   )
 }
 

@@ -131,6 +131,21 @@ const unsold = (step: string, change: Partial<Plan>) => ({
 const tool = 'keyword_data_preview'
 const input = { filter: { focus: 'buyable' } }
 export const cases = {
+  agent: {
+    tool: 'actions_site_buy',
+    input: { taskId: id(1) },
+    answered: answer(sale('actions.start', [['agent_run', 1, '0.20', 20]])),
+  },
+  antwort: {
+    tool: 'local_preview',
+    input: { action: 'reply', reviewId: id(50) },
+    answered: answer(sale('local.answer', [['review_answer', 1, '0.01', 1]])),
+  },
+  firma: {
+    tool: 'knowledge_site_buy',
+    input: { language: 'de', source: { kind: 'stored' } },
+    answered: answer(sale('knowledge.brief', [['company_brief', 1, '0.02', 2]])),
+  },
   bereit: { tool, input, answered: answer(preview) },
   freigabe: {
     tool,
@@ -374,6 +389,11 @@ export const cases = {
     input: { action: 'check', domain: 'laufmagazin.example' },
     answered: answer(sale('backlinks.domain_check', [['lost_links', 100, '0.0003', 3]])),
   },
+  linkpruefungOrganisation: {
+    tool: 'backlinks_organization_buy',
+    input: { domain: 'laufmagazin.example' },
+    answered: answer(sale('backlinks.domain_check', [['lost_links', 100, '0.0003', 3]])),
+  },
   massenpruefung: {
     tool: 'domains_preview',
     input: {
@@ -420,6 +440,17 @@ export const cases = {
     input: { action: 'grid', gridId: id(51) },
     answered: answer(sale('local.grid', [['grid_point', 50, '0.0031', 16]])),
   },
+  messreihe: {
+    tool: 'local_preview',
+    input: { action: 'schedule', gridId: id(51), version: 0 },
+    answered: answer({
+      ...sale('local.schedule', [['local_schedule', 2, '0.16', 32]]),
+      schedule: {
+        ...{ perRunCents: 16, perMonthCents: 32, totalCents: 32 },
+        endsAt: '2027-01-25T06:00:00.000Z',
+      },
+    }),
+  },
   unternehmen: {
     tool: 'local_preview',
     input: { action: 'search', phrase: 'Laufladen', place: 1004074 },
@@ -435,10 +466,88 @@ export const cases = {
       ]),
     ),
   },
+  modellfrage: {
+    tool: 'ai_preview',
+    input: {
+      ...{ action: 'exploration', text: 'Wo kaufe ich Laufschuhe?', brand: 'Laufladen' },
+      ...{ market: 'DE', language: 'de', providers: ['openai'] },
+    },
+    answered: answer({
+      ...sale('ai_visibility.exploration', [['answers_openai', 1, '0.03', 3]]),
+      exploration: {
+        ...{ text: 'Wo kaufe ich Laufschuhe?', brand: 'Laufladen', market: 'DE', language: 'de' },
+        models: ['gpt-6-luna'],
+      },
+    }),
+  },
   einzelfrage: {
     tool: 'ai_preview',
     input: { action: 'check', question: 'Wo kaufe ich Laufschuhe?', assistants: ['chatgpt'] },
     answered: answer(sale('ai_visibility.check', [['answers_openai', 1, '0.03', 3]])),
+  },
+  themenfragen: {
+    tool: 'ai_preview',
+    input: { action: 'topic', topic: 'Laufschuhe', rows: 100 },
+    answered: answer(sale('ai_visibility.check', [['topic_questions', 100, '0.0013', 26]])),
+  },
+  markenpruefung: {
+    tool: 'ai_preview',
+    input: {
+      action: 'tool',
+      target: {
+        ...{ kind: 'brand', domain: null, brand: 'Garten', facts: [], engines: ['chatgpt'], mood: true },
+        questions: { known: 'Wer?', facts: 'Was?', tone: 'Wie?', advice: 'Warum?' },
+      },
+    },
+    answered: answer(sale('ai_visibility.check', [['answers_openai', 4, '0.03', 11]])),
+  },
+  vergleich: {
+    tool: 'content_comparison_preview',
+    input: {
+      comparison: {
+        action: 'start',
+        phrase: 'Gartenhaus kaufen',
+        market: 'DE',
+        language: 'de',
+        device: 'desktop',
+        location: null,
+        assistants: [],
+        ownChoice: null,
+      },
+    },
+    answered: answer({
+      ...sale('content.comparison', [
+        ['result_page', 1, '0.01', 1],
+        ['read_pages', 19, '0', 0],
+      ]),
+      comparison: {
+        method: 'words',
+        pages: 19,
+        calls: 0,
+        serpStored: false,
+        visibility: true,
+        assistants: [],
+        charges: [
+          {
+            part: 'serp',
+            payer: 'wallet',
+            currency: 'EUR',
+            maximumCents: 1,
+            maximumUsd: null,
+            availableCents: 3120,
+            lines: [0],
+          },
+        ],
+      },
+    }),
+  },
+  formulierung: {
+    tool: 'competitors_wording_preview',
+    input: { id: id(61), language: 'de' },
+    answered: answer({
+      ...sale('competitors.wording', [['study_wording', 1, '0.04', 4]]),
+      ...{ payer: 'supplier', supplierUsd: '0.04', availableCents: null },
+    }),
   },
   auswertung: {
     tool: 'knowledge_preview',

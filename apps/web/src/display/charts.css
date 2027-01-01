@@ -259,22 +259,28 @@ figcaption {
   cursor: pointer;
 }
 .spot[class*='tint-'] {
+  --tint: color-mix(in srgb, var(--rank) var(--part), transparent);
   background-image: linear-gradient(var(--tint), var(--tint));
 }
 .tint-1 {
-  --tint: color-mix(in srgb, var(--viz-rank-1) 42%, transparent);
+  --rank: var(--viz-rank-1);
+  --part: 42%;
 }
 .tint-2 {
-  --tint: color-mix(in srgb, var(--viz-rank-2) 34%, transparent);
+  --rank: var(--viz-rank-2);
+  --part: 34%;
 }
 .tint-3 {
-  --tint: color-mix(in srgb, var(--viz-rank-3) 34%, transparent);
+  --rank: var(--viz-rank-3);
+  --part: 34%;
 }
 .tint-4 {
-  --tint: color-mix(in srgb, var(--viz-rank-4) 26%, transparent);
+  --rank: var(--viz-rank-4);
+  --part: 26%;
 }
 .tint-5 {
-  --tint: color-mix(in srgb, var(--viz-rank-5) 20%, transparent);
+  --rank: var(--viz-rank-5);
+  --part: 20%;
 }
 .spot.tint-0 {
   border: 1px dashed var(--sub);

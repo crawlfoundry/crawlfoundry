@@ -8,7 +8,9 @@ import {
   type AnalysisRun,
   type StatementKey,
 } from '@crawlfoundry/contracts/website-knowledge'
-import { startAudit } from '@crawlfoundry/core'
+import { origin } from '../agent.ts'
+import { contentComparison } from '@crawlfoundry/core/content-comparison'
+import { purchaseService, startAudit } from '@crawlfoundry/core'
 import {
   analysisService,
   analysisStatus,
@@ -106,6 +108,8 @@ export async function analysisSite(
   }
   const service = analysisService(app, options.hub, options.connect)
   const quote = async (person: Principal = owner) => {
+    // The page reader counts as down 45 seconds after its last sign of life.
+    await work.markSiteCrawl(worker, true)
     const { offer, status } = await service.preview(person, a, {})
     assert.equal(status, 'ready')
     assert.ok(offer)
@@ -169,6 +173,116 @@ export async function analysisSite(
     ...{ calls, answer, html, pages, read, model, service, quote, start },
     ...{ status, stop, fetched, reads, pass, group, until, run, list, expire },
   }
+}
+
+export async function extendedKnowledge(
+  site: Awaited<ReturnType<typeof analysisSite>>,
+  { owner: operator, a }: System,
+  balance: () => Promise<number>,
+  legacy: { active: boolean },
+) {
+  const start = await balance()
+  await site.pages(Array.from({ length: 101 }, (_, i) => '/more-' + i))
+  const preview = () => site.service.preview(operator, a, { pages: 101 })
+  legacy.active = true
+  assert.partialDeepStrictEqual(await preview(), { status: 'closed', offer: null })
+  const small = await site.quote()
+  assert.equal(small.pages, 100)
+  legacy.active = false
+  const { offer } = await preview()
+  assert.ok(offer?.connectPayer)
+  assert.equal(offer.groups, 11)
+  assert.ok(offer.maximumCents >= small.maximumCents)
+  const { previewId, maximumCents } = offer
+  const order = { previewId, maximumCents, confirmed: true as const }
+  legacy.active = true
+  await assert.rejects(site.service.start(operator, a, order), { code: 'conflict' })
+  assert.equal(await balance(), start)
+  legacy.active = false
+  await site.service.start(operator, a, order)
+  for (let i = 0; i < 11; i++) await site.group()
+  const result = await site.status(previewId)
+  assert.partialDeepStrictEqual(result, { state: 'completed', processed: 101 })
+  assert.ok(result.chargedCents && result.chargedCents <= maximumCents)
+  assert.equal(await balance(), start - result.chargedCents)
+}
+
+export async function unconfirmedSize(
+  site: Awaited<ReturnType<typeof analysisSite>>,
+  { app, owner, a }: System,
+  hub: Parameters<typeof analysisService>[1],
+  connect: NonNullable<Parameters<typeof analysisService>[2]>,
+) {
+  await site.pages(Array.from({ length: 500 }, (_, i) => '/guide-' + i))
+  const prices: number[] = []
+  const service = analysisService(app, hub, {
+    textProof: connect.textProof,
+    textClient: async (...args) => {
+      const client = await connect.textClient(...args)
+      assert.ok(client)
+      return {
+        ...client,
+        // The relay can price a long list but never confirms support for more parts.
+        price: async (usd: string[], signal?: AbortSignal) => {
+          const reply = await client.price(usd, signal)
+          assert.ok('maximumCents' in reply)
+          prices.push(reply.maximumCents.length)
+          return reply
+        },
+      }
+    },
+  })
+  const large = await service.preview(owner, a, { pages: 500 })
+  assert.partialDeepStrictEqual(large, { status: 'closed', offer: null })
+  assert.equal((await service.preview(owner, a, {})).offer?.pages, 100)
+  assert.deepEqual(prices, [50, 10])
+}
+
+export async function settlePages(
+  site: Awaited<ReturnType<typeof analysisSite>>,
+  { app, owner, a }: System,
+  reader: Principal,
+  pages: 100 | 500,
+  balance: () => Promise<number>,
+) {
+  const paths = Array.from({ length: pages + 1 }, (_, i) => `/batch-${pages}-${i}`)
+  await site.pages(paths)
+  const before = await balance()
+  const calls = site.calls.length
+  const fetched = site.fetched.length
+  const choice = pages === 100 ? {} : { pages }
+  await assert.rejects(site.service.preview(reader, a, choice), { code: 'forbidden' })
+  const { status, offer } = await site.service.preview(owner, a, choice)
+  assert.equal(status, 'ready')
+  assert.ok(offer?.connectPayer)
+  assert.partialDeepStrictEqual(offer, { payer: 'wallet', currency: 'EUR', pages, groups: pages / 10 })
+  const { previewId, maximumCents } = offer
+  const order = { previewId, maximumCents, confirmed: true as const }
+  await assert.rejects(site.service.start(reader, a, order), { code: 'forbidden' })
+  assert.equal(await balance(), before)
+  assert.equal(site.calls.length, calls)
+
+  const { run } = await site.service.start(owner, a, order)
+  assert.partialDeepStrictEqual(run, { id: previewId, maximumCents, pages })
+  for (let i = 0; i < offer.groups; i++) await site.group()
+  assert.deepEqual(site.fetched.slice(fetched).sort(), paths.slice(0, pages).sort())
+  assert.equal(site.calls.length - calls, pages / 10)
+  // USD 0.001 per group at EUR 0.90 plus 40%, rounded once per order.
+  const chargedCents = pages === 100 ? 2 : 7
+  const result = await site.status(previewId)
+  assert.partialDeepStrictEqual(result, {
+    state: 'completed',
+    processed: pages,
+    skipped: 0,
+    chargedCents,
+  })
+  assert.ok(chargedCents <= maximumCents)
+  assert.equal(await balance(), before - chargedCents)
+  const hidden = { id: previewId, maximumCents: null, chargedCents: null }
+  assert.partialDeepStrictEqual(await analysisStatus(app, reader, a, { id: previewId }), {
+    run: hidden,
+    completed: hidden,
+  })
 }
 
 export async function checkKnowledgeGroups(
@@ -320,4 +434,56 @@ export async function checkKnowledgeLimit(admin: Client, id: string, link: strin
   } finally {
     await admin.query('ROLLBACK')
   }
+}
+
+export async function comparisonQuote(
+  { app, admin, worker, a, owner }: System,
+  { hub, connect }: Parameters<typeof processKnowledge>[1],
+) {
+  const page = {
+    depth: 10,
+    features: { ai: 'present' },
+    results: [{ absolute: 1, organic: 1, url: 'https://platz.auditfixture/seite', title: null }],
+  }
+  await work.markSiteCrawl(worker, true)
+  await admin.query(
+    `INSERT INTO data.serp_lookup(id,workspace_id,order_id,kind,phrase,normalized,market,language,device,
+       measured_at,asked,depth,value,created_at)
+     VALUES($1,$2,$3,'page','hochbeet','hochbeet','DE','de','desktop',$4,10,10,$5,$4)`,
+    [randomUUID(), a, randomUUID(), Date.now() - 1000, JSON.stringify(page)],
+  )
+  const purchases = purchaseService(
+    app,
+    {
+      keywordRates: undefined,
+      knowledgeHub: hub,
+      ...(connect && { textAccess: connect }),
+    },
+    origin,
+  )
+  const call = contentComparison(app, purchases.comparisons())
+  const preview = await call(owner, a, 'preview', {
+    action: 'start',
+    phrase: 'hochbeet',
+    market: 'DE',
+    language: 'de',
+    device: 'desktop',
+    location: null,
+    ownChoice: null,
+    assistants: ['google_ai_overview'],
+  })
+  const { comparison, maximumCents, previewId } = preview
+  assert.ok(previewId)
+  assert.ok(maximumCents > 0)
+  assert.equal(comparison.serpStored, true)
+  assert.equal(comparison.method, 'model')
+  assert.equal(comparison.calls, 6)
+  assert.equal(comparison.charges?.length, 1)
+  assert.partialDeepStrictEqual(comparison.charges?.[0], {
+    part: 'text',
+    payer: connect ? 'connect' : 'own_key',
+    currency: connect ? 'EUR' : 'USD',
+    maximumCents,
+  })
+  return { call, consent: { previewId, maximumCents, request: randomUUID() } }
 }

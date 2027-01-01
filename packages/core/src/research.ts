@@ -1,7 +1,12 @@
+import { discoveryPage } from './keyword-discovery-groups.ts'
 import type { z } from 'zod'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { nextOffset, pageRows, sorted, type Gap } from '@crawlfoundry/contracts/keyword-answer'
-import { type CandidateSort, DiscoverySource } from '@crawlfoundry/contracts/keyword-discovery'
+import {
+  type CandidateSort,
+  DiscoverySource,
+  type StartMarket,
+} from '@crawlfoundry/contracts/keyword-discovery'
 import { Intent, metricDetails, normalize } from '@crawlfoundry/contracts/keywords'
 import {
   askedModels,
@@ -33,7 +38,7 @@ import {
   type Tx,
 } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
-import { candidateFilter, toCandidate } from './keyword-discovery-enrich.ts'
+import { candidateFilter } from './keyword-discovery-enrich.ts'
 import { currentRun, findRun } from './keyword-discovery-runs.ts'
 import { readingMetrics } from './keyword-discovery-sources.ts'
 import { fold } from './keyword-discovery-text.ts'
@@ -80,18 +85,27 @@ export function researchKeywords(
   const { by, desc } = sorted<CandidateSort>(sort)
   const query = { ...candidateFilter({ ...filter, sort: by, desc }), pageSize: limit, offset }
   return currentRun(db, actor, site, number, ResearchKeywords, async (tx, s, run) => {
-    const page = await store.candidatePage(tx, s.site, run, query)
-    const rows = page.rows.map(toCandidate)
+    const page = await discoveryPage(tx, s.site, run, query)
+    const { rows } = page
+    const all = rows.flatMap((row) => ('variants' in row ? [row, ...row.variants] : [row]))
     const names = await store.topicNames(tx, s.site, run.id, [
-      ...new Set(rows.flatMap((row) => row.topic ?? [])),
+      ...new Set(all.flatMap((row) => row.topic ?? [])),
     ])
     return {
       ...(await measured(tx, s, run)),
       run: run.number,
       total: page.total,
       next: nextOffset(offset, rows.length, page.total),
-      rows: rows.map((row) => researchKeyword(row, names)),
+      ...('groups' in page && { groups: page.groups }),
+      rows: rows.map((row) => ({
+        ...researchKeyword(row, names),
+        ...('variants' in row && {
+          group: row.group,
+          variants: row.variants.map((variant) => researchKeyword(variant, names)),
+        }),
+      })),
       counts: {
+        excluded: page.excluded,
         tabs: page.tabs,
         sources: Object.fromEntries(
           DiscoverySource.options.map((k) => [k, page.sources[k] ?? 0]),
@@ -193,10 +207,11 @@ export function researchStarts(
   db: Database,
   actor: Principal,
   site: WorkspaceId,
+  region?: StartMarket,
 ): Promise<ResearchStarts> {
   return moduleQuery('keywords', db, actor, site, ResearchStarts, async (tx, s) => {
-    const starts = await searchStarts(tx, s)
-    const rows = startQueries(starts)
+    const starts = await searchStarts(tx, s, region)
+    const rows = region ? (starts.untracked ?? []) : startQueries(starts)
     return {
       workspaceId: s.site,
       asOf: starts.fetchedAt,

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button } from '@crawlfoundry/ui'
+import { ToolButton } from '@crawlfoundry/ui'
 import { placeCode } from './area-view.ts'
 import { LocalWindow } from './area-window.tsx'
 import { usePage } from './context.ts'
@@ -17,18 +17,26 @@ export function usePlansAreas() {
   )
 }
 
+// Who may start here usually plans too, so the button holds its place until the options tell.
+export function usePlanRoom() {
+  const { site } = usePage()
+  const { isPending } = useSiteOptions()
+  const plan = usePlansAreas()
+  return plan || (site.canStart && isPending)
+}
+
 // Beside the business profiles the same button adds a business to measure on Google Maps.
 export function MapsPlan() {
   const { t, go, path, search } = usePage()
   const [open, setOpen] = useState(false)
-  if (!usePlansAreas()) return null
+  const plan = usePlansAreas()
+  if (!usePlanRoom()) return null
   return (
     <>
-      <Button
+      <ToolButton
         icon="plus"
-        className="icon-only"
-        aria-label={t('lrMeasureMaps')}
-        title={t('lrMeasureMaps')}
+        label={t('lrMeasureMaps')}
+        disabled={!plan}
         onClick={() => setOpen(true)}
       />
       {open && (

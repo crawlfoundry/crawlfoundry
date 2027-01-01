@@ -8,7 +8,14 @@ import { cleanEnv, execute, release, supports } from './docker.ts'
 import { composeArgs, connectSide, type Installation, prepare, open, compose } from './config.ts'
 import { assets } from './assets.ts'
 import { atomicFile } from './files.ts'
-import { control, firstDatabase, secureDatabase, databaseOnly, down } from './control.ts'
+import {
+  control,
+  firstDatabase,
+  secureDatabase,
+  databaseOnly,
+  down,
+  requireMigrationIdle,
+} from './control.ts'
 import { requireRecoveryReady } from './backup-readiness.ts'
 import { reviewedReceipts, type ReceiptInput } from './receipts.ts'
 import { unlock, makeKey } from './archive.ts'
@@ -48,7 +55,13 @@ function recoveryStatus(i: Installation) {
   return status
 }
 
-export async function backup(i: Installation, file: string, key: string, update?: Installation) {
+export async function backup(
+  i: Installation,
+  file: string,
+  key: string,
+  update?: Installation,
+  progress?: { opened: (token: string) => void; sealed: () => Promise<void> },
+) {
   if (i.tracking?.state === 'preparing') throw new Error('Complete tracking setup before backup')
   // An older image need not know the new check. Keep its database and archive identity.
   const status = recoveryStatus(
@@ -57,9 +70,15 @@ export async function backup(i: Installation, file: string, key: string, update?
   if (status.paused !== !!update || !status.installed)
     throw new Error('Complete setup or reconciliation before backup')
   const description = databaseSnapshot(i, status.schema, Date.now())
-  await sealDatabases(file, key, assets(i), description, (database) =>
-    captureDump(postgres(i, dumpArgs(database))),
+  await sealDatabases(
+    file,
+    key,
+    assets(i),
+    description,
+    (database) => captureDump(postgres(i, dumpArgs(database))),
+    progress?.opened,
   )
+  await progress?.sealed()
   await using checked = await unlock(file, key, i.home)
   if (
     checked.info.source !== i.id ||
@@ -132,7 +151,7 @@ export async function restoreInto(
     await restoreDatabase(target, 'cf_umami', archive.tracking())
     quarantineTracking(target, archive.info.tracking)
   }
-  control(target, { action: 'restore' })
+  control(target, { action: 'restore', defer: Boolean(verifyFor) })
   const db = recoveryStatus(target)
   if (!db.paused || db.installed || db.schema !== release.schema)
     throw new Error('Restore quarantine check failed')
@@ -221,7 +240,8 @@ export function retirePrevious(
   if (old.preview) compose(old, ['down'])
   return { ...result, receipts: [...result.receipts, ...supplied] }
 }
-async function removeCheck(parent: string, source: string) {
+export async function removeCheck(root: string, source: string) {
+  const parent = await realpath(root)
   const marker = join(parent, '.backup-check.json')
   if (!existsSync(marker)) return
   const { name } = z
@@ -239,6 +259,7 @@ async function removeCheck(parent: string, source: string) {
       )
       if (temp.id === source || (await realpath(home)) !== home)
         throw new Error('Check the temporary installation')
+      requireMigrationIdle(temp)
       compose(temp, ['down', '--volumes'])
     }
     await rm(dir, { recursive: true })

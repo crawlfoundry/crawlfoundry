@@ -28,6 +28,7 @@ export const OperatorUserSearch = z.strictObject({
 })
 export type OperatorUserSearch = z.infer<typeof OperatorUserSearch>
 export const OperatorUsers = z.strictObject({
+  invitation: z.enum(['copy', 'connect']).optional(),
   users: z
     .array(
       z.strictObject({
@@ -40,6 +41,12 @@ export const OperatorUsers = z.strictObject({
         lastLoginAt: Time.nullable(),
         // Reservations and charges of this month in all organizations.
         monthCents: Cents,
+        // Cloud only. Settled wallet spending over the lifetime of the account.
+        // On Connect this is the approver of the installation, not its local user.
+        cloudUsed: z.boolean().optional(),
+        connectLinks: z.int().min(0).optional(),
+        cloudCents: Cents.optional(),
+        connectCents: Cents.optional(),
       }),
     )
     .max(50),
@@ -131,13 +138,20 @@ export const OperatorUserResult = z.strictObject({ user: OperatorUser.nullable()
 export type OperatorUserResult = z.infer<typeof OperatorUserResult>
 
 export const OperatorInvite = z.strictObject({
+  copy: z.literal(true).optional(),
   organizationId: OrganizationId,
   email: Setup.shape.email,
   permission: Permission,
   spending: Spending.optional(),
 })
 export type OperatorInvite = z.infer<typeof OperatorInvite>
-export const OperatorInvited = z.strictObject({ expiresAt: Time })
+export const OperatorInvited = z.strictObject({
+  expiresAt: Time,
+  token: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{43}$/)
+    .optional(),
+})
 export type OperatorInvited = z.infer<typeof OperatorInvited>
 
 export const OperatorOrganizationSearch = z.strictObject({

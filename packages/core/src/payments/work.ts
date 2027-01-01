@@ -20,12 +20,24 @@ async function book(
   account: Account,
   provider: PaymentProvider,
   object: string,
+  job?: Job,
 ): Promise<payments.Outcome | undefined> {
   const state = await provider.read(account, object)
-  if (!state) return 'ignored'
+  if (!state) {
+    if (job) await payments.noteState(db, job, null, 'review')
+    return 'ignored'
+  }
+  if (state.state === 'failed' || state.state === 'cancelled' || state.state === 'expired') {
+    if (job) await payments.noteState(db, job, state.checkoutId, state.state)
+    return 'ignored'
+  }
   if (state.state === 'processing') return undefined
   const receipts = events(account, state)
   if (!receipts.length) return 'ignored'
+  // Undo failed refunds before a replacement can exceed the remaining payment.
+  const priority = ({ action }: (typeof receipts)[number]) =>
+    action === 'pay' ? 0 : action === 'cancelRefund' ? 1 : 2
+  receipts.sort((a, b) => priority(a) - priority(b))
   // An already refunded payment must never become spendable between two commits.
   return db.process(async (tx) => {
     const results = []
@@ -46,7 +58,7 @@ async function settle(
   job: Job,
   version: number,
 ): Promise<payments.Outcome | 'answered' | undefined> {
-  if (job.kind !== 'refund') return book(db, account, provider, job.object)
+  if (job.kind !== 'refund') return book(db, account, provider, job.object, job)
   // The request was taken back or already answered.
   if (!job.refund) return 'ignored'
   const { id: requestId, others, ...rest } = job.refund
@@ -98,7 +110,10 @@ export async function runPayments(
         row && provider ? await settle(db, openAccount(key, row), provider, job, row.version) : undefined
       if (outcome === 'answered') continue
       if (outcome) await payments.finish(db, job.id, outcome)
-      else if (last) await payments.finish(db, job.id, 'ignored')
+      else if (last) {
+        if (job.kind !== 'refund') await payments.noteState(db, job, null, 'review')
+        await payments.finish(db, job.id, 'ignored')
+      }
       if (outcome === 'quarantined') logEvent('warn', 'payments.review', fields)
     } catch (error) {
       if (error instanceof ProviderError && !last) {
@@ -107,7 +122,10 @@ export async function runPayments(
       }
       logError('payments.failed', error, fields)
       // A defect of one message must not keep the others waiting.
-      if (last) await payments.finish(db, job.id, 'failed')
+      if (last) {
+        if (job.kind !== 'refund') await payments.noteState(db, job, null, 'review')
+        await payments.finish(db, job.id, 'failed')
+      }
     }
   }
   return true

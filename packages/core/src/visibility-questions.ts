@@ -21,6 +21,7 @@ import {
 import { store } from './documents.ts'
 import { Fault } from './fault.ts'
 import { moduleCommand } from './modules.ts'
+import { withinSchedules } from './question-watch.ts'
 
 type Add = Extract<QuestionBatch, { action: 'add' }>['questions'][number]
 type Adopt = Extract<QuestionBatch, { action: 'adopt' }>
@@ -95,6 +96,8 @@ export const saveMeasuredQuestions = async (tx: Tx, s: Scope, questions: readonl
   add(tx, s, await checkMeasuredQuestions(tx, s, questions))
 
 // Many questions at once. What cannot be done is named with its reason, the rest is stored.
+// More questions than a running schedule covers are refused together, because its runs would
+// silently leave the newest ones out.
 export function changeQuestions(
   db: Database,
   actor: Principal,
@@ -103,76 +106,80 @@ export function changeQuestions(
 ) {
   const batch = QuestionBatch.parse(input)
   return moduleCommand('visibility', db, actor, workspace, async (tx, s) => {
-    let watched = await visibilityBrand.watched(tx, s)
-    const outcomes = new Map<DocumentId, Outcome>()
-    const twins = new Map<DocumentId, DocumentId>()
-    let undo: TopicUndo | undefined
-
-    if (batch.action === 'add' || batch.action === 'adopt') {
-      const questions = batch.action === 'add' ? batch.questions : [await checked(tx, s, batch)]
-      const rows = await judged(tx, s, questions, watched)
-      for (const { question, outcome, twin } of rows) {
-        outcomes.set(question.id, outcome)
-        if (twin && twin.id !== question.id) twins.set(question.id, twin.id)
-        if (outcome === 'done' && question.tracked) watched++
-      }
-      await add(tx, s, rows)
-    } else {
-      if (batch.action === 'delete' && !(await settings.preferences(tx, s)).canManage)
-        throw new Fault('forbidden')
-      const found = new Map(
-        (await visibilityBrand.questions(tx, s, batch.prompts)).map((row) => [row.id, row]),
-      )
-      if (batch.action === 'topic') {
-        const ids = [...found.keys()]
-        const before = await visibilityBrand.assigned(tx, s, ids)
-        const to = await assign(tx, s, ids, batch.topic)
-        const moved = ids.filter((id) => (before.get(id) ?? null) !== to)
-        if (moved.length)
-          undo = {
-            from: to,
-            back: [...Map.groupBy(moved, (id) => before.get(id) ?? null)].map(([topic, prompts]) => ({
-              ...{ topic, prompts },
-            })),
-          }
-      }
-      for (const id of new Set(batch.prompts)) {
-        const row = found.get(id)
-        let outcome: Outcome = row ? 'done' : 'missing'
-        if (row && batch.action === 'track') {
-          if (row.body.tracked === batch.tracked) outcome = 'same'
-          else if (batch.tracked && watched >= promptLimit) outcome = 'limit'
-          else {
-            const { version, title } = row
-            const body = { ...row.body, tracked: batch.tracked }
-            await store(tx, s, { id, version, title, maximumCents: 0, body })
-            watched += batch.tracked ? 1 : -1
-          }
-        }
-        if (row && batch.action === 'delete') {
-          const target = { kind: 'prompt' as const, id, version: row.version, confirmed: true as const }
-          // Its answers go into the trash with it. An assistant may still be answering it.
-          if ((await documents.remove(tx, s, target)) === 'conflict') outcome = 'running'
-          else if (row.body.tracked) watched--
-        }
-        outcomes.set(id, outcome)
-      }
-    }
-    const ids = (wanted: Outcome) =>
-      [...outcomes].flatMap(([id, outcome]) => (outcome === wanted ? id : []))
-    return QuestionBatchResult.parse({
-      workspaceId: s.site,
-      done: ids('done'),
-      same: ids('same'),
-      refused: [...outcomes].flatMap(([id, reason]) => {
-        const twin = twins.get(id)
-        return reason === 'done' || reason === 'same' ? [] : { id, reason, ...(twin && { twin }) }
-      }),
-      watched,
-      limit: promptLimit,
-      ...(undo && { undo }),
-    })
+    const { result, schedules } = await withinSchedules(db, tx, s, () => applied(tx, s, batch))
+    return QuestionBatchResult.parse({ ...result, schedules })
   })
+}
+async function applied(tx: Tx, s: Scope, batch: QuestionBatch) {
+  let watched = await visibilityBrand.watched(tx, s)
+  const outcomes = new Map<DocumentId, Outcome>()
+  const twins = new Map<DocumentId, DocumentId>()
+  let undo: TopicUndo | undefined
+
+  if (batch.action === 'add' || batch.action === 'adopt') {
+    const questions = batch.action === 'add' ? batch.questions : [await checked(tx, s, batch)]
+    const rows = await judged(tx, s, questions, watched)
+    for (const { question, outcome, twin } of rows) {
+      outcomes.set(question.id, outcome)
+      if (twin && twin.id !== question.id) twins.set(question.id, twin.id)
+      if (outcome === 'done' && question.tracked) watched++
+    }
+    await add(tx, s, rows)
+  } else {
+    if (batch.action === 'delete' && !(await settings.preferences(tx, s)).canManage)
+      throw new Fault('forbidden')
+    const found = new Map(
+      (await visibilityBrand.questions(tx, s, batch.prompts)).map((row) => [row.id, row]),
+    )
+    if (batch.action === 'topic') {
+      const ids = [...found.keys()]
+      const before = await visibilityBrand.assigned(tx, s, ids)
+      const to = await assign(tx, s, ids, batch.topic)
+      const moved = ids.filter((id) => (before.get(id) ?? null) !== to)
+      if (moved.length)
+        undo = {
+          from: to,
+          back: [...Map.groupBy(moved, (id) => before.get(id) ?? null)].map(([topic, prompts]) => ({
+            ...{ topic, prompts },
+          })),
+        }
+    }
+    for (const id of new Set(batch.prompts)) {
+      const row = found.get(id)
+      let outcome: Outcome = row ? 'done' : 'missing'
+      if (row && batch.action === 'track') {
+        if (row.body.tracked === batch.tracked) outcome = 'same'
+        else if (batch.tracked && watched >= promptLimit) outcome = 'limit'
+        else {
+          const { version, title } = row
+          const body = { ...row.body, tracked: batch.tracked }
+          await store(tx, s, { id, version, title, maximumCents: 0, body })
+          watched += batch.tracked ? 1 : -1
+        }
+      }
+      if (row && batch.action === 'delete') {
+        const target = { kind: 'prompt' as const, id, version: row.version, confirmed: true as const }
+        // Its answers go into the trash with it. An assistant may still be answering it.
+        if ((await documents.remove(tx, s, target)) === 'conflict') outcome = 'running'
+        else if (row.body.tracked) watched--
+      }
+      outcomes.set(id, outcome)
+    }
+  }
+  const ids = (wanted: Outcome) =>
+    [...outcomes].flatMap(([id, outcome]) => (outcome === wanted ? id : []))
+  return {
+    workspaceId: s.site,
+    done: ids('done'),
+    same: ids('same'),
+    refused: [...outcomes].flatMap(([id, reason]) => {
+      const twin = twins.get(id)
+      return reason === 'done' || reason === 'same' ? [] : { id, reason, ...(twin && { twin }) }
+    }),
+    watched,
+    limit: promptLimit,
+    ...(undo && { undo }),
+  }
 }
 
 // Keeps the spelling of a topic that exists already.

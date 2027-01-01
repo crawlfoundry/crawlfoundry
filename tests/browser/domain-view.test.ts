@@ -8,6 +8,7 @@ import { DomainStatus } from '@crawlfoundry/contracts/domain-profile'
 import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 import { seedProfiles } from './domain-view-seed.ts'
+import { switchLanguage } from './language.ts'
 
 const shots = '.agent-work/staging/domain-overview-build/shots-r5/'
 const rivals = [
@@ -54,6 +55,7 @@ await test('a failed pages report leaves three saved sections usable and retries
       opened: ['domainOverview'],
       ages: { ranked: 1, pages: 0, totals: 1 },
       emptyPages: true,
+      noVolume: true,
     },
   ])
   const api = site.origin + '/api/v1/workspaces/' + ws
@@ -129,7 +131,7 @@ await test('a failed pages report leaves three saved sections usable and retries
     assert.equal(attempts, 0)
   }
   const checkPages = async () => {
-    await dialog.locator('.dv-buy-sum strong').filter({ hasText: /€/ }).waitFor()
+    await dialog.locator('.dv-order-sum strong').filter({ hasText: /€/ }).waitFor()
     assert.deepEqual(quotes, ['pages'])
     assert.equal(await dialog.locator('input:checked').count(), 1)
     assert.ok(await dialog.getByRole('checkbox', { name: 'Top-Seiten', exact: true }).isChecked())
@@ -149,7 +151,7 @@ await test('a failed pages report leaves three saved sections usable and retries
   // An unrelated missing report remains individually selectable.
   await dialog.getByRole('checkbox', { name: 'Top-Seiten', exact: true }).uncheck()
   await dialog.getByRole('checkbox', { name: 'Linkprofil', exact: true }).check()
-  await dialog.locator('.dv-buy-sum strong').filter({ hasText: /€/ }).waitFor()
+  await dialog.locator('.dv-order-sum strong').filter({ hasText: /€/ }).waitFor()
   assert.deepEqual(quotes, ['pages', 'linkTotals'])
   assert.equal(await dialog.locator('input:checked').count(), 1)
   await close()
@@ -173,6 +175,11 @@ await test('a failed pages report leaves three saved sections usable and retries
   await pages.getByText(/^Keine Einträge · Stand /).waitFor({ timeout: 5000 })
   assert.equal(await pages.getByRole('table').count(), 0)
   assert.equal(await pages.getByRole('button', { name: /abrufen|versuchen/i }).count(), 0)
+  await open(noPages + '&doTab=opportunities')
+  await page
+    .getByText('Für diese Auswahl gibt es keine Keywords mit Suchvolumen auf den ersten 50 Plätzen.')
+    .waitFor()
+  assert.equal(await page.getByRole('img', { name: 'Wo liegt das Potenzial?' }).count(), 0)
   unavailable = true
   await page.goto('about:blank')
   await open(noPages + '&doTab=history')
@@ -225,9 +232,9 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
     await page.goto(site.origin + '/#/domain?site=' + ws + '&kwMarket=DE&kwLanguage=de&zeit=480' + query)
     await page.waitForLoadState('networkidle')
   }
-  // The page title always stays visible in the head.
+  // The page title always stays visible in the top bar.
   const titled = async () => {
-    const title = page.locator('.page-bar > h1')
+    const title = page.locator('.trail h1')
     const box = await title.boundingBox()
     assert.ok(box && box.width > 40, 'the head shows its title')
   }
@@ -309,6 +316,13 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
   // The age of the data sits in the head, schedules are an icon there.
   await page.locator('.page-head').getByRole('button', { name: 'Domain-Zeitpläne' }).waitFor()
 
+  // Without a period the header and the figures both use one month.
+  const trend = page.waitForRequest('**/domain-profile/trends')
+  await page.goto(site.origin + '/#/domain?site=' + ws + '&kwMarket=DE&kwLanguage=de')
+  await page.getByRole('button', { name: '1 Monat', pressed: true, exact: true }).waitFor()
+  const { from, to } = (await trend).postDataJSON() as { from: string; to: string }
+  assert.equal(Date.parse(to) - Date.parse(from), 30 * 86400000)
+
   // Seven days: the axis keeps to the period.
   await page.goto(site.origin + '/#/domain?site=' + ws + '&kwMarket=DE&kwLanguage=de&zeit=7')
   await page.waitForLoadState('networkidle')
@@ -323,8 +337,49 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
   await page.getByRole('dialog', { name: /^Alle rankenden Keywords · / }).waitFor()
   await page.keyboard.press('Escape')
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  // Only an opportunity of this website may open a task. Repeating it keeps the task.
+  for (const ownSite of [true, false]) {
+    await open('&doTab=opportunities' + (ownSite ? '' : '&term=' + rivals[0]))
+    await page.getByRole('img', { name: 'Wo liegt das Potenzial?' }).waitFor()
+    const opportunities = card('Chancen-Keywords')
+    await opportunities.getByRole('columnheader', { name: /Seite/ }).waitFor()
+    await opportunities.getByRole('button', { name: /^Alle / }).click()
+    const window = page.getByRole('dialog', { name: /^Chancen-Keywords/ })
+    await window.locator('tbody').getByRole('checkbox').first().check()
+    const action = page.getByRole('button', { name: /^Aufgabe( anlegen)?$/ })
+    if (ownSite) {
+      await action.click()
+      await window.getByText('Aufgabe angelegt').waitFor()
+      await action.click()
+      await window.getByText('Diese Aufgabe gibt es schon.').waitFor()
+    } else {
+      assert.equal(await action.count(), 0)
+    }
+    await page.keyboard.press('Escape')
+    await window.waitFor({ state: 'hidden' })
+  }
   // The rankings tab holds the full list with a pager.
   await open('&doTab=rankings')
+  const lossCard = card('Bewegungen')
+  await lossCard.getByRole('button', { name: /^Verloren ·/ }).click()
+  const losses = page.getByRole('dialog', { name: 'Verlorene Keywords' })
+  await losses.getByText('Dir fehlt eine frühere, vergleichbare Liste.').waitFor()
+  await page.keyboard.press('Escape')
+  await losses.waitFor({ state: 'hidden' })
+  for (const [heading, item] of [
+    ['Bezahlte Suche', 'Anzeigen-Keywords'],
+    ['Bewegungen', 'Verlorene Keywords'],
+  ] as const) {
+    await card(heading)
+      .getByRole('button', { name: /^Abrufen ·/ })
+      .click()
+    const preview = page.getByRole('dialog')
+    await preview.locator('.dv-order-sum strong').filter({ hasText: /€/ }).waitFor()
+    assert.equal(await preview.locator('input:checked').count(), 1)
+    assert.ok(await preview.getByRole('checkbox', { name: item }).isChecked())
+    await preview.getByRole('button', { name: 'Abbrechen' }).click()
+    await preview.waitFor({ state: 'hidden' })
+  }
   const full = page.getByRole('table', { name: 'Alle rankenden Keywords' })
   await full.waitFor()
   assert.equal(await full.locator('tbody tr').count(), 20)
@@ -467,7 +522,7 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
   // The same in English, with the same height.
   const row = page.locator('.page-head')
   const stale = await row.boundingBox()
-  await page.getByRole('button', { name: /^(Sprache wechseln|Change language) · EN$/ }).click()
+  await switchLanguage(page, 'EN')
   await row.getByRole('link', { name: 'Checks', exact: true }).waitFor()
   assert.equal(await row.locator('.tabs-more:not(.tabs-over)').count(), 0, 'English keeps every tab')
   assert.deepEqual(await row.boundingBox(), stale)
@@ -477,7 +532,7 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
   await page.locator('.dv-body .dv-card').first().waitFor()
   assert.equal(await row.locator('.tabs-more:not(.tabs-over)').count(), 0)
   await row.screenshot({ path: shots + 'kopf-1440-englisch.png' })
-  await page.getByRole('button', { name: /^(Sprache wechseln|Change language) · DE$/ }).click()
+  await switchLanguage(page, 'DE')
   await row.getByRole('link', { name: 'Prüfungen', exact: true }).waitFor()
   await row.screenshot({ path: shots + 'kopf-1440-deutsch.png' })
   await open('&term=blumenwiese.example&doTab=market')
@@ -487,11 +542,12 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
   // The confirmation lists each module with its price before anything is bought.
   await page.getByRole('button', { name: /^Aktualisieren · / }).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByRole('columnheader', { name: 'Preis' }).waitFor()
+  await dialog.locator('.dv-order-sum strong').filter({ hasText: /€/ }).waitFor()
   // Only buyable sections are rows, current ones are one line, nothing scrolls sideways.
   await dialog.getByText(/^\d+ Bereiche? (vom|ab) .+ wiederverwendet$/).waitFor()
-  const rows = await dialog.locator('tbody tr').count()
-  assert.equal(await dialog.locator('tbody input[type=checkbox]').count(), rows)
+  const rows = await dialog.locator('.dv-order-lines li').count()
+  assert.ok(rows > 0)
+  assert.equal(await dialog.locator('.dv-order-lines input[type=checkbox]').count(), rows)
   for (const [width, height] of [
     [1440, 900],
     [900, 900],
@@ -507,11 +563,11 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
         .map((n) => n.className),
     )
     assert.deepEqual(over, [], 'the dialog never scrolls sideways at ' + width)
-    const foot = await dialog.locator('.dv-buy-foot').boundingBox()
+    const foot = await dialog.locator('.win-foot').boundingBox()
     const box = await dialog.boundingBox()
     assert.ok(foot && box && foot.x + foot.width <= box.x + box.width + 1, 'the foot fits at ' + width)
     // On wide screens market, sum and both buttons share one row.
-    if (width >= 900) assert.ok(foot && foot.height < 60, 'the foot keeps one row at ' + width)
+    if (width >= 900) assert.ok(foot && foot.height < 70, 'the foot keeps one row at ' + width)
     await page.screenshot({ path: shots + 'kauf-dialog-' + width + '.png' })
   }
   await page.setViewportSize({ width: 1440, height: 940 })

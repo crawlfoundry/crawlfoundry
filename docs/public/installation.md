@@ -1,23 +1,44 @@
 # Install and operate Crawl Foundry
 
-You can run Crawl Foundry on your own computer without a Cloud account. For a first installation, use the Docker image below. To change the code, [build from source](#install-with-one-command). If you already have an account, go to [your first crawl](getting-started.md#run-the-first-crawl).
+Crawl Foundry runs on your computer. You can add your first website without a Cloud account or an API key.
+
+Choose **preview 0.0.6** for your system. Setup checks your computer and asks before installing anything. [All files on GitHub](https://github.com/crawlfoundry/crawlfoundry/releases/tag/v0.0.6-preview.1)
+
+- **[Download for Windows](https://github.com/crawlfoundry/crawlfoundry/releases/download/v0.0.6-preview.1/CrawlFoundry-Setup.exe)** — Double-click `CrawlFoundry-Setup.exe`. Follow the prompts. If Windows needs to restart, open the file again afterwards.
+- **[Download for macOS](https://github.com/crawlfoundry/crawlfoundry/releases/download/v0.0.6-preview.1/CrawlFoundry-macOS.zip)** — Unzip `CrawlFoundry-macOS.zip` and open `CrawlFoundry.command`. Follow the prompts in Terminal. If Docker Desktop is missing, setup offers to install it through an existing Homebrew installation or open the official guide.
+- **[Download for Linux](https://github.com/crawlfoundry/crawlfoundry/releases/download/v0.0.6-preview.1/linux.sh)** — Download `linux.sh`. Open a terminal in your downloads folder and run `bash linux.sh`. On supported Ubuntu and Debian versions you can choose to install Docker during setup.
+
+On first use, Docker downloads the services it needs. This can take several minutes. When the one-time code appears, open the address shown on the same computer (normally `http://127.0.0.1:3100`). Enter the code within 15 minutes and keep it private. Create your operator account and [add your first website](getting-started.md#run-the-first-crawl). You can set up [Connect](connect.md#connect) later.
+
+**Windows found an installation?** Open or start it in the wizard. For a second installation, choose **Add installation** and check the suggested address. Choose **Install separately** for a new database and local account. Your first installation stays in place. Use the address shown for each installation.
+
+**Storage or port 3100 in use on Linux or macOS?** Setup suggests a new address and separate storage. Confirm only if you want another installation with its own database and account. Press Enter to cancel and [keep using your existing installation](#use-the-same-installation-again).
+
+**Missing or expired code?** On Windows, reopen the same setup file. Choose **Get a new code**, then **Copy code**. This invalidates the previous code. Already have an account? Choose **Open in browser** and sign in. On macOS or Linux, use the [command for a new code](#use-the-same-installation-again).
+
+**Need another drive?** If Docker Desktop is missing on Windows, use **Choose drive** before installation. This sets the location for shared Docker storage. Moving existing storage affects all Docker projects. Back them up first. In Docker Desktop, open **Settings → Resources → Advanced** on [Windows](https://docs.docker.com/desktop/features/wsl/) or **Settings → VM resources → Disk image location** on [Mac](https://docs.docker.com/desktop/troubleshoot-and-support/faqs/macfaqs/). On Linux, setup uses the local Docker engine’s storage.
+
+**Where is my data?** Docker stores the installation in a volume named `crawlfoundry` and the database in a separate volume. Your work stays there even if you move the downloaded files. Keep the volumes and original image. Before resetting Docker or switching computers, [back up your data](#back-up-and-update) and store the recovery key separately.
 
 **Using an existing installation?** Open its address in your browser. If you see **Create account**, enter your email address and a password of at least 12 characters. If the app asks for a code, enter the six digits from the email within 15 minutes. Keep that tab open. Add your site under **Your first website**. If you already have an account, use **Sign in** or **Forgot password?** on that same installation.
 
 ## Install published images
 
-**Preview 0.0.3** runs on Docker Desktop or Docker Engine with Linux containers on AMD64 or ARM64. The image includes the tools it needs. You can install it without Git, Node.js or a GitHub login. Start in a trusted environment with a test site. A direct upgrade from this preview to the first stable release has not been verified. Keep the original image and volume as long as you need your test data.
+For a manual installation, use Docker Desktop or Docker Engine with Linux containers on AMD64 or ARM64. You can install it without Git, Node.js or a GitHub login. To change the code, [build from source](#install-with-one-command). A direct upgrade from this preview to the first stable release has not been verified.
 
-**Leave real payments off for this preview.** Version 0.0.3 asks Polar to issue a refund at most once per approval. If you enabled payments in 0.0.2, [check pending refunds](payments.md) before taking further action. A lost response could make that version repeat a partial refund.
+**Leave real payments off for this preview.** If upgrading an installation that used payments, [check pending refunds](payments.md) first.
+
+<details>
+<summary>Manual Docker installation for advanced users</summary>
 
 ### Check the installer
 
 Use a terminal on the computer running Docker. Check that `docker version` shows both a client and a Linux server. The installer uses the [Docker socket](https://docs.docker.com/engine/security/) to create services and volumes. This gives it control of your Docker engine.
 
-Install [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/) and run this check. It verifies the exact image against this project's [build workflow](https://github.com/crawlfoundry/crawlfoundry/actions/runs/52528958185).
+Install [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/) and run this check. It verifies the exact image against this project's [build workflow](https://github.com/crawlfoundry/crawlfoundry/actions/runs/52772747410).
 
 ```sh
-cosign verify ghcr.io/crawlfoundry/crawlfoundry@sha256:b58ce5aa04a59049f39d18958feef83a7e4768e153b35e309c1aa3515319c276 --certificate-identity https://github.com/crawlfoundry/crawlfoundry/.github/workflows/images.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com
+cosign verify ghcr.io/crawlfoundry/crawlfoundry@sha256:cd9599bb0abfc3176921694bd862f58320f330ec3f101d215ae3091e1e34bffd --certificate-identity https://github.com/crawlfoundry/crawlfoundry/.github/workflows/images.yml@refs/heads/main --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 Continue only if verification succeeds. The long identifier after `@sha256:` pins the same image in both commands. This signature identifies the build. The separately signed stable installation package is still pending.
@@ -25,12 +46,14 @@ Continue only if verification succeeds. The long identifier after `@sha256:` pin
 ### Start the services
 
 ```sh
-docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/crawlfoundry/crawlfoundry@sha256:b58ce5aa04a59049f39d18958feef83a7e4768e153b35e309c1aa3515319c276 install
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock ghcr.io/crawlfoundry/crawlfoundry@sha256:cd9599bb0abfc3176921694bd862f58320f330ec3f101d215ae3091e1e34bffd install
 ```
 
 1. Wait for the terminal to show the address and a one-time code. On that computer, open `http://127.0.0.1:3100`. Keep the code private and enter it within 15 minutes.
 2. Create the operator account with your name, email and password. Follow [the setup](#set-up-your-installation), then [add a website](getting-started.md#run-the-first-crawl).
 3. Save the recovery key separately and [check a backup](#back-up-and-update) before you rely on the installation. Docker stores the installation in a volume named `crawlfoundry`. Keep that volume when you stop or restart.
+
+</details>
 
 ### Use the same installation again
 
@@ -48,7 +71,7 @@ A status exit code of 2 before setup or the first verified backup means a step i
 
 - For a second installation, choose a different port and add the same distinct `--name NAME` to **every** command for it.
 - Create a private folder for the key. Add `-v "$HOME/crawl-keys:/keys"` **before** the image identifier and use `recovery-key --directory /keys` after it. Use a separate mount for archives. The installer removes its own container after each command.
-- Public [Connect](connect.md#connect-while-installing) access is pending. Skip `--connect` for a standalone installation. You can pair later.
+- Skip `--connect` for a standalone installation. To [connect while installing](connect.md#connect-while-installing), use the private command from your Cloud account.
 - Local Umami, JavaScript rendering and builds from source currently need AMD64.
 
 **Files and input in Docker.** Set `IMAGE` in the shell examples below to the full verified image reference above, including `@sha256:…`. If a command reads a file via `<` or input via `|`, add `-i` to `docker run`. Leave off `-t`. This example applies your [map settings](#local-ranking-maps) to the default installation and restarts the web app.
@@ -84,14 +107,14 @@ Next, [review website crawl settings](#crawl-public-websites) and [create a back
 
 The setup asks one question per page and shows on the right what your answer changes. Only the operator account is required. Every other page has **Later** or keeps the suggested choice.
 
-1. **Account:** the one-time code, then your name, email address and password. Switch between German and English at the top of every page. Your account keeps the light or dark appearance you chose, or your system setting if you haven't chosen one.
+1. **Account:** the one-time code, then your name, email address and password. Choose German or English under **Language**. Your account keeps the light or dark appearance you chose, or your system setting if you haven't chosen one.
 2. **Platform:** what you use Crawl Foundry for, which modules everybody sees and who may create an account.
 3. **Services:** what already runs, where SEO data, AI and email come from, and which other accounts you connect, such as Google, Bing or GitHub. Each opens its guided window right there. After a sign-in at the provider you are back on the same page. For a platform, one more page covers how your customers pay.
 4. **Start:** links to your legal pages, which then appear below the sign-in, and your first website with its first audit.
 
 If you enter a reserved address such as `studio.example`, setup saves the website and explains why a public audit cannot run. You can continue right away and [check exported files](getting-started.md#check-exported-html-files).
 
-If your installation offers Crawl Foundry Connect, it is preselected for the parts it delivers. Choose **Use my own access instead** to set up each source yourself. Connecting does not agree to any purchase.
+Under **Services**, [Crawl Foundry Connect](connect.md#connect) is preselected if your installation supports it. Choose **Connect** to use enabled services without setting up individual keys. Requests, texts and emails for these services then pass through Connect. Below it you can enter your own mail server or choose **My own access** to set up providers yourself. **Later** starts for free.
 
 **Pause** leaves the setup at any page. The dashboard then shows **Continue setup** and opens the same page again. No other page waits for it. Later you find everything under **Settings → Operator → Overview**, one tile per topic, and a click changes just that page.
 
@@ -103,7 +126,7 @@ New websites inherit your module selection. Applying it to all websites replaces
 
 You can recheck crawling, search suggestions, background work and automatic backups during setup. You can continue while the first backup awaits verification. If backups are unavailable or switched off, check your [backup settings](#back-up-and-update). If a backup is overdue, check that the service is running. If it failed, follow the instructions in the backup notice.
 
-Before you link an account, the setup shows the SEO data and AI answer providers available through Connect. SE Ranking has a line of its own there as soon as Connect sells its keyword metrics. Once linked, the offer reflects the products and permissions of your connection. Gemini, text generation, agents and email currently require your own accounts. Setup also reports whether your account is ready to generate text. Checking these settings never places an order.
+Once connected, you can see which services are available. Depending on what is enabled, [Connect](connect.md) can provide writing assistance and answers from the Gemini app. Your own Gemini key is used directly. Connect can provide account email and notices. Connecting is free. You see the maximum price before each purchase.
 
 Notices about agent runs and backups use the language saved in your operator account. If the account has no language preference, you receive both languages in one email.
 
@@ -217,24 +240,28 @@ This replaces the whole selection of optional sources. Add every source you alre
 
 ## Email delivery
 
-Email delivery stays off until the operator account chooses **Set up** at email delivery under **Settings → Operator → Providers**. The window checks every step at the mail server itself: server and port, the sign-in, the sender and finally a test email to you. It finds the encryption on its own, `STARTTLS` or `TLS`. If it always reports that the server does not answer, an installation from an earlier version may still lack [outside access](#optional-dataforseo-account). Passwords are encrypted and never returned to the browser. Later the same window is the overview. There you change single values or disable delivery with **Remove**.
+For [email via Connect](connect.md#email-via-connect), Resend receives the address and message, including any code, and retains email data for 30 days. Connect stores delivery data and a keyed address digest for 30 days. Blocked addresses stay on the list as digests until unblocked. Use the link in the email within 30 days to undo your own block.
+
+An active Connect link can deliver registration, password and address codes and operator notices without credit. Connect receives the recipient address, language, message type, event ID and the code when needed. It returns a delivery status. Passwords and the browser ticket stay off Connect. If delivery fails, request another code. Without delivery, the operator can help you [recover your account](account.md).
+
+Your own mail server takes precedence. [Customer reports](connect.md#customer-reports) can go through Connect after the recipient agrees. Only your own mail server sends notes and PDFs. [Connect](connect.md#invitations-and-website-transfers) can send invitations and website transfers once it verifies the installation’s public HTTPS address automatically. On a private network or local computer, copy and share the link yourself. Choose **Set up** under **Settings → Operator → Providers → Your own mail server**. The window checks every step at the mail server itself: server and port, the sign-in, the sender and finally a test email to you. It finds the encryption on its own, `STARTTLS` or `TLS`. If it always reports that the server does not answer, an installation from an earlier version may still lack [outside access](#optional-dataforseo-account). Passwords are encrypted and never returned to the browser. Later the same window is the overview. There you change single values or remove the server with **Remove**. **Test email** above the list checks it at any time. Connect can then resume account email.
 
 To send through Resend, enter `smtp.resend.com`, port 465 or 587, the user name `resend`, an API key as password and a sender on a domain verified in Resend.
 
-**Report a problem** in the top bar sends a bug report or help request to the email address of the operator account. Until SMTP is configured it opens the report in the person's mail program. The report carries the description, the sender's name and email, organization, workspace, page path, version and the last three errors with code and reference. It never carries sessions, keys, cookies or inputs. Each person can send ten reports per hour.
+**Report a problem** sends a bug report or help request to the email address of the operator account. Until SMTP is configured it opens the report in the person's mail program. The report carries the description, the sender's name and email, organization, workspace, page path, version and the last three errors with code and reference. It never carries sessions, keys, cookies or inputs. Each person can send ten reports per hour.
 
 ## Let people sign up
 
 New people need an invitation at first. Under **Settings → Operator → Sign-up** you can let everybody create an account.
 
 - Keep sign-up closed, approve each request yourself or ask for an email code. Invitations to an organization work independently. Public sign-up also requires permission to create organizations.
-- With a [mail server](#email-delivery) the six-digit code works for 15 minutes and five attempts. Without email delivery you approve requests until mail is available. Check the person's address yourself. If you choose manual approval it stays in effect even with mail. Closing and reopening sign-up keeps your last choice. Only installations without a previous choice switch automatically based on email availability. Pending approvals stay on your list. A public sign-up code works only while sign-up by code is active.
-- Codes, invitations, password links and operator notices use the language saved on the account. A new recipient gets the language of the request.
+- With [email delivery](#email-delivery) the six-digit code works for 15 minutes and three attempts. Without email delivery you approve requests until mail is available. Check the person's address yourself. If you choose manual approval it stays in effect even with mail. Closing and reopening sign-up keeps your last choice. If you previously allowed sign-up without choosing a method, adding your own mail server enables codes automatically. For Connect, choose sign-up by code explicitly. The list marks email addresses as unverified. Approval does not verify the address. Requests expire after seven days. If the list is still open, expired requests can no longer be approved or declined. A public sign-up code works only while sign-up by code is active.
+- Codes, invitations and operator notices use the language saved on the account. A new recipient gets the language of the request.
 - The form is protected by a small task that the browser solves on its own. No service of others is involved.
 - After several attempts from one address, or for one account, sign-in and sign-up pause for a while.
 - Links to terms, privacy policy and a legal notice are optional. Use HTTPS for each link.
 
-Behind a proxy of your own, every visitor seems to come from the same address. Let the proxy set the header `X-Crawl-Address` to the address of the visitor and set `CF_PROXY_ADDRESS=1`. It must replace a header that the visitor sent. Installations set up with the supplied proxy files do this already.
+If setup warns that everyone shares sign-in limits, your installation cannot tell visitor networks apart. The limit of three code requests per address and network then does not apply. The limit of ten per address in 24 hours still applies. Let the proxy set the header `X-Crawl-Address` to the address of the visitor and set `CF_PROXY_ADDRESS=1`. It must replace a header that the visitor sent. Installations set up with the supplied proxy files do this already.
 
 ## Google Search Console and Google Analytics
 
@@ -339,6 +366,34 @@ node dist/cf.mjs check-recovery --home "$HOME/crawl/instance"
 - `check-recovery` reports `clear` when no open operation blocks a restore. `blocked` names the first reason and the next step. `unknown` indicates missing or inconsistent evidence. Both exit with 2. The command only reads.
 - Replace an archive older than 24 hours, even if you verified it recently.
 - The package includes systemd examples for daily backups in `templates/`. For signed installations set `CF_RELEASE_PUBLIC_KEY` and `CF_RELEASE_EVIDENCE` there. After an update of a signed package that changes the schema or the protocol, point the timer to the installed version. In a source folder `dist/cf.mjs` stays the right path, also after updates and with several installations.
+
+### Update published images
+
+Before pausing work, the installer checks the space available for the backup, a trial restore and the database changes. If space is short, it shows the required and available amounts in MiB. Free up space and repeat the same command. Keep your backups.
+
+On large installations, the trial restore and the update can each take more than seven minutes. Leave the installer open. If you lose the connection, run the same command with the same package and name. If work is still in progress, wait before trying again. Keep the original installation paused until the installer restarts it. Search and reports may be slower while the final checks and preparations run. Wait for the completion message before starting another update.
+
+The 0.0.6 installer cannot update 0.0.5. For either version, use a newer installer that lists your version. Verify its download against `SHA256SUMS` and check its provenance with `gh attestation verify linux.sh --repo crawlfoundry/crawlfoundry --signer-workflow crawlfoundry/crawlfoundry/.github/workflows/images.yml`. Substitute the EXE or ZIP name before opening it. Stop if a check fails.
+
+On Windows select the running installation and **Check for update**. On Linux and macOS enter the exact installation name from the list. An empty line selects a new installation. Confirm the backup and restart only for the intended name. Keep the file name under `updates/`. If interrupted, repeat with the same installer and name. If the selection is missing, use the command below.
+
+Finish setup, start the installation and settle open orders and reservations. Keep the original installer and a separate copy of the recovery key. Allow time for a restart. Choose a newer version that lists your installation as supported. You can skip intermediate versions. [Check the installer](#check-the-installer) with the **new** image reference, including its full `@sha256:…` digest. Use that same reference for `IMAGE`.
+
+```sh
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$IMAGE" update --name crawlfoundry --lang en
+```
+
+Replace `crawlfoundry` with your existing name if different. Keep the installation running. Before changing the database the installer saves an encrypted backup in the volume’s `updates` folder and restores it in isolation. Keep the printed file name for [recovery](recovery.md#return-to-the-previous-version). Keep a copy on another device.
+
+Allow space for the backup, its decrypted contents and the test restore. The installer checks the size of your data and the finished backup. Completed backups in `updates` stay there even after a failed attempt. Once you have verified a separate copy and no longer need to go back, you can remove older backups from that folder. Always keep the backup for an unfinished update.
+
+The installer names missing services. The update can continue without suggestions (`suggestions`), GitHub (`github`) or page rendering (`renderer`). The same applies to SEO data purchases (`market`) unless you run Cloud or sell through Connect. After the update you can still use `start`, `providers` and `backup`. Run `start` to retry the services.
+
+Exit code 0 means the update finished or you already have this version. If the current installation is stopped, replace `update` with `start` in the command above, keep the same name and omit the language option. Then repeat the check. Check `status` with the new installer and reload open tabs.
+
+For code 1, check the error. If a required service is missing, start it with the previous installer and retry the update. For code 2 or after an interruption, repeat the same command with the same image and name. The installer reuses the recorded backup. Never run the old app on the updated database.
+
+If the installer returns to the previous version after an interruption, it restarts the backup service if it was running before the update. Check that backups are running with `status`.
 
 ### Update from source
 

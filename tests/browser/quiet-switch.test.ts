@@ -7,6 +7,7 @@ import { Client } from 'pg'
 import type { Page } from 'playwright'
 import { addClient } from './clients.ts'
 import { product } from './product.ts'
+import { switchTheme } from './language.ts'
 
 // The share of light pixels in every picture the browser draws meanwhile.
 async function light(page: Page, act: () => Promise<unknown>) {
@@ -76,12 +77,12 @@ await test('the switches of the operator change the page in place, and a dark pa
   await page.setViewportSize({ width: 1440, height: 520 })
   await page.goto(site.origin + '/admin/system')
   const main = page.getByRole('main')
-  const heading = main.getByRole('heading', { name: 'Einstellungen', level: 1 })
+  const heading = page.getByRole('heading', { name: 'System', level: 1 })
   const modules = main.locator('details').filter({ hasText: 'Verfügbare Module' })
   await modules.locator('summary').click()
   const link = page.getByRole('navigation').getByRole('link', { name: 'Backlinks' })
   await link.waitFor()
-  await page.getByRole('button', { name: 'Dunkle Darstellung' }).click()
+  await switchTheme(page, 'dark')
   await page.locator('html[data-theme=dark]').waitFor()
 
   // The new access takes its time, so nothing hides behind a fast answer.
@@ -146,8 +147,8 @@ await test('the switches of the operator change the page in place, and a dark pa
   dark(
     await light(page, async () => {
       await page.getByRole('button', { name: 'Konto · RK' }).click()
-      await dialog.getByRole('button', { name: 'Abmelden' }).click()
-      await main.waitFor({ state: 'detached' })
+      await page.getByRole('menuitem', { name: 'Abmelden' }).click()
+      await page.locator('main.entry-page').waitFor()
       await page.reload()
       await page.getByRole('button', { name: 'Demo öffnen' }).waitFor()
     }),
@@ -161,22 +162,23 @@ await test('a website the person closes leaves with its data, and nothing brings
   const { page, site, dialog, accept } = app
   const main = page.getByRole('main')
   await page.goto(site.origin + '/o/studio-nord/w/garten-example/audit')
-  await main.getByRole('heading', { name: 'Site Audit' }).waitFor()
+  await page.getByRole('heading', { name: 'Site Audit' }).waitFor()
   await page.locator('aside').getByRole('link', { name: 'Einstellungen', exact: true }).click()
-  await page.getByRole('button', { name: 'Dunkle Darstellung' }).click()
+  await switchTheme(page, 'dark')
   const remove = main.getByRole('button', { name: 'Löschen', exact: true })
   await remove.waitFor()
   const seen = await watch(page)
   dark(
     await light(page, async () => {
       await remove.click()
+      await accept('Weiter')
       await dialog.getByLabel('Bestätigung').fill('garten.example')
       await accept('In den Papierkorb')
       await page
         .locator('.closure-toast')
         .getByText(/liegt im Papierkorb/)
         .waitFor()
-      await main.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
+      await page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
       await main.locator('.db-registry').getByText('radhaus.example', { exact: true }).waitFor()
     }),
     'trash',
@@ -225,6 +227,7 @@ await test('access withdrawn during an own command goes although the command sti
     const dialog = page.getByRole('dialog')
     await dialog.getByRole('combobox', { name: 'Website' }).selectOption({ label: 'garten.example' })
     await dialog.getByRole('combobox', { name: 'Kunde' }).selectOption({ label: 'Gartenbau' })
+    for (let step = 0; step < 2; step++) await dialog.getByRole('button', { name: 'Weiter' }).click()
     const sent = page.waitForRequest('**/organizations/*/change')
     await dialog.getByRole('button', { name: 'Kunden zuordnen' }).click()
     await sent

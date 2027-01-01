@@ -1,0 +1,981 @@
+/* The operator's bill, runs, decisions, organizations and limits (admin-figures.tsx,
+   admin-runs.tsx, admin-desk.tsx, admin-organization.tsx, admin-sales.tsx). */
+
+/* ---------- Shared ---------- */
+.ob-hint {
+  cursor: help;
+  text-decoration: underline dotted var(--strong);
+  text-underline-offset: 4px;
+}
+.ob-block {
+  display: grid;
+  gap: 12px;
+  padding: 16px var(--pad) 18px;
+}
+.ob-block > p,
+.ob-body p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.ob-block:has(> .ad-prices) {
+  padding-block: 8px;
+}
+.ob-grow {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 1px;
+  min-width: 0;
+}
+.ob-grow .btn.link {
+  justify-self: start;
+}
+.ob-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.ob-pair > .panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ob-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ob-picks .btn {
+  min-height: 32px;
+  padding: 0 11px;
+  font-size: 13px;
+}
+.ob-picks .btn.active {
+  border-color: var(--teal);
+  background: var(--teal-bg);
+  color: var(--teal);
+}
+.ob-amount,
+.ob-reason {
+  display: grid;
+  gap: 9px;
+}
+.ob-used {
+  display: grid;
+  gap: 9px;
+}
+.ob-used strong {
+  font-size: 24px;
+  font-weight: 620;
+  letter-spacing: -0.03em;
+}
+/* The line at 80 percent is where it gets tight. */
+.ob-used .tone-meter {
+  position: relative;
+  display: block;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--inset);
+  color: var(--primary);
+}
+.ob-used .tone-meter::after {
+  position: absolute;
+  inset: 0 auto 0 80%;
+  width: 2px;
+  background: var(--fg);
+  opacity: 0.55;
+  content: '';
+}
+.ob-used[data-tone='amber'] .tone-meter {
+  color: var(--viz-warn);
+}
+.ob-used[data-tone='red'] .tone-meter {
+  color: var(--viz-bad);
+}
+
+/* ---------- Sales and purchases ---------- */
+.ob-month {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.ob-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.ob-daily.btn {
+  position: relative;
+  flex: none;
+  width: 34px;
+  padding: 0;
+}
+.ob-daily.btn[aria-pressed='true'] {
+  background: var(--teal-bg);
+  color: var(--teal);
+}
+.ob-daily.btn[data-state] {
+  color: var(--viz-warn-text);
+}
+.ob-daily.btn[data-state='failed'] {
+  color: var(--viz-bad-text);
+}
+.ob-month strong {
+  min-width: 116px;
+  font-size: 13.5px;
+  font-weight: 580;
+  text-align: center;
+}
+.ob-month .btn.icon-only {
+  width: 32px;
+  padding: 0;
+}
+.ob-column {
+  display: none;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.db-delta.equal {
+  padding-inline: 6px;
+  background: var(--inset);
+  color: var(--sub);
+}
+.ob-days {
+  display: grid;
+  gap: 12px;
+  padding: 14px var(--pad) 16px;
+}
+.ob-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 0;
+  padding: 0;
+  color: var(--sub);
+  font-size: 13px;
+  list-style: none;
+}
+.ob-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.ob-legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--primary);
+}
+.ob-legend i.cost {
+  background: var(--sub);
+}
+.ob-legend i.margin {
+  background: color-mix(in srgb, var(--primary) 26%, var(--surface));
+}
+.ob-legend b {
+  color: var(--fg);
+  font-weight: 560;
+}
+.ob-plot {
+  --plot: 200px;
+  position: relative;
+  min-width: 0;
+  padding: 8px 0 24px 52px;
+}
+.ob-spent .ob-plot {
+  --plot: 128px;
+}
+.ob-plot-y {
+  position: absolute;
+  top: 8px;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 44px;
+  height: var(--plot);
+}
+.ob-plot-y span {
+  height: 0;
+  color: var(--sub);
+  font-size: 11.5px;
+  line-height: 0;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ob-plot-in {
+  position: relative;
+  height: var(--plot);
+}
+.ob-plot-in svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.ob-plot-in line {
+  stroke: var(--line);
+}
+.ob-plot-in line.zero {
+  stroke: var(--strong);
+}
+.ob-plot-in path {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+.ob-plot-in path.margin {
+  fill: color-mix(in srgb, var(--primary) 16%, transparent);
+}
+.ob-plot-in path.sales {
+  stroke: var(--primary);
+}
+.ob-plot-in path.cost {
+  stroke: var(--sub);
+}
+.ob-plot-in rect {
+  fill: var(--primary);
+}
+.ob-plot-days {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ob-plot-days li {
+  position: relative;
+  flex: 1;
+}
+.ob-plot-days li:is(:hover, :focus-visible)::before {
+  position: absolute;
+  inset: 0 calc(50% - 0.5px);
+  background: var(--sub);
+  opacity: 0.6;
+  content: '';
+}
+.ob-plot-x {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 52px;
+  height: 18px;
+  color: var(--sub);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.ob-plot-x > div {
+  position: absolute;
+  transform: translateX(-50%);
+}
+/* The table starts where the heading above it starts. */
+:is(.ob-products, .ob-origins) :is(th, td):first-child {
+  padding-left: var(--pad);
+}
+:is(.ob-products, .ob-origins) :is(th, td):last-child {
+  padding-right: var(--pad);
+}
+:is(.ob-products, .ob-origins) :is(th, td):not(:first-child) {
+  white-space: nowrap;
+}
+/* Three short columns size to their content, not to the first one. */
+.ob-origins table {
+  table-layout: auto;
+}
+.ob-origins :is(th, td) {
+  overflow-wrap: normal;
+}
+.ob-part {
+  display: inline-grid;
+  justify-items: end;
+  gap: 4px;
+  width: 84px;
+}
+.ob-part .tone-meter {
+  display: block;
+  width: 100%;
+  background: var(--inset);
+  color: var(--primary);
+}
+/* An own server: what the providers cost, day by day and by product. */
+.ob-spent {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  align-items: center;
+  gap: 28px;
+  padding: 20px var(--pad);
+}
+.ob-spent > div:first-child {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.ob-spent strong {
+  font-size: 30px;
+  font-weight: 620;
+  letter-spacing: -0.035em;
+}
+.ob-spent .tone-meter {
+  display: block;
+  width: 100%;
+  height: 6px;
+  background: var(--inset);
+  color: var(--primary);
+}
+.ob-shares {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+}
+.ob-shares li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 90px;
+  align-items: center;
+  gap: 18px;
+  min-height: 44px;
+  padding: 0 var(--pad);
+  font-size: 13.5px;
+}
+.ob-shares li + li {
+  border-top: 1px solid var(--line);
+}
+.ob-shares .tone-meter {
+  display: block;
+  height: 6px;
+  background: var(--inset);
+  color: color-mix(in srgb, var(--primary) 60%, var(--surface));
+}
+.ob-shares b {
+  font-weight: 560;
+  text-align: right;
+}
+
+/* ---------- Runs ---------- */
+.ob-queue {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ob-queue li {
+  display: grid;
+  align-content: space-between;
+  gap: 4px;
+  min-height: 116px;
+  padding: 13px 14px 14px;
+}
+.ob-queue li + li {
+  border-left: 1px solid var(--line);
+}
+.ob-queue li > span {
+  display: flex;
+  gap: 7px;
+  min-height: 36px;
+  color: var(--sub);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.ob-queue svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+}
+.ob-queue b {
+  font-size: 23px;
+  font-weight: 610;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+.ob-queue small {
+  color: var(--sub);
+  font-size: 12.5px;
+}
+.ob-queue [data-late] :is(b, small) {
+  color: var(--viz-warn-text);
+}
+
+/* ---------- A list and what is opened beside it ---------- */
+.ob-duo {
+  overflow: hidden;
+}
+.ob-duo .ln-duo.open {
+  grid-template-columns: minmax(0, 1fr) minmax(290px, 40%);
+}
+.ob-duo .site-setting-head {
+  min-height: 62px;
+}
+.ob-duo .ln-side-head {
+  min-height: 62px;
+}
+.ob-pane {
+  background: color-mix(in srgb, var(--inset) 55%, var(--surface));
+}
+.ob-pane .ln-side-name h2 {
+  overflow-wrap: anywhere;
+}
+.ob-pane .ln-side-name .sub {
+  margin: 0;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.ob-pane .ln-shut {
+  flex: none;
+  align-self: flex-start;
+}
+.ob-body {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: 16px;
+  padding: 16px var(--pad) 18px;
+}
+.ob-body > * {
+  min-width: 0;
+  margin: 0;
+}
+.ob-body h3 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+/* A long command stays short here. Its tip shows all of it and so does the copy. */
+.ob-pane .va-give {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  margin-top: 0;
+  padding: 9px 6px 9px 12px;
+}
+.ob-pane .va-give code {
+  display: -webkit-box;
+  flex: 1 1 auto;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+.ob-pane .va-give code > span {
+  display: inline-block;
+  max-width: 100%;
+  white-space: pre-wrap;
+}
+.ob-pane .va-give .btn {
+  flex: none;
+  justify-content: center;
+  width: 32px;
+  padding: 0;
+  border-color: transparent;
+  background: none;
+}
+.ob-pane .va-give .btn > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.ob-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px var(--pad);
+  border-top: 1px solid var(--line);
+}
+.ob-foot .btn,
+.ob-wide.btn {
+  min-height: 36px;
+  font-size: 13.5px;
+}
+.ob-wide.btn {
+  justify-content: center;
+  width: 100%;
+}
+.ob-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+/* Beside a long pane the rows share the height, up to a point. */
+.ob-list > .btn.ob-row {
+  flex: 1 0 auto;
+  max-height: 92px;
+  justify-content: flex-start;
+  gap: 14px;
+  width: 100%;
+  min-height: 66px;
+  padding: 8px var(--pad);
+  border-radius: 0;
+  color: var(--fg);
+  font-weight: 420;
+  text-align: start;
+  white-space: normal;
+  outline-offset: -3px;
+}
+.ob-row + .ob-row {
+  border-top: 1px solid var(--line);
+}
+.ob-list > .btn.ob-row[aria-expanded='true'] {
+  background: var(--teal-bg);
+}
+.ob-row > svg:last-child {
+  flex: none;
+  width: 16px;
+  color: var(--sub);
+}
+.ob-count,
+.ob-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--inset);
+  color: var(--fg);
+  font-size: 17px;
+  font-weight: 620;
+}
+.ob-mark {
+  color: var(--sub);
+}
+.ob-mark svg {
+  width: 18px;
+  height: 18px;
+}
+:is(.ob-count, .ob-mark)[data-tone='red'] {
+  background: var(--viz-bad-soft);
+  color: var(--viz-bad-text);
+}
+:is(.ob-count, .ob-mark)[data-tone='amber'] {
+  background: var(--viz-warn-soft);
+  color: var(--viz-warn-text);
+}
+.ob-row-text {
+  display: grid;
+  flex: 1;
+  gap: 1px;
+  min-width: 0;
+}
+.ob-row-text strong {
+  font-size: 14px;
+  font-weight: 570;
+  line-height: 1.35;
+}
+.ob-row-text .sub {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.ob-most {
+  display: grid;
+  justify-items: end;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.ob-most small {
+  color: var(--sub);
+  font-size: 12px;
+}
+.ob-when {
+  flex: none;
+  font-size: 13px;
+}
+.ln-duo.open :is(.ob-most, .ob-when) {
+  display: none;
+}
+.ob-steps {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.ob-runs {
+  margin: 0;
+  padding: 0;
+  font-size: 13.5px;
+  list-style: none;
+}
+.ob-runs li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.ob-runs li > span {
+  display: grid;
+  gap: 1px;
+  justify-items: start;
+  min-width: 0;
+}
+.ob-runs li > span:last-child:not(:first-child) {
+  flex: none;
+  justify-items: end;
+}
+.ob-runs strong {
+  font-weight: 540;
+}
+.ob-runs small {
+  color: var(--sub);
+  font-size: 12.5px;
+}
+.ob-runs .btn.link {
+  min-height: 0;
+  padding: 0;
+  font-size: 13px;
+  text-align: start;
+}
+.ob-body .pager {
+  padding: 8px 0 0;
+}
+.ob-partly {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 12px var(--pad);
+  border-bottom: 1px solid var(--line);
+  background: var(--viz-warn-soft);
+}
+/* Without a list below it closes the card. */
+.ob-partly:last-child {
+  border-bottom: 0;
+  border-end-start-radius: calc(var(--radius) - 1px);
+  border-end-end-radius: calc(var(--radius) - 1px);
+}
+.ob-partly svg {
+  flex: none;
+  color: var(--viz-warn-text);
+}
+.ob-partly > span {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.ob-partly strong {
+  font-size: 13.5px;
+  font-weight: 580;
+}
+.ob-partly .sub {
+  color: color-mix(in srgb, var(--fg) 78%, var(--viz-warn-soft));
+  font-size: 13px;
+}
+.ob-at {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.ob-at > span {
+  overflow-wrap: anywhere;
+}
+.ob-running {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ob-running li + li {
+  border-left: 1px solid var(--line);
+}
+.ob-running .btn.row {
+  justify-content: flex-start;
+  gap: 12px;
+  width: 100%;
+  height: 100%;
+  min-height: 72px;
+  padding: 12px 14px 12px var(--pad);
+  border-radius: 0;
+  color: var(--fg);
+  text-align: start;
+  white-space: normal;
+  outline-offset: -3px;
+}
+.ob-running svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--sub);
+}
+.ob-running .btn > span {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.ob-running small {
+  color: var(--sub);
+  font-size: 12.5px;
+  font-weight: 480;
+}
+.ob-running .state-text {
+  font-size: 13.5px;
+  font-weight: 560;
+}
+
+/* ---------- One organization ---------- */
+.ob-figures {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+  margin: 0;
+}
+.ob-figures > div {
+  display: grid;
+  gap: 6px;
+  align-content: start;
+  padding: 16px var(--pad) 18px;
+}
+.ob-figures > div + div {
+  border-left: 1px solid var(--line);
+}
+.ob-figures dt {
+  color: var(--sub);
+  font-size: 13px;
+}
+.ob-figures dd {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  margin: 0;
+}
+.ob-figures b {
+  font-size: 22px;
+  font-weight: 620;
+  letter-spacing: -0.03em;
+}
+.ob-figures .sub {
+  font-size: 12.5px;
+}
+.ob-none {
+  display: grid;
+  flex: 1;
+  justify-items: center;
+  align-content: center;
+  gap: 4px;
+  min-height: 160px;
+  padding: 20px;
+  text-align: center;
+}
+.ob-none svg {
+  width: 22px;
+  height: 22px;
+  margin-bottom: 4px;
+  color: var(--sub);
+}
+.ob-none strong {
+  font-size: 14px;
+  font-weight: 570;
+}
+.ob-none .sub {
+  max-width: 34ch;
+  font-size: 13px;
+}
+
+/* ---------- Selling and limits ---------- */
+.ob-shop {
+  display: grid;
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ob-shop li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 8px var(--pad);
+}
+.ob-shop li + li {
+  border-top: 1px solid var(--line);
+}
+.ob-shop strong {
+  font-size: 14px;
+  font-weight: 570;
+}
+.ob-shop .sub {
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.ob-shop .state-text {
+  flex: none;
+  font-size: 13.5px;
+  font-weight: 560;
+}
+.ob-shop .btn {
+  flex: none;
+  justify-content: center;
+  min-width: 78px;
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+.ob-effects {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  color: var(--sub);
+  font-size: 14px;
+  line-height: 1.5;
+  list-style: none;
+}
+.ob-effects li {
+  display: flex;
+  gap: 12px;
+}
+.ob-effects svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+}
+.ob-effects strong {
+  color: var(--fg);
+  font-weight: 570;
+}
+.btn.ob-danger {
+  border-color: var(--viz-bad);
+  background: var(--viz-bad-soft);
+  color: var(--viz-bad-text);
+}
+.ob-limit .form-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.ob-limit p {
+  margin: 0;
+}
+
+/* ---------- Less room ---------- */
+@container (max-width: 52rem) {
+  .ob-queue {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .ob-queue li {
+    min-height: 104px;
+  }
+  .ob-queue li:nth-child(4) {
+    border-left: 0;
+  }
+  .ob-queue li:nth-child(n + 4) {
+    border-top: 1px solid var(--line);
+  }
+  .ob-running .btn.row {
+    gap: 10px;
+    padding-left: 16px;
+  }
+  .ob-figures > div {
+    padding-inline: 14px;
+  }
+  .ob-figures > div:first-child {
+    padding-left: var(--pad);
+  }
+  .ob-figures b {
+    font-size: 20px;
+  }
+  .ob-shop li {
+    gap: 9px;
+    padding-inline: 14px;
+  }
+}
+/* Before anything was chosen a phone shows the list, afterwards the opened row in its place. */
+@container (max-width: 40rem) {
+  .ob-duo .ln-duo.open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ob-duo:not([data-auto]) .ln-duo.open > .ln-duo-list,
+  .ob-duo[data-auto] .ln-side,
+  .ob-duo .ln-side .ln-shut {
+    display: none;
+  }
+  .ob-duo[data-auto] .ob-list > .btn.ob-row {
+    background: none;
+  }
+  .ob-duo .ln-side {
+    border-left: 0;
+  }
+  .ob-duo .ln-side-head {
+    flex-wrap: wrap;
+    gap: 8px 10px;
+  }
+  .ob-duo .ln-back {
+    display: inline-flex;
+    flex: 1 1 100%;
+    margin-left: -8px;
+  }
+  .ob-list > .btn.ob-row {
+    gap: 11px;
+  }
+  .ob-most small {
+    display: none;
+  }
+  .ob-when {
+    display: none;
+  }
+  .ob-pair,
+  .ob-spent {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ob-shares li {
+    grid-template-columns: minmax(0, 1fr) 80px;
+  }
+  .ob-shares .tone-meter {
+    display: none;
+  }
+  .ob-products .col-margin {
+    padding-right: var(--pad);
+  }
+  .ob-running,
+  .ob-figures,
+  .ob-queue {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ob-running li:nth-child(odd),
+  .ob-figures > div:nth-child(odd),
+  .ob-queue li:nth-child(odd) {
+    border-left: 0;
+  }
+  .ob-queue li:nth-child(even) {
+    border-left: 1px solid var(--line);
+  }
+  .ob-running li:nth-child(n + 3),
+  .ob-figures > div:nth-child(n + 3),
+  .ob-queue li:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
+  .ob-figures > div {
+    padding: 13px var(--pad);
+  }
+  .site-setting-head:has(.ob-month, + .ob-figures) {
+    flex-wrap: wrap;
+  }
+  .site-setting-head:has(+ .ob-figures) > :first-child {
+    flex: 1 1 100%;
+  }
+  .ob-tools {
+    width: 100%;
+  }
+  .ob-month {
+    flex: 1;
+    justify-content: space-between;
+  }
+  /* The bill shows one channel at a time, chosen above it. */
+  .ob-column {
+    display: block;
+  }
+  .ob-column .segment,
+  .site-setting-head:has(+ .ob-days) .segment {
+    display: grid;
+    grid-auto-columns: 1fr;
+    grid-auto-flow: column;
+    width: 100%;
+  }
+}

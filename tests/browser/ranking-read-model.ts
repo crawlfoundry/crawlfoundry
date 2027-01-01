@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Route } from 'playwright'
+import { problemBody } from '@crawlfoundry/contracts/errors'
 import { batchOrders, rankDepths, type KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
 import { sumUsd } from '@crawlfoundry/contracts/order-money'
 import type { z } from 'zod'
@@ -66,7 +67,10 @@ export function rankings(
 ) {
   const fake = {
     total: 1240,
-    mobileOnly: false,
+    // Only this device has keywords.
+    only: undefined as 'desktop' | 'mobile' | undefined,
+    // Another price than the usual one per keyword.
+    maximumCents: undefined as number | undefined,
     // Cents left in the balance of the organization.
     balance: 100000,
     beforePrice: undefined as (() => Promise<void>) | undefined,
@@ -99,8 +103,16 @@ export function rankings(
     const device = filter.device === 'mobile' ? 'mobile' : 'desktop'
     const band = body.band
     const limit = { top3: 3, top10: 10, top20: 20, top50: 50, top100: 100 }[band ?? ''] ?? 100
+    const inBand = ({ position, depth }: RankingRow) => {
+      if (!band) return true
+      if (band === 'unranked') return position === null && depth !== null
+      if (band === 'notFound') return position === null && depth === 100
+      if (band === 'beyond') return position === null && depth !== null && depth < 100
+      return position !== null && position <= limit
+    }
     return rows(device).filter(
       (r) =>
+        (!filter.ids || filter.ids.includes(r.id)) &&
         (!filter.search || r.phrase.includes(filter.search)) &&
         (!filter.list || r.lists.includes(filter.list)) &&
         (!body.status || r.status === body.status) &&
@@ -116,9 +128,7 @@ export function rankings(
         (!body.lists || body.lists.some((l) => r.lists.includes(l))) &&
         (!body.locations || body.locations.includes(r.location)) &&
         (!body.topics || body.topics.includes(r.topic)) &&
-        (band === 'notFound'
-          ? r.position === null
-          : !band || (r.position !== null && r.position <= limit)),
+        inBand(r),
     )
   }
   // Counts per value of each column under every other filter.
@@ -203,7 +213,7 @@ export function rankings(
     const json = (data: unknown) =>
       route.fulfill({ headers: { 'X-Crawl-Release': release }, json: data })
     const period = body.period!
-    const n = fake.mobileOnly && body.filter?.device === 'desktop' ? 0 : fake.total
+    const n = fake.only && body.filter?.device !== fake.only ? 0 : fake.total
     const method = request.method()
     // Data depth: the same selection as the table, computed from the fake rows.
     const paged = <T>(list: T[]) => {
@@ -302,7 +312,7 @@ export function rankings(
       const checked = schema.safeParse(route.request().postDataJSON())
       if (!checked.success) {
         fake.rejected.push(path + ': ' + checked.error.message)
-        return route.fulfill({ status: 400, json: { error: { code: 'invalid_request' } } })
+        return route.fulfill({ status: 400, json: problemBody('invalid_request', randomUUID()) })
       }
     }
     return charts(input) ?? results(input) ?? overview(input) ?? orders(input, route)
@@ -718,7 +728,7 @@ export function rankings(
           depth,
           channel: own ? 'selfhost' : 'cloud',
           simulated: false,
-          maximumCents: own ? 0 : keywords * each(depth),
+          maximumCents: own ? 0 : (fake.maximumCents ?? keywords * each(depth)),
           operatorCost: own
             ? {
                 usd: (keywords * usdEach * (depth === 10 ? 0.1 : 1)).toFixed(4),
@@ -771,7 +781,7 @@ export function rankings(
       })
     return route.fulfill({
       status: 404,
-      json: { type: 'about:blank', title: 'not_found', status: 404, code: 'not_found' },
+      json: problemBody('not_found', randomUUID()),
     })
   }
   function overview({ path, body, json, period, n }: Input) {
@@ -981,5 +991,5 @@ export function rankings(
     }
     return undefined
   }
-  return { fake, handle }
+  return { fake, handle, rows }
 }

@@ -12,6 +12,7 @@ import { disposablePostgres } from '../../tools/postgres.ts'
 import { compactFile, compactLevel } from '../../packages/database/src/compact.ts'
 import { files } from '../../packages/database/src/history.ts'
 import { checkFunctionAccess, migrationCatalog, migrationStartData } from './migration-catalog.ts'
+import { beforeMigration } from './before-migration.ts'
 import { digest, pack, unpack } from '../../tools/install-baseline.ts'
 
 // Let PostgreSQL normalize both expressions with the same column types.
@@ -109,6 +110,30 @@ await test('installation archive is reproducible and rejects drift before extrac
   const trusted = digest(bytes)
   assert.equal(digest(await pack()), trusted)
   await assert.rejects(unpack(bytes.subarray(1), trusted), /Installation archive drift/)
+})
+
+await test('content comparisons preserve lab rows and isolate their own tables', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { db, f, upgrade } = await beforeMigration(resources, 'content_comparison.sql')
+  await db.query(
+    `INSERT INTO data.answer_lab(workspace_id,organization_id,id,number,request,actor,customer_id,
+       revision,question,market,language,device,rule,request_hash,input,sources,result,state,created_at,expires_at,removed)
+     VALUES($1,$2,gen_random_uuid(),1,gen_random_uuid(),$3,$4,1,'Wie lange?','DE','de','desktop',
+       1,'legacy','{}','{}','{"gaps":[]}','ready',100,200,false)`,
+    [f.a, f.org, f.owner.subject, f.customerA],
+  )
+  const labs = () => db.query('SELECT to_jsonb(l) AS row FROM data.answer_lab l ORDER BY id')
+  const before = await labs()
+  await db.query('COMMIT')
+  await upgrade('next')
+  assert.deepEqual((await labs()).rows, before.rows)
+  const tables = await db.query(`SELECT c.relrowsecurity AND c.relforcerowsecurity AS guarded,
+    EXISTS(SELECT FROM pg_roles WHERE rolname IN ('cf_app','cf_worker','cf_auth')
+      AND has_table_privilege(oid,c.oid,'SELECT,INSERT,UPDATE,DELETE')) AS direct
+    FROM pg_class c WHERE c.oid IN ('data.content_comparison'::regclass,
+      'jobs.content_comparison_page'::regclass,'jobs.content_comparison_part'::regclass)`)
+  assert.deepEqual(tables.rows, Array(3).fill({ guarded: true, direct: false }))
+  assert.equal((await db.query('SELECT FROM data.content_comparison')).rowCount, 0)
 })
 
 await test('compact installation equals the historical chain at the cut and across subsequent upgrades', async () => {
@@ -259,12 +284,41 @@ await test('compact installation equals the historical chain at the cut and acro
     for (const target of [compact, legacy]) await migrate(target.urls.migrate, target.epoch, policy)
     await compare(schemaLevel)
     for (const client of [db, reference]) {
+      const purchase = await client.query(`SELECT c.relrowsecurity AND c.relforcerowsecurity AS guarded,
+        EXISTS(SELECT FROM pg_roles WHERE rolname IN ('cf_app','cf_worker','cf_auth')
+          AND has_table_privilege(oid,c.oid,'SELECT,INSERT,UPDATE,DELETE')) AS direct
+        FROM pg_class c WHERE c.oid='jobs.comparison_purchase'::regclass`)
+      assert.deepEqual(purchase.rows, [{ guarded: true, direct: false }])
       const start = await client.query(
         `SELECT applied_at > 0 AND applied_at = data.google_citation_start() AS recorded
          FROM cf_schema.change WHERE id=$1`,
         [files.indexOf('visits_visibility_review.sql') + 1],
       )
       assert.deepEqual(start.rows, [{ recorded: true }])
+      const rights = await client.query(`SELECT role,fn FROM (VALUES
+        ('data.comparison_read(uuid,uuid,text,jsonb)','cf_app'),
+        ('data.comparison_change(uuid,uuid,text,jsonb)','cf_app'),
+        ('data.comparison_task(uuid,uuid,uuid,text)','cf_app'),
+        ('jobs.comparison_admit(uuid,uuid,jsonb)','cf_app'),
+        ('jobs.comparison_work(jsonb,text,jsonb)','cf_worker'),
+        ('jobs.comparison_maintenance()','cf_worker'),
+        ('jobs.comparison_inputs(data.content_comparison)',''),
+        ('data.comparison_visible(data.content_comparison,boolean)',''),
+        ('jobs.answer_lab_claim(jsonb)','cf_worker'),('jobs.answer_lab_cases(jsonb)','cf_worker'),
+        ('jobs.answer_lab_buy(uuid,uuid,uuid,jsonb,boolean)','cf_app'),
+        ('jobs.answer_lab_next()','cf_app'),('jobs.answer_lab_finish(jsonb,jsonb,jsonb)','cf_app'),
+        ('data.answer_lab_seed(data.answer_lab)',''),('jobs.answer_lab_allowed(jobs.answer_lab)','')
+      ) f(fn,allowed) CROSS JOIN unnest(ARRAY['cf_worker','cf_app','cf_auth']) x(role)
+      WHERE has_function_privilege(role,fn,'EXECUTE')<>(role=allowed)`)
+      assert.deepEqual(rights.rows, [])
+      assert.equal(
+        (await client.query("SELECT FROM pgboss.queue WHERE name='answer-lab-v1'")).rowCount,
+        1,
+      )
+      assert.equal(
+        (await client.query("SELECT FROM pgboss.queue WHERE name='content-comparison'")).rowCount,
+        1,
+      )
       await checkFunctionAccess(client)
       await checkDeclaredKeys(client)
       await checkDeclaredChecks(client)

@@ -5,6 +5,8 @@ import { setImmediate } from 'node:timers/promises'
 import { Hono } from 'hono'
 import { Signal, WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { Database, Principal } from '@crawlfoundry/database'
+import type { ChatCursor } from '@crawlfoundry/contracts/chat'
+import { chatStream } from '../../apps/server/src/chat-stream.ts'
 import { events } from '../../apps/server/src/events.ts'
 
 type Session = Extract<Principal, { kind: 'session' }>
@@ -57,8 +59,45 @@ async function streams(read: (actor: Session) => Promise<Signal>) {
     assert.deepEqual(await next(), revision(actor, 0))
     return next
   }
-  return { open, notify, [Symbol.asyncDispose]: () => handles.disposeAsync() }
+  const head = (actor: Session) => {
+    const path = '/' + randomUUID()
+    actors.set(path, actor)
+    return app.request(path, { method: 'HEAD' })
+  }
+  return { open, head, notify, [Symbol.asyncDispose]: () => handles.disposeAsync() }
 }
+
+await test('HEAD answers without a listener, a timer or a read', async (t) => {
+  const timers = t.mock.method(globalThis, 'setInterval')
+  let reads = 0
+  await using feed = await streams((actor) => {
+    reads++
+    return Promise.resolve(revision(actor, 0))
+  })
+  const response = await feed.head(viewer('user'))
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('content-type'), 'text/event-stream')
+  feed.notify()
+  await setImmediate()
+  assert.equal(reads, 0)
+  assert.equal(timers.mock.callCount(), 0)
+
+  let subscribed = 0
+  const chat = new Hono().get('/', (c) =>
+    chatStream(
+      c,
+      () => {
+        subscribed++
+        return () => {}
+      },
+      {} as ChatCursor,
+      () => Promise.reject(new Error('A HEAD request reads nothing')),
+    ),
+  )
+  assert.equal((await chat.request('/', { method: 'HEAD' })).status, 200)
+  assert.equal(subscribed, 0)
+  assert.equal(timers.mock.callCount(), 0)
+})
 
 await test('one change checks identical tabs once and bounds concurrent session reads', async () => {
   const actors = Array.from({ length: 20 }, (_, i) => viewer('user' + i))

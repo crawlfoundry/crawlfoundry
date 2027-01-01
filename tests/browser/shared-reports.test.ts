@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { Client } from 'pg'
 import type { Page } from 'playwright'
 import { product } from './product.ts'
+import { back } from './shell.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { featureClient, ok } from '../features.ts'
 
@@ -127,7 +128,7 @@ await test('an authenticated customer sees only a reviewed report and loses it w
     if (req.url() === preview) previews++
   })
   await page.goto(site.origin + '/#/berichte?site=' + a + '&entry=' + id)
-  await visible('Für Kunden freigeben')
+  await page.getByRole('button', { name: 'Für Kunden freigeben', exact: true }).waitFor()
   await visible('Mit internen Quellen drucken')
   assert.equal(await page.getByRole('button', { name: 'Kundenfassung ansehen' }).count(), 0)
   await click('Für Kunden freigeben')
@@ -149,7 +150,7 @@ await test('an authenticated customer sees only a reviewed report and loses it w
   )
   await screens('reports-customer-preview')
   const internalCopy = await printCustomerCopy(page, preview)
-  await click('Zur internen Fassung')
+  await back(page, 'Ergebnisse der Gartensaison')
   await page
     .getByRole('article')
     .getByText(/Interne Quellenangabe/)
@@ -170,6 +171,66 @@ await test('an authenticated customer sees only a reviewed report and loses it w
   )
   assert.ok(!readerPage.url().includes(id) && !readerPage.url().includes(a))
   await check('shared-report-detail')
+  await area.getByRole('button', { name: 'Zustimmen', exact: true }).click()
+  await area.getByRole('button', { name: 'Zugestimmt', disabled: true }).waitFor()
+  await area.getByRole('button', { name: 'Frage stellen' }).click()
+  const ask = readerPage.getByRole('dialog')
+  const question = '<strong>Wie geht es weiter?</strong>'
+  await ask.getByRole('textbox').fill(question)
+  await check('shared-report-question')
+  await readerPage.route(shared + '/reply', (route) => route.abort(), { times: 1 })
+  const sendQuestion = ask.getByRole('button', { name: 'Frage senden' })
+  await sendQuestion.click({ trial: true })
+  await sendQuestion.press('Enter')
+  await ask.getByRole('alert').filter({ hasText: 'Der Server antwortet nicht' }).waitFor()
+  assert.equal(await ask.getByRole('textbox').inputValue(), question)
+  // A failed background check hides the report but keeps the customer's own draft.
+  await readerPage.route(shared, (route) => route.abort(), { times: 1 })
+  await area.getByRole('button', { name: 'Erneut versuchen' }).waitFor()
+  assert.equal(await report.count(), 0)
+  assert.equal(await area.getByRole('textbox').inputValue(), question)
+  await area.getByRole('button', { name: 'Erneut versuchen' }).click()
+  assert.equal(await ask.getByRole('textbox').inputValue(), question)
+  await ask.getByRole('button', { name: 'Frage senden' }).click()
+  await area.getByRole('button', { name: 'Frage gesendet' }).waitFor()
+  await area
+    .getByRole('status')
+    .filter({ hasText: /Zugestimmt.*1 Frage/ })
+    .waitFor()
+  await page.getByRole('button', { name: /1 Zustimmung.*1 Frage/ }).click()
+  await dialog.getByText(question, { exact: true }).waitFor()
+  assert.equal(
+    await dialog.locator('strong').getByText('Wie geht es weiter?', { exact: true }).count(),
+    0,
+  )
+  await screens('shared-report-answers')
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  // A question sent from another tab does not replace the printable edition.
+  await readerPage.route(
+    shared,
+    async (route) => {
+      const current = await route.fetch()
+      const copy = (await current.json()) as object
+      await route.fulfill({
+        response: current,
+        json: { ...copy, answer: { approved: true, questions: 2 } },
+      })
+    },
+    { times: 1 },
+  )
+  assert.deepEqual(await printCustomerCopy(readerPage, shared), internalCopy)
+  // What the agency knows stays while a later check fails. Only a first failure asks to load again.
+  const replies = site.origin + '/api/v1/workspaces/' + a + '/report-release/answers'
+  const known = page.getByRole('button', { name: /1 Zustimmung.*1 Frage/ })
+  const lost = page.waitForEvent('requestfailed', (request) => request.url() === replies)
+  await page.route(replies, (route) => route.abort(), { times: 1 })
+  await lost
+  assert.ok(await known.isVisible())
+  await page.route(replies, (route) => route.abort(), { times: 1 })
+  await page.reload()
+  await page.getByRole('button', { name: 'Antworten neu laden' }).click()
+  await known.waitFor()
   await click('Freigabe aufheben')
   // Hold the final permission check until the owner has withdrawn access.
   const resume = Promise.withResolvers<void>()
@@ -184,7 +245,7 @@ await test('an authenticated customer sees only a reviewed report and loses it w
     ])
     await area.getByRole('button', { name: 'Freigabe wird geprüft …', disabled: true }).waitFor()
     await accept('Zugriff beenden')
-    await visible('Für Kunden freigeben')
+    await page.getByRole('button', { name: 'Für Kunden freigeben', exact: true }).waitFor()
   } finally {
     resume.resolve()
   }
@@ -229,10 +290,18 @@ await test('a public link is created once and revoked with one click', async () 
   await click('Link erzeugen')
   await visible('Kopiere den Link jetzt. Er wird nur einmal angezeigt.')
   const link = (await dialog.locator('code').innerText()).trim()
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined })
+  })
+  await dialog.getByRole('button', { name: 'Link kopieren', exact: true }).click()
+  await dialog.getByText('Bitte von Hand kopieren').waitFor()
+  assert.equal((await dialog.locator('code').innerText()).trim(), link)
   await dialog.getByText('Aktiv', { exact: true }).waitFor()
   await dialog.getByRole('button', { name: 'Widerrufen', exact: true }).click()
   await dialog.getByRole('button', { name: 'Widerrufen', exact: true }).waitFor({ state: 'detached' })
   await dialog.getByText('Widerrufen', { exact: true }).waitFor()
+  assert.equal(await dialog.locator('code').count(), 0)
+  await dialog.getByRole('button', { name: 'Link erzeugen' }).waitFor()
   assert.equal(await dialog.getByRole('alert').count(), 0)
   // Nobody opens it any more.
   const path = new URL(link)

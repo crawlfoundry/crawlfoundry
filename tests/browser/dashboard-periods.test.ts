@@ -7,13 +7,14 @@ import { ok, featureClient } from '../features.ts'
 import { addClient } from './clients.ts'
 import { product } from './product.ts'
 import { periodLoads, periodPicker, periodsSettled } from './period.ts'
+import { switchLanguage } from './language.ts'
 
 // A missing report loads itself: only for a connected free source, only where the
 // viewer may fetch, once per stored state, and never as a line of its own.
 await test('dashboard and organization share saved periods and load a missing one once', async () => {
   const { providers, calls, state } = analyticsFixture()
   await using p = await product(providers)
-  const { site, page, context, screens, click, visible } = p
+  const { site, page, context, screens, visible } = p
   const client = await addClient(page, site.origin, site.fixture.org, 'Gartenbau', [site.fixture.a])
   const owner = await featureClient(site, 'owner')
   const result = ConnectResult.parse(
@@ -101,10 +102,10 @@ await test('dashboard and organization share saved periods and load a missing on
   state.down = false
   const after = calls.length
   // The one manual button keeps its place and its name in every step and language.
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await visible('Fetch measurements')
   assert.equal(await page.getByRole('button', { name: /Fetch period|Fetch for/ }).count(), 0)
-  await click('Change language · DE')
+  await switchLanguage(page, 'DE')
 
   // A reader sees the stored days of every step and never starts a load.
   assert.equal(

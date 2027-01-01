@@ -44,7 +44,7 @@ export const transfers: Record<Exclude<TransferResult['result'], 'ok'>, Label> =
 }
 
 // Accounts, sales and open decisions of the operator, together with the steps of every setup.
-export function usePaymentBoard() {
+export function usePaymentBoard(enabled = true) {
   const { data, generation } = useSessionPage()
   const { session } = data.identity
   const api = operatorPayments(session)
@@ -56,6 +56,7 @@ export function usePaymentBoard() {
       const [board, setups] = await Promise.all([api.board(signal), api.setups()])
       return { board, setups }
     },
+    enabled,
     refetchInterval: 15000,
     retry: false,
     gcTime: 0,

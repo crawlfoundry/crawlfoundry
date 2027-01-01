@@ -11,8 +11,14 @@ import {
   sharedReports,
   storeDocument,
 } from '@crawlfoundry/core'
-import { reconcileAutomationCompletions, runAutomationPlannerTick } from '@crawlfoundry/core/worker'
-import { listScopes, type Principal } from '@crawlfoundry/database'
+import {
+  printReport,
+  reconcileAutomationCompletions,
+  runAutomationPlannerTick,
+} from '@crawlfoundry/core/worker'
+import { listScopes, mail, type Principal } from '@crawlfoundry/database'
+import { agentServer } from '../agent.ts'
+import { october } from '../capabilities/reports.ts'
 import { setup } from '../setup.ts'
 
 const dayMs = 86400000
@@ -220,6 +226,27 @@ await test('a report schedule issues one frozen edition per slot', async (suite)
       )
     })
 
+    await suite.test('REST and MCP show the same skipped and ready editions as the report', async () => {
+      await using server = await agentServer(t)
+      const { schedule, editions } = await sharedReports.schedule(t.app, manager, a, id)
+      const api = await server.connect('api', { rights: { reports: ['read'] } })
+      const mcp = await server.connect('mcp', { rights: { reports: ['read'] } })
+      const path = (site: string) => `/api/v1/sites/${site}/reports/${id}/schedule`
+      for (const result of [
+        await server.rest(api, 'GET', path(a)),
+        await server.call(mcp, 'reports_site_read', { view: 'schedule', reportId: id }),
+      ]) {
+        assert.equal(result.status, 200, result.text)
+        assert.deepEqual(result.body.data, { id, schedule, editions })
+      }
+      assert.equal((await server.rest(api, 'GET', path(c))).status, 404)
+      const missing = await server.call(mcp, 'reports_site_read', {
+        view: 'schedule',
+        reportId: randomUUID(),
+      })
+      assert.equal(missing.status, 404)
+    })
+
     await suite.test('a switched off module lets the schedule rest and take up again', async () => {
       const { schedule } = await sharedReports.schedule(t.app, manager, a, id)
       assert.ok(schedule)
@@ -276,6 +303,41 @@ await test('a report schedule issues one frozen edition per slot', async (suite)
           assert.equal(await sharedReports.processEdition(worker, delivery), 'ready')
           return delivery
         }
+        const kept = process.env.CF_RENDER_ENABLED
+        try {
+          process.env.CF_RENDER_ENABLED = '1'
+          const saved = await reportDelivery.savePlan(t.app, manager, 'https://app.example', a, id, {
+            version: plan.version,
+            recipients: plan.recipients,
+            note: plan.note,
+            pdf: true,
+          })
+          assert.equal(saved.pdf, true)
+          delete process.env.CF_RENDER_ENABLED
+          const keep = await reportDelivery.savePlan(t.app, manager, 'https://app.example', a, id, {
+            version: saved.version,
+            recipients: saved.recipients,
+            note: saved.note,
+          })
+          assert.equal(keep.pdf, true)
+          const off = await reportDelivery.savePlan(t.app, manager, 'https://app.example', a, id, {
+            version: keep.version,
+            recipients: keep.recipients,
+            note: keep.note,
+            pdf: false,
+          })
+          assert.equal(off.pdf, false)
+          process.env.CF_RENDER_ENABLED = '1'
+          await reportDelivery.savePlan(t.app, manager, 'https://app.example', a, id, {
+            version: off.version,
+            recipients: off.recipients,
+            note: off.note,
+            pdf: true,
+          })
+        } finally {
+          if (kept === undefined) delete process.env.CF_RENDER_ENABLED
+          else process.env.CF_RENDER_ENABLED = kept
+        }
         const first = await issue()
         const second = await issue()
         await t.admin.query('UPDATE app.report_send SET due_at=1 WHERE id=$1', [first])
@@ -289,6 +351,19 @@ await test('a report schedule issues one frozen edition per slot', async (suite)
           return view.editions.find((e) => e.documentId === delivery)?.mail?.state
         }
         assert.equal(await status(first), 'pending')
+        const { rows } = await t.admin.query<{ job: string; message: string }>(
+          'SELECT p.job,m.id AS message FROM app.report_print p JOIN app.mail_outbox m ON m.report_id=p.delivery WHERE p.delivery=$1',
+          [first],
+        )
+        const task = rows[0] ?? assert.fail()
+        await printReport(
+          worker,
+          task.job,
+          () => Promise.resolve({ ok: true, pdf: Buffer.from('%PDF-1.7') }),
+          (page) => Promise.resolve('<p>' + page.title + '</p>'),
+        )
+        const claimed = await mail.claim(worker, task.message)
+        assert.ok(claimed && 'attachment' in claimed && claimed.attachment?.name === 'report.pdf')
         assert.equal(await status(second), 'planned')
         await t.admin.query(
           "UPDATE app.membership SET level='read' WHERE organization_id=$1 AND user_id=$2",
@@ -302,6 +377,122 @@ await test('a report schedule issues one frozen edition per slot', async (suite)
       },
     )
   } finally {
+    await worker.close()
+  }
+})
+
+await test('planned PDFs respect the mail limit, the frozen version and the active claim', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const [scope] = await t.app.read(owner, (tx) => listScopes(tx, a))
+  assert.ok(scope)
+  const manager = { ...owner, expectedAccess: scope.stamp }
+  const worker = await t.worker()
+  const previous = process.env.CF_RENDER_ENABLED
+  try {
+    process.env.CF_RENDER_ENABLED = '1'
+    await t.admin.query(
+      `INSERT INTO app.mail_setting(host,port,security,sender,version,updated_at)
+       VALUES('smtp.test',587,'starttls','reports@studio.example',1,1)`,
+    )
+    for (const reason of ['too_large', 'edited', 'complete']) {
+      const report = DocumentId.parse(randomUUID())
+      await storeDocument(t.app, manager, a, {
+        id: report,
+        title: 'October',
+        version: null,
+        maximumCents: 0,
+        body: october,
+      })
+      const delivery = randomUUID()
+      const sent = await reportDelivery.deliver(t.app, manager, 'https://app.example', a, report, {
+        recipients: ['report@kunde.example'],
+        expiry: '30d',
+        confirmed: true,
+        delivery,
+        at: Date.now() + 600000,
+        pdf: true,
+      })
+      assert.equal(sent.state, 'planned')
+      await t.admin.query('UPDATE app.report_send SET due_at=1 WHERE id=$1', [delivery])
+      await reportDelivery.sendDue(worker)
+      const task = await t.admin.query<{ job: string; id: string }>(
+        'SELECT p.job,m.id FROM app.report_print p JOIN app.mail_outbox m ON m.report_id=p.delivery WHERE p.delivery=$1',
+        [delivery],
+      )
+      const { job, id } = task.rows[0] ?? assert.fail()
+      const projection = await t.admin.query(
+        `SELECT app.report_mail_state(p,'pending') AS previous,app.report_mail_status(p) AS original,
+          app.report_mail_state(lost,'sent') AS state,app.report_mail_status(lost) AS status,
+          app.report_mail_status(waiting) AS waiting,
+          app.report_mail_status(active)->'connect' ? 'nextAttemptAt' AS lease
+         FROM app.report_delivery_recipient p
+         CROSS JOIN LATERAL jsonb_populate_record(p,jsonb_build_object(
+           'consent','confirmed','report_hash',repeat('a',64),'report_unclear',true)) lost
+         CROSS JOIN LATERAL jsonb_populate_record(p,jsonb_build_object(
+           'consent','asked','question_at',123456789,'report_due',4102444800000,
+           'question_reserved_at',111,'origin_hash',repeat('b',64))) waiting
+         CROSS JOIN LATERAL jsonb_populate_record(waiting,jsonb_build_object(
+           'report_attempt',gen_random_uuid())) active
+         WHERE p.delivery_id=$1`,
+        [delivery],
+      )
+      assert.deepEqual(projection.rows, [
+        {
+          previous: 'pending',
+          original: {},
+          waiting: {
+            connect: {
+              consent: 'asked',
+              askedAt: 123456789,
+              nextAttemptAt: 4102444800000,
+              sentAt: null,
+              failure: null,
+              waiting: 'unavailable',
+            },
+          },
+          lease: false,
+          state: 'pending',
+          status: { connect: { consent: 'confirmed', sentAt: null, failure: null, unclear: true } },
+        },
+      ])
+      const pdf = Buffer.alloc(reason === 'too_large' ? 7_000_001 : 7_000_000, 65)
+      pdf.write('%PDF-1.7')
+      await printReport(
+        worker,
+        job,
+        () => Promise.resolve({ ok: true, pdf }),
+        (page) => Promise.resolve(page.title),
+      )
+      if (reason === 'edited')
+        await t.admin.query("UPDATE data.document SET title='Edited' WHERE workspace_id=$1 AND id=$2", [
+          a,
+          report,
+        ])
+      const claim = await mail.claim(worker, id)
+      assert.ok(claim && 'attachment' in claim)
+      assert.match(claim.text, /\/r\//)
+      if (reason === 'complete') {
+        assert.ok(claim.attachment)
+        assert.equal(claim.attachment.bytes, pdf.length)
+        assert.equal(Buffer.from(claim.attachment.content, 'base64').length, 233472)
+        assert.equal(await mail.reportPart(worker, id, claim.attempt + 1, 233473), null)
+        const next = await mail.reportPart(worker, id, claim.attempt, 233473)
+        assert.deepEqual(Buffer.from(next ?? '', 'base64'), pdf.subarray(233472, 466944))
+      } else {
+        assert.equal(claim.attachment, null)
+        const history = await reportDelivery.deliveries(t.app, manager, a, report)
+        assert.equal(
+          history.items[0]?.recipients[0]?.pdfFailure,
+          reason === 'edited' ? 'not_shared' : reason,
+        )
+      }
+      await mail.finish(worker, id, claim.attempt, 'sent', { tooLarge: false, uncertain: false })
+      assert.equal(await mail.reportPart(worker, id, claim.attempt, 233473), null)
+    }
+  } finally {
+    if (previous === undefined) delete process.env.CF_RENDER_ENABLED
+    else process.env.CF_RENDER_ENABLED = previous
     await worker.close()
   }
 })

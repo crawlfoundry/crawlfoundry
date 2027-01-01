@@ -136,6 +136,49 @@ const order = {
   actualUsd: null,
 }
 
+await test('the Cloud town preview shows who pays and closes without buying', async () => {
+  await withComponent(component, async (page, mount) => {
+    const expiresAt = Date.now() + 300_000
+    const quote = LocalVolumeQuote.parse({
+      ...base,
+      ordered: 1,
+      stored: 0,
+      storedSince: null,
+      refused: 0,
+      refusedPhrases: [],
+      offer: { ...offer, payer: 'wallet', pricing: null, maximumCents: 14, expiresAt },
+    })
+    const requests: string[] = []
+    await page.route('http://volume.test/**', (route) => {
+      const { pathname } = new URL(route.request().url())
+      if (pathname === '/')
+        return route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' })
+      if (route.request().method() === 'POST') requests.push(pathname)
+      return route.fulfill({ json: quote })
+    })
+    await page.goto('http://volume.test/')
+    await page.setViewportSize({ width: 1440, height: 1400 })
+    await mount()
+    await page.evaluate(
+      (place) => window.dispatchEvent(new CustomEvent('show', { detail: { place } })),
+      place,
+    )
+    const dialog = page.getByRole('dialog')
+    await dialog.getByText(/ein Keyword in München/).waitFor()
+    await dialog.getByText('Guthaben von Praxis').waitFor()
+    await dialog.getByText(/^5,00\s€$/).waitFor()
+    await dialog.getByText('Preis gültig bis').waitFor()
+    const validity = dialog.locator('time').filter({ hasText: /Uhr/ })
+    await validity.waitFor()
+    assert.equal(await validity.getAttribute('datetime'), new Date(expiresAt).toISOString())
+    // The button opens half a second after the price stands there.
+    await dialog.getByRole('button', { name: /^Für 0,14/, disabled: false }).waitFor()
+    await dialog.getByRole('button', { name: 'Abbrechen' }).click()
+    await dialog.waitFor({ state: 'detached' })
+    assert.deepEqual(requests, ['/quote'])
+  })
+})
+
 await test('the purchase names price and gaps, buys once and explains every other end', async () => {
   // The played answers are the ones the server may give.
   LocalVolumeQuote.parse(base)
@@ -223,13 +266,14 @@ await test('the purchase names price and gaps, buys once and explains every othe
     }
 
     // Refused because something changed: the way on is a new price, not the same button.
-    // A small window scrolls, so nothing covers the button in the message.
+    // A small window shares one place between its parts instead of scrolling.
     await page.setViewportSize({ width: 375, height: 600 })
     quote = { ...base, rest: 250 }
     const renew = page.getByRole('button', { name: 'Preis neu berechnen' })
     for (const code of ['conflict', 'limit_reached'] as const) {
       refuse = problemBody(code, order.id)
       await show()
+      await page.getByRole('button', { name: 'Nicht dabei' }).click()
       await page.getByText(/250 weitere Keywords bleiben danach offen/).waitFor()
       await buy.click()
       // The offer stays used up after its message is closed.

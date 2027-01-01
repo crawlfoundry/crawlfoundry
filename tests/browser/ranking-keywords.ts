@@ -358,7 +358,7 @@ export async function checkRankingKeywords(session: Awaited<ReturnType<typeof op
   await dialog.getByRole('button', { name: 'Nächste Seite' }).click()
   await dialog.getByText('5 bis 8 von 8').waitFor()
   assert.equal(await dialog.getByRole('checkbox').count(), 3)
-  await dialog.getByText('wird bereits getrackt').waitFor()
+  await dialog.getByText('wird bereits beobachtet').waitFor()
   await dialog.getByRole('button', { name: 'Gespeicherte Liste' }).click()
   await dialog.getByText('Nach der Wahl stehen hier die Keywords der Liste').waitFor()
   const listPick = dialog.getByRole('combobox', { name: 'Gespeicherte Liste' })
@@ -371,7 +371,7 @@ export async function checkRankingKeywords(session: Awaited<ReturnType<typeof op
   const members = dialog.locator('.rk-add-list li')
   await members.nth(3).waitFor()
   // Tracked keywords carry a check mark instead of a checkbox, the head counts them.
-  assert.equal(await members.filter({ hasText: 'wird bereits getrackt' }).count(), 2)
+  assert.equal(await members.filter({ hasText: 'wird bereits beobachtet' }).count(), 2)
   assert.equal(await members.locator('.rk-add-done').count(), 2)
   assert.equal(await members.getByRole('checkbox').count(), 2)
   // The rest of the list lies on its next page, nothing scrolls.
@@ -381,10 +381,10 @@ export async function checkRankingKeywords(session: Awaited<ReturnType<typeof op
   assert.equal(await members.getByRole('checkbox').count(), 3)
   await dialog.getByRole('button', { name: 'Vorherige Seite' }).click()
   await members.nth(3).waitFor()
-  await dialog.getByText('7 Keywords · 2 bereits getrackt · 5 neu').waitFor()
+  await dialog.getByText('7 Keywords · 2 bereits beobachtet · 5 neu').waitFor()
   await depth.locator('option', { hasText: /^Top 10 · 0,05\s€$/ }).waitFor({ state: 'attached' })
   await members.nth(2).getByRole('checkbox').uncheck()
-  await dialog.getByText('7 Keywords · 2 bereits getrackt · 4 neu').waitFor()
+  await dialog.getByText('7 Keywords · 2 bereits beobachtet · 4 neu').waitFor()
   // Both halves of the dialog end on one line: no hole beside the list.
   const halves = await dialog
     .locator('.rk-add-columns > *')

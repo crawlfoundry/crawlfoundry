@@ -1,3 +1,4 @@
+import { questionIssue, shortGoal, unreadable } from '../../apps/web/src/input-issues.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { WorkspaceId } from '../../packages/contracts/src/access.ts'
@@ -83,9 +84,9 @@ await test('nothing can be bought before the entry is complete', () => {
 
 await test('a check names a client only when somebody chose one', () => {
   const customer = 'b0000000-0000-4000-8000-000000000001'
-  const named = requestOf('brand', draft({ lead: 'Dr. Oetker', customer }), 'de', own)
+  const named = requestOf('brand', draft({ lead: 'Dr. Testkorn', customer }), 'de', own)
   assert.equal(named?.customer, customer)
-  const plain = requestOf('brand', draft({ lead: 'Dr. Oetker' }), 'de', own)
+  const plain = requestOf('brand', draft({ lead: 'Dr. Testkorn' }), 'de', own)
   assert.ok(plain && !('customer' in plain))
   // A question of one website belongs to its client already.
   const site = WorkspaceId.parse('a0000000-0000-4000-8000-000000000001')
@@ -120,7 +121,7 @@ await test('one field names the brand and its website', () => {
   assert.equal(previousOffer({ ...same, customer: 'another' }, [saved]), '')
   assert.equal(previousOffer({ ...same, lead: 'other.example' }, [saved]), '')
   assert.deepEqual(readFacts('Sitz: Köln\nohne Angabe'), [{ label: 'Sitz', value: 'Köln' }])
-  const plain = requestOf('brand', draft({ lead: 'Dr. Oetker' }), 'de', own)
+  const plain = requestOf('brand', draft({ lead: 'Dr. Testkorn' }), 'de', own)
   assert.ok(plain?.check.kind === 'brand')
   assert.equal(plain.check.domain, null)
 })
@@ -231,4 +232,17 @@ await test('the oldest delivery dates the whole check and expires after seven UT
   const modules = { links, linkHistory: { ...links, day: '2026-12-31' } }
   assert.equal(oldestCheckDay(modules), '2026-12-31')
   assert.equal(extensionDeadline(modules), Date.parse('2027-01-07'))
+})
+
+await test('the form explains a short goal, the bad line and unreadable check input', () => {
+  assert.ok(shortGoal(' abc '))
+  assert.equal(shortGoal('abcd'), false)
+  assert.deepEqual(questionIssue('Gut?\n\n' + 'a'.repeat(1201)), { label: 'kvLongLine', line: 3 })
+  assert.equal(questionIssue('Gut?\n' + 'a'.repeat(1200)), undefined)
+  for (const kind of ['prompt', 'brand'] as const) {
+    const lead = kind === 'prompt' ? 'Wer liefert?' : 'Gartenwerk'
+    assert.ok(unreadable(lead + '\0'))
+    assert.equal(unreadable(lead), false)
+    assert.ok(requestOf(kind, draft({ lead }), 'de', own))
+  }
 })

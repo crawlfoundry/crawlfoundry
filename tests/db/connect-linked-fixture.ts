@@ -1,7 +1,7 @@
 // An installation that is connected to a Cloud. Two real databases, a relay on
 // loopback, a simulated supplier, no purchases.
 import assert from 'node:assert/strict'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 import { serve } from '@hono/node-server'
@@ -17,8 +17,39 @@ import { relayConfig } from '../../packages/core/src/connect-relay/config.ts'
 import { exportKey, identity } from '../../packages/core/src/connect-relay/signature.ts'
 import { supplierAccount } from '../../packages/core/src/connect-relay/supplier.ts'
 import { createRelay } from '../../apps/server/src/connect-relay.ts'
+import {
+  limitConnect,
+  revokeAgreement,
+  setPurchaseChannel,
+  type SupplierAgreement,
+} from '../../packages/database/src/purchase-channel.ts'
+import { agreedCloud } from '../cloud-purchase.ts'
 import { setup, type TestSystem } from '../setup.ts'
-import { connectCloud, value } from './connect-link-fixture.ts'
+import { connectCloud, role, value } from './connect-link-fixture.ts'
+
+export async function restoredOrder(stack: AsyncDisposableStack, own: TestSystem, source: string) {
+  const { admin, urls } = own
+  const id = await value<string>(
+    admin,
+    "id FROM billing.connect_order WHERE source=$1 AND state='open'",
+    [source],
+  )
+  const read = () =>
+    value(admin, 'jsonb_build_array(state,charged,sale_id) FROM billing.connect_order WHERE id=$1', [id])
+  const epoch = randomUUID()
+  await admin.query('UPDATE app.installation SET epoch=$1', [epoch])
+  const worker = await role(stack, urls.worker, epoch)
+  const sweep = () => worker(null, 'jobs.close_company_briefs()')
+  await sweep()
+  assert.deepEqual(await read(), ['open', null, null])
+  await admin.query(
+    'UPDATE billing.connect_order SET accepted_at=billing.now_ms()-8*86400000 WHERE id=$1',
+    [id],
+  )
+  await sweep()
+  await sweep()
+  assert.deepEqual(await read(), ['unresolved', 0, null])
+}
 
 // The key of Crawl Foundry. A test may sign a statement of its own with it.
 export const secret = identity()
@@ -64,6 +95,33 @@ export async function monthlyBill({
      LEFT JOIN billing.connect_visibility v ON v.order_id=o.id WHERE o.charged>0`,
   )
   return { lines, cents, orders }
+}
+
+// A simulated payment with a receipt, so the relay enforces the agreement from the first catalogue.
+export async function linkedSale(
+  stack: AsyncDisposableStack,
+  products: SupplierAgreement['products'],
+  send: Transport,
+) {
+  const { cash, epoch, agree, fixture, app } = await agreedCloud(stack)
+  const config = relayConfig({
+    ...relaySettings,
+    dataforseo: { ...relaySettings.dataforseo, login: 'relay@example.org' },
+  })
+  const id = await agree({
+    channel: 'connect',
+    accountHash: config.accounts.dataforseo,
+    products,
+    uses: ['wallet', 'connect', 'app', 'export'],
+  })
+  await limitConnect(cash, 5000, 'test')
+  await setPurchaseChannel(cash, { channel: 'connect', supplier: 'dataforseo', open: true, by: 'test' })
+  const linked = await pairInstallation(stack, { admin: cash, fixture }, app, config, send)
+  return {
+    ...linked,
+    cloud: { admin: cash },
+    revoke: async () => assert.ok(await revokeAgreement(cash, epoch, id)),
+  }
 }
 
 export async function linkedInstallation(

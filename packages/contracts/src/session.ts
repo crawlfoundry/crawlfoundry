@@ -150,7 +150,8 @@ export const Capabilities = z.strictObject({
   welcome: z.enum(['none', 'gift', 'audit']).optional(),
   // How a new person accepts an invitation: at once or with a mailed code.
   invitation: z.enum(['direct', 'code']).optional(),
-  // This installation can mail a new password link.
+  sharedNetwork: z.literal(true).optional(),
+  // This installation can mail a password reset code.
   mail: z.boolean().optional(),
   // Which picture the entry pages show: the hosted service or an own server.
   hosted: z.boolean().optional(),
@@ -159,7 +160,7 @@ export const Capabilities = z.strictObject({
 export type Capabilities = z.infer<typeof Capabilities>
 export const Language = z.enum(['de', 'en'])
 export type Language = z.infer<typeof Language>
-export const Theme = z.enum(['light', 'dark'])
+export const Theme = z.enum(['light', 'dark', 'system'])
 export type Theme = z.infer<typeof Theme>
 const Name = z
   .string()

@@ -2,13 +2,25 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { RankingsEmpty } from './rankings-empty.tsx'
 import { useProviderBlock } from './empty-state-owner.tsx'
-import { Button, Loading, Notice, PageHeader, PeriodPicker, usePageFit } from '@crawlfoundry/ui'
+import {
+  Button,
+  Dialog,
+  HeadNote,
+  Loading,
+  Notice,
+  PageHeader,
+  PeriodPicker,
+  Segments,
+  usePageFit,
+} from '@crawlfoundry/ui'
 import type { KeywordId } from '@crawlfoundry/contracts/keywords'
 import type { RankingRow, RankingSummary } from '@crawlfoundry/contracts/rankings'
 import { errorLabel } from './api.ts'
-import { usePage } from './context.ts'
+import { previousYear } from '@crawlfoundry/contracts/monitoring'
+import { compareAddress, compareChoice } from './comparison.ts'
+import { usePage, type Search } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
-import { AutomationHeadControl, AutomationToolView } from './automation-tool.tsx'
+import { AutomationHeadControl, AutomationToolView, useSchedulePlace } from './automation-tool.tsx'
 import { ToastLine, type Toast } from './keyword-discovery-buy.tsx'
 import { rankingOptions } from './period-range.ts'
 import { useRankingExport } from './rankings-export.tsx'
@@ -22,17 +34,21 @@ import {
   useSavedViews,
   useSummary,
   useTable,
+  useTimeline,
   type Fit,
   type Rankings as Model,
 } from './rankings-data.ts'
 import { RankingDetail } from './rankings-detail.tsx'
+import { WatchButton, WatchOnDevice } from './rankings-device.tsx'
 import { RankingsTable, type Layout } from './rankings-table.tsx'
 import { Heatmap, Scatter } from './rankings-heatmap.tsx'
 import { useHeatmap, useScatter } from './rankings-depth.ts'
 import { RankingPages } from './rankings-pages.tsx'
 import { RankingSerp } from './rankings-serp.tsx'
-import { AddDialog } from './rankings-add.tsx'
-import { priceText, useMeasure, useMeasurePrice, type Measure } from './rankings-measure.tsx'
+import { TrackKeywords } from './rankings-add.tsx'
+import { versionsFor } from './rankings-price.ts'
+import { MeasureButton } from './rankings-measure-button.tsx'
+import { useMeasure, useMeasurePrice, useMeasureQuery, type Measure } from './rankings-measure.tsx'
 import { Losses } from './rankings-losses.tsx'
 import { RankingRivals } from './rankings-rivals.tsx'
 import { RunsButton, RunsDialog } from './rankings-runs.tsx'
@@ -58,10 +74,30 @@ const tabOf = (view: string | undefined): Tab =>
 // measurements, whose jobs live under "All jobs".
 // The overview has no table, and the losses keep one height for list and detail.
 const unfitted: readonly Tab[] = ['overview', 'losses']
+// Whether a year ago was measured is only asked once someone wants to compare.
+function useCompare(r: Model, noneBefore: boolean) {
+  const { t, search, go, path } = usePage()
+  const [asked, ask] = useState(false)
+  const year = useTimeline(
+    { ...r, previous: previousYear(r.period) },
+    true,
+    asked || r.against === 'year',
+  )
+  return compareChoice(t, {
+    value: r.against,
+    change: (value) => go(path, { ...search, compare: compareAddress(value, 'none') }),
+    blocked: {
+      ...(noneBefore && { previous: t('prBeforeMissing') }),
+      ...(year.data &&
+        !year.isPlaceholderData &&
+        !year.data.points.length && { year: t('prYearMissing') }),
+    },
+    opened: () => ask(true),
+  })
+}
 function useDevices(r: Model) {
   const { search, go, path } = usePage()
   const summary = useSummary(r)
-  const ready = !!summary.data
   const empty = summary.data?.keywords === 0
   const alternate = r.device === 'desktop' ? 'mobile' : 'desktop'
   const other = useSummary(r, alternate, empty)
@@ -70,11 +106,12 @@ function useDevices(r: Model) {
   useEffect(() => {
     if (auto) go(path, { ...search, device: alternate, page: undefined }, true)
   }, [auto, alternate, go, path, search])
-  const tools = summary.isError || (ready && !empty)
+  // The head stands from the first moment on. It only gives way once no device has a keyword.
+  const tools = !empty || other.data?.keywords !== 0
   const next = alternate === 'desktop' && other.data?.keywords ? undefined : alternate
   return {
     summary,
-    compareDisabled: summary.data?.previous.measured === 0,
+    compare: useCompare(r, summary.data?.previous.measured === 0),
     total: summary.data?.keywords,
     empty,
     tools,
@@ -86,11 +123,25 @@ function useDevices(r: Model) {
   } as const
 }
 
+function useRankingTable(r: Model, search: Search, tab: Tab, total: number | undefined) {
+  // The other tabs show their table with the rows that fill the window.
+  const fit = usePageFit({
+    enabled: search.rkSize === undefined && !unfitted.includes(tab),
+  })
+  const query = tableQuery(r, search, tab === 'keywords' ? fit.rows : undefined)
+  const table = useTable(r, query)
+  const filtered = narrowed(search)
+  const matches = filtered ? (table.isPlaceholderData ? undefined : table.data?.total) : total
+  return { fit, query, table, filtered, matches }
+}
+
 export function Rankings() {
-  const { t, search, go, path, site, locale, data } = usePage()
+  const { t, search, go, path, site, data } = usePage()
   const r = useRankings()
-  const { summary, compareDisabled, total, empty, tools, alternate, next, switchable, failed, loading } =
+  const { summary, compare, total, empty, tools, alternate, next, switchable, failed, loading } =
     useDevices(r)
+  const planning = search.ansicht === 'automation'
+  const place = useSchedulePlace(t('rankings'))
   const measure = useMeasure(r)
   // Without market data the area shows its empty state: the operator sets the
   // provider up in settings, everyone else reads who can.
@@ -100,15 +151,9 @@ export function Rankings() {
       : null,
   )
   const tab: Tab = tabOf(search.ansicht)
-  // The other tabs show their table with the rows that fill the window.
-  const fit = usePageFit({
-    enabled: search.rkSize === undefined && !unfitted.includes(tab),
-  })
-  const query = tableQuery(r, search, tab === 'keywords' ? fit.rows : undefined)
-  const table = useTable(r, query)
-  const filtered = narrowed(search)
-  const matches = filtered ? (table.isPlaceholderData ? undefined : table.data?.total) : total
+  const { fit, query, table, filtered, matches } = useRankingTable(r, search, tab, total)
   const [adding, setAdding] = useState(false)
+  const [watching, setWatching] = useState(false)
   const [runs, setRuns] = useState(false)
   // The address of the former measurements tab opens the overview with the
   // dialog.
@@ -128,106 +173,47 @@ export function Rankings() {
     blocked: !!provider && !summary.data?.current.measured,
   })
   const device = (
-    <span className="segment rk-device" role="group" aria-label={t('rkDevice')}>
-      {(['desktop', 'mobile'] as const).map((d) => (
-        <Button
-          key={d}
-          variant="ghost"
-          className="icon-only"
-          icon={d === 'mobile' ? 'phone' : 'monitor'}
-          active={r.device === d}
-          aria-pressed={r.device === d}
-          aria-label={t(d === 'mobile' ? 'rkMobile' : 'rkDesktop')}
-          title={t(d === 'mobile' ? 'rkMobile' : 'rkDesktop')}
-          // In a tight head only the chosen device shows and switches to the other.
-          onClick={() => set({ device: next })}
-        />
-      ))}
-    </span>
+    <Segments
+      label={t('rkDevice')}
+      value={r.device}
+      options={[
+        { value: 'desktop', label: t('rkDesktop'), icon: 'monitor' },
+        { value: 'mobile', label: t('rkMobile'), icon: 'phone' },
+      ]}
+      change={(value) => value !== r.device && set({ device: next })}
+    />
   )
-  const price = useMeasurePrice(
+  const priced = useMeasureQuery(
     r,
     matches ? { selection: { query: exportQuery(query) } } : undefined,
     measure.allowed,
   )
-  function measureButton() {
-    if (measure.orderError) return <LoadProblem error={measure.orderError} retry={measure.refresh} />
-    if (!measure.known) return null
-    if (!measure.enabled)
-      return (
-        <Button icon="plug" onClick={() => measure.start.query(exportQuery(query))}>
-          {t('rkSetup')}
-        </Button>
-      )
-    if (measure.progress) {
-      const { done, total } = measure.progress
-      const label = done ? t('rkRunningDone', { done, total }) : t('rkRunning', { count: total })
-      return (
-        <Button
-          icon="loading"
-          className="rk-price-button"
-          aria-haspopup="dialog"
-          aria-label={label}
-          title={label}
-          onClick={() => setRuns(true)}
-        >
-          <span className="rk-head-label">{t('rkRunningShort')}</span>
-          {done > 0 && (
-            <b>
-              {done.toLocaleString(locale)} / {total.toLocaleString(locale)}
-            </b>
-          )}
-        </Button>
-      )
-    }
-    if (measure.missing > 0)
-      return (
-        <Button
-          icon="refresh"
-          disabled={!measure.allowed || measure.busy}
-          onClick={() => measure.start.retry()}
-        >
-          {t('rkRetry', { count: measure.missing })}
-        </Button>
-      )
-    if (filtered && table.isError) return <LoadProblem query={table} />
-    if (matches === undefined)
-      return (
-        <Button icon="loading" disabled>
-          {t('rkMeasure')}
-        </Button>
-      )
-    return (
-      <Button
-        icon={measure.busy ? 'loading' : 'refresh'}
-        className="rk-price-button"
-        disabled={!measure.allowed || measure.busy || !matches}
-        // A tight head hides name and price, the hint keeps both.
-        title={[
-          filtered ? t('rkMeasureMatchesHint', { count: matches }) : t('rkMeasure'),
-          price !== undefined && priceText(price, locale, t),
-        ]
-          .filter(Boolean)
-          .join(' · ')}
-        onClick={() => measure.start.query(exportQuery(query), measure.approve(price))}
-      >
-        <span className="rk-head-label">
-          {filtered ? t('rkMeasureMatches', { count: matches }) : t('rkMeasure')}
-        </span>
-        {price !== undefined && <b className="rk-head-label">{priceText(price, locale, t)}</b>}
-      </Button>
-    )
-  }
+  const measuring = (
+    <MeasureButton
+      measure={measure}
+      matches={priced.price?.data.unsuited ? priced.price.data.keywords : matches}
+      filtered={filtered}
+      price={priced.shown}
+      listFailed={table.isError}
+      priceFailed={!!priced.error}
+      buy={() => measure.start.query(exportQuery(query), measure.approve(priced.price))}
+      watch={() => setRuns(true)}
+    />
+  )
   return (
     <div className="stack rk">
+      {!!priced.price?.data.unsuited && (
+        <span role="status">{t('koSkipOperator', { count: priced.price.data.unsuited })}</span>
+      )}
       <PageHeader<Tab>
-        title={t('rankings')}
+        {...place}
         tabs={
           !tools
             ? undefined
             : {
                 label: t('rkTabs'),
-                selected: tab,
+                // The schedule is no tab, so none of them is the open one there.
+                selected: planning ? ('' as Tab) : tab,
                 items: [
                   { id: 'overview', label: t('rkTabOverview') },
                   { id: 'keywords', label: t('rkTabKeywords') },
@@ -249,66 +235,47 @@ export function Rankings() {
                   }),
               }
         }
-        context={
-          !tools ? (
-            switchable ? (
-              device
-            ) : undefined
-          ) : (
-            <>
-              {device}
-              <PeriodPicker
-                label={t('prLabel')}
-                value={r.range}
-                options={rankingOptions(t)}
-                shortFold
-                change={(range) => set({ range: range === '3m' ? undefined : range })}
-                compare={{
-                  label: t('prCompare'),
-                  on: r.compare,
-                  disabled: compareDisabled,
-                  disabledLabel: t('prCompareNone'),
-                  change: (on) => set({ compare: on ? '1' : undefined }),
-                }}
-              />
-              <AutomationHeadControl tool="tracking" compactOnly />
-              <RunsButton measure={measure} show={() => setRuns(true)} />
-              {measureButton()}
-            </>
+        period={
+          tools && (
+            <PeriodPicker
+              label={t('prLabel')}
+              value={r.range}
+              options={rankingOptions(t)}
+              shortFold
+              change={(range) => set({ range: range === '3m' ? undefined : range })}
+              compare={compare}
+            />
           )
         }
+        context={tools && device}
         actions={
           tools && (
             <>
               {output.button}
-              {site.canStart && (
-                <Button
-                  // The next step of the open loss is the main action there.
-                  variant={tab === 'losses' ? 'plain' : 'primary'}
-                  icon="plus"
-                  title={t('rkAddTitle')}
-                  onClick={() => setAdding(true)}
-                >
-                  <span className="rk-head-label">{t('rkKeywords')}</span>
-                </Button>
-              )}
+              <AutomationHeadControl tool="tracking" />
+              <RunsButton measure={measure} show={() => setRuns(true)} />
+              {measuring}
+              <MeasureProblem {...{ measure, filtered, table }} />
             </>
           )
         }
-      />
-      {search.ansicht === 'automation' ? (
-        <>
-          <div>
+        main={
+          tools &&
+          site.canStart && (
             <Button
-              variant="link"
-              icon="left"
-              onClick={() => go(path, { ...search, ansicht: undefined })}
+              // The next step of the open loss or of an empty device is the main action there.
+              variant={tab === 'losses' || switchable ? 'plain' : 'primary'}
+              icon="plus"
+              title={t('rkAddTitle')}
+              onClick={() => setAdding(true)}
             >
-              {t('back')} · {t('rankings')}
+              {t('rkKeywords')}
             </Button>
-          </div>
-          <AutomationToolView tool="tracking" />
-        </>
+          )
+        }
+      />
+      {planning ? (
+        <AutomationToolView tool="tracking" />
       ) : summary.isError ? (
         <LoadProblem query={summary} />
       ) : failed ? (
@@ -320,9 +287,11 @@ export function Rankings() {
           tab={tab}
           title={t('rkDeviceEmpty')}
           action={
-            <Button onClick={() => set({ device: alternate })}>
-              {t(alternate === 'mobile' ? 'rkToMobile' : 'rkToDesktop')}
-            </Button>
+            <WatchButton
+              device={r.device}
+              watch={() => setWatching(true)}
+              leave={() => set({ device: alternate })}
+            />
           }
         />
       ) : empty ? (
@@ -359,7 +328,7 @@ export function Rankings() {
               measure={measure}
               table={table}
               picked={output.picked}
-              measureAll={measureButton()}
+              measureAll={measuring}
             />
           ) : tab === 'pages' ? (
             <RankingPages r={r} fit={fit} />
@@ -378,11 +347,33 @@ export function Rankings() {
           )}
         </>
       )}
-      {adding && <AddDialog r={r} measure={measure} close={() => setAdding(false)} />}
+      {adding && <TrackKeywords r={r} measure={measure} close={() => setAdding(false)} />}
+      {watching && <WatchOnDevice r={r} measure={measure} close={() => setWatching(false)} />}
       {output.dialog}
-      {runs && <RunsDialog r={r} measure={measure} close={() => setRuns(false)} />}
-      {measure.elements}
+      {runs ? <RunsDialog r={r} measure={measure} close={() => setRuns(false)} /> : measure.elements}
     </div>
+  )
+}
+
+// Why measuring has no price or no state, under the row of the head.
+function MeasureProblem({
+  measure,
+  filtered,
+  table,
+}: {
+  measure: Measure
+  filtered: boolean
+  table: ReturnType<typeof useTable>
+}) {
+  if (!measure.orderError && !(filtered && table.isError)) return null
+  return (
+    <HeadNote>
+      {measure.orderError ? (
+        <LoadProblem error={measure.orderError} retry={measure.refresh} />
+      ) : (
+        <LoadProblem query={table} />
+      )}
+    </HeadNote>
   )
 }
 
@@ -394,20 +385,36 @@ type Picked = ReturnType<typeof useRankingExport>['picked']
 function useKeywordWork(r: Model, measure: Measure, table: ReturnType<typeof useTable>, picked: Picked) {
   const { t, locale, search, go, path, site, client, generation } = usePage()
   const queries = useQueryClient()
-  const [detail, setDetail] = useState<{ rows: RankingRow[]; index: number }>()
+  // Keep the order for the arrow keys. A new measurement can move a row to another page.
+  const [detail, setDetail] = useState<{ ids: KeywordId[]; index: number }>()
+  const keywordId = detail?.ids[detail.index]
+  const current = table.isPlaceholderData ? [] : (table.data?.items ?? [])
+  const listed = current.find((row) => row.id === keywordId)
+  const outside = useQuery({
+    queryKey: [...r.scope, 'detail-row', r.period, r.baseline, keywordId],
+    enabled: !!keywordId && !listed,
+    queryFn: async ({ signal }) => {
+      if (!keywordId) return null
+      const found = await r.api.keywords(
+        { ...tableQuery(r, {}), filter: { ids: [keywordId] }, pageSize: 1, facets: false },
+        signal,
+      )
+      return found.items.find((row) => row.id === keywordId) ?? null
+    },
+    gcTime: 0,
+    retry: false,
+  })
+  const shownRow = listed ?? (outside.isError ? null : outside.data)
   const { selection, select } = picked
   const courses = useCourses()
   // The preview and the binding request use the same known row revisions.
-  const versions = new Map(
-    [...(table.data?.items ?? []), ...(detail?.rows ?? [])].map((row) => [row.id, row.version]),
-  )
+  const versions = versionsFor(shownRow ? [...current, shownRow] : current)
   const selectionPrice = useMeasurePrice(
     r,
     selection.size ? { selection: { ids: [...selection] as KeywordId[] } } : undefined,
     measure.allowed,
     versions,
   )
-  const shownRow = detail?.rows[detail.index]
   const detailPrice = useMeasurePrice(
     r,
     shownRow ? { selection: { ids: [shownRow.id] } } : undefined,
@@ -445,25 +452,13 @@ function useKeywordWork(r: Model, measure: Measure, table: ReturnType<typeof use
       setProblem(error)
     }
   }
-  const open = (rows: RankingRow[], index: number) => setDetail({ rows, index })
+  const open = (rows: RankingRow[], index: number) =>
+    setDetail({ ids: rows.map((row) => row.id), index })
   // Charts and saved loss addresses can name rows outside the current filters.
   const openKeyword = (keyword: { id: string; phrase: string }) => {
-    const rows = table.isPlaceholderData ? [] : (table.data?.items ?? [])
-    const index = rows.findIndex((row) => row.id === keyword.id)
-    if (index >= 0) return open(rows, index)
-    r.api
-      .keywords({
-        ...tableQuery(r, {}),
-        filter: { ids: [keyword.id as KeywordId] },
-        pageSize: 1,
-        facets: false,
-      })
-      .then((found) => {
-        const at = found.items.findIndex((row) => row.id === keyword.id)
-        if (at >= 0) open(found.items, at)
-        else setToast({ text: t('rkKeywordMissing') })
-      })
-      .catch(setProblem)
+    const index = current.findIndex((row) => row.id === keyword.id)
+    if (index >= 0) open(current, index)
+    else setDetail({ ids: [keyword.id as KeywordId], index: 0 })
   }
   const tableProps = {
     lists: lists.data?.lists.map((l) => l.name) ?? [],
@@ -504,16 +499,31 @@ function useKeywordWork(r: Model, measure: Measure, table: ReturnType<typeof use
   )
   const elements = (
     <>
-      {detail && (
+      {detail && !shownRow && (
+        <Dialog title={t('rkKeyword')} close={() => setDetail(undefined)} closeLabel={t('close')}>
+          {outside.isError ? (
+            <LoadProblem query={outside} />
+          ) : outside.isPending ? (
+            <Loading label={t('loading')} />
+          ) : (
+            <p>{t('rkKeywordMissing')}</p>
+          )}
+        </Dialog>
+      )}
+      {detail && shownRow && (
         <RankingDetail
           r={r}
-          rows={detail.rows}
+          row={shownRow}
+          count={detail.ids.length}
           index={detail.index}
           move={(index) => setDetail({ ...detail, index })}
           close={() => setDetail(undefined)}
           measure={
             measure.allowed
-              ? (id) => measure.start.ids([id], versions, 100, measure.approve(detailPrice))
+              ? (id) => {
+                  setDetail(undefined)
+                  measure.start.ids([id], versions, 100, measure.approve(detailPrice))
+                }
               : undefined
           }
           price={detailPrice}

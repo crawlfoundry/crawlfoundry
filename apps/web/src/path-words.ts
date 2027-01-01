@@ -68,6 +68,7 @@ export const workspaceAreas = {
   '/ki/checker': 'ai/checker',
   '/ki/tracking': 'ai/tracking',
   '/ki/zitate': 'ai/citations',
+  '/chat': 'chat',
   '/papierkorb': 'trash',
   '/einstellungen': 'settings',
 } as const satisfies Record<WorkspaceRoute, string>
@@ -104,6 +105,7 @@ export const auditViews = words({
 })
 export const domainTabs: readonly string[] = ['opportunities', 'rankings', 'market', 'history', 'checks']
 export const actionViews = words({
+  vorschlaege: 'suggestions',
   wirkung: 'impact',
   meldungen: 'reports',
   laeufe: 'runs',
@@ -149,6 +151,10 @@ export const queryNames = words({
   dienst: 'service',
   ausloeser: 'trigger',
   zuordnung: 'assigned',
+  odArea: 'family',
+  odState: 'state',
+  odAgents: 'agents',
+  odFrom: 'since',
   modul: 'module',
   tgScope: 'scope',
   tgPath: 'under',
@@ -164,6 +170,7 @@ export const queryNames = words({
   auditDetail: 'detail',
   filter: 'filter',
   entry: 'entry',
+  adMonth: 'month',
   report: 'report',
   task: 'task',
   kwList: 'list',
@@ -179,10 +186,19 @@ export const queryNames = words({
   kwWords: 'words',
   kwFrom: 'src',
   kwTopic: 'topic',
+  tcLook: 'results',
+  tcSort: 'topicsort',
+  tcText: 'topicname',
+  tcStep: 'step',
+  cvStep: 'chapter',
+  tcVolume: 'demand',
+  tcDifficulty: 'effort',
+  tcOpen: 'cluster',
   kwWord: 'word',
   kwShow: 'quick',
   kwMatch: 'match',
   kwModel: 'model',
+  tpModels: 'models',
   kwOrder: 'purchase',
   kwPrompt: 'prompt',
   kwSize: 'rows',
@@ -237,6 +253,8 @@ export const queryNames = words({
   kbTag: 'label',
   kbIntent: 'purpose',
   kbTopic: 'subject',
+  kbQuestion: 'isquestion',
+  kbSerp: 'resulttype',
   kbData: 'nodata',
   kbVolume: 'searches',
   kbDifficulty: 'kd',
@@ -247,6 +265,7 @@ export const queryNames = words({
   kbPotential: 'potential',
   kbMomentum: 'momentum',
   kbCompetition: 'competition',
+  kbAi: 'airequests',
   kbView: 'saved',
   kbPlace: 'town',
   kbLocal: 'local',
@@ -275,6 +294,9 @@ export const queryNames = words({
   kfText: 'question',
   kfSort: 'questionsort',
   kfSize: 'questions',
+  kfOnly: 'demanded',
+  kfBy: 'findsort',
+  kfItem: 'candidate',
   glChannel: 'via',
   glFrom: 'start',
   glTo: 'end',
@@ -302,9 +324,19 @@ export const queryNames = words({
   doShow: 'subset',
   cpOpen: 'chosen',
   cpRel: 'versus',
+  cpFrom: 'basis',
+  cpSort: 'rankedby',
+  cpRivals: 'opponents',
+  cpMin: 'atleast',
+  cpHidden: 'hidden',
   cpMetric: 'metric',
   cpScale: 'scale',
   cpGroup: 'grouping',
+  cpHost: 'competitor',
+  cpTopic: 'articletopic',
+  cpShow: 'articles',
+  cpFind: 'articlesearch',
+  cpOrder: 'articlesby',
   coLook: 'look',
   coWhy: 'why',
   coAll: 'every',
@@ -337,4 +369,87 @@ export function objectKind(route: Route, key: string): NumberKind | undefined {
       return 'document'
   }
   return undefined
+}
+
+export type Need =
+  | { kind: 'numbers'; workspaceId: string }
+  | { kind: 'operation'; operationId: string }
+  | { kind: 'job'; organizationId: string; number: number }
+  | { kind: 'slug'; org: string; ws?: string }
+
+// Session data and loaded number tables. undefined means not loaded yet, null means
+// loaded without a match. Unknown and foreign targets look the same.
+export interface AddressBook {
+  directory: boolean
+  orgSlug(id: string): string | undefined
+  orgId(slug: string): string | undefined
+  site(id: string): { slug: string; org: string } | undefined
+  siteId(org: string, slug: string): string | undefined
+  number(kind: NumberKind, workspaceId: string, id: string): number | null | undefined
+  object(kind: NumberKind, workspaceId: string, n: number): string | null | undefined
+  job(operationId: string): { org: string; number: number } | null | undefined
+  operation(organizationId: string, n: number): { id: string; workspaceId: string } | null | undefined
+  moved(org: string, ws?: string): { org: string; ws?: string } | null | undefined
+}
+
+export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+export const text = (value: unknown) =>
+  typeof value === 'string'
+    ? value
+    : typeof value === 'number' || typeof value === 'boolean'
+      ? String(value)
+      : undefined
+
+// Connections and agent runs have no public number. Keep their full key across bookmarks.
+function orderReference(raw: string) {
+  const agent = raw.startsWith('agent:')
+  const id = agent ? raw.slice(6) : raw
+  if (!uuid.test(id)) return raw
+  const bytes = id.replaceAll('-', '').match(/../g) ?? []
+  const key = btoa(String.fromCharCode(...bytes.map((b) => parseInt(b, 16))))
+  return (agent ? 'agent:' : '') + key.replaceAll('+', '-').replaceAll('/', '_').slice(0, 22)
+}
+
+export function orderIdentifier(value: string) {
+  if (!/^(agent:)?[\w-]{22}$/.test(value)) return value
+  const bytes = atob(value.slice(-22).replaceAll('-', '+').replaceAll('_', '/'))
+  const hex = Array.from(bytes, (b) => b.charCodeAt(0).toString(16).padStart(2, '0')).join('')
+  return value.slice(0, -22) + hex.replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/, '$1-$2-$3-$4-$5')
+}
+
+export function encodeQuery(
+  route: Route,
+  rest: Bag,
+  book: AddressBook,
+  scope: { org?: string | undefined; site?: string | undefined },
+  number: (kind: NumberKind, ws: string, id: string | undefined) => number | undefined,
+) {
+  const params = new URLSearchParams()
+  const siteValue = (id: string) => {
+    const known = book.site(id)
+    if (!known) return id
+    if (scope.site || scope.org === known.org) return known.slug
+    const org = book.orgSlug(known.org)
+    return org ? org + '/' + known.slug : id
+  }
+  const keys = Object.keys(rest).sort()
+  for (const key of keys) {
+    const raw = text(rest[key])
+    if (raw === undefined || raw === '') continue
+    let name = queryNames.to(key) ?? key
+    let value = raw
+    if (key === 'org' && uuid.test(raw)) value = book.orgSlug(raw) ?? raw
+    else if (key === 'orderAgent' || key === 'receipt') value = orderReference(raw)
+    else if (key === 'site' && uuid.test(raw)) value = siteValue(raw)
+    else if (key === 'filter' && uuid.test(raw) && book.site(raw)) {
+      name = 'ws'
+      value = siteValue(raw)
+    } else {
+      const kind = objectKind(route, key)
+      if (kind && scope.site && uuid.test(raw)) value = String(number(kind, scope.site, raw) ?? raw)
+    }
+    params.set(name, value)
+  }
+  const query = params.toString()
+  return query ? '?' + query : ''
 }

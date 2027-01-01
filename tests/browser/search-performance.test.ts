@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
+import { shiftDay } from '@crawlfoundry/contracts/monitoring'
 import { SourceState } from '@crawlfoundry/contracts/sources'
 import { product } from './product.ts'
 
@@ -107,6 +108,72 @@ function snapshot(workspaceId: string) {
   })
   return { source, query, main, other }
 }
+
+await test('Google AI answers show their own trend and pages in both themes without a position', async () => {
+  await using p = await product(undefined, undefined, undefined, { open: false })
+  const { site, page, screens } = p
+  const { source, main, other } = snapshot(site.fixture.a)
+  const report = source.source?.snapshot
+  assert.ok(report?.kind === 'search')
+  const days = Array.from({ length: 56 }, (_, i) => ({
+    date: shiftDay('2026-11-03', i),
+    clicks: i % 4 === 0 ? 1 : 0,
+    impressions: 5 + (i % 7) + (i >= 28 ? 3 : 0),
+  }))
+  report.searchAi = {
+    status: 'ready',
+    days,
+    current: {
+      period: { from: '2026-12-01', to: '2026-12-28' },
+      values: { clicks: 7, impressions: 308 },
+    },
+    previous: {
+      period: { from: '2026-11-03', to: '2026-11-30' },
+      values: { clicks: 7, impressions: 224 },
+    },
+    pages: [
+      { name: main, clicks: 4, impressions: 195, previous: { clicks: 5, impressions: 133 } },
+      { name: other, clicks: 3, impressions: 113, previous: { clicks: 2, impressions: 91 } },
+    ],
+    limited: false,
+  }
+  await page.route('**/sources/googleSearch', async (route) => {
+    await route.fulfill({ response: await route.fetch(), json: source })
+  })
+  await page.goto(site.origin + '/#/ki/tracking?site=' + site.fixture.a)
+  const card = page.locator('.gai-panel')
+  await card.getByText('Google-KI-Antworten', { exact: true }).waitFor()
+  await card.getByText('308', { exact: true }).waitFor()
+  await card.getByRole('row').filter({ hasText: '/rosen' }).getByText('+62').waitFor()
+  assert.equal(await card.locator('svg.lr-spark').count(), 2)
+  assert.doesNotMatch(await card.innerText(), /Position/i)
+  for (const theme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: theme })
+    await page.locator('html[data-theme=' + theme + ']').waitFor()
+    await screens('search-ai-' + theme)
+    for (const [width, height] of [
+      [1280, 720],
+      [390, 844],
+    ] as const) {
+      await page.setViewportSize({ width, height })
+      await card.scrollIntoViewIfNeeded()
+      assert.ok(await card.evaluate((node) => node.scrollWidth <= node.clientWidth))
+      await page.screenshot({
+        path: '.agent-work/staging/browser/search-ai-' + theme + '-' + width + '.png',
+      })
+    }
+  }
+  source.source = null
+  source.canManage = true
+  await page.reload()
+  const connect = page.locator('.gai-empty').getByRole('button', { name: 'Google verbinden' })
+  await page.getByRole('button', { name: 'Beispiel ansehen', exact: true }).click()
+  await page.getByText('Beispiel für Google-KI-Antworten', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Beispiel schließen', exact: true }).click()
+  await connect.click()
+  await page.getByRole('dialog').waitFor()
+  assert.equal(await page.locator('.gai-panel').count(), 0)
+})
 
 await test('what no longer comes from the search stands in the same list with a way to a task', async () => {
   await using p = await product()

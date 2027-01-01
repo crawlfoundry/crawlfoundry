@@ -53,11 +53,19 @@ export const localClauses = (q: Pick<BulkFilter, 'place' | 'localState'>) =>
 
 const group = (row: SQL) =>
   sql`data.volume_group(${row}.series_key,${row}.phrase_key,${row}.volume,${row}.cpc_minor,${row}.competition)`
+// Older answers can contain future months. Keep the original receipt and grouping keys.
+const requestMonth = sql`to_char(to_timestamp(lv.measured_at/1000.0) AT TIME ZONE 'UTC','YYYY-MM-01')`
+export const localTrend = sql`(CASE WHEN lv.trend -> -1 ->> 'month' > ${requestMonth}
+  THEN (SELECT coalesce(jsonb_agg(item ORDER BY item->>'month'),'[]')
+    FROM jsonb_array_elements(lv.trend) item
+    WHERE item->>'month'<=${requestMonth})
+  ELSE lv.trend END)`
+
 // For the shared selection of a table. Similar keywords with one value carry one unit.
 export const localColumns = ({ place }: Town) =>
   place === undefined
     ? sql``
-    : sql`,${state} AS lv_state,lv.volume AS lv_volume,lv.measured_at AS lv_at,lv.trend AS lv_trend,
+    : sql`,${state} AS lv_state,lv.volume AS lv_volume,lv.measured_at AS lv_at,${localTrend} AS lv_trend,
       CASE WHEN lv.volume IS NOT NULL
         THEN data.volume_unit(lv.market,lv.language,lv.place::text,lv.key,${group(sql`lv`)}) END AS lv_unit`
 
@@ -67,7 +75,7 @@ export const localRow = ({ place }: Town, shown = state) =>
     ? sql``
     : sql`,jsonb_build_object('state',${shown},'volume',lv.volume,'competition',lv.competition,
       'cpc',CASE WHEN lv.cpc_minor IS NOT NULL THEN jsonb_build_object('minor',lv.cpc_minor,'currency','USD') END,
-      'trend',coalesce(lv.trend,'[]'::jsonb),'observedAt',lv.measured_at,'spelled',lv.spelled,
+      'trend',coalesce(${localTrend},'[]'::jsonb),'observedAt',lv.measured_at,'spelled',lv.spelled,
       'shared',(SELECT count(*) FROM data.local_volume o WHERE lv.series_key IS NOT NULL
         AND o.workspace_id=lv.workspace_id AND o.market=lv.market AND o.language=lv.language
         AND o.place=lv.place AND o.series_key=lv.series_key AND o.key<>lv.key

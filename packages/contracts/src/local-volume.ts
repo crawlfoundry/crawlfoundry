@@ -11,7 +11,7 @@ import {
 import { reasonEnum } from './errors.ts'
 import { CandidateQuery, RunNumber } from './keyword-discovery.ts'
 import { Place, PlaceCode } from './market-places.ts'
-import { DecimalAmount } from './order-money.ts'
+import { DecimalAmount, Payer, PurchaseLimit } from './order-money.ts'
 import { Preferences } from './settings.ts'
 
 export { LocalVolumeState }
@@ -100,12 +100,12 @@ export const LocalVolumeClosed = z.enum(['account', 'sale'])
 export type LocalVolumeClosed = z.infer<typeof LocalVolumeClosed>
 const LocalVolumeOffer = z.strictObject({
   id: z.uuid(),
-  // operator: the supplier bills the own account. wallet: the balance pays.
-  payer: z.enum(['operator', 'wallet']),
+  payer: z.enum(['operator', 'wallet', 'connect']),
   simulated: z.boolean(),
   priceVersion: z.int().positive(),
   maximumCents: cents,
   availableCents: cents,
+  limit: PurchaseLimit.nullable().optional(),
   // What is too low for this price: the balance, or a limit of the account or the person.
   short: z.enum(['balance', 'limit']).nullable(),
   // Another order for the same place is on its way. Only one runs at a time.
@@ -174,6 +174,7 @@ export const LocalVolumeOrder = z.strictObject({
   cancellable: z.boolean(),
   maximumCents: cents,
   chargedCents: cents.nullable(),
+  payer: Payer.optional(),
   externalUsd: DecimalAmount.nullable(),
   actualUsd: DecimalAmount.nullable(),
 })

@@ -25,4 +25,4 @@ The Cloud and Connect sold national keyword figures only. Every sale needed sing
 - An unclear answer holds the balance for at most 24 hours. After that the customer gets it back and the possible purchase stays with the operator. A late receipt never charges the customer again.
 - An open dispute or an unpaid reversal stops new purchases of the whole organization, not only of the disputed payment.
 - The customer never sees our purchase price in the Cloud. Offers carry no supplier lines there.
-- Questions to AI models inside the keyword research stay closed in the Cloud until model costs have their own agreement.
+- The web server runs keyword research questions in the AI lane. Cloud purchases require an open OpenRouter channel and an agreement for the agent product. Connect uses a separately advertised text request with one operation per question. Recovery checks the existing operation before settlement.

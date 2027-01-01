@@ -87,6 +87,13 @@ function priceFor(card: RateCard, request: Pick<AreaQuoteRequest, 'config' | 'ma
   }
 }
 
+function overBudget(request: AreaQuoteRequest, computed: ReturnType<typeof priceFor>) {
+  return (
+    (request.capPerRunCents != null && computed.effectivePerRunCents > request.capPerRunCents) ||
+    (request.capTotalCents != null && computed.effectiveTotalCents > request.capTotalCents)
+  )
+}
+
 // The section of the map every point of the grid shows. The approval stores it, so a
 // later change of the rule never touches a measurement that was already bought.
 function approvedZoom(config: AreaConfig) {
@@ -145,7 +152,7 @@ export function areaScheduleService(
     const sold = isCloudCard(card)
       ? await keywordOrders.cloudEnabled(tx, s, card, rateScope(card), productOf(surface))
       : // An installation that buys through Crawl Foundry gets only what is sold there.
-        card.simulated || surface !== 'maps' || (await areaSchedules.offered(tx, s, 'areaMaps'))
+        card.simulated || (await areaSchedules.offered(tx, s, productOf(surface)))
     return sold ? card : undefined
   }
   function list(actor: Principal, site: WorkspaceId, page: number) {
@@ -186,6 +193,15 @@ export function areaScheduleService(
     if (!stored) throw new Fault('conflict')
     const { cid, placeId, name } = stored
     return { ...request, config: { ...config, business: { id, cid, placeId, name } } }
+  }
+
+  async function shortOnConnect(tx: Tx, s: Scope, card: RateCard, cents: number) {
+    return (
+      !card.simulated &&
+      card.channel === 'selfhost' &&
+      (await agentPurchases.throughConnect(tx)) &&
+      !(await areaSchedules.fits(tx, s, card.riskLimitCents, cents))
+    )
   }
 
   function preview(actor: Principal, site: WorkspaceId, raw: AreaQuoteRequest) {
@@ -231,10 +247,10 @@ export function areaScheduleService(
       const computed = priceFor(card, request)
       const needed = computed.quote.maximumCents
       const { availableCents, coveredCents } = await purchaseCover(tx, s, needed)
-      const overCap =
-        (request.capPerRunCents != null && computed.effectivePerRunCents > request.capPerRunCents) ||
-        (request.capTotalCents != null && computed.effectiveTotalCents > request.capTotalCents)
-      const shortFunds = card.channel !== 'selfhost' && coveredCents < needed
+      const overCap = overBudget(request, computed)
+      const shortFunds =
+        (card.channel !== 'selfhost' && coveredCents < needed) ||
+        (await shortOnConnect(tx, s, card, computed.exposureCents))
       const reason = overCap ? ('budget' as const) : shortFunds ? ('balance' as const) : null
       const validUntil = Math.min(now + 300000, card.validUntil)
       // Older simulation clients validate a closed response shape and send neither field.
@@ -288,20 +304,27 @@ export function areaScheduleService(
   }
 
   // What one run costs right now, for the purchases and schedules of programs. Stores nothing.
-  function price(actor: Principal, site: WorkspaceId, config: AreaConfig) {
+  function price(
+    actor: Principal,
+    site: WorkspaceId,
+    config: AreaConfig,
+    plan?: Omit<AreaQuoteRequest, 'config'>,
+  ) {
     return purchaseCommand('keywords', db, actor, site, async (tx, s) => {
       if (!(await areaSchedules.buys(tx, s))) throw new Fault('forbidden')
       const now = Date.now()
       const card = await tariff(tx, s, config, now)
       if (!card) throw new Fault('not_configured')
       await requireMarketService(db, tx)
-      const { unitCount, quote, breakdown, externalUsd, effectivePerRunCents } = priceFor(card, {
-        config,
-        maximumRuns: 1,
-      })
+      const request: AreaQuoteRequest = plan
+        ? { config, ...plan }
+        : { config, cadence: 'monthly', maximumRuns: 1 }
+      const computed = priceFor(card, request)
+      const { unitCount, quote, breakdown, externalUsd, effectivePerRunCents } = computed
       const cents = effectivePerRunCents
       const { limits } = await admissions.lockResources(tx, s, Date.now)
       const full =
+        overBudget(request, computed) ||
         limits.some(({ unit, remaining }) => unit === 'cents' && remaining < cents) ||
         (card.channel === 'selfhost' && !(await areaSchedules.fits(tx, s, card.riskLimitCents, cents)))
       const { availableCents, coveredCents } = await purchaseCover(tx, s, quote.maximumCents)
@@ -309,6 +332,8 @@ export function areaScheduleService(
       return {
         ...{ channel: card.channel, simulated: card.simulated, eurPerUsd: card.eurPerUsd },
         ...{ checks: unitCount, unitPrice: breakdown.lookup, cents },
+        stamp: plan ? offerStamp(s, request, card, approvedZoom(config), computed) : null,
+        rateUntil: card.validUntil,
         // What the confirmation has to repeat.
         terms: { priceVersion: card.priceVersion, maximumCents: quote.maximumCents, externalUsd },
         availableCents,
@@ -376,7 +401,10 @@ export function areaScheduleService(
         const { externalUsd, totalExternalUsd } = computed
         if (inEuros) approved = { ...command, externalUsd, totalExternalUsd }
         const needed = computed.quote.maximumCents
-        if (card.channel !== 'selfhost' && (await purchaseCover(tx, s, needed)).coveredCents < needed)
+        if (
+          (card.channel !== 'selfhost' && (await purchaseCover(tx, s, needed)).coveredCents < needed) ||
+          (await shortOnConnect(tx, s, card, computed.exposureCents))
+        )
           throw new Fault('limit_reached')
         const zoom = approvedZoom(existing.config)
         verifiedPricing = {
@@ -449,5 +477,12 @@ export function areaScheduleService(
     return prepared(actor, site, item)
   }
 
-  return { list, read, runs, preview, price, change, measureNow, searchNow }
+  function series(actor: Principal, site: WorkspaceId, id: AreaScheduleId) {
+    return purchaseCommand('keywords', db, actor, site, async (tx, s) => {
+      const plan = await areaSchedules.series(tx, s, id)
+      if (!plan) throw new Fault('not_found')
+      return plan
+    })
+  }
+  return { list, read, runs, preview, price, change, measureNow, searchNow, series }
 }

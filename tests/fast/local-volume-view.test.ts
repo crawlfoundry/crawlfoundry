@@ -21,10 +21,21 @@ import {
   withoutFilters,
 } from '../../apps/web/src/keyword-library-state.ts'
 import { localVolumeMessages } from '../../apps/web/src/local-volume-messages.ts'
+import { newDelivery } from '../../apps/web/src/local-volume-hint.ts'
 import { translator } from '../../apps/web/src/messages.ts'
 
 const munich = 1004234
 const address = { kbPlace: munich, kwMarket: 'DE', kwLanguage: 'de' } as const
+
+await test('a new local delivery refreshes a full order list even if the count stays equal', () => {
+  const before = Array.from({ length: 20 }, (_, i) => ({ id: String(i), delivered: 1 }))
+  const next = [{ id: '20', delivered: 1 }, ...before.slice(0, 19)]
+  assert.equal(newDelivery(before, next), true)
+  assert.equal(newDelivery(next, next.toReversed()), false)
+  const pending = [{ id: '20', delivered: 0 }, ...before.slice(0, 19)]
+  assert.equal(newDelivery(before, pending), false)
+  assert.equal(newDelivery(pending, next), true)
+})
 
 await test('a town needs its country and language, local filters need the town', () => {
   const state = readState({ ...address, kbLocal: '100-', kbLocalState: 'open' }, '', 25)
@@ -196,8 +207,8 @@ await test('the export adds the town after the national figures and never mixes 
     }),
     row('zahnarzt notdienst', { ...none, state: 'open', observedAt: null }),
   ]
-  const area = (town?: string) =>
-    keywordArea({ t: translator('de'), locale: 'de', domain: 'praxis.example', town })
+  const area = (town?: string, eurPerUsd?: string) =>
+    keywordArea({ t: translator('de'), locale: 'de', domain: 'praxis.example', town, eurPerUsd })
   const plain = csvTable(area().columns, rows)[0] ?? []
   assert.equal(
     plain.some((key) => String(key).startsWith('local_')),
@@ -212,6 +223,11 @@ await test('the export adds the town after the national figures and never mixes 
     ),
     [null, 'München', 90, 'value', 4.2],
   )
+  assert.equal(value(first, 'local_cpc_eur'), null)
+  const [ratedHead, rated] = csvTable(area('München', '0.9').columns, rows)
+  assert.deepEqual(ratedHead, head)
+  assert.equal(value(rated, 'local_cpc_eur'), 3.78)
+  assert.equal(value(rated, 'local_cpc_usd'), 4.2)
   assert.equal(value(first, 'local_at'), new Date(at).toISOString())
   assert.deepEqual([value(second, 'local_volume'), value(second, 'local_state')], [null, 'open'])
   assert.equal(new Set(columns.map((c) => c.label)).size, columns.length)

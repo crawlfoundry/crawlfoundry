@@ -8,30 +8,6 @@
 .cu-dialog.stack {
   gap: 12px;
 }
-dialog:has(.cu-assignment) {
-  max-width: calc(100% - 24px);
-}
-dialog[open]:has(.cu-assignment),
-dialog:has(.cu-assignment) > .dialog-content {
-  display: flex;
-  flex-direction: column;
-}
-dialog:has(.cu-assignment) > .dialog-content {
-  min-height: 0;
-  padding: 0;
-}
-.cu-dialog:has(.cu-assignment) {
-  min-height: 0;
-  gap: 0;
-}
-.cu-assignment.stack {
-  overflow: auto;
-  padding: var(--pad);
-  gap: 12px;
-}
-.cu-assignment > * {
-  flex-shrink: 0;
-}
 .cu-assignment > .field:has(> bdi) {
   display: grid;
   grid-template-columns: minmax(7rem, 32%) minmax(0, 1fr);
@@ -40,19 +16,8 @@ dialog:has(.cu-assignment) > .dialog-content {
 .cu-assignment > .field > bdi {
   color: var(--fg);
 }
-.cu-assignment .notice {
-  padding: 6px 0;
-}
-.cu-assignment ~ .actions {
-  flex: none;
-  border-top: 1px solid var(--line);
-  padding: 12px var(--pad);
-}
-.cu-dialog details summary {
-  cursor: pointer;
-}
-.cu-dialog details p {
-  margin: 6px 0;
+.cu-effects p {
+  margin: 0;
 }
 .cu-access-summary {
   display: grid;
@@ -61,11 +26,11 @@ dialog:has(.cu-assignment) > .dialog-content {
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
-.cu-access-summary details {
+.cu-access-summary [role='group'] {
   padding-top: 8px;
   border-top: 1px solid var(--line);
 }
-.cu-access-summary summary {
+.cu-access-summary b {
   font-weight: 500;
 }
 .cu-access-summary ul {
@@ -79,8 +44,21 @@ dialog:has(.cu-assignment) > .dialog-content {
   padding-top: 4px;
   gap: 8px;
 }
-.cu-dialog .select,
-.cu-dialog .select select {
+.cu-access-summary li > bdi {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cu-access-summary li > .sub {
+  flex: none;
+}
+/* Room for the names of a page and three groups, so turning a page moves nothing. */
+dialog .cu-access-summary .gh-paged {
+  min-height: 236px;
+}
+:is(.cu-dialog, .cu-assignment) .select,
+:is(.cu-dialog, .cu-assignment) .select select {
   width: 100%;
   min-width: 0;
 }

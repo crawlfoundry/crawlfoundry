@@ -98,6 +98,19 @@ export const teamMessages = {
   tmFind: ['Name oder E-Mail suchen', 'Search by name or email'],
   tmNoMatch: ['Keine Treffer', 'No matches'],
   tmAccess: ['Zugriff ändern', 'Change access'],
+  tmBudgets: ['Website-Budgets', 'Website budgets'],
+  tmBudgetHelp: [
+    'Darf {email} das Monatsbudget ändern? Obergrenze und Kaufrecht bleiben gleich.',
+    'Can {email} change the monthly budget? The ceiling and purchasing rights stay the same.',
+  ],
+  tmNoBudgetSite: [
+    'Die Person verwaltet keine aktive Website.',
+    'This person manages no active websites.',
+  ],
+  tmBudgetGrant: ['Ändern erlauben', 'Allow changes'],
+  tmBudgetRevoke: ['Erlaubnis entziehen', 'Revoke permission'],
+  tmBudgetGranted: ['Ändern des Budgets erlaubt.', 'Budget changes allowed.'],
+  tmBudgetRevoked: ['Erlaubnis entzogen.', 'Permission revoked.'],
   tmAccessFor: ['Zugriff für {name} ändern', 'Change access for {name}'],
   tmSaved: ['Zugriff geändert.', 'Access updated.'],
   tmChangeHint: [
@@ -112,6 +125,11 @@ export const teamMessages = {
   tmLink: ['Einladungslink', 'Invite link'],
   tmCopy: ['Link kopieren', 'Copy link'],
   tmManual: ['Markiere den Link und kopiere ihn von Hand.', 'Select the link and copy it manually.'],
+  tmLinkOnly: [
+    'Für den Versand brauchst du eine öffentlich erreichbare, bestätigte Adresse oder einen eigenen Mailserver. Kopiere den Link und gib ihn direkt weiter.',
+    'Email delivery needs a verified public address or your own mail server. Copy the link and share it directly.',
+  ],
+  tmIssueLink: ['Link erstellen', 'Create link'],
   tmShare: [
     'Gib den Link nur an diese Person weiter. Er gilt einmal und lässt sich nach dem Schließen nur erneuern.',
     'Share this link only with the intended recipient. It works once. After closing, you can only issue a new link.',
@@ -192,7 +210,12 @@ export const teamMessages = {
   tmCanTransfer: ['Inhaberschaft übertragen', 'Transfer ownership'],
   tmSend: ['Einladung senden', 'Send invitation'],
   tmOnlyLink: ['Nur Link erstellen', 'Create link only'],
-  tmMailed: ['Einladung gesendet.', 'Invitation sent.'],
+  tmMailed: ['Einladung wird verschickt.', 'Sending invitation.'],
+  tmDelivered: ['Einladung verschickt.', 'Invitation sent.'],
+  tmDeliveryFailed: [
+    'Versand fehlgeschlagen. Wähle „Link kopieren“.',
+    'Delivery failed. Choose “Copy link”.',
+  ],
   tmMailWait: [
     'An diese Adresse ging gerade erst eine E-Mail. Versuche es in einer Minute erneut.',
     'This address was just emailed. Try again in a minute.',

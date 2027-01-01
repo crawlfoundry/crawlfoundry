@@ -19,16 +19,16 @@ import {
   library,
   readLocalSummary,
   readVisibilitySummary,
-  reportTemplates,
   researchOf,
   searchPerformance,
   visitorPerformance,
   withheldAnswers,
   withheldLocalMeasurements,
 } from '../index.ts'
+import { mentionShare } from '../visibility-figures.ts'
 import { rankingService } from '../rankings.ts'
 import { workSummary } from '../task-work.ts'
-import { StorageError } from '@crawlfoundry/database'
+import { reportLibrary, StorageError } from '@crawlfoundry/database'
 import { choiceOf } from './measured-parts.ts'
 import { marketParts } from './overview-market.ts'
 import { reach } from './paging.ts'
@@ -259,31 +259,17 @@ const reports: OverviewPart = {
   source: 'entered',
   link: addresses.sitePaths.reports,
   async read({ db, site, connection }, actor) {
-    const { items, nextCursor } = await reportTemplates.directory(
-      db,
-      actor,
-      OrganizationId.parse(connection.organizationId),
-      { site: site.id, limit: 500 },
+    const totals = await db.read(actor, (tx) =>
+      reportLibrary.reportCounts(tx, OrganizationId.parse(connection.organizationId), site.id),
     )
-    // Above 500 the numbers would be too small, so the overview names none.
-    const some = (test: (entry: (typeof items)[number]) => boolean) =>
-      nextCursor === null ? items.filter(test).length : null
     return {
       figures: [
-        count(
-          'reports',
-          some(() => true),
-        ),
-        count(
-          'drafts',
-          some(({ draft }) => draft),
-        ),
-        count(
-          'scheduled',
-          some(({ schedule }) => schedule?.state === 'active'),
-        ),
+        count('reports', totals.reports),
+        count('drafts', totals.drafts),
+        count('scheduled', totals.scheduled),
+        count('ready_reports', totals.value),
       ],
-      asOf: items[0]?.updatedAt ?? null,
+      asOf: totals.asOf,
     }
   },
 }
@@ -381,7 +367,11 @@ const aiVisibility: OverviewPart = {
     const found = await readVisibilitySummary(db, actor, site.id, { period })
     const { total, change, questions, points } = found
     const percent = (name: string, of: 'mentioned' | 'cited'): Figure => {
-      const value = total?.answers ? Math.round((100 * total[of]) / total.answers) : null
+      const value = total?.answers
+        ? of === 'mentioned'
+          ? mentionShare(total)
+          : Math.round((100 * total[of]) / total.answers)
+        : null
       // The summary compares the same questions only, so the figure before follows from its change.
       const previous = value !== null && change ? value - change[of] : null
       return { name, unit: 'percent', value, previous }

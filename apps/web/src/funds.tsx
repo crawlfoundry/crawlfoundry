@@ -1,19 +1,24 @@
 import type { Funds } from '@crawlfoundry/contracts/funds'
+import { sumUsd } from '@crawlfoundry/contracts/order-money'
 import type { SpendingReport } from '@crawlfoundry/contracts/spending-report'
-import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { useState, type ReactNode } from 'react'
 import { Button, EmptyState, GhostChart, Notice, PageHeader, Panel, Segments } from '@crawlfoundry/ui'
 import { CustomerBilling } from './billing-report.tsx'
+import { customerLabels } from './customers-data.ts'
 import type { Search } from './context.ts'
 import { ResultPanel } from './feature-state.tsx'
 import { Breakdown, SpendingChart } from './funds-chart.tsx'
-import { course, parts, readFilter, show, size, type Split, type Unit } from './funds-data.ts'
+import { course, localZone, parts, readFilter, show, size, type Split, type Unit } from './funds-data.ts'
 import { SpendingJobList } from './funds-jobs.tsx'
 import { Limits, LimitWarning } from './funds-limits.tsx'
+import { orgApi } from './organization-api.ts'
 import type { OrganizationPage } from './organization-context.ts'
 import { useConnectReturn } from './connect-return.tsx'
 import { ConnectWelcome } from './connect-welcome.tsx'
-import { euro, usd } from './order-money.tsx'
-import { Purchases, TopUpButton } from './top-up.tsx'
+import { euro, SupplierAmount } from './order-money.tsx'
+import { BalanceDetails, Purchases, TopUpButton } from './top-up.tsx'
+import './budget.css'
 import './funds-report.css'
 
 type Props = OrganizationPage & { funds: Funds }
@@ -50,16 +55,14 @@ function FundsPage(props: Props & { report: Report }) {
     <div className="funds-page fd-page stack">
       <PageHeader
         title={t('orgFunds')}
-        actions={
-          <>
-            {back}
-            <TopUpButton
-              {...props}
-              balance={funds.wallet ? available(funds.wallet) : null}
-              total={funds.wallet?.balanceCents}
-              variant={funds.wallet && available(funds.wallet) <= 0 ? 'primary' : 'plain'}
-            />
-          </>
+        context={back}
+        main={
+          <TopUpButton
+            {...props}
+            balance={funds.wallet ? available(funds.wallet) : null}
+            total={funds.wallet?.balanceCents}
+            variant={funds.wallet && available(funds.wallet) <= 0 ? 'primary' : 'plain'}
+          />
         }
       />
       {back && organization.role === 'owner' && organization.billing && (
@@ -68,6 +71,7 @@ function FundsPage(props: Props & { report: Report }) {
           {...props}
         />
       )}
+      <BalanceDetails {...props} />
       <LimitWarning {...props} />
       <ResultPanel query={report}>
         {(value) =>
@@ -122,7 +126,7 @@ function Spending(props: Props & { report: SpendingReport }) {
   const done = totals.jobs - results.running - results.cancelled - results.unclear
   const count = (n: number) => n.toLocaleString(locale)
   type Figure = {
-    value: string
+    value: ReactNode
     text: string
     warn?: boolean
     filter?: ReturnType<typeof status>
@@ -145,11 +149,20 @@ function Spending(props: Props & { report: SpendingReport }) {
               : []),
           ]
         : [
-            { value: show(totals, unit, locale), text: t('fundsSupplierCost') },
+            {
+              value: <SupplierAmount value={totals.usd} rate={report.eurPerUsd} workspaceId={null} />,
+              text: t('fundsSupplierCost'),
+            },
             ...(totals.undelivered > 0
               ? [
                   {
-                    value: usd(totals.undeliveredUsd, locale),
+                    value: (
+                      <SupplierAmount
+                        value={totals.undeliveredUsd}
+                        rate={report.eurPerUsd}
+                        workspaceId={null}
+                      />
+                    ),
                     text: t('fundsUndelivered'),
                     warn: true,
                     filter: status('undelivered'),
@@ -172,7 +185,7 @@ function Spending(props: Props & { report: SpendingReport }) {
               : []),
           ]
   const title = t(unit === 'jobs' ? 'fundsPeriodJobs' : 'fundsPeriod')
-  const shared = { unit, t, locale }
+  const shared = { unit, t, locale, report }
   return (
     <>
       <div className="fd-above">
@@ -222,7 +235,6 @@ function Spending(props: Props & { report: SpendingReport }) {
           </div>
           <SpendingChart
             {...shared}
-            report={report}
             title={title}
             parts={split === 'tool' ? tools : sites}
             chosen={split === 'tool' ? filter.tool : filter.site}
@@ -253,8 +265,84 @@ function Spending(props: Props & { report: SpendingReport }) {
           </div>
         </Panel>
       </div>
+      {props.view.customers.length > 0 && <ClientSpending {...props} unit={unit} />}
       <SpendingJobList {...props} report={report} split={split} filter={filter} />
     </>
+  )
+}
+// The website chart combines smaller sites. Ask for the full period before grouping.
+function ClientSpending({
+  view: { organization: org, customers },
+  data,
+  generation,
+  report,
+  unit,
+  t,
+  locale,
+}: Props & { report: SpendingReport; unit: Unit }) {
+  const [open, setOpen] = useState(false)
+  const period = { from: report.days[0]!.date, to: report.days.at(-1)!.date }
+  const zone = localZone()
+  const query = useQuery({
+    queryKey: [
+      'client-spending',
+      generation,
+      org.organizationId,
+      org.accessRevision,
+      org.revision,
+      report.asOf,
+      zone,
+    ],
+    queryFn: ({ signal }) =>
+      orgApi(data.identity.session, org).spendingOverview(
+        { period, zone, group: 'customer', limit: 500 },
+        signal,
+      ),
+    enabled: open,
+    gcTime: 0,
+    retry: false,
+  })
+  const label = customerLabels(customers)
+  const names = new Map(customers.map((client) => [client.id, label(client)]))
+  return (
+    <details className="funds-info" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>{t('brByClient')}</summary>
+      {open && (
+        <ResultPanel query={query}>
+          {({ groups, more, organizationId, total }) => {
+            if (organizationId !== org.organizationId || more)
+              return <Notice title={t('notAvailable')} />
+            if (
+              !groups.length ||
+              total.jobs !== report.totals.jobs ||
+              total.cents !== report.totals.cents ||
+              sumUsd([total.usd]) !== sumUsd([report.totals.usd])
+            )
+              return <Notice title={t('brSpendingChanged')} />
+            return (
+              <div className="fd-rows">
+                {groups.map((group) => (
+                  <div className="fd-row" key={group.key}>
+                    <span className="truncate">
+                      {group.key === 'none'
+                        ? t('brUnassigned')
+                        : (names.get(group.key) ?? t('notAvailable'))}
+                    </span>
+                    <strong>
+                      {unit === 'usd' ? (
+                        <SupplierAmount value={group.usd} rate={report.eurPerUsd} workspaceId={null} />
+                      ) : (
+                        show(group, unit, locale)
+                      )}
+                    </strong>
+                  </div>
+                ))}
+              </div>
+            )
+          }}
+        </ResultPanel>
+      )}
+    </details>
   )
 }
 const available = (wallet: NonNullable<Funds['wallet']>) =>

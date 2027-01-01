@@ -23,6 +23,7 @@ import {
   runLimits,
   type CandidatePage,
 } from '@crawlfoundry/contracts/keyword-discovery'
+import { supplierNames } from '@crawlfoundry/contracts/data-suppliers'
 import { Intent } from '@crawlfoundry/contracts/keywords'
 import {
   aiModels,
@@ -39,6 +40,7 @@ import {
   candidateQuery,
   filtered,
   listOf,
+  noTopic,
   pageSizes,
   ownSearch,
   quickFilters,
@@ -49,10 +51,12 @@ import {
   topicsOf,
   type Row,
 } from './keyword-discovery-view.ts'
+import { currency } from './keyword-library-data.ts'
 import type { Label, Locale } from './messages.ts'
 import { useIdeaSource, type IdeaFigure } from './keyword-discovery-source.tsx'
 import { MonthSpark } from './month-spark.tsx'
-import { useCompared } from './supplied-figures.ts'
+import { displayDay, useCompared } from './supplied-figures.ts'
+import { filterPages } from './paged.tsx'
 
 // all: every match of the filters across pages, except the unticked rows.
 export type Selection = { all: boolean; keys: string[]; except: string[] }
@@ -84,6 +88,7 @@ export const sourceLabels: Record<DiscoverySource, Label> = {
   related: 'kdSrcRelated',
   competitor: 'kdSrcCompetitor',
   fanout: 'kdSrcFanout',
+  ai_answers: 'kdSrcAiAnswers',
   fanout_stated: 'kdSrcFanoutStated',
 }
 const orderKindLabels = {
@@ -104,19 +109,23 @@ export const bandLabels = { easy: 'kdBandEasy', medium: 'kdBandMedium', hard: 'k
 export function SourceMarks({
   sources,
   models = [],
+  origins,
+  labels = sourceLabels,
 }: {
   sources: DiscoverySource[]
+  origins?: Row['origins']
   models?: AiModel[]
+  labels?: typeof sourceLabels
 }) {
-  const { t } = usePage()
+  const { t, locale } = usePage()
   const names = [
-    sources.map((s) => t(sourceLabels[s])).join(', '),
+    sources.map((s) => t(labels[s])).join(', '),
     ...models.map(
       (m) => m.model + ' · ' + t(m.origin === 'observed' ? 'kdMarkObserved' : 'kdMarkStated'),
     ),
   ].join('\n')
-  return (
-    <span className="kd-sources" title={names}>
+  const marks = (
+    <span className="kd-sources" title={origins?.length ? undefined : names}>
       <span className="sr">{names}</span>
       {sources
         .filter((s, i) => sources.findIndex((o) => sourceIcon[o] === sourceIcon[s]) === i)
@@ -132,6 +141,21 @@ export function SourceMarks({
         </small>
       )}
     </span>
+  )
+  if (!origins?.length) return marks
+  return (
+    <SourcedValue
+      mark
+      tip={{
+        title: names,
+        rows: origins.map(({ supplier, at }) => ({
+          name: supplierNames[supplier],
+          value: displayDay(at, locale),
+        })),
+      }}
+    >
+      {marks}
+    </SourcedValue>
   )
 }
 
@@ -177,10 +201,7 @@ export function TrendCell({
   )
 }
 
-export function cpcText(cpc: { minor: number; currency: string } | null, locale: string) {
-  if (!cpc) return '–'
-  return (cpc.minor / 100).toLocaleString(locale, { style: 'currency', currency: cpc.currency })
-}
+export const cpcText = currency
 
 // Clicks over how often the website was seen. Many views with few clicks stand out.
 function OwnClicks({ row }: { row: Row }) {
@@ -270,7 +291,7 @@ export function CandidateTable({
   ) =>
     row.metrics ? (
       field ? (
-        source.figure(row.metrics, field, value(row.metrics))
+        source.figure(row.metrics, field, value(row.metrics), row.origins)
       ) : (
         value(row.metrics)
       )
@@ -298,7 +319,7 @@ export function CandidateTable({
   const dash = <span className="sub">–</span>
   const localPrice = (cpc: Parameters<typeof cpcText>[0], at: number | null) => (
     <LocalSource title={t('dvsPrice')} value={cpcText(cpc, locale)} at={at}>
-      {cpcText(cpc, locale)}
+      {cpcText(cpc, locale, site.eurPerUsd)}
     </LocalSource>
   )
   const columns: Column<Row>[] = [
@@ -345,15 +366,25 @@ export function CandidateTable({
       sort: sortable,
       sortLabel: t('kdSortBy', { column: t('kdKeyword') }),
       display: (row) => (
-        <Button variant="link" className="kd-phrase" onClick={() => open(rows.indexOf(row))}>
-          <bdi>{row.phrase}</bdi>
-        </Button>
+        <>
+          <Button variant="link" className="kd-phrase" onClick={() => open(rows.indexOf(row))}>
+            <bdi>{row.phrase}</bdi>
+          </Button>
+          {row.sharedSearch && (
+            <div className="sub">
+              {t('kdSharedBy', { count: row.sharedSearch.models })} ·{' '}
+              <bdi>{row.sharedSearch.prompt}</bdi>
+            </div>
+          )}
+        </>
       ),
     },
     {
       id: 'sources',
       title: t('kdSource'),
-      display: (row) => <SourceMarks sources={row.sources} models={aiModels(row.provenance)} />,
+      display: (row) => (
+        <SourceMarks sources={row.sources} origins={row.origins} models={aiModels(row.provenance)} />
+      ),
     },
     {
       id: 'topic',
@@ -431,6 +462,7 @@ export function CandidateTable({
                 'kdIntent',
                 t(intentLabels[m.intent]),
                 <span className={'kd-intent ' + m.intent}>{t(intentLabels[m.intent])}</span>,
+                row.origins,
               )
             : '–',
         ),
@@ -445,7 +477,7 @@ export function CandidateTable({
           ? row.local?.cpc
             ? localPrice(row.local.cpc, row.local.observedAt)
             : dash
-          : measured(row, (m) => cpcText(m.cpc, locale), 'cpc'),
+          : measured(row, (m) => cpcText(m.cpc, locale, site.eurPerUsd), 'cpc'),
     },
     ...(console
       ? [
@@ -594,13 +626,13 @@ export function filterText(
   }
 }
 
-const rangeValue = (value: string | undefined): FilterValue | undefined => {
+export const rangeValue = (value: string | undefined): FilterValue | undefined => {
   const range = readRange(value)
   return range ? { kind: 'range', from: range.min ?? null, to: range.max ?? null } : undefined
 }
-const rangeOf = (value: FilterValue | undefined) =>
+export const rangeOf = (value: FilterValue | undefined) =>
   value?.kind === 'range' ? rangeAddress(value.from, value.to) : undefined
-const choiceOf = (value: FilterValue | undefined) =>
+export const choiceOf = (value: FilterValue | undefined) =>
   value?.kind === 'choice' && value.values.length ? value.values.join(',') : undefined
 
 // CPC lives in the address in cents and reads in euros in the filter.
@@ -628,6 +660,8 @@ export function FilterBar({
   counts,
   hidden,
   topics,
+  unassigned,
+  look,
   place,
   exportCsv,
   exporting,
@@ -638,6 +672,10 @@ export function FilterBar({
   // Hidden rows of the run. Without any, nothing mentions them.
   hidden: number
   topics: { id: string; name: string; count: number }[]
+  // Keywords without a topic.
+  unassigned: number
+  // The switch between topics and keywords.
+  look: ReactNode
   // The choice of the town.
   place: ReactNode
   exportCsv: () => void
@@ -659,7 +697,10 @@ export function FilterBar({
       typed.current = text
       go(
         path,
-        { ...search, kwText: text.trim() || undefined, kwMatch: undefined, page: undefined },
+        {
+          ...{ ...search, tcLook: 'keywords' as const, kwText: text.trim() || undefined },
+          ...{ kwMatch: undefined, page: undefined },
+        },
         true,
       )
     }, 350)
@@ -667,10 +708,10 @@ export function FilterBar({
   }, [text])
   // Discrete filter choices add a history entry, so Back undoes them one by one.
   const set = (patch: Partial<Search>) =>
-    go(path, { ...search, kwList: undefined, ...patch, page: undefined })
+    go(path, { ...search, tcLook: 'keywords', kwList: undefined, ...patch, page: undefined })
   const shown = quickOf(search)
   // Among the hidden rows the other filters would count only those.
-  const tabs = shown === 'hidden' ? undefined : counts?.tabs
+  const tabs = shown === 'hidden' || shown === 'shared' ? undefined : counts?.tabs
   const quick: QuickFilter[] = [
     { id: 'all', label: t('kdQuickAll'), count: tabs?.all },
     { id: 'chances', label: t('kdQuickChances'), count: tabs?.chances },
@@ -693,7 +734,7 @@ export function FilterBar({
       kind: 'text',
       ops: ['contains', 'excludes', 'starts', 'exact'],
     },
-    { id: 'volume', label: t('kdVolume'), kind: 'range', min: 0 },
+    { id: 'volume', label: t('kdVolume'), kind: 'range', min: 0, max: 10_000_000_000 },
     { id: 'difficulty', label: t('kdDifficulty'), kind: 'range', min: 0, max: 100 },
     { id: 'cpc', label: t('kdCpc'), kind: 'range', min: 0, step: 0.01, unit: '€' },
     { id: 'trend', label: t('kdTrendYear'), kind: 'range', min: -100, unit: '%' },
@@ -726,7 +767,12 @@ export function FilterBar({
             label: t('kdTopic'),
             kind: 'choice' as const,
             chips: true,
-            options: topics.map((topic) => ({ value: topic.id, label: topic.name, count: topic.count })),
+            options: [
+              ...topics.map((topic) => ({ value: topic.id, label: topic.name, count: topic.count })),
+              ...(unassigned || chosenTopics.includes(noTopic)
+                ? [{ value: noTopic, label: t('kwtNoTopic'), count: unassigned }]
+                : []),
+            ],
           },
         ]
       : []),
@@ -766,19 +812,25 @@ export function FilterBar({
   if (chosenTopics.length) values.topic = { kind: 'choice', values: chosenTopics }
   return (
     <TableFilters
+      pages={filterPages}
       compact
       inlineTags={1}
       wide
       lead={
-        <Field
-          label={t('kdFindKeyword')}
-          placeholder={t('kdFindKeyword')}
-          value={text}
-          change={setText}
-        />
+        <>
+          {look}
+          <Field
+            type="search"
+            label={t('kdFindKeyword')}
+            placeholder={t('kdFindKeyword')}
+            value={text}
+            change={setText}
+          />
+        </>
       }
       end={
         <>
+          {!!counts?.excluded && <small>{t('kdExcluded', { n: format(counts.excluded) })}</small>}
           {place}
           <Button
             icon={exporting ? 'loading' : 'download'}
@@ -791,7 +843,7 @@ export function FilterBar({
         </>
       }
       quick={quick}
-      quickValue={shown}
+      quickValue={shown === 'shared' ? 'ai' : shown}
       quickChange={(id) =>
         set({
           kwShow: quickFilters.find((x) => x === id),

@@ -1,31 +1,33 @@
 import { useState } from 'react'
 import {
   Button,
-  Dialog,
   EmptyState,
   GhostChart,
   GhostGrid,
   GhostKpis,
   GhostList,
   GhostTable,
+  HeldText,
   Notice,
   PageHeader,
-  Select,
+  ToolButton,
   type EmptyPart,
   type EmptyStateKind,
 } from '@crawlfoundry/ui'
 import { LoadProblem } from './evidence.tsx'
-import { Market } from '@crawlfoundry/contracts/keywords'
+import type { Market } from '@crawlfoundry/contracts/keywords'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
-import { targetKey, targetText, type MarketTarget } from '@crawlfoundry/contracts/market-target'
+import { targetKey, type MarketTarget } from '@crawlfoundry/contracts/market-target'
 import type { Settings } from '@crawlfoundry/contracts/settings'
 import { usePage, type Search } from './context.ts'
+import { defaultStep, periodStep } from './period.ts'
 import { MarketLink } from './provider-link.tsx'
-import { TargetChip, TargetField, Whole } from './target-field.tsx'
+import { TargetChip, Whole } from './target-field.tsx'
 import { TargetFetch } from './target-fetch.tsx'
-import { readAgain, searchTarget, targetSearch, type TargetEntry } from './target-search.ts'
+import { searchTarget, targetSearch } from './target-search.ts'
 import { candidate } from './domains-data.ts'
 import { BulkChecks } from './bulk-checks.tsx'
+import { DomainChooser } from './domain-chooser.tsx'
 import { DomainWindow } from './domain-view-window.tsx'
 import { MarketPicker } from './market-picker.tsx'
 import { RivalGroup } from './domains-rival-group.tsx'
@@ -37,7 +39,7 @@ import { alreadySent, stoppedText } from './order-cancel.tsx'
 import { euro } from './order-money.tsx'
 import { shownOf, useShared, type Shared } from './domain-view-model.ts'
 import { AsOf, SecondDomainOrder } from './domain-view-supplied.tsx'
-import { blockNames, blocks, type PartSource } from '@crawlfoundry/contracts/domain-view'
+import { blockOf, regularBlocks, blocks, type PartSource } from '@crawlfoundry/contracts/domain-view'
 import type { ModuleReason } from '@crawlfoundry/contracts/domain-profile'
 import type { Cancellation } from '@crawlfoundry/contracts/cancellation'
 import { freeLabel } from './failure-reasons.ts'
@@ -61,91 +63,6 @@ import { HistoryTab } from './domain-view-history.tsx'
 // purchase is confirmed with its itemized price first.
 
 type Tab = 'overview' | NonNullable<Search['doTab']>
-const spans: Record<string, number> = { '7': 7, '30': 30, '90': 90, '180': 180, '365': 365, '480': 480 }
-
-function DomainDialog({
-  domain,
-  part,
-  market,
-  apply,
-  close,
-}: {
-  domain: string
-  part: MarketTarget | undefined
-  market: Market
-  apply: (domain: string, part: MarketTarget | undefined, market: Market) => void
-  close: () => void
-}) {
-  const { t, site, locale } = usePage()
-  const [entry, setEntry] = useState<TargetEntry>({
-    text: targetText(domain, part),
-    scope: part?.scope,
-  })
-  const [selection, select] = useState(market)
-  const countries = new Intl.DisplayNames(locale, { type: 'region' })
-  const languages = new Intl.DisplayNames(locale, { type: 'language' })
-  const markets = Market.shape.market.options.flatMap((m) =>
-    Market.shape.language.options.map((language) => ({
-      market: m,
-      language,
-      value: m + '-' + language,
-      label: [countries.of(m), languages.of(language)].join(' · '),
-    })),
-  )
-  const read = readAgain(entry, domain, part)
-  const home = marketDomain(site.domain)
-  return (
-    <Dialog title={t('dvOtherDomain')} close={close} closeLabel={t('close')}>
-      <form
-        className="dv-domain-form"
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (read && !read.refused) apply(read.domain, read.target, selection)
-        }}
-      >
-        <TargetField value={entry} change={setEntry} />
-        <Select
-          label={t('krMarket')}
-          value={selection.market + '-' + selection.language}
-          options={markets}
-          change={(value) => {
-            const next = markets.find((item) => item.value === value)
-            if (next)
-              select({
-                ...selection,
-                location: next.market === selection.market ? selection.location : null,
-                market: next.market,
-                language: next.language,
-              })
-          }}
-        />
-        <Select
-          label={t('kwDevice')}
-          value={selection.device}
-          options={Market.shape.device.options.map((value) => ({
-            value,
-            label: t(value === 'mobile' ? 'kwMobile' : 'kwDesktop'),
-          }))}
-          change={(device) => select({ ...selection, device })}
-        />
-        <div className="dv-buy-foot">
-          {domain !== home && (
-            <Button variant="link" onClick={() => apply(home, undefined, selection)}>
-              {t('doOwn', { domain: site.domain })}
-            </Button>
-          )}
-          <span className="dv-grow" />
-          <span className="dv-buy-actions">
-            <Button onClick={close}>{t('cancel')}</Button>
-            <Button type="submit" variant="primary" disabled={!read || read.refused}>
-              {t('dmAnalyze')}
-            </Button>
-          </span>
-        </div>
-      </form>
-    </Dialog>
-  )
-}
 
 // Day and month only, so the head keeps every tab in its row.
 const headDay = (at: number, locale: string) =>
@@ -225,24 +142,59 @@ function RefreshAction({
   shared,
   foreign,
   stand,
+  empty,
 }: {
   shared: Shared
   foreign: Shared['supplied']
   stand: string | undefined
+  // Nothing is saved yet. The main button stands in the middle of the page then.
+  empty: boolean
 }) {
   const { t, locale } = usePage()
   if (shared.aimed.used) return <TargetFetch lists={shared.aimed} buy={shared.buyTarget} />
+  // One width for the price, the running fetch and the age, also before any of them is known.
+  const words = (text?: string) => (
+    <HeldText
+      room={[
+        euro(88888, locale),
+        t('dvRunningShort'),
+        t('dvStand', { date: headDay(Date.UTC(2028, 8, 28), locale) ?? '' }),
+      ]}
+    >
+      {text}
+    </HeldText>
+  )
+  // What only failed before is offered again, without pushing for it on every visit.
+  const failed = new Set(
+    shared.modules
+      .filter((m) => m.state === 'failed' && !m.rival)
+      .flatMap(({ module }) => blockOf(module) ?? []),
+  )
+  const again = shared.due.every(({ module, rival }) =>
+    shared.modules.some(
+      (m) => m.module === module && (m.rival ?? undefined) === rival && m.state === 'failed',
+    ),
+  )
   // The head keeps its button in place, so changing the supplier moves nothing.
   if (shared.busy || canRenew(shared, foreign))
     return (
       <Button
-        variant="primary"
+        variant={empty || (again && !shared.busy) ? 'plain' : 'primary'}
         icon={shared.busy ? 'loading' : 'refresh'}
         disabled={shared.busy || !!foreign}
         title={
           shared.busy
             ? t('dvRunningInfo')
-            : (stand ? t('dvStand', { date: stand }) + ' · ' : '') + t('dvRefreshInfo')
+            : [
+                stand && t('dvStand', { date: stand }),
+                failed.size > 0 &&
+                  t('dvLastFailed', {
+                    names: [...failed].map((block) => t(blockLabel[block])).join(', '),
+                  }),
+                t('dvRefreshInfo'),
+              ]
+                .filter(Boolean)
+                .join(' · ')
         }
         aria-label={
           shared.busy ? t('dvRunningFetch') : t('dvRefresh') + ' · ' + euro(shared.dueCents, locale)
@@ -250,21 +202,25 @@ function RefreshAction({
         onClick={shared.buyAll}
       >
         {/* Short, so every tab and the title stay in the row. */}
-        {shared.busy ? t('dvRunningShort') : euro(shared.dueCents, locale)}
+        {words(shared.busy ? t('dvRunningShort') : euro(shared.dueCents, locale))}
       </Button>
     )
-  if (!stand) return null
-  return (
-    <span className="dv-stand" title={t('dvStandCurrent')}>
-      {t('dvStand', { date: stand })}
-    </span>
+  // Nothing to refresh: the button stays and says how old the values are.
+  return stand ? (
+    <Button icon="refresh" disabled title={t('dvStandCurrent')}>
+      {words(t('dvStand', { date: stand }))}
+    </Button>
+  ) : (
+    <Button icon="refresh" disabled aria-label={t(shared.loading ? 'loading' : 'dvRefresh')}>
+      {words(shared.loading ? undefined : '–')}
+    </Button>
   )
 }
 
 function Profile({ target, market }: { target: string; market: Market }) {
   const { site, search, go, path, t, locale } = usePage()
   const head = useHead()
-  const span = spans[search.zeit ?? '90'] ?? 90
+  const span = Number(periodStep(search.zeit) ?? defaultStep)
   const part = searchTarget(search)
   const [asking, ask] = useState(false)
   const shared = useShared(target, market, span, () => ask(true), part)
@@ -287,30 +243,46 @@ function Profile({ target, market }: { target: string; market: Market }) {
   const foreign = supplied?.renews === 'seranking' && !shared.busy ? supplied : undefined
   const empty = !shared.loading && !shared.failed && !shared.fetched
   const stand = headDay(foreign ? foreign.at.seranking : Date.parse(shared.stand ?? ''), locale)
+  const own = marketDomain(target) === marketDomain(site.domain)
   return (
     <div className="stack dv">
       <PageHeader
-        title={head.title}
+        title={
+          own ? (
+            head.title
+          ) : (
+            <>
+              {head.title} <bdi title={target}>{target}</bdi>
+            </>
+          )
+        }
         tabs={head.tabs}
+        context={
+          <TargetChip
+            domain={target}
+            target={part}
+            clear={() => go(path, { ...search, ...targetSearch(undefined), page: undefined })}
+          />
+        }
         actions={
           <>
-            <Button
-              className="dv-domain"
-              title={[target, market.market, market.language].join(' · ') + ' · ' + t('dvOtherDomain')}
-              onClick={() => ask(true)}
-            >
-              <bdi>{target}</bdi>
-            </Button>
-            <TargetChip
-              domain={target}
-              target={part}
-              clear={() => go(path, { ...search, ...targetSearch(undefined), page: undefined })}
-            />
             <MarketSeriesPanel domain={target} market={market} compact />
-            {/* The empty state carries its own fetch button. */}
-            {!empty && <RefreshAction shared={shared} foreign={foreign} stand={stand} />}
+            {!own && (
+              <ToolButton
+                icon="home"
+                label={t('lnBackHome', { domain: site.domain })}
+                onClick={() => apply(site.domain, undefined, market)}
+              />
+            )}
+            <ToolButton
+              icon="globe"
+              label={t('dvOtherDomain')}
+              hint={[target, market.market, market.language].join(' · ') + ' · ' + t('dvOtherDomain')}
+              onClick={() => ask(true)}
+            />
           </>
         }
+        main={<RefreshAction {...{ shared, foreign, stand, empty }} />}
       />
       {tab === 'checks' ? (
         <BulkChecks />
@@ -339,11 +311,10 @@ function Profile({ target, market }: { target: string; market: Market }) {
         </DomainWindow>
       )}
       {asking && (
-        <DomainDialog
-          domain={target}
-          part={part}
-          market={market}
-          apply={apply}
+        <DomainChooser
+          kind="domain"
+          current={{ domain: target, part, market }}
+          open={(chosen) => apply(chosen.domain, chosen.part, chosen.market)}
           close={() => ask(false)}
         />
       )}
@@ -375,6 +346,7 @@ const reasonFamily = {
   rejected: 'user',
   unfunded: 'user',
   no_competitors: 'user',
+  not_configured: 'user',
   unreadable: 'internal',
   oversized: 'internal',
   undelivered: 'internal',
@@ -398,7 +370,7 @@ function Empty({ shared, tab, choose }: { shared: Shared; tab: Tab; choose: () =
   // Saved parts open without a purchase, so nothing is missing then.
   const reason = shared.busy || shared.parts.length > 0 ? undefined : fetchBlock(shared)
   const lock = useLocked(reason === 'rights')
-  const all = blockNames.filter((block) => block !== 'daily')
+  const all = regularBlocks
   const failed = all.find((block) => shared.status(block).state === 'failed')
   const ready = all.filter((block) => shared.status(block).state === 'ready')
   const present = new Map(shared.parts.map((p) => [p.block, p]))

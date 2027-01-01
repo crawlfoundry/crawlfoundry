@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { CheckLink } from '@crawlfoundry/contracts/agent/backlinks'
 import type { OrganizationId } from '@crawlfoundry/contracts/access'
 import { MarketLinks } from '@crawlfoundry/contracts/documents'
 import { CheckNumber, CheckPageQuery, checkPageSize } from '@crawlfoundry/contracts/domain-checks'
@@ -27,6 +28,7 @@ const CheckRow = z
     ...{ anchor: z.string().nullable(), follow: z.boolean().nullable(), first: z.string().nullable() },
     ...{ links: z.number(), domains: z.number(), rank: z.number(), spam: z.number() },
     status: z.number().nullable(),
+    detail: CheckLink,
   })
   .partial()
 export type CheckRow = z.infer<typeof CheckRow>
@@ -51,7 +53,7 @@ async function pageOf(
   if (!page?.body) return undefined
   const rows =
     module === 'links' || module === 'lostLinks'
-      ? MarketLinks.parse(page.body).links
+      ? MarketLinks.parse(page.body).links.map((link) => ({ ...link, detail: link }))
       : LinkReportDocument.parse(page.body).report.rows
   return { day: page.day, rows: z.array(CheckRow).parse(rows) }
 }

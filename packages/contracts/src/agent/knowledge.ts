@@ -157,6 +157,17 @@ export const ImportSource = z.union([
   z.strictObject({ name: shortText(200), bytes: z.instanceof(Uint8Array) }),
 ])
 export type ImportSource = z.infer<typeof ImportSource>
+export const SourceInput = z.union([
+  ImportSource.options[0],
+  z.strictObject({ name: shortText(200), base64: z.base64().min(4) }),
+])
+export const SourceText = z.strictObject({
+  title: DocumentTitle,
+  content: Note.shape.content,
+  origin: Note.shape.origin.unwrap(),
+})
+export const SourceReason = z.enum(['encrypted', 'no_text', 'unreadable', 'unsupported'])
+export type SourceReason = z.infer<typeof SourceReason>
 export const KnowledgeExportFormat = z.enum(['md', 'json'])
 export type KnowledgeExportFormat = z.infer<typeof KnowledgeExportFormat>
 
@@ -180,6 +191,7 @@ export const KnowledgeProfile = z.strictObject({
       audience: field.audience,
       offer: field.offer,
       tone: field.tone.nullable(),
+      words: Profile.shape.words,
     })
     .nullable(),
   goals: z
@@ -210,11 +222,15 @@ export const ProfileSave = z
     audience: field.audience.optional(),
     offer: field.offer.optional(),
     tone: field.tone.optional(),
+    words: Profile.shape.words,
     goal: field.goal.optional(),
     // Where the statements come from. Needed as soon as a profile exists.
     sources: CompanyProposal.shape.statements.element.shape.sources.optional(),
   })
-  .refine(({ brand, audience, offer, tone, goal }) => brand ?? audience ?? offer ?? tone ?? goal)
+  .refine(
+    ({ brand, audience, offer, tone, goal, words }) =>
+      brand ?? audience ?? offer ?? tone ?? goal ?? words,
+  )
 export type ProfileSave = z.infer<typeof ProfileSave>
 export const ProfileSaved = KnowledgeProfile.extend({ result: z.enum(['created', 'proposed', 'same']) })
 export type ProfileSaved = z.infer<typeof ProfileSaved>

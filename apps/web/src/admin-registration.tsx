@@ -1,67 +1,16 @@
 import { useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { hc } from 'hono/client'
-import type { SignupApi } from '@crawlfoundry/server/signup'
-import type { WelcomeApi } from '@crawlfoundry/server/welcome'
 import { RegistrationLinks } from '@crawlfoundry/contracts/session'
-import {
-  SignupRequests,
-  WelcomeDecision,
-  WelcomeOverview,
-  WelcomeSetting,
-} from '@crawlfoundry/contracts/signup'
+import { WelcomeSetting, type WelcomeOverview } from '@crawlfoundry/contracts/signup'
 import { Button, Check, ChoiceCard, Field, Loading, Notice, Panel } from '@crawlfoundry/ui'
-import { Row, Stamp } from './admin-parts.tsx'
-import { errorLabel, read } from './api.ts'
+import { Row, WaitingRow } from './admin-parts.tsx'
 import { useSessionPage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import type { Label } from './messages.ts'
 import { euro, parseEurCents } from './order-money.tsx'
+import { useSignups, useWelcome } from './registration-store.ts'
 import { SettingDialog } from './site-settings-form.tsx'
 
-const registration = hc<SignupApi>('/').api.v1.operator.registration
-const welcome = hc<WelcomeApi>('/').api.v1.operator.welcome
 const maximumCents = 100_000_000
-
-// One request at a time. Its answer is the new state of the page.
-function useStored<T>(name: string, load: (init: RequestInit) => Promise<T>) {
-  const { session } = useSessionPage().data.identity
-  const queryKey = [name, session]
-  const queries = useQueryClient()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<Label>()
-  const query = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => load({ signal }),
-    retry: false,
-    gcTime: 0,
-  })
-  return {
-    query,
-    busy,
-    error,
-    clear: () => setError(undefined),
-    again: () => {
-      query.refetch().catch(() => undefined)
-    },
-    save: (request: Promise<T>, done?: () => void) => {
-      setBusy(true)
-      setError(undefined)
-      request
-        .then(async (next) => {
-          queries.setQueryData(queryKey, next)
-          // The entry pages read whether an account can be created.
-          await queries.invalidateQueries({ queryKey: ['capabilities'] })
-          done?.()
-        })
-        .catch((e: unknown) => setError(errorLabel(e)))
-        .finally(() => setBusy(false))
-    },
-  }
-}
-const useHeaders = () => ({
-  headers: { 'X-Crawl-Session': useSessionPage().data.identity.session },
-})
 
 export function AdminRegistration() {
   return (
@@ -74,10 +23,7 @@ export function AdminRegistration() {
 
 function Registration() {
   const { t } = useSessionPage()
-  const auth = useHeaders()
-  const { query, busy, error, save, clear, again } = useStored('operator-registration', (init) =>
-    read(registration.$get({}, { ...auth, init }), SignupRequests),
-  )
+  const { query, busy, error, save, clear, again, allow: open, link } = useSignups()
   const [links, setLinks] = useState<{ terms: string; privacy: string }>()
   if (query.isPending) return <Loading label={t('loading')} />
   if (!query.data)
@@ -88,11 +34,8 @@ function Registration() {
     )
   const { allowed, way, requests, links: stored } = query.data
   const allow = (next: boolean) => {
-    if (!busy && next !== allowed)
-      save(read(registration.$post({ json: { allowed: next } }, auth), SignupRequests))
+    if (!busy && next !== allowed) save(open(next))
   }
-  const decide = (id: string, approve: boolean) =>
-    save(read(registration[':id'].$post({ param: { id }, json: { approve } }, auth), SignupRequests))
   const draft = RegistrationLinks.safeParse({
     terms: links?.terms.trim() || null,
     privacy: links?.privacy.trim() || null,
@@ -121,29 +64,10 @@ function Registration() {
         </fieldset>
         {error && !links && <Notice alert tone="red" title={t(error)} />}
       </Panel>
-      {(requests.length > 0 || way === 'approval') && (
+      {requests.length > 0 && (
         <Panel title={t('rgWaiting')}>
           <ul className="ad-rows">
-            {requests.map((item) => (
-              <Row
-                key={item.id}
-                top={item.email}
-                sub={
-                  <>
-                    {t('rgAsked')} <Stamp at={item.createdAt} />
-                    {item.known && ' · ' + t('rgKnown')}
-                  </>
-                }
-              >
-                <Button disabled={busy} onClick={() => decide(item.id, false)}>
-                  {t('rgDecline')}
-                </Button>
-                <Button icon="check" disabled={busy || item.known} onClick={() => decide(item.id, true)}>
-                  {t('rgApprove')}
-                </Button>
-              </Row>
-            ))}
-            {!requests.length && <li className="sub">{t('rgNobody')}</li>}
+            <WaitingRow count={requests.length} />
           </ul>
         </Panel>
       )}
@@ -178,10 +102,7 @@ function Registration() {
           blocked={!draft.success}
           notice={error && <p role="alert">{t(error)}</p>}
           save={() => {
-            if (draft.success)
-              save(read(registration.links.$post({ json: draft.data }, auth), SignupRequests), () =>
-                setLinks(undefined),
-              )
+            if (draft.success) save(link(draft.data), () => setLinks(undefined))
           }}
         >
           <p>{t('rgLinksText')}</p>
@@ -228,13 +149,8 @@ type Draft = {
 // Only a hosted installation gives credit away, so an own server shows nothing.
 function Welcome() {
   const { t, locale } = useSessionPage()
-  const auth = useHeaders()
-  const { query, busy, error, save, clear, again } = useStored('operator-welcome', (init) =>
-    read(welcome.$get({}, { ...auth, init }), WelcomeOverview),
-  )
+  const { query, busy, error, save, clear, again, set } = useWelcome()
   const [draft, setDraft] = useState<Draft>()
-  const [review, setReview] = useState<{ userId: string; email: string; allowed: boolean }>()
-  const [reason, setReason] = useState('')
   if (query.isPending) return null
   if (!query.data)
     return (
@@ -264,7 +180,6 @@ function Welcome() {
     setting.success &&
     setting.data.daily <= setting.data.monthly &&
     (setting.data.total === null || setting.data.monthly <= setting.data.total)
-  const decision = WelcomeDecision.safeParse({ allowed: review?.allowed, reason })
   const notice = error && <p role="alert">{t(error)}</p>
   return (
     <>
@@ -291,6 +206,7 @@ function Welcome() {
         }
       >
         <ul className="ad-rows">
+          {now.reviews.length > 0 && <WaitingRow count={now.reviews.length} />}
           <Row
             top={t(states[budget.status])}
             sub={t(budget.status === 'off' ? 'wgOffText' : 'wgOnText')}
@@ -318,38 +234,6 @@ function Welcome() {
           </Row>
         </ul>
       </Panel>
-      {now.reviews.length > 0 && (
-        <Panel title={t('wgReviews')}>
-          <ul className="ad-rows">
-            {now.reviews.map(({ userId, email, at }) => (
-              <Row
-                key={userId}
-                top={email}
-                sub={
-                  <>
-                    {t('rgAsked')} <Stamp at={at} />
-                  </>
-                }
-              >
-                {[false, true].map((allowed) => (
-                  <Button
-                    key={String(allowed)}
-                    disabled={busy}
-                    icon={allowed ? 'check' : undefined}
-                    onClick={() => {
-                      clear()
-                      setReason('')
-                      setReview({ userId, email, allowed })
-                    }}
-                  >
-                    {t(allowed ? 'wgGive' : 'wgRefuse')}
-                  </Button>
-                ))}
-              </Row>
-            ))}
-          </ul>
-        </Panel>
-      )}
       {draft && (
         <SettingDialog
           title={t('wgTitle')}
@@ -358,10 +242,7 @@ function Welcome() {
           blocked={!fits}
           notice={notice}
           save={() => {
-            if (setting.success)
-              save(read(welcome.$post({ json: setting.data }, auth), WelcomeOverview), () =>
-                setDraft(undefined),
-              )
+            if (setting.success) save(set(setting.data), () => setDraft(undefined))
           }}
         >
           <Check
@@ -410,39 +291,6 @@ function Welcome() {
             autoComplete="off"
           />
           <p className="sub">{t('wgAddressText')}</p>
-        </SettingDialog>
-      )}
-      {review && (
-        <SettingDialog
-          title={t(review.allowed ? 'wgGiveTitle' : 'wgRefuseTitle', { email: review.email })}
-          label={t(review.allowed ? 'wgGive' : 'wgRefuse')}
-          close={() => setReview(undefined)}
-          busy={busy}
-          blocked={!decision.success}
-          notice={notice}
-          save={() => {
-            if (decision.success)
-              save(
-                read(
-                  welcome[':userId'].$post(
-                    { param: { userId: review.userId }, json: decision.data },
-                    auth,
-                  ),
-                  WelcomeOverview,
-                ),
-                () => setReview(undefined),
-              )
-          }}
-        >
-          <p>{t(review.allowed ? 'wgGiveText' : 'wgRefuseText')}</p>
-          <Field
-            type="text"
-            label={t('adReason')}
-            value={reason}
-            change={setReason}
-            maxLength={500}
-            autoComplete="off"
-          />
         </SettingDialog>
       )}
     </>

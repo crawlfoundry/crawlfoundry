@@ -174,7 +174,7 @@ export async function agentEnd(
   order: AgentOrder,
   round: number,
   outcome:
-    | { state: 'failed' | 'lost' }
+    | { state: 'failed' | 'lost'; reason?: 'model_price' }
     | { state: 'ready'; usd: string; inputTokens: number; outputTokens: number; reply: unknown },
 ) {
   await tx.execute(sql`SELECT billing.connect_agent_end(${order.request.grant},${order.operation},

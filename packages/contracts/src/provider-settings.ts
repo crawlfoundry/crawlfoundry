@@ -200,7 +200,13 @@ export const ProviderSetups = z.array(
   }),
 )
 export type ProviderSetups = z.infer<typeof ProviderSetups>
+export const GithubHookSetting = z.strictObject({
+  version: z.int().nonnegative(),
+  secret: secret(32, 256).nullable(),
+})
+export const GithubHookReceipt = z.strictObject({ received: z.literal(true) })
 export const GithubSetup = Setup.extend({
+  hookVersion: z.int().nonnegative().optional(),
   provider: z.literal('github'),
   steps: z.array(
     SetupStep.extend({
@@ -434,8 +440,8 @@ const Offers = z.strictObject({
 export const connectOffers: z.infer<typeof Offers> = {
   seo: true,
   answers: true,
-  texts: false,
-  agents: false,
+  texts: true,
+  agents: true,
   mail: false,
 }
 // Default supplier for a confirmed SEO offer. Additional suppliers need a current signed price.

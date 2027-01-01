@@ -1,3 +1,4 @@
+import type { z } from 'zod'
 import { instant } from '@crawlfoundry/contracts/agent/common'
 import {
   ChangedCustomer,
@@ -37,7 +38,7 @@ export const card = capability({
   },
   input: SiteCardInput,
   output: SiteCard,
-  untrusted: ['name', 'customer.name'],
+  untrusted: ['name', 'organization.name', 'customer.name', 'tracking.place', 'tracking.excludeTerms'],
   rest: { method: 'GET', path: '' },
   example: {},
   async run({ db, actor, connection, site }) {
@@ -92,8 +93,8 @@ const create = capability({
   reach: 'organization',
   title: { de: 'Website anlegen', en: 'Add a website' },
   text: {
-    de: 'Legt eine Website für den Kunden dieser Verbindung an. Kostet nichts und startet nichts. Der Inhaber der Verbindung schaltet sie danach in der App für dich frei.',
-    en: 'Adds a website for the client of this connection. Costs nothing and starts nothing. The owner of this connection then opens it to you in the app.',
+    de: 'Legt eine Website für den Kunden dieser Verbindung an. Kostet nichts und startet nichts. Der Inhaber der Verbindung schaltet sie danach in der App für dich frei. Nur in der App kannst du eine Website entfernen.',
+    en: 'Adds a website for the client of this connection. Costs nothing and starts nothing. The owner of this connection then opens it to you in the app. Only the app can remove a website.',
   },
   input: NewSiteInput,
   output: NewSite,
@@ -109,11 +110,16 @@ const create = capability({
 const change = {
   title: { de: 'Website ändern', en: 'Change a website' },
   text: {
-    de: 'Ändert den Namen einer Website oder die ausgeblendeten Karten ihrer Übersicht.',
-    en: 'Changes the name of a website or the hidden cards of its overview.',
+    de: 'Ändert Name, Markt, Sprache, die Vorgaben für neue Keywords oder die ausgeblendeten Karten.',
+    en: 'Changes the name, market, language, defaults for new keywords or hidden overview cards.',
   },
   output: ChangedSite,
-  untrusted: ['name'],
+  untrusted: ['name', 'tracking.place', 'tracking.excludeTerms'],
+}
+function validateChange(input: z.infer<typeof SiteChangeInput>) {
+  if (!Object.keys(input).some((key) => key !== 'revision')) throw wrong('name', 'required')
+  if ((input.market || input.language) && input.revision === undefined)
+    throw wrong('revision', 'required')
 }
 export const update = capability({
   id: 'sites.update',
@@ -124,7 +130,7 @@ export const update = capability({
   idempotent: true,
   example: { name: 'Gartenladen' },
   async run({ db, actor, site }, input) {
-    if (!Object.keys(input).length) throw wrong('name', 'required')
+    validateChange(input)
     const data = await changeSite(db, actor, site.id, input)
     return { data, source: 'entered', link: addresses.sitePaths.dashboard }
   },
@@ -141,7 +147,7 @@ const updateNamed = capability({
   example: { website: 'garten.example', name: 'Gartenladen' },
   async run({ db, actor, connection }, { website, ...input }) {
     const site = websiteOf({ connection }, website)
-    if (!Object.keys(input).length) throw wrong('name', 'required')
+    validateChange(input)
     return { data: await changeSite(db, actor, site.id, input), source: 'entered', link: '' }
   },
 })
@@ -151,8 +157,8 @@ const updateCustomer = capability({
   reach: 'organization',
   title: { de: 'Kunden umbenennen', en: 'Rename a client' },
   text: {
-    de: 'Benennt den Kunden dieser Verbindung um.',
-    en: 'Renames the client of this connection.',
+    de: 'Gibt dem Kunden dieser Verbindung einen Namen oder ändert ihn.',
+    en: 'Sets or changes the name of this connection’s client.',
   },
   input: CustomerChangeInput,
   output: ChangedCustomer,
@@ -173,8 +179,8 @@ export const sitesSave = tool(
     name: 'sites_save',
     title: { de: 'Websites und Kunden pflegen', en: 'Maintain websites and clients' },
     text: {
-      de: 'Legt eine Website an oder benennt Website und Kunde um. Kostenlos. Neue Kunden, Zuordnen, Archivieren und Löschen macht ein Mensch in der App.',
-      en: 'Adds a website, or renames a website or the client. Free of charge. A new website has connected false until the owner of this connection opens it to you. New clients, moving a website to another client, archiving and deleting are up to a person in the app.',
+      de: 'Legt eine Website an, ändert ihre Vorgaben oder benennt Website und Kunde um. Kostenlos. Neue Kunden, Zuordnen, Archivieren und Löschen macht ein Mensch in der App.',
+      en: 'Adds a website, changes its defaults or renames a website or the client. Free of charge. A new website has connected false until the owner of this connection opens it to you. New clients, moving a website to another client, archiving and deleting are up to a person in the app.',
     },
   },
   { action: { create, update: updateNamed, update_client: updateCustomer } },

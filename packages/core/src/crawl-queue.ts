@@ -72,7 +72,6 @@ export class CrawlQueue {
   #queryVariants = new Map<string, number>()
   #skippedVariants = new Set<string>()
   #listed = new Set<string>()
-  #viaSitemap = new Set<string>()
   #held: string[] = []
   #ignored = 0
 
@@ -105,7 +104,12 @@ export class CrawlQueue {
   }
 
   get whole() {
-    return this.mode === 'links' && !this.scope && (!this.stop || this.stop === 'skipped')
+    return (
+      this.mode === 'links' &&
+      !this.scope &&
+      !this.variantsSkipped &&
+      (!this.stop || this.stop === 'skipped')
+    )
   }
 
   get planned() {
@@ -174,7 +178,7 @@ export class CrawlQueue {
       const used = this.#queryVariants.get(base) ?? 0
       if (used >= queryVariantLimit) {
         if (this.#skippedVariants.size < 100_000) this.#skippedVariants.add(next)
-        return this.note('skipped')
+        return this.note('skipped', true)
       }
       this.#queryVariants.set(base, used + 1)
     }
@@ -187,12 +191,11 @@ export class CrawlQueue {
     this.#enqueue(next, depth)
   }
 
-  describe(path: string, facts: Observations) {
-    if (this.#listed.has(path)) facts.fromSitemap = true
-    // Breadth first order makes this the shortest click path found. Paths reached
-    // only through a sitemap have no click depth.
-    if (this.#linksRun && !this.#viaSitemap.has(path))
-      facts.depth = Math.min(this.#depths.get(path) ?? 0, 100)
+  describe(path: string, final: string, facts: Observations) {
+    if (this.#listed.has(final)) facts.fromSitemap = true
+    // Only the homepage seeds the measured graph. Queue depths still bound discovery.
+    if (this.#linksRun && path === '/') facts.depth = 0
+    else delete facts.depth
   }
 
   follow(path: string, links: Analysis['links'], resolve: (path: string) => string) {
@@ -208,7 +211,6 @@ export class CrawlQueue {
   }
 
   #admitSitemapPath(path: string) {
-    this.#viaSitemap.add(path)
     this.#admit(path, 1)
   }
 
@@ -234,17 +236,20 @@ export class CrawlQueue {
       complete: !extra.limited && this.sitemaps.size > 0,
       files: extra.files ?? 0,
       filePaths: extra.filePaths ?? [],
+      otherScheme: extra.otherScheme,
+      languages: extra.languages,
+      languageCut: extra.languageCut,
     }
     return added
   }
 
-  sitemap(extra: Exclude<SitemapResult, { denied: true }>, facts: Observations) {
+  sitemap(extra: Exclude<SitemapResult, { denied: true }>, facts: Observations | void) {
     const added = this.#admitListed(extra)
-    if (this.#listed.has('/')) facts.fromSitemap = true
     // A links run reads the sitemaps only to add pages, so incomplete sitemaps
     // never cut it. Its orphan pages stay unassessed through facts.sitemap.
     if (extra.limited && this.mode !== 'links')
       this.note(extra.paths.size >= this.limit ? 'limit' : 'skipped', true)
+    if (!facts) return
     facts.sitemap = !extra.paths.size
       ? 'unavailable'
       : extra.limited

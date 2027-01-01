@@ -1,10 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import type { CheckKind } from '@crawlfoundry/contracts/domain-checks'
+import { placeOf, type CheckEntry, type CheckKind } from '@crawlfoundry/contracts/domain-checks'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
 import type { Organization } from '@crawlfoundry/contracts/organization'
-import { EmptyState, Loading, Notice, Panel } from '@crawlfoundry/ui'
+import { Button, EmptyState, Loading, Notice, Panel, Select } from '@crawlfoundry/ui'
+import { AiCheckerResult } from './ai-checker-result.tsx'
 import { checkPlaces, checkTeams, emptyDraft, previousOffer, type Draft } from './checks-data.ts'
-import { useCheckEntry, useCheckList, useBuyer, useCheckTerms } from './checks-query.ts'
+import { useCheckEntry, useCheckList, useCheckResult, useBuyer, useCheckTerms } from './checks-query.ts'
 import { useSessionPage, type Search } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import {
@@ -24,6 +25,7 @@ import {
 } from './domain-check-form.tsx'
 import { useBackdrop, Earlier, Blocked } from './domain-check-states.tsx'
 import { Check } from './domain-check-run.tsx'
+import { OwnLead, OwnLocked, OwnTiles, WhoAnswers, type Asking } from './own-models.tsx'
 
 export const checkTabs = {
   mentions: 'checker',
@@ -47,6 +49,77 @@ const knownPlace = ({ market, language }: Pick<Prompt, 'market' | 'language'>) =
 
 type Listed = NonNullable<ReturnType<typeof useCheckList>['data']>
 
+function FoundQuestions({ team, area }: { team: Organization; area: Area }) {
+  const { t } = useSessionPage()
+  const [page, turn] = useState(1)
+  const [number, choose] = useState('')
+  const list = useCheckList(team, 'mentions', page, area.site?.workspaceId ?? null)
+  if (list.isError) return <LoadProblem query={list} />
+  if (!list.data?.total) return null
+  const { items, total } = list.data
+  const entry =
+    items.find((item) => String(item.number) === number) ??
+    items.find((item) => item.modules?.storedAnswers) ??
+    items[0]
+  if (!entry) return null
+  return (
+    <Panel
+      title={t('tcFoundQuestions')}
+      tools={
+        <>
+          <Select
+            label={t('ckTopic')}
+            value={String(entry.number)}
+            change={choose}
+            options={items.map((item) => ({
+              value: String(item.number),
+              label: '#' + item.number + ' · ' + String(item.asked.topic) + ' · ' + item.domain,
+            }))}
+          />
+          {total > 25 && (
+            <>
+              <Button
+                icon="left"
+                aria-label={t('tcEarlier')}
+                disabled={page === 1}
+                onClick={() => turn(page - 1)}
+              />
+              <Button
+                icon="right"
+                aria-label={t('tcLater')}
+                disabled={page * 25 >= total}
+                onClick={() => turn(page + 1)}
+              />
+            </>
+          )}
+        </>
+      }
+    >
+      {entry.modules?.storedAnswers && entry.state !== 'running' ? (
+        <TopicResult key={entry.number} {...{ team, area, entry }} />
+      ) : (
+        <Button onClick={() => area.open(entry.number)}>{t('tcOpenCheck')}</Button>
+      )}
+    </Panel>
+  )
+}
+
+function TopicResult({ team, area, entry }: { team: Organization; area: Area; entry: CheckEntry }) {
+  const { t } = useSessionPage()
+  const { result, failed } = useCheckResult(team, entry)
+  if (failed) return <LoadProblem query={failed} />
+  if (result === undefined) return <Loading label={t('loading')} />
+  if (result?.kind !== 'mentions') return <Notice title={t('ckGone')} />
+  const place = placeOf(entry.market)
+  const watch =
+    area.site?.canStart && area.site.modules?.includes('visibility') && place
+      ? { sites: [area.site], place }
+      : undefined
+  return (
+    <AiCheckerResult report={result.data.report} domain={result.data.domain} watch={watch} compact />
+  )
+}
+
 function Start({
   kind,
   area,
@@ -55,6 +128,8 @@ function Start({
   websites,
   place,
   below,
+  asking,
+  result,
 }: {
   kind: CheckKind
   area: Area
@@ -63,6 +138,8 @@ function Start({
   websites?: WebsiteChoice | undefined
   place?: Pick<Prompt, 'market' | 'language'> | undefined
   below?: Below | undefined
+  asking?: Asking | undefined
+  result?: ReactNode
 }) {
   const { t } = useSessionPage()
   const { team, teams, open, choose } = payers
@@ -111,18 +188,20 @@ function Start({
     tried,
   }
   const blocked = terms.data.blocked !== null || !terms.data.mayBuy
+  const mute = asking?.own ? !asking.models?.mayAsk : blocked
   const fill: FillQuestion = ({ question: lead, brand, market, language }) =>
     form.change({ lead, ...(brand && { brand }), place: knownPlace({ market, language }) })
   return (
     <>
       <StartView
-        {...{ form, area, payers, page, turn, setTried, blocked }}
+        {...{ form, area, payers, page, turn, setTried, blocked, asking, result }}
         list={list.data}
         reload={() => {
           terms.refetch().catch(() => undefined)
         }}
       />
-      {below?.(blocked ? null : fill)}
+      {!result && below?.(mute ? null : fill)}
+      {kind === 'prompt' && !result && <FoundQuestions {...{ team, area }} />}
     </>
   )
 }
@@ -136,6 +215,8 @@ function StartView({
   turn,
   setTried,
   blocked,
+  asking,
+  result,
   reload,
 }: {
   form: Form
@@ -146,21 +227,60 @@ function StartView({
   turn: (page: number) => void
   setTried: (on: boolean) => void
   blocked: boolean
+  asking: Asking | undefined
+  // The answers of single models. They stand below the question and take the place of the lists.
+  result: ReactNode
   reload: () => void
 }) {
   const { t } = useSessionPage()
-  const { kind, terms } = form
+  const { kind, terms, websites } = form
   const { team } = payers
   const backdrop = useBackdrop(kind)
   const { start, dialog } = usePurchase(form, team, area, setTried)
-  const lead = (
-    <Lead form={form} submit={start} label={kind === 'prompt' ? 'ckAsk' : 'ckCheck'} primary />
+  const own = !!asking?.own
+  const models = asking?.models ?? null
+  const primary = !result && (own || !blocked)
+  const lead = own ? (
+    <OwnLead {...{ form, models, primary }} />
+  ) : (
+    <Lead
+      form={form}
+      submit={start}
+      label={kind === 'prompt' ? 'ckAsk' : 'ckCheck'}
+      primary={primary}
+      offer={blocked ? { ready: false, price: null } : undefined}
+    />
   )
+  const options = {
+    ...{ form, payers },
+    who: asking && (
+      <WhoAnswers
+        asking={asking}
+        payer={
+          blocked
+            ? null
+            : terms.payer === 'wallet'
+              ? 'omFromTeam'
+              : terms.payer === 'connect'
+                ? 'cnFromFoundry'
+                : 'vsOperator'
+        }
+      />
+    ),
+    tiles: own ? <OwnTiles {...{ models, websites, form }} /> : blocked ? null : undefined,
+  }
+  // The card keeps its place in both views, so changing between them moves nothing.
+  const onTop = !!asking && (blocked || !!result || models?.any || models?.mayAsk === false)
   return (
     <>
-      {blocked ? (
+      {onTop || (list.total && !blocked) ? (
+        <Options {...options}>
+          {lead}
+          <LeadAnswer form={form} />
+        </Options>
+      ) : blocked ? (
         <>
-          {(payers.teams.length > 1 || !!form.websites?.sites.length) && (
+          {(payers.teams.length > 1 || !!websites?.sites.length) && (
             <Panel className="dc-query">
               <div className="dc-options">
                 <Website form={form} />
@@ -170,11 +290,6 @@ function StartView({
           )}
           <Blocked kind={kind} terms={terms} team={team} done={reload} />
         </>
-      ) : list.total ? (
-        <Options form={form} payers={payers}>
-          {lead}
-          <LeadAnswer form={form} />
-        </Options>
       ) : (
         <>
           <EmptyState
@@ -185,10 +300,15 @@ function StartView({
             action={lead}
             fine={<LeadAnswer form={form} />}
           />
-          <Options form={form} payers={payers} />
+          <Options {...options} />
         </>
       )}
-      {list.total > 0 && <Earlier {...{ kind, list, area, page, turn }} />}
+      {result ??
+        (own
+          ? models?.mayAsk === false && <OwnLocked />
+          : onTop && blocked && <Blocked kind={kind} terms={terms} team={team} done={reload} />)}
+      {list.total > 0 && !result && <Earlier {...{ kind, list, area, page, turn }} />}
+      {models?.dialog}
       {dialog}
     </>
   )
@@ -252,6 +372,8 @@ export function DomainCheck({
   websites,
   place,
   below,
+  asking,
+  result,
 }: {
   kind: CheckKind
   tied?: boolean
@@ -261,6 +383,10 @@ export function DomainCheck({
   // The market the form starts with instead of the one the domain suggests.
   place?: Pick<Prompt, 'market' | 'language'>
   below?: Below
+  // Questions only: the models of the website may answer instead of the assistants.
+  asking?: Asking
+  // The answers of those models, in the place of everything below the form.
+  result?: ReactNode
 }) {
   const { t, data, search, site } = useSessionPage()
   const teams = checkTeams(data.directory).filter(
@@ -276,7 +402,7 @@ export function DomainCheck({
     <Start
       key={[kind, team.organizationId, team.accessRevision, begin.lead].join('/')}
       payers={{ teams, team, open: !named, choose }}
-      {...{ kind, area, begin, websites, place, below }}
+      {...{ kind, area, begin, websites, place, below, asking, result }}
     />
   )
 }

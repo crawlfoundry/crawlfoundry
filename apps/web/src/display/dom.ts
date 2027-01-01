@@ -40,6 +40,10 @@ export function svg(tag: string, props?: Props | null, ...children: Child[]): SV
   add(element, children)
   return element
 }
+// The standalone displays have no React host.
+export const moneyTip = (text: string, original: string) =>
+  h('span', { class: 'money-tip', tabindex: 0, 'aria-description': original }, text)
+
 // Starts what a press does. A call answers its refusals itself, see call() in start.ts.
 export type Press = () => unknown
 export function run(press: Press) {

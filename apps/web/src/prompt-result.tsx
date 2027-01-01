@@ -1,10 +1,11 @@
-import { useState } from 'react'
-import { Button, Dot, Icon, Segments, Table, Tap } from '@crawlfoundry/ui'
+import { useEffect, useRef, useState } from 'react'
+import { Button, Dot, Icon, Segments, ShortName, Table, Tap } from '@crawlfoundry/ui'
 import type { ShownAnswer } from '@crawlfoundry/contracts/ai-tools'
 import { answerSources, brandTable, citedSites } from '@crawlfoundry/contracts/ai-tools-report'
 import { belongsTo } from '@crawlfoundry/contracts/documents'
 import { useSessionPage } from './context.ts'
 import type { Label } from './messages.ts'
+import { shortNames } from './model-names.ts'
 import { AnswerText, Card, Emphasis, Sites, useEngineName } from './tools-parts.tsx'
 
 function Place({ place }: { place: number }) {
@@ -32,19 +33,27 @@ export function PromptResult({
   // Only passed for a website of the organization. 'done' means already tracked.
   track?: (() => void) | 'done'
 }) {
-  const { t, locale } = useSessionPage()
+  const { t } = useSessionPage()
   const engineName = useEngineName()
-  const title = (row: ShownAnswer, short = false) =>
-    row.label === undefined ? engineName(row.engine, short) : row.label
+  const names = answers.map((row) => row.label ?? engineName(row.engine))
+  // Assistants are called by their usual short name, only names of models are cut.
+  const calls = answers.map((row) => row.label ?? engineName(row.engine, true))
+  const short = shortNames(calls)
   const [at, setAt] = useState(0)
   const [name, setName] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
+  // Chosen in the table, an answer also comes into view in the switch, which scrolls sideways.
+  const both = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const chosen = both.current?.querySelector<HTMLElement>('.segment [aria-pressed="true"]')
+    const bar = chosen?.parentElement
+    if (chosen && bar) bar.scrollLeft = chosen.offsetLeft - (bar.clientWidth - chosen.offsetWidth) / 2
+  }, [at])
   if (!answers.length) return null
-  const answer = answers[Math.min(at, answers.length - 1)]!
+  const shown = Math.min(at, answers.length - 1)
   const table = brandTable(answers, brand)
   const sites = answerSources(answers)
   const own = (site: string) => !!domain && belongsTo(site, domain)
-  const cited = citedSites(answer)
   const rows = open ? table.others : table.others.slice(0, 11)
   const lead = table.lead && !table.lead.row.own ? table.lead : null
   // Without another recognized brand nobody can be named first.
@@ -93,17 +102,21 @@ export function PromptResult({
           )
         )}
       </Card>
-      <div className="tl-row">
+      <div className="tl-row" ref={both}>
         <Card title={t('tpWho')} hint={t('tpWhoHint')}>
-          <div className="tl-wide tl-table tp-table">
+          <div
+            className={
+              'tl-wide tl-table tp-table' + (short.some((name) => name.length > 12) ? ' long' : '')
+            }
+          >
             <Table caption={t('tpWho')}>
               <thead>
                 <tr>
                   <th scope="col">{t('tpBrand')}</th>
-                  {answers.map((row, i) => (
-                    <th key={row.engine} scope="col">
-                      <Tap on={row === answer} title={title(row)} onClick={() => setAt(i)}>
-                        {title(row, true)}
+                  {names.map((_, i) => (
+                    <th key={i} scope="col">
+                      <Tap on={i === shown} title={names[i]} onClick={() => setAt(i)}>
+                        <ShortName name={calls[i]!} short={short[i]} />
                       </Tap>
                     </th>
                   ))}
@@ -156,53 +169,26 @@ export function PromptResult({
           tools={
             <Segments
               label={t('tlEngine')}
-              value={answer.engine}
-              change={(engine) => setAt(answers.findIndex((row) => row.engine === engine))}
-              options={answers.map((row) => ({
-                value: row.engine,
-                label: title(row, true),
-              }))}
+              value={String(shown)}
+              change={(index) => setAt(Number(index))}
+              options={calls.map((label, i) => ({ value: String(i), label, short: short[i] }))}
             />
           }
         >
-          <div
-            key={answer.engine}
-            className="tl-scroll fill low"
-            tabIndex={0}
-            role="region"
-            aria-label={title(answer)}
-          >
-            {answer.answer ? (
-              <AnswerText text={answer.answer} own={brand ? [brand] : []} mark={name ? [name] : []} />
-            ) : (
-              <p className="sub">
-                {t(
-                  answer.failed
-                    ? (failures?.[answers.indexOf(answer)] ?? 'tlFailed')
-                    : answer.engine === 'aiOverview'
-                      ? 'tlNoOverview'
-                      : 'tlNoAnswer',
-                )}
-              </p>
-            )}
-          </div>
-          <div className="tl-foot">
-            <h3>{t('tlSources', { count: cited.length })}</h3>
-            <Sites names={cited.slice(0, 8)} own={cited.find(own) ?? null} />
-            {answer.searches.length > 0 && (
-              <>
-                <h3>
-                  {t(
-                    answer.engine === 'aiMode' || answer.engine === 'aiOverview'
-                      ? 'kvRelatedGoogle'
-                      : 'tpSearched',
-                  )}
-                </h3>
-                <p className="tp-searches">
-                  {new Intl.ListFormat(locale, { type: 'unit' }).format(answer.searches.slice(0, 5))}
-                </p>
-              </>
-            )}
+          {/* All answers share one place, so choosing another one moves nothing below. */}
+          <div className={'tp-answers' + (rows.length > 9 ? ' high' : rows.length > 6 ? ' mid' : '')}>
+            {answers.map((row, i) => (
+              <div key={i} className={'tp-answer' + (i === shown ? ' on' : '')}>
+                <Answer
+                  row={row}
+                  name={names[i]!}
+                  failure={failures?.[i]}
+                  brand={brand}
+                  mark={name}
+                  own={own}
+                />
+              </div>
+            ))}
           </div>
         </Card>
       </div>
@@ -217,10 +203,7 @@ export function PromptResult({
                   className="tp-dots"
                   role="img"
                   aria-label={t('tpUsed', { used: site.count, count: answers.length })}
-                  title={answers
-                    .filter((_, i) => site.used[i])
-                    .map((row) => title(row))
-                    .join(', ')}
+                  title={names.filter((_, i) => site.used[i]).join(', ')}
                 >
                   {site.used.map((used, i) => (
                     <i key={i} className={used ? 'yes' : ''} />
@@ -232,5 +215,62 @@ export function PromptResult({
         </Card>
       )}
     </div>
+  )
+}
+
+function Answer({
+  row,
+  name,
+  failure,
+  brand,
+  mark,
+  own,
+}: {
+  row: ShownAnswer
+  name: string
+  failure: Label | undefined
+  brand: string | null
+  // The brand chosen in the table.
+  mark: string | null
+  own: (site: string) => boolean
+}) {
+  const { t, locale } = useSessionPage()
+  const cited = citedSites(row)
+  return (
+    <>
+      <div className="tl-scroll" tabIndex={0} role="region" aria-label={name}>
+        {row.answer ? (
+          <AnswerText text={row.answer} own={brand ? [brand] : []} mark={mark ? [mark] : []} />
+        ) : (
+          <p className="sub">
+            {t(
+              row.failed
+                ? (failure ?? 'tlFailed')
+                : row.engine === 'aiOverview'
+                  ? 'tlNoOverview'
+                  : 'tlNoAnswer',
+            )}
+          </p>
+        )}
+      </div>
+      <div className="tl-foot">
+        <h3>{t('tlSources', { count: cited.length })}</h3>
+        <Sites names={cited.slice(0, 8)} own={cited.find(own) ?? null} />
+        {row.searches.length > 0 && (
+          <>
+            <h3>
+              {t(
+                row.engine === 'aiMode' || row.engine === 'aiOverview'
+                  ? 'kvRelatedGoogle'
+                  : 'tpSearched',
+              )}
+            </h3>
+            <p className="tp-searches">
+              {new Intl.ListFormat(locale, { type: 'unit' }).format(row.searches.slice(0, 5))}
+            </p>
+          </>
+        )}
+      </div>
+    </>
   )
 }

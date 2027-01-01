@@ -1,3 +1,4 @@
+import { logRange, logTicks } from './log-axis.ts'
 import { useId, useState, type ReactNode } from 'react'
 import { Button, ChartFrame, Placed, Share } from '@crawlfoundry/ui'
 import { useWidth } from './backlinks-charts.tsx'
@@ -431,18 +432,6 @@ export function Columns({
   )
 }
 
-// Steps of 1, 2 and 5 inside a logarithmic range, at most about six.
-function logTicks(a: number, b: number) {
-  const out: number[] = []
-  for (let e = Math.floor(Math.log10(a)); e <= Math.ceil(Math.log10(b)); e++)
-    for (const m of [1, 2, 5]) {
-      const v = m * 10 ** e
-      if (v >= a && v <= b) out.push(v)
-    }
-  const step = Math.max(1, Math.ceil(out.length / 6))
-  return out.filter((_, i) => i % step === 0)
-}
-
 // Bubbles on two axes, optionally logarithmic, with shaded zones on x.
 export type Dot = {
   key: string
@@ -456,7 +445,7 @@ export type Dot = {
   title: string
 }
 export function Scatter({
-  dots,
+  dots: points,
   logX = false,
   logY = false,
   invertX = false,
@@ -488,15 +477,14 @@ export function Scatter({
   const { ref, width, height: room } = useWidth<HTMLDivElement>(480)
   const h = Math.max(height, room)
   const [at, setAt] = useState<string>()
+  const dots = points.filter((d) => (!logX || d.x > 0) && (!logY || d.y > 0))
   const xs = dots.map((d) => d.x)
   const ys = dots.map((d) => d.y)
   const bounds = (values: number[], log: boolean): [number, number] => {
-    const positive = values.filter((v) => v > 0)
-    // A logarithmic axis keeps a little room around the values, not whole decades.
-    if (log && positive.length) return [Math.min(...positive) / 1.8, Math.max(...positive) * 1.8]
-    return niceRange(values.length ? values : [0, 1])
+    return log ? logRange(values) : niceRange(values)
   }
-  const [x0, x1] = xRange ?? bounds(xs, logX)
+  const [x0, x1] =
+    xRange && (!logX || (xRange[0] > 0 && xRange[1] > xRange[0])) ? xRange : bounds(xs, logX)
   const [y0, y1] = bounds(ys, logY)
   const left = Math.min(64, 16 + Math.max(format(y0).length, format(y1).length) * 6.2)
   const top = 24
@@ -582,7 +570,7 @@ export function Scatter({
                 x={x(d.x) + d.r + 4}
                 y={y(d.y) + 4}
               >
-                {d.label}
+                {fitted(d.label, width - x(d.x) - d.r - 4)}
               </text>
             )}
           </g>
@@ -591,6 +579,13 @@ export function Scatter({
       {hovered && <Tip x={x(hovered.x)} width={width} title={hovered.title} rows={hovered.tip} />}
     </ChartFrame>
   )
+}
+
+// A name beside its dot ends before the edge of the chart. The dot itself says the whole one.
+const letter = 7
+function fitted(text: string, room: number) {
+  const most = Math.max(3, Math.floor(room / letter))
+  return text.length > most ? text.slice(0, most - 1) + '…' : text
 }
 
 // Rows of a label, a bar and figures. The bar scales to the largest value.
@@ -777,8 +772,8 @@ export function Strip({
   const at = (v: number) =>
     4 +
     92 *
-      (log && v > 0 && lo > 0
-        ? (Math.log10(v) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo) || 1)
+      (log && lo > 0
+        ? (Math.log10(Math.max(lo, v)) - Math.log10(lo)) / (Math.log10(hi) - Math.log10(lo) || 1)
         : (v - lo) / (hi - lo || 1))
   return (
     <svg

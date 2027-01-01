@@ -52,6 +52,11 @@ export function factorService(calls: FactorCalls) {
     codesLeft: enabled ? await calls.left(id) : null,
   })
   return {
+    async verifyOperator(id: string, code: string, headers: Headers) {
+      const current = await calls.current(headers)
+      if (!current.enabled || current.id !== id) return false
+      return (await calls.code({ body: { code }, headers })).ok
+    },
     async state(headers: Headers) {
       const { id, enabled } = await calls.current(headers)
       return describe(id, enabled)

@@ -128,7 +128,10 @@ export function adapters(
     if (login.provider === 'cloudflare') return cloudflare(login, remote()).sites(identity.domain)
     throw new ProviderError('setup')
   }
-  const read: SourceRuntime['read'] = async ({ identity, login, target, token }, authorize) => {
+  const read: SourceRuntime['read'] = async (
+    { identity, login, target, token, searchAiDays },
+    authorize,
+  ) => {
     const guarded = transportFor(authorize)
     const now = options.now?.() ?? Date.now()
     if (login.provider === 'tracking' && tracking) {
@@ -136,7 +139,12 @@ export function adapters(
       return umami({ kind: 'server', ...tracking }, send).report(target, identity.domain, true, now)
     }
     if (login.provider === 'gsc' && token && googleReady())
-      return searchConsole(token, atGoogle(authorize)).report(target, identity.domain, now)
+      return searchConsole(token, atGoogle(authorize)).report(
+        target,
+        identity.domain,
+        now,
+        searchAiDays ?? [],
+      )
     if (login.provider === 'ga4' && token && googleReady())
       return ga4(token, atGoogle(authorize)).report(target, identity.domain, now)
     if (external && login.provider === 'matomo')
@@ -341,3 +349,17 @@ export * from './keyword-data.ts'
 export { autocomplete, AutocompleteConfig } from './autocomplete.ts'
 export { ga4 } from './ga4.ts'
 export { searchConsole } from './search-console.ts'
+export {
+  chatCatalog,
+  chatPrice,
+  chatTiers,
+  openRouterChatStream,
+  operates,
+  prepareChat,
+  type ChatEvent,
+  type ChatTier,
+  type RouterStreamOptions,
+  type StreamOptions,
+  type StreamingChatModel,
+} from './chat-model.ts'
+export { connectLocalChat, type LocalChatSettings } from './chat-model-local.ts'

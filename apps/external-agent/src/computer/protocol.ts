@@ -14,7 +14,7 @@ export const Paired = z.object({
   program: ProgramId,
   language: z.enum(['de', 'en']),
   team: z.string().max(200),
-  // A subscription is a preview that the installation has to switch on.
+  // The installation can disable personal sign-ins.
   subscription: z.boolean(),
 })
 export const ProblemCode = z.enum(['signed_out', 'limit', 'outdated', 'blocked', 'preview', 'error'])

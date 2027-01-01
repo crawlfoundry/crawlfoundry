@@ -16,7 +16,7 @@ await test('operator policy, creation, history and the active organization survi
     await pg.end()
   }
   const main = page.getByRole('main')
-  const title = (name: string) => main.getByRole('heading', { name, level: 1, exact: true }).waitFor()
+  const title = (name: string) => page.getByRole('heading', { name, level: 1, exact: true }).waitFor()
   // Navigation entries are real links, commands are buttons.
   const action = (name: string) =>
     main
@@ -26,7 +26,7 @@ await test('operator policy, creation, history and the active organization survi
   const create = 'Organisation anlegen'
   const switcher = 'Organisation und Website wechseln'
   await page.goto(site.origin + '/admin/system')
-  await title('Einstellungen')
+  await title('System')
   const allowed = main.getByRole('checkbox', { name: 'Mitglieder dürfen eigene Organisationen anlegen' })
   await allowed.waitFor()
   assert.ok(await allowed.isChecked())
@@ -113,7 +113,7 @@ await test('operator policy, creation, history and the active organization survi
   try {
     await db.query(
       `INSERT INTO app.organization_event(organization_id,at,action,actor,target)
-    SELECT $1,$3::bigint,'addCustomer',$2,CASE WHEN n=1 THEN '=MÜLLER()' ELSE 'Kunde '||n END FROM generate_series(1,61)n`,
+    SELECT $1,$3::bigint,'addCustomer',$2,CASE WHEN n=1 THEN '=MÜLVOX()' ELSE 'Kunde '||n END FROM generate_series(1,61)n`,
       [org, site.fixture.owner.subject, earlier],
     )
   } finally {
@@ -124,14 +124,14 @@ await test('operator policy, creation, history and the active organization survi
   const more = history.getByText(/^Noch 1\d weitere Einträge an diesem Tag/)
   await more.waitFor()
   assert.equal(await history.locator('li.changes').count(), 50)
-  await history.getByRole('searchbox').fill('müller')
+  await history.getByRole('searchbox').fill('mülvox')
   await more.waitFor({ state: 'detached' })
-  await history.getByText('=MÜLLER()').waitFor()
+  await history.getByText('=MÜLVOX()').waitFor()
   assert.equal(await history.locator('li.changes').count(), 1)
   const download = page.waitForEvent('download')
   await action('Verlauf als CSV herunterladen').click()
   const csv = await readFile(await (await download).path(), 'utf8')
-  assert.match(csv, /"'=MÜLLER\(\)"/)
+  assert.match(csv, /"'=MÜLVOX\(\)"/)
   assert.doesNotMatch(csv, /Studio Süd|Kunde \d/)
   await history.getByRole('searchbox').fill('nicht-vorhanden')
   await history.getByText('Keine Treffer').waitFor()

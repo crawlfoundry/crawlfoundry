@@ -2,9 +2,8 @@
 export const knowledgeBriefMessages = {
   kxCompany: ['Unternehmen', 'Company'],
   kxNotes: ['Notizen', 'Notes'],
-  kxAddStatement: ['Aussage eintragen', 'Add statement'],
-  kxAddNote: ['Notiz oder Datei hinzufügen', 'Add note or file'],
-  kxAnalyse: ['Website auswerten', 'Analyze website'],
+  kxAddShort: ['Hinzufügen', 'Add'],
+  kxAdd: ['Wissen hinzufügen', 'Add knowledge'],
 
   kxBrand: ['Marke', 'Brand'],
   kxOffer: ['Angebot', 'Offering'],
@@ -154,16 +153,15 @@ export const knowledgeBriefMessages = {
 
   // Reading the website
   kxEmpty: ['Was macht dein Unternehmen aus?', 'What defines your company?'],
-  kxEmptyPrice: [
-    'Wir lesen {pages, plural, one {eine Seite} other {# Seiten}} für höchstens {price} und schlagen vor, was Agenten wissen sollten. Du bestätigst.',
-    'We read {pages, plural, one {one page} other {# pages}} for at most {price} and suggest what agents should know. You confirm.',
+  kxEmptyNotePlain: [
+    'Eine Seite, eine Datei oder ein eigener Text. Du bestätigst, was stimmt.',
+    'A page, a file or your own text. You confirm what is correct.',
   ],
-  kxEmptyHint: [
-    'Trag ein, was Agenten über dich wissen sollten.',
-    'Enter what agents should know about you.',
+  kxEmptyNote: [
+    'Eine Seite, eine Datei oder gleich deine ganze Website. Du bestätigst, was stimmt.',
+    'A page, a file or your whole website at once. You confirm what is correct.',
   ],
-  kxOwn: ['Lieber selbst eintragen', 'Enter it myself'],
-  kxOwnFirst: ['Selbst eintragen', 'Enter it myself'],
+  kxOwn: ['Selbst eintragen', 'Enter it myself'],
   kxReading: ['Deine Website wird gelesen', 'Your website is being read'],
   kxStopping: ['Die Auswertung wird beendet', 'The analysis is being stopped'],
   kxFoundSoFar: [
@@ -211,17 +209,119 @@ export const knowledgeBriefMessages = {
   kxAsOfSkipped: ['{count, number} nicht lesbar', '{count, number} not readable'],
   kxShowRejected: ['{count, number} abgelehnt', '{count, number} rejected'],
 
-  // The window
-  kxStepPages: ['Seiten', 'Pages'],
-  kxStepPrice: ['Preis', 'Price'],
+  // Adding something beside the areas
+  kxAddWhat: ['Was willst du hinzufügen?', 'What do you want to add?'],
+  kxWayAddress: ['Adresse', 'Address'],
+  kxWayFile: ['Datei', 'File'],
+  kxWayText: ['Text', 'Text'],
+  kxWayWebsite: ['Website', 'Website'],
+  kxAddress: ['Adresse der Seite', 'Page address'],
+  kxReadPage: ['Lesen', 'Read'],
+  kxReadFree: [
+    'Wir lesen den Text und zeigen ihn dir. Gespeichert ist noch nichts.',
+    'We read the text and show it to you. Nothing is saved yet.',
+  ],
+  kxNoCost: ['Kostenlos', 'Free'],
+  kxReadsPage: [
+    'Die Seite wird gelesen. Das dauert höchstens 45 Sekunden.',
+    'The page is being read. This takes at most 45 seconds.',
+  ],
+  kxReadsFile: ['„{name}“ wird gelesen.', '“{name}” is being read.'],
+  kxDrop: ['Datei hierher ziehen', 'Drop a file here'],
+  kxChooseFile: ['Datei wählen', 'Choose file'],
+  kxFileTypes: ['PDF, Word, Text oder Markdown bis 5 MB', 'PDF, Word, text or Markdown up to 5 MB'],
+  kxFileBig: ['Die Datei ist größer als 5 MB.', 'The file is larger than 5 MB.'],
+  kxInsertText: ['Text einfügen', 'Paste text'],
+  kxAddressBad: [
+    'Diese Adresse lässt sich nicht lesen. Nimm eine öffentliche Seite ohne Fragezeichen in der Adresse.',
+    'This address cannot be read. Use a public page without a question mark in its address.',
+  ],
+  kxPageSilent: [
+    'Die Seite antwortet nicht. Öffnet sie sich in deinem Browser?',
+    'The page does not respond. Does it open in your browser?',
+  ],
+  kxFileSilent: [
+    'Dateien lassen sich hier gerade nicht lesen. Füg den Text selbst ein.',
+    'Files cannot be read here right now. Paste the text yourself.',
+  ],
+  kxNoReader: [
+    'Hier fehlt der Dienst, der Seiten liest. Füg den Text selbst ein.',
+    'The service that reads pages is missing here. Paste the text yourself.',
+  ],
+  kxSourceLong: [
+    'Der Text ist zu lang. Nimm einen kürzeren Abschnitt, höchstens 150.000 Zeichen.',
+    'The text is too long. Use a shorter section of up to 150,000 characters.',
+  ],
+  kxSourceWait: [
+    'Das waren viele auf einmal. In einer Minute geht es weiter.',
+    'That was a lot at once. You can continue in a minute.',
+  ],
+  kxRecent: ['Zuletzt hinzugefügt', 'Added last'],
+  kxLookOver: ['Kurz prüfen', 'Quick check'],
+  kxLookHint: [
+    'Lies kurz drüber. Agenten nutzen den Text, sobald du ihn übernimmst.',
+    'Read it through. Agents use the text once you apply it.',
+  ],
+  kxChars: ['{count} Zeichen', '{count} characters'],
+  kxTitle: ['Titel', 'Title'],
+  kxTitleHint: ['z. B. Hol- und Bringdienst', 'e.g. Pick-up service'],
+  kxTextHint: ['Was sollen Agenten wissen?', 'What should agents know?'],
+  kxCheckLater: ['Später prüfen', 'Check later'],
+  kxTaken: ['„{title}“ gilt ab jetzt.', '“{title}” applies from now on.'],
+  kxTakenLater: [
+    '„{title}“ liegt bei den Notizen, bis du es prüfst.',
+    '“{title}” stays with your notes until you check it.',
+  ],
+  kxLook: ['Ansehen', 'View'],
+
+  // Words to avoid and what to write instead
+  kxWords: ['Wörter', 'Words'],
+  kxAvoid: ['Vermeiden', 'Avoid'],
+  kxAvoidHint: ['Vermeiden, z. B. billig', 'Avoid, e.g. cheap'],
+  kxInstead: ['Stattdessen', 'Instead'],
+  kxInsteadHint: ['Stattdessen, leer heißt nie', 'Instead, empty means never'],
+  kxEnter: ['Eintragen', 'Add'],
+  kxSpellings: ['Schreibweisen', 'Preferred words'],
+  kxNever: ['Nie verwenden', 'Never use'],
+  kxWordKnown: ['„{word}“ steht schon in der Liste.', '“{word}” is already on the list.'],
+  kxWordSame: ['Beide Wörter sind gleich.', 'Both words are the same.'],
+  kxWordsFull: [
+    'Die Liste ist mit {count, number} Wörtern voll. Lösche zuerst eines.',
+    'The list is full with {count, number} words. Delete one first.',
+  ],
+  kxWordGone: ['„{word}“ ist gelöscht.', '“{word}” is deleted.'],
+  kxWordsNone: [
+    'Trag ein Wort ein, das in deinen Texten nicht stehen soll. Lass das zweite Feld leer, wenn es keinen Ersatz gibt.',
+    'Add a word your texts should not contain. Leave the second field empty if there is no replacement.',
+  ],
+  kxWordsProfile: [
+    'Die Wörter gehören zum Firmenprofil. Leg es zuerst an.',
+    'These words belong to the company profile. Create it first.',
+  ],
+  kxWordsWished: [
+    '{added, plural, =0 {} one {Ein neues Wort vorgeschlagen.} other {# neue Wörter vorgeschlagen.}} {gone, plural, =0 {} one {Eines soll weg.} other {# sollen weg.}}',
+    '{added, plural, =0 {} one {One new word suggested.} other {# new words suggested.}} {gone, plural, =0 {} one {One should go.} other {# should go.}}',
+  ],
+  kxWordsNew: ['Neu', 'New'],
+  kxWordsGone: ['Fällt weg', 'Will be removed'],
+  kxWordsRest: [
+    '{count, plural, one {Ein Wort bleibt} other {# Wörter bleiben}} unverändert.',
+    '{count, plural, one {One word stays} other {# words stay}} unchanged.',
+  ],
+  kxFindWord: ['Wort suchen', 'Find word'],
+  kxCompareText: ['Text vergleichen', 'Compare text'],
+
+  // Reading the whole website
+  kxHowMany: ['Wie viele Seiten?', 'How many pages?'],
+  kxEvery: ['Alle {count, number}', 'All {count, number}'],
+  kxFirst: ['Die wichtigsten zuerst.', 'The most important ones first.'],
+  kxNoGroup: ['Keine Seiten gewählt', 'No pages selected'],
+  kxSame: ['Unveränderte Seiten', 'Unchanged pages'],
+  kxStartBare: ['Auswerten', 'Analyze'],
   kxGroupCompany: ['Startseite, Über uns, Kontakt, Team', 'Home, about, contact, team'],
   kxGroupOffer: ['Angebote und Leistungen', 'Products and services'],
   kxGroupGuide: ['Ratgeber und Hilfe', 'Guides and help'],
   kxGroupOther: ['Weitere Seiten', 'Other pages'],
-  kxGroupNote: [
-    '{pages, plural, one {# Seite} other {# Seiten}}, höchstens {price}',
-    '{pages, plural, one {# page} other {# pages}}, at most {price}',
-  ],
   kxGroupPages: [
     '{pages, plural, one {# Seite} other {# Seiten}}',
     '{pages, plural, one {# page} other {# pages}}',
@@ -233,10 +333,6 @@ export const knowledgeBriefMessages = {
   kxMost: [
     'Höchstens {count, number} Seiten auf einmal, die wichtigsten zuerst.',
     'At most {count, number} pages at a time, the most important ones first.',
-  ],
-  kxOrder: [
-    '{pages, plural, one {Eine Seite} other {# Seiten}} auswerten',
-    'Analyze {pages, plural, one {one page} other {# pages}}',
   ],
   kxRequests: ['Anfragen an das Modell', 'Requests to the model'],
   kxTenPages: [
@@ -277,6 +373,10 @@ export const knowledgeBriefMessages = {
   kxNoPrice: [
     'Der Preis ist gerade nicht erreichbar. Versuch es in ein paar Minuten noch einmal.',
     'The price is not available right now. Try again in a few minutes.',
+  ],
+  kxDay: [
+    'Die Analyse kann mehr kosten, als heute noch erlaubt ist. Wähle weniger Seiten oder versuch es später.',
+    'The analysis could exceed the remaining daily limit. Select fewer pages or try again later.',
   ],
   kxLimit: [
     'Eine Ausgabengrenze ist erreicht. Wer diese Website verwaltet, kann sie ändern.',

@@ -251,6 +251,17 @@ function linkState(entry: CheckEntry, modules: NonNullable<CheckEntry['modules']
   }
 }
 
+function useTrackingSites(team: Organization, area: Area) {
+  const { data } = useSessionPage()
+  return data.sites.filter(
+    (site) =>
+      site.organizationId === team.organizationId &&
+      (!area.site || site.workspaceId === area.site.workspaceId) &&
+      site.canStart &&
+      site.modules?.includes('visibility'),
+  )
+}
+
 function Result({
   entry,
   team,
@@ -269,6 +280,7 @@ function Result({
   modules: NonNullable<CheckEntry['modules']>
 }) {
   const { t, locale } = useSessionPage()
+  const sites = useTrackingSites(team, area)
   const partName = usePartName()
   const [open, setOpen] = useState<'more' | 'adopt' | 'remove' | 'rest' | 'lost'>()
   const backdrop = useBackdrop(entry.kind)
@@ -292,6 +304,7 @@ function Result({
   const view = (track?: (() => void) | 'done') =>
     result && (
       <CheckResultView
+        key={[team.organizationId, team.accessRevision, entry.number, area.site?.workspaceId].join('/')}
         result={result}
         actions={{
           exportDisabled: !ready,
@@ -313,6 +326,7 @@ function Result({
                 }),
             }),
           ...(ask && { ask }),
+          ...(place && sites.length && { watch: { sites, place } }),
           // One main step at a time: a missing part comes first.
           ...(track && !partial && { track }),
         }}
@@ -380,6 +394,7 @@ function Result({
           asked={{ question: leadOf(entry), brand: asked.brandName, ...place }}
           domain={domain}
           tied={!!area.site}
+          sites={sites}
         >
           {view}
         </PromptTracking>

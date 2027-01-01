@@ -21,6 +21,8 @@ import {
   PagePerformanceInput,
   Pages,
   PagesInput,
+  Priorities,
+  PrioritiesInput,
   Repeated,
   RuleChanges,
   RunInput,
@@ -32,6 +34,7 @@ import {
 } from '@crawlfoundry/contracts/agent/audit-api'
 import { PageField, trafficFields } from '@crawlfoundry/contracts/agent/audit'
 import type { LinkInsight } from '@crawlfoundry/contracts/audit-insights'
+import { pageAddress } from '@crawlfoundry/contracts/evidence'
 import {
   auditAnchors,
   auditChangedPages,
@@ -44,6 +47,7 @@ import {
   auditLinks,
   auditLinkSummary,
   auditPerformancePages,
+  auditPriorities,
   auditRepeatedLinks,
   auditSeenPages,
   auditStructuredData,
@@ -231,21 +235,61 @@ const devices = capability({
     }
   },
 })
+const priorities = capability({
+  id: 'audit.priorities',
+  ...read,
+  title: { de: 'Was zuerst zählt', en: 'What matters first' },
+  text: {
+    de: 'Indexrisiken, gleiche Texte, verlorene Menülinks, langsame Vorlagen, Seiteninseln und die wichtigsten Regeln. Fehler zuerst, dann nach Google-Klicks. kind liefert alle Seiten eines Befunds.',
+    en: 'Indexing risks, duplicate text, lost menu links, slow templates, isolated groups and the top rules. Errors first, then by Google clicks. kind returns all pages of one finding.',
+  },
+  input: PrioritiesInput,
+  output: Priorities,
+  rest: { method: 'GET', path: '/audits/{auditId}/priorities' },
+  untrusted: ['items.pages', 'items.source', 'items.template', 'items.areas'],
+  example: { auditId: sample.audit },
+  async run(call, { auditId, kind }) {
+    const { db, actor, site } = call
+    const reader = call.as('search_console', 'read')
+    const result = await auditPriorities(db, actor, site.id, auditId, reader, kind)
+    const { run, before, items, traffic, indexUnchecked } = result
+    return {
+      data: fitted(call.channel, 'usual', kind ? 100 : 3, (rows) => ({
+        run: runOf(run),
+        before: before && runOf(before),
+        indexUnchecked,
+        items: items.map((item) =>
+          item.kind === 'duplicate' ? item : { ...item, pages: item.pages.slice(0, rows) },
+        ),
+      })),
+      ...about(run),
+      ...trafficOf(
+        traffic,
+        'clicks',
+        'pages.clicks',
+        'pages.impressions',
+        'clicksBefore',
+        'source.clicks',
+        'source.impressions',
+      ),
+    }
+  },
+})
 export const auditPagesTool = tool(
   {
     name: 'audit_pages',
     title: { de: 'Seiten des Site Audits', en: 'Pages of the Site Audit' },
     text: {
-      de: 'Listet geprüfte Seiten nach Kriterien, Ordnern, strukturierten Daten oder Leistung. Alles zu einer einzelnen Seite liefert page_details. Kostet nichts.',
-      en: 'Lists checked pages by criterion, folder, structured data or performance. page_details gives everything about one page. Costs nothing.',
+      de: 'Listet geprüfte Seiten nach Kriterien, Ordnern, strukturierten Daten oder Leistung. priorities zeigt, was zuerst zählt. Eine einzelne Seite liefert page_details. Kostet nichts.',
+      en: 'Lists checked pages by criterion, folder, structured data or performance. priorities shows what matters first. Use page_details for one page. Costs nothing.',
     },
   },
-  { view: { list, tree, structured_data: structured, performance, devices } },
+  { view: { list, tree, structured_data: structured, performance, devices, priorities } },
 )
 
 const linkRow = (link: LinkInsight) => ({
-  from: link.source.path,
-  to: link.target.path,
+  from: pageAddress(link.source),
+  to: pageAddress(link.target),
   anchor: link.anchor,
   placement: link.placement,
   count: link.count,
@@ -421,7 +465,7 @@ const depth = capability({
   input: DepthInput,
   output: Depth,
   rest: { method: 'GET', path: '/audits/{auditId}/links/depth' },
-  untrusted: addressed,
+  untrusted: [...addressed, 'distribution.areas.folder'],
   example: { auditId: sample.audit, minDepth: 0 },
   async run(call, { auditId, sortBy, ...filter }) {
     const { db, actor, site } = call

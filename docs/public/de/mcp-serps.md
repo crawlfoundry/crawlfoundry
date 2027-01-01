@@ -2,6 +2,10 @@
 
 Ein [verbundenes Programm](mcp.md) schlägt die Suchergebnisse beliebiger Begriffe nach, auch wenn niemand den Begriff als Keyword gespeichert hat. Es liest, wie sich eine Ergebnisseite über zwölf Monate verändert hat, und vergleicht eine Seite der Website mit den ersten zehn Treffern.
 
+Die Suche bei Google kann bis zu 260 Sekunden dauern, wenn Google weiterleitet. Die Zieladressen werden ohne Aufpreis ermittelt. In `serp_get` nennt `unknown` die Plätze, für die keine Website feststeht. Fehlt deine Website, kann sie auf einem dieser Plätze stehen. Auch bei leerer Liste `results` kannst du vorhandene Fragen, ähnliche Suchen und Trefferarten lesen.
+
+Bei Connect aktualisierst du zuerst die Vermittlung und dann die verbundenen Installationen. Eine ältere Vermittlung lehnt die neue Suchoption vor dem Versand an den Anbieter ab.
+
 ## So fragst du
 
 - „Wer steht in München bei _Gartenhaus Baugenehmigung_ vorn, und was behandeln diese Seiten, das bei uns fehlt?“
@@ -36,7 +40,9 @@ Ein Programm sieht gekaufte Seiten nur, wenn die Vereinbarung mit dem Lieferante
 
 Monate aus einem gekauften Verlauf tragen `from: archive`. Sie gelten für das ganze Land und nennen kein Gerät. Eigene Messungen tragen `from: measured`. Gibt es für denselben Zeitraum beides, zählt die eigene.
 
-`serp_get` mit `course` nennt dieselben Monate als Platz je Website, höchstens zwölf Monate zurück. `measuredAt: null` heißt, dass für diesen Monat keine Ergebnisseite gespeichert ist. Ein `null` in `positions` heißt, dass die Website in einem gespeicherten Monat nicht unter den ersten zehn stand.
+`serp_get` mit `course` nennt dieselben Monate als Platz je Website, höchstens zwölf Monate zurück. `measuredAt: null` heißt, dass für diesen Monat keine Ergebnisseite gespeichert ist. `unknown` nennt unlesbare Plätze unter den ersten zehn. Steht in diesem Monat bei einer Website `null` in `positions`, bleibt ihr Platz unbekannt. Die CSV zeigt dafür `unknown`. Bei vollständig lesbaren Monaten bedeutet `null`, dass die Website nicht unter den ersten zehn stand.
+
+Für CSV nutze `serp_get` mit `view: course_export` oder `POST /serp-course/export`. Sende die Suche in `subject`, etwa `{"subject":{"phrase":"roses","market":"DE","language":"de","device":"desktop","location":null}}`. Lies `items[].line` über alle Seiten in der gelieferten Reihenfolge. Die erste Zeile nennt die Monate.
 
 `serp_get` mit `lookups` und `newest: true` nennt je Begriff, Land, Sprache, Gerät und Ort nur die neueste Seite.
 
@@ -52,6 +58,8 @@ Der eigene Crawler öffnet die eigene Seite und die ersten zehn Treffer, je Webs
 - Eine Seite, die sich nicht lesen ließ, nennt den Grund, etwa `robots` oder `status`.
 
 Die Zahlen beschreiben die Seiten, die heute vorn stehen. Sie sind kein Ziel und versprechen keine Position.
+
+Mit `serp_get` und `view: course_export` erhältst du die monatlichen Positionen als Datei. Für gespeicherte Ergebnisse, Vergleiche und Trends erfährst du in der [Keyword-Recherche](mcp-research.md), wie du Einträge löschst und zurückholst.
 
 ## REST-Pfade
 

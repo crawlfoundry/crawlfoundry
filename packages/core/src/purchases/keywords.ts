@@ -4,12 +4,14 @@ import { KeywordDataOrder, type NewPhrases } from '@crawlfoundry/contracts/agent
 import type { Payer } from '@crawlfoundry/contracts/agent/purchases'
 import { ConfirmKeywordData, type SupplierOffer } from '@crawlfoundry/contracts/data-suppliers'
 import { ConfirmBatch, type BatchQuote, type KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
+import { TrackingDefaults } from '@crawlfoundry/contracts/settings'
 import { KeywordId, normalize, type BulkFilter } from '@crawlfoundry/contracts/keywords'
 import { sumUsd } from '@crawlfoundry/contracts/order-money'
 import {
   agentPurchases,
   dataSuppliers,
   keywords,
+  settings,
   type Database,
   type Principal,
 } from '@crawlfoundry/database'
@@ -21,7 +23,7 @@ import { Fault } from '../fault.ts'
 import { keywordBatches } from '../keyword-order-batch.ts'
 import { keywordOrderService } from '../keyword-orders.ts'
 import { rateScope, sumLines } from '../keyword-quote.ts'
-import { importKeywords } from '../keywords.ts'
+import { addKeywords } from '../keywords.ts'
 import { moduleQuery } from '../modules.ts'
 import { secondUnconfirmed } from './consent.ts'
 import { tried } from './joined.ts'
@@ -83,7 +85,7 @@ export function batchOffer(found: BatchQuote): Offered<z.input<typeof ConfirmBat
   const available = first?.availability?.availableCents ?? null
   const payer = payers[found.channel]
   const blocked =
-    reasons.has('limit') || reasons.has('capacity')
+    found.blocked || reasons.has('limit') || reasons.has('capacity')
       ? 'limit'
       : reasons.has('balance') ||
           (payer !== 'supplier' && available !== null && available < maximumCents)
@@ -128,18 +130,30 @@ export const acceptBatch =
     if (result.state === 'partial') throw new Fault(result.reason)
   }
 
+export function newKeywordCount(add: NewPhrases) {
+  return add.phrases.length * (add.device === 'both' ? 2 : 1)
+}
+
+export function previewDefaults(db: Database, actor: Principal, site: WorkspaceId) {
+  return moduleQuery('keywords', db, actor, site, TrackingDefaults, (tx, s) =>
+    settings.trackingDefaults(tx, s.site),
+  )
+}
+
 // New phrases become keywords as keywords_save adds them. Nobody watches them yet. The right to
 // change keywords may be gone since the price, so it is asked for again when the purchase saves.
 export async function savePhrases(
   { db, actor, site }: PurchaseCall,
-  { market, language, phrases }: NewPhrases,
+  { market, language, phrases, device = 'desktop', location = null }: NewPhrases,
 ) {
   const allowed = await workspaceCommand(db, actor, site, (tx) =>
     agentPurchases.mayChange(tx, site, 'keywords'),
   )
   if (!allowed) throw new Fault('forbidden')
-  const { ids } = await importKeywords(db, actor, site, {
-    ...{ market, language, device: 'desktop', location: null, engine: 'google' },
+  const {
+    result: { ids },
+  } = await addKeywords(db, actor, site, {
+    ...{ market, language, device, location, engine: 'google' },
     ...{ source: 'manual', list: null, tracked: false, maximumCents: 0 },
     entries: phrases.map((phrase) => ({ phrase, topic: null })),
   })
@@ -304,7 +318,7 @@ export const keywordData = ({ keywordRates }: PurchaseDeps) => {
         ...found,
         quotes: [],
         needs: await needs(call, wish.data, found.quotes),
-        ...(found.order && { newKeywords: wish.add.phrases.length }),
+        ...(found.order && { newKeywords: newKeywordCount(wish.add) }),
         order: found.order && { wish, agreed: agreed(found) },
       }
     },

@@ -1,6 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
-import { AddressTiming } from '@crawlfoundry/contracts/settings'
+import { AddressTiming, TrackingDefaults, Preferences } from '@crawlfoundry/contracts/settings'
 import { Feature, OverviewArea } from '@crawlfoundry/contracts/modules'
 import type { Scope } from './access.ts'
 import type { Tx } from './connection.ts'
@@ -10,6 +10,8 @@ async function read<S extends z.ZodType>(tx: Tx, schema: S, query: SQL) {
   return schema.parse((await tx.execute(sql`SELECT ${query} AS value`)).rows[0]?.value)
 }
 export const Card = z.strictObject({
+  revision: Preferences.shape.revision,
+  tracking: TrackingDefaults,
   modules: z.array(Feature),
   addressTiming: AddressTiming.nullable(),
   sources: z.array(z.string()),
@@ -19,7 +21,11 @@ export const Card = z.strictObject({
 export const card = (tx: Tx, s: Scope) => read(tx, Card, sql`app.site_card(${s.site})`)
 
 const Added = z.union([
-  z.strictObject({ error: z.enum(['conflict', 'limit_reached']) }),
+  z.strictObject({ error: z.literal('limit_reached') }),
+  z.strictObject({
+    error: z.literal('conflict'),
+    reason: z.enum(['domain_unavailable', 'site_price']),
+  }),
   z.strictObject({ id: z.uuid(), domain: z.string(), connected: z.boolean() }),
 ])
 export const add = (tx: Tx, domain: string) => read(tx, Added, sql`app.connection_add_site(${domain})`)

@@ -1,5 +1,6 @@
 import type { EvaluationQuote } from '@crawlfoundry/contracts/evaluations'
 import { sumUsd } from '@crawlfoundry/contracts/order-money'
+import { limitOf } from './budget-data.ts'
 
 type Offer = NonNullable<EvaluationQuote['offer']>
 export type JoinedQuote = ReturnType<typeof joinQuotes>
@@ -15,14 +16,18 @@ function joinOffers(offers: Offer[], payer: EvaluationQuote['payer'], availableC
   const usd = offers.flatMap((offer) => offer.usd ?? [])
   // Every offer fits on its own, but the money has to reach for all of them.
   const short = availableCents !== null && maximumCents > availableCents
+  const limit = limitOf(offers)
+  // The limit is the tightest: raising it helps, topping up the balance would not.
+  const capped = !!limit && limit.remainingCents !== null && limit.remainingCents === availableCents
   return {
     maximumCents,
     lines: offers.flatMap(({ lines }) => lines),
     expiresAt: Math.min(...offers.map(({ expiresAt }) => expiresAt)),
     usd: first.usd && { rate: first.usd.rate, total: sumUsd(usd.map(({ total }) => total)) },
+    limit,
     blocked:
       offers.find(({ blocked }) => blocked)?.blocked ??
-      (short ? (payer === 'wallet' ? ('balance' as const) : ('limit' as const)) : null),
+      (short ? (payer === 'wallet' && !capped ? ('balance' as const) : ('limit' as const)) : null),
   }
 }
 // One window can ask for several kinds of data. It shows one price for all of them, and every

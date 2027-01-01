@@ -2,6 +2,10 @@
 
 A [connected program](mcp.md) looks up the search results of any phrase, also of one that nobody saved as a keyword. It reads how a result page changed over twelve months and compares a page of the website with the first ten results.
 
+Google searches can take up to 260 seconds while redirects are resolved at no extra cost. In `serp_get`, `unknown` lists positions whose websites could not be identified. A missing position on such a page does not mean the website was absent. Even with an empty `results` list, you can still read the available questions, related searches and result types.
+
+With Connect, update the relay before the installations that use it. Older relays refuse the new search option before sending the request to the supplier.
+
 ## Ask like this
 
 - "Who ranks for _garden shed permit_ in Munich, and what do these pages cover that ours does not?"
@@ -36,7 +40,9 @@ A program sees bought pages only if the agreement with the supplier covers progr
 
 Months from a bought course say `from: archive`. They cover the whole country and carry no device. Own measurements say `from: measured`. If both exist for the same period, the own one counts.
 
-`serp_get` with `course` gives the same months as a place for each website, at most twelve months back. `measuredAt: null` means that no result page is stored for that month. A `null` in `positions` means that the website was not among the first ten in a stored month.
+`serp_get` with `course` gives the same months as a place for each website, at most twelve months back. `measuredAt: null` means that no result page is stored for that month. `unknown` lists unreadable places in the top ten. For those months a `null` in `positions` means the position is unknown. The CSV shows `unknown`. In a fully readable month, `null` means the website was outside the top ten.
+
+For CSV, use `serp_get` with `view: course_export` or `POST /serp-course/export`. Send the search in `subject`, for example `{"subject":{"phrase":"roses","market":"DE","language":"de","device":"desktop","location":null}}`. Read `items[].line` in order across all pages. The first line lists the months.
 
 `serp_get` with `lookups` and `newest: true` names only the newest page for each phrase, country, language, device and place.
 
@@ -52,6 +58,8 @@ The own crawler opens the own page and the first ten pages, one page of a websit
 - A page that could not be read says why, such as `robots` or `status`.
 
 The numbers describe the pages that rank today. They are no target and no promise of a position.
+
+Use `serp_get` with `view: course_export` for the monthly positions as a file. For saved results, comparisons and trends, see [how to delete and restore entries](mcp-research.md).
 
 ## REST paths
 

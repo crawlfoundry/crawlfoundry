@@ -7,7 +7,7 @@ import { Brand, Button, Field, Notice, PageHeader, Panel } from '@crawlfoundry/u
 import { errorLabel, read, RequestError } from './api.ts'
 import type { Shell } from './context.ts'
 import type { Feed } from './live.ts'
-import { Appearance } from './appearance.tsx'
+import { EntryLanguage } from './appearance.tsx'
 import type { Label } from './messages.ts'
 
 const endpoint = hc<OperatorUserApi>('/').api.v1['password-reset']
@@ -45,7 +45,7 @@ export function PasswordResetPage({ shell, token, feed }: { shell: Shell; token:
   return (
     <div className="entry">
       <div className="entry-controls">
-        <Appearance {...shell} />
+        <EntryLanguage {...shell} />
       </div>
       <div className="entry-wrap">
         <Brand home={leave} />

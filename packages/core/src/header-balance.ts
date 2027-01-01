@@ -94,7 +94,12 @@ export function headerBalanceService(
     // The first read may have waited while access was revoked.
     if (!(await visible())) return unknown('none')
     return reading
-      ? { source: 'supplier', amountUsd: reading.value, checkedAt: reading.checkedAt }
+      ? {
+          source: 'supplier',
+          amountUsd: reading.value,
+          eurPerUsd: account.eurPerUsd,
+          checkedAt: reading.checkedAt,
+        }
       : unknown('unavailable')
   }
 

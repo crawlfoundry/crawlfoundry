@@ -6,6 +6,7 @@ import { sql } from 'drizzle-orm'
 import { cancelOrder } from '@crawlfoundry/core'
 import { buyLocalVolume, localVolumeOrders, quoteLocalVolume } from '@crawlfoundry/core/local-volume'
 import { MarketSupplier } from '@crawlfoundry/core/market-supplier'
+import { operatorBoardService } from '@crawlfoundry/core/operator-board'
 import { bind, listScopes } from '@crawlfoundry/database'
 import { localVolumeProcessor } from '@crawlfoundry/worker/local-volume'
 import { setup, type TestSystem } from '../setup.ts'
@@ -26,7 +27,15 @@ import {
   town,
   towns,
 } from './local-volume-fixture.ts'
+import {
+  garbled,
+  linkedInstallation,
+  linkedSale,
+  restoredOrder,
+  straight,
+} from './connect-linked-fixture.ts'
 import { listedSpending } from './spending-fixture.ts'
+import { dayLimit } from './daily-limit-fixture.ts'
 
 const code = (expected: string) => (error: unknown) => (error as { code?: string }).code === expected
 const held = async (t: TestSystem) =>
@@ -36,6 +45,95 @@ const held = async (t: TestSystem) =>
     )
   ).rows[0]!.n
 
+await test('Connect never quotes town volume on the strength of national metrics alone', async () => {
+  await using stack = new AsyncDisposableStack()
+  const { own, profile, wallet } = await linkedInstallation(stack, ['keywordMetrics', 'organic'], () =>
+    Promise.reject(new Error('No supplier request expected')),
+  )
+  const { owner, a } = own.fixture
+  await towns(own)
+  const before = await wallet()
+  const quote = await quoteLocalVolume(own.app, owner, a, ask([fresh()]), profile)
+  assert.deepEqual([quote.closed, quote.ordered, quote.offer], ['sale', 0, null])
+  assert.equal((await localVolumeOrders(own.app, owner, a, profile)).closed, 'sale')
+  assert.equal(await held(own), 0)
+  assert.deepEqual(await wallet(), before)
+})
+
+await test('town volume over Connect recovers the answer by order number without another purchase', async () => {
+  await using stack = new AsyncDisposableStack()
+  const remote = supplier()
+  const link = await linkedSale(stack, ['keywordMetrics', 'organic', 'localKeywordMetrics'], remote.send)
+  const { own, profile, worker, wire, wallet } = link
+  const { a, owner } = own.fixture
+  await towns(own)
+  const before = await wallet()
+  const quote = () => quoteLocalVolume(own.app, owner, a, ask([fresh()]), profile)
+  await own.admin.query(`UPDATE billing.connect_local SET status=jsonb_set(status,'{products}',
+    (SELECT jsonb_agg(x) FROM jsonb_array_elements(status->'products') x WHERE x->>'product'<>'localKeywordMetrics'))`)
+  const old = await quote()
+  assert.deepEqual([old.closed, old.offer], ['sale', null])
+  await link.refresh()
+  const first = await quote()
+  assert.equal(first.offer?.maximumCents, 12)
+  const id = (await buyLocalVolume(own.app, owner, a, consent(first), profile)).id
+  const processor = localVolumeProcessor(worker, new AbortController().signal, { config: profile })
+  wire.line = async (action, forward) => {
+    const reply = await forward()
+    return action === 'send' ? garbled() : reply
+  }
+  await processor.processOrder(id)
+  assert.equal((await row(own, id))?.state, 'unresolved')
+  wire.line = straight
+  await soon(own)
+  await processor.processOrder(id)
+  const limit = dayLimit({ app: own.app, db: own.admin, owner, org: own.fixture.org })
+  const siteLimit = () => limit.change({ action: 'siteBudget', workspaceId: a, maximumCents: 100 })
+  await own.admin.query('BEGIN')
+  try {
+    await own.admin.query('SELECT id FROM billing.connect_order WHERE id=$1 FOR UPDATE', [id])
+    await assert.rejects(limit.set(100), { code: 'conflict' })
+    await assert.rejects(siteLimit(), { code: 'conflict' })
+  } finally {
+    await own.admin.query('ROLLBACK')
+  }
+  await siteLimit()
+  await limit.first({ reserved: 12, consumed: 0 })
+  await link.upkeep()
+  await limit.ended(12)
+  assert.equal(await held(own), 0)
+  assert.equal((await row(own, id))?.state, 'complete')
+  assert.equal((await link.sale(id)).charged, 12)
+  assert.equal(remote.sent.length, 1)
+  assert.deepEqual(await wallet(), { balance: before.balance - 12, reserved: 0 })
+  const pending = await quote()
+  await own.admin.query(
+    `UPDATE billing.connect_local SET status=jsonb_set(status,'{sellableCents}','0')`,
+  )
+  assert.ok((await quote()).offer?.short)
+  await assert.rejects(buyLocalVolume(own.app, owner, a, consent(pending), profile))
+  await link.revoke()
+  assert.equal((await link.refresh()).issue, null)
+  assert.equal((await quote()).offer, null)
+  assert.equal(remote.sent.length, 1)
+  assert.deepEqual(await wallet(), { balance: before.balance - 12, reserved: 0 })
+})
+
+await test('a restored Connect volume order releases its local hold after eight days', async () => {
+  await using stack = new AsyncDisposableStack()
+  const remote = supplier()
+  const link = await linkedSale(stack, ['keywordMetrics', 'organic', 'localKeywordMetrics'], remote.send)
+  const { own, profile } = link
+  const { owner, a } = own.fixture
+  await towns(own)
+  const quote = await quoteLocalVolume(own.app, owner, a, ask([fresh()]), profile)
+  await buyLocalVolume(own.app, owner, a, consent(quote), profile)
+  assert.ok((await link.held()) > 0)
+  await restoredOrder(stack, own, 'local_volume')
+  assert.equal(await link.held(), 0)
+  assert.equal(remote.sent.length, 0)
+})
+
 await test('one price for any number of keywords, and every refusal comes before it', async (suite) => {
   await using t = await setup()
   await towns(t)
@@ -44,6 +142,39 @@ await test('one price for any number of keywords, and every refusal comes before
   const quote = (phrases: string[], more = {}) =>
     quoteLocalVolume(t.app, owner, a, ask(phrases, more), config)
 
+  await suite.test('a buyer without finance sees coverage but no organization remainder', async () => {
+    const { editor, org } = t.fixture
+    const cap = await t.admin.query<{ id: string; maximum: number }>(
+      "SELECT id,maximum FROM billing.budget WHERE kind='organization' AND subject=$1 AND unit='cents' AND period='monthly'",
+      [org],
+    )
+    const old = cap.rows[0]!
+    const limit = (amount: number) =>
+      t.admin.query('UPDATE billing.budget SET maximum=$2 WHERE id=$1', [old.id, amount])
+    const price = async () => (await quoteLocalVolume(t.app, editor, a, ask([fresh()]), config)).offer
+    const hidden = {
+      scope: 'organization',
+      period: 'monthly',
+      remainingCents: null,
+      canRaise: false,
+      raise: null,
+    }
+    try {
+      await limit(17)
+      const covered = await price()
+      assert.equal(covered?.availableCents, 9)
+      assert.deepEqual(covered.limit, hidden)
+      await limit(7)
+      const short = await price()
+      assert.equal(short?.availableCents, 0)
+      assert.deepEqual(short.limit, hidden)
+      await limit(2147483647)
+      assert.equal((await price())?.limit, null)
+    } finally {
+      await limit(old.maximum)
+    }
+  })
+
   await suite.test('0.09 USD at 0.95 are nine cents for one and for a thousand', async () => {
     const one = await quote([fresh()])
     const all = await quote(Array.from({ length: 1000 }, (_, i) => 'viele ' + i))
@@ -51,6 +182,13 @@ await test('one price for any number of keywords, and every refusal comes before
       assert.equal(offer?.maximumCents, 9)
       assert.equal(offer.payer, 'operator')
       assert.equal(offer.pricing?.externalUsd, '0.09')
+      assert.deepEqual(offer.limit, {
+        scope: 'organization',
+        period: 'monthly',
+        remainingCents: 5000,
+        canRaise: true,
+        raise: null,
+      })
     }
     assert.equal(all.ordered, 1000)
   })
@@ -202,14 +340,26 @@ await test('an order is never sent twice, whatever the supplier answers', async 
     assert.equal(await held(t), 0)
   })
   await suite.test('a lost answer waits for its receipt', async () => {
+    const { owner, org } = t.fixture
+    await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+    const board = operatorBoardService(t.app)
     const id = await order(t, config, [fresh()], { place: town + 1 })
-    const { sent, send } = supplier(() => Promise.reject(new Error('gone')))
+    const phases: string[][] = []
+    const { sent, send } = supplier(async () => {
+      const recent = await board.runs(owner, { state: 'running', since: 0, cursor: null })
+      const team = await board.organization(owner, org)
+      for (const list of [recent.items, team.runs]) {
+        phases.push(list.filter((item) => item.id === id).map((item) => item.state))
+      }
+      throw new Error('gone')
+    })
     const shop = run(worker, config, send)
     for (let i = 0; i < 3; i++) {
       await soon(t)
       await shop.processOrder(id)
     }
     assert.equal(sent.length, 1)
+    assert.deepEqual(phases, [['running'], ['running']])
     assert.equal((await row(t, id))?.state, 'unresolved')
     // After a day the reservation ends. The own account counts the maximum until a receipt arrives.
     await pass(t, id, 86400000 + 1000)

@@ -16,9 +16,10 @@ export function useKeepOptions() {
   }
 }
 
-export function useSiteOptions() {
+export function useSiteOptions(enabled = true) {
   const { client, site } = usePage()
   const query = useQuery({
+    enabled,
     queryKey: useOptionsKey(),
     queryFn: ({ signal }) => client.settings(signal),
     retry: false,
@@ -30,8 +31,8 @@ export function useSiteOptions() {
   useEffect(() => {
     if (revision.current !== site.revision) {
       revision.current = site.revision
-      refetch().catch(() => undefined)
+      if (enabled) refetch().catch(() => undefined)
     }
-  }, [site.revision, refetch])
+  }, [site.revision, refetch, enabled])
   return query
 }

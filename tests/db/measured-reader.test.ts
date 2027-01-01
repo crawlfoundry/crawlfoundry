@@ -28,12 +28,16 @@ import { behaviorAdvice, searchAdvice } from '@crawlfoundry/contracts/measure-ad
 import { overlappingQueries } from '@crawlfoundry/contracts/content-signals'
 import { change } from '../../apps/web/src/monitor-report-data.ts'
 import { searchRows, selectRows } from '../../apps/web/src/search-performance-data.ts'
+import { PeriodRequest, PeriodResult } from '@crawlfoundry/contracts/sources'
+import { withComparison } from '../../packages/core/src/measured.ts'
+import { moduleQuery } from '../../packages/core/src/modules.ts'
 import { setup } from '../setup.ts'
 import { exportRows } from './export-rows.ts'
 import { answer, connectSearch, watchPages } from './index-fixture.ts'
 import {
   aiVisits,
   connectVisitors,
+  daily,
   readAt,
   saveBehavior,
   savePeriod,
@@ -203,6 +207,17 @@ await test('programs read measurements with the figures of the app', async (suit
     assert.ok('current' in value)
     assert.deepEqual(value.current.values, traffic.current.values)
     assert.equal(value.change?.visitors, change('visitors', 40, 50))
+    const long = windowEnding(Date.parse(through), 480).current
+    const days = daily(long, { visitors: 1, visits: 1, views: 2, bounce: 10, duration: 5 })
+    await savePeriod(t, visitors, 480, {
+      kind: 'traffic',
+      current: { period: long, days, values: { ...visits, visits: 480, views: 960 } },
+      previous: null,
+    })
+    const year = await visitorPerformance(t.app, owner, a, { last: 90, compare: 'year' })
+    assert.ok('current' in year)
+    assert.equal(year.compare?.values?.visits, 90)
+    assert.equal(year.compare?.values?.visitors, null)
     const pages = await visitorBreakdown(t.app, owner, a, { by: 'page', limit: 1 })
     assert.ok('items' in pages)
     assert.deepEqual(
@@ -340,4 +355,40 @@ await test('programs read measurements with the figures of the app', async (suit
     await assert.rejects(exportRows(t, owner, a, 'search_console.queries'), refused('forbidden'))
     await calls[3]?.(owner, a)
   })
+})
+
+await test('dashboard comparisons name the actual delivered days and the first stored day', async () => {
+  await using t = await setup()
+  const { owner, a } = t.fixture
+  const gsc = await connectSearch(t, a, owner.subject)
+  const current = searchSeries(search.current.period, 4, '2026-03-28')
+  await storeReport(t, gsc, { ...search, current })
+  const value = PeriodResult.parse({
+    workspaceId: a,
+    feature: 'googleSearch',
+    key: 'a'.repeat(64),
+    span: 30,
+    selection: null,
+    fetchedAt: readAt,
+    stale: false,
+    issue: null,
+    series: { kind: 'search', current, previous: search.previous },
+  })
+  const read = (mode: 'year' | 'previous') =>
+    moduleQuery('googleSearch', t.app, owner, a, PeriodResult, (tx, s) =>
+      withComparison(tx, s, value, mode),
+    )
+  assert.partialDeepStrictEqual((await read('previous')).comparison, {
+    period: { from: '2026-01-31', to: '2026-02-26' },
+    values: { clicks: 54 },
+  })
+  assert.deepEqual((await read('year')).comparison, {
+    reason: 'no_comparison',
+    availableFrom: '2026-01-31',
+  })
+  for (const feature of ['googleSearch', 'monitoring'])
+    assert.ok(
+      PeriodRequest.safeParse({ feature, key: value.key, span: 180, refresh: false, compare: 'year' })
+        .success,
+    )
 })

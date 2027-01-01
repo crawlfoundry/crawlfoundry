@@ -7,9 +7,16 @@ import {
   type ConnectIssue,
   type ConnectView,
 } from '@crawlfoundry/contracts/connect-installation'
-import type { LinkStatus, LinkUses } from '@crawlfoundry/contracts/connect-link'
+import {
+  ReportTarget,
+  type ConnectMailReady,
+  type ConnectMailSendReply,
+  type LinkStatus,
+  type LinkUses,
+} from '@crawlfoundry/contracts/connect-link'
 import {
   connectInstallation as store,
+  reportDelivery,
   mail,
   type Database,
   type Principal,
@@ -20,7 +27,9 @@ import { collectText } from './connect-texts.ts'
 import { sellsConnect } from './connect-cloud.ts'
 import { linkClient, pairing, RelayUnavailable, type Post } from './connect-relay/client.ts'
 import { relayEndpoint, relayPost } from './connect-relay/endpoint.ts'
-import { contexts, exportKey, identity, verified } from './connect-relay/signature.ts'
+import { contexts, exportKey, identity, signed, verified } from './connect-relay/signature.ts'
+import { digest } from './digest.ts'
+import { openPersonMail } from './person-mail.ts'
 import { Fault } from './fault.ts'
 import { logError, logEvent } from './log.ts'
 import { openLinkKey, providerKey, sealLinkKey } from './provider-settings.ts'
@@ -103,12 +112,14 @@ export function connectMailDispatch(db: Database, key: Buffer, given?: RelayAcce
   if (!access.keys.length) return undefined
   return async () => {
     const job = await mail.nextNotice(db)
-    if (!job) return
-    const { link, attempt, notice } = job
+    if (!job) return dispatchReport(db, key, access)
+    const { link, attempt } = job
     const runtime = await store.runtime(db, link)
     const finish = (result: Parameters<typeof mail.finish>[3]) =>
-      mail.finish(db, notice.event, attempt, result)
+      mail.finish(db, 'person' in job ? job.person.event : job.notice.event, attempt, result)
     if (runtime?.ended) {
+      if ('person' in job)
+        logEvent('warn', 'connect.mail_failed', { operationId: job.person.event, code: 'setup' })
       await finish('setup')
       return
     }
@@ -117,8 +128,43 @@ export function connectMailDispatch(db: Database, key: Buffer, given?: RelayAcce
       runtime.state !== 'active' ||
       !runtime.statusAt ||
       Date.now() - runtime.statusAt > silentMs
-    )
-      return mail.deferNotice(db, notice.event, attempt, false)
+    ) {
+      if ('person' in job && job.person.alert && (!runtime || runtime.state === 'active'))
+        return mail.deferNotice(db, job.person.event, attempt, false)
+      if ('person' in job) {
+        logEvent('warn', 'connect.mail_failed', { operationId: job.person.event, code: 'paused' })
+        await finish('rejected')
+      } else await mail.deferNotice(db, job.notice.event, attempt, false)
+      return
+    }
+    if ('person' in job) {
+      let outcome: 'sent' | 'rejected' | 'unavailable' | 'connection'
+      let code = 'unavailable'
+      try {
+        const message = openPersonMail(key, job.person)
+        const reply = await linkOf(key, access, runtime).mailSend(message)
+        if (
+          job.person.alert &&
+          reply.state === 'refused' &&
+          (reply.reason === 'confirmation_pending' ||
+            reply.reason === 'limit' ||
+            reply.reason === 'recipient_limit')
+        )
+          return mail.deferNotice(db, job.person.event, attempt, reply.reason)
+        outcome = reply.state === 'sent' ? 'sent' : reply.state === 'pending' ? 'connection' : 'rejected'
+        if (reply.state === 'refused') code = reply.reason ?? code
+      } catch {
+        if (job.person.alert) return mail.deferNotice(db, job.person.event, attempt, false)
+        outcome = 'unavailable'
+      }
+      if (outcome === 'connection')
+        logEvent('info', 'connect.mail_pending', { operationId: job.person.event })
+      else if (outcome !== 'sent')
+        logEvent('warn', 'connect.mail_failed', { operationId: job.person.event, code })
+      await finish(outcome)
+      return
+    }
+    const { notice } = job
     const reply = await linkOf(key, access, runtime)
       .mail(notice)
       .catch(() => null)
@@ -127,6 +173,88 @@ export function connectMailDispatch(db: Database, key: Buffer, given?: RelayAcce
     else if (reply.reason === 'limit_reached' || reply.reason === 'mail_unavailable')
       await mail.deferNotice(db, notice.event, attempt, reply.reason === 'limit_reached')
     else await finish('rejected')
+  }
+}
+
+function reportDelay(
+  reply: Extract<ConnectMailSendReply, { state: 'refused' }>,
+): Parameters<typeof reportDelivery.finishReport>[3] {
+  if (reply.reason === 'limit') return 'tomorrow'
+  if (reply.reason === 'recipient_limit') return 'wait'
+  if (reply.reason === 'unavailable') return 'rejected'
+  return 'retry'
+}
+
+function reportReady(
+  runtime: store.Runtime | null | undefined,
+  relay: string,
+): runtime is store.Runtime {
+  return (
+    !!runtime &&
+    runtime.link === relay &&
+    runtime.state === 'active' &&
+    !!runtime.statusAt &&
+    Date.now() - runtime.statusAt <= silentMs
+  )
+}
+
+async function dispatchReport(db: Database, key: Buffer, access: RelayAccess) {
+  const job = await reportDelivery.nextReport(db)
+  if (!job) return
+  const { event, question, relay, language, linkId, asking, sending } = job
+  const { organization, domain, originHash, to } = job
+  const finish = (
+    decision: Parameters<typeof reportDelivery.finishReport>[2],
+    outcome: Parameters<typeof reportDelivery.finishReport>[3],
+    why?: Parameters<typeof reportDelivery.finishReport>[4],
+  ) => reportDelivery.finishReport(db, job, decision, outcome, why)
+  const target = ReportTarget.safeParse({ organization, domain, originHash, to })
+  if (!target.success) return finish(null, 'stop', 'report')
+  const runtime = await store.runtime(db, relay)
+  if (runtime?.ended || runtime?.leaving)
+    return sending ? finish(null, 'check') : finish(null, 'stop', 'access')
+  if (!reportReady(runtime, relay)) return finish(null, sending ? 'check' : 'retry')
+  let submitted = sending
+  try {
+    const client = linkOf(key, access, runtime)
+    if (sending || asking) {
+      const receipt = await client.mailReceipt(sending ? event : question)
+      if (!receipt) return finish(null, sending ? 'check' : 'retry')
+      if (receipt === 'sent') return sending ? finish('confirmed', 'sent') : finish('asked', 'asked')
+      if (sending) {
+        if (receipt === 'rejected') return finish(null, 'stop', 'unavailable')
+        return finish(null, 'unclear')
+      }
+      if (receipt === 'rejected') return finish(null, 'rejected')
+      if (receipt === 'unclear') return finish(null, 'check')
+      submitted = false
+    }
+    const consent = await client.mailConsent(target.data)
+    if (!consent) return finish(null, 'retry')
+    if (consent === 'blocked' || consent === 'declined') return finish(consent, 'stop', 'recipients')
+    if (consent === 'asked') return finish(consent, 'wait')
+    const confirmed = consent === 'confirmed'
+    const token = createHmac('sha256', key)
+      .update('report-mail/v1/' + relay + '/' + event + '/' + linkId)
+      .digest('base64url')
+    if (!(await reportDelivery.admitReport(db, job, confirmed ? digest(token) : null))) return
+    submitted = confirmed
+    const reply = await client.mailSend({
+      action: 'mail-send',
+      language,
+      ...target.data,
+      ...(confirmed
+        ? { template: 'report' as const, event, linkId, token }
+        : { template: 'confirm' as const, event: question }),
+    })
+    if (reply.state === 'sent') return confirmed ? finish('confirmed', 'sent') : finish('asked', 'asked')
+    if (reply.state === 'unclear')
+      return confirmed ? finish(consent, 'unclear') : finish('asked', 'check')
+    if (reply.state === 'pending') return finish(consent, 'check')
+    if (reply.reason === 'blocked') return finish('blocked', 'stop', 'recipients')
+    return finish(consent, reportDelay(reply))
+  } catch {
+    return finish(null, submitted ? 'check' : 'retry')
   }
 }
 
@@ -148,16 +276,43 @@ const checkedUses = ({ keys }: RelayAccess, link: string, { uses }: LinkUses): L
       use.link === link && keys.some((key) => verified(key, contexts.use, use, signature)),
   ),
 })
-async function refresh(db: Database, key: Buffer, access: RelayAccess, runtime: store.Runtime) {
+async function refresh(
+  db: Database,
+  key: Buffer,
+  access: RelayAccess,
+  runtime: store.Runtime,
+  origin?: string,
+) {
   const { link } = runtime
   const relay = linkOf(key, access, runtime)
   const status = await relay.status(runtime.confirmed)
   // A relay without this product still supplies the rest of the catalogue.
   const ranking = status.state === 'active' ? await relay.ranking().catch(() => null) : null
-  const offered = status.state === 'active' && (await relay.mailReady().catch(() => null))
+  const offered: ConnectMailReady | null =
+    status.state === 'active'
+      ? await relay.mailTemplates().catch(() => null)
+      : { ready: false, templates: [] }
+  const kinds = offered?.templates.length ? await relay.mailKinds().catch(() => null) : null
+  const supportsLinks = offered?.templates.includes('code') && offered.templates.includes('known')
+  const links = origin && supportsLinks ? await relay.origin(origin).catch(() => null) : null
+  // A signed negative offer supersedes the last one. Origin checks may recover.
+  let mailReports: string[] | null = null
+  if (offered && (!offered.ready || !supportsLinks)) mailReports = []
+  else if (links?.verified) {
+    try {
+      mailReports = (await relay.mailReports())?.templates ?? []
+    } catch (error) {
+      if (!(error instanceof RelayUnavailable)) throw error
+    }
+  }
   const local = {
+    mailReports,
     ...checked(access, link, { ...status, ...(ranking && { ranking }) }),
-    mail: offered,
+    mail: offered?.ready ?? null,
+    mailTemplates: offered ? [...offered.templates, ...(links?.verified ? links.templates : [])] : null,
+    mailKinds: kinds,
+    mailLinks: links?.templates.includes('invite') ?? null,
+    mailOrigin: origin && links?.verified ? digest(origin) : null,
   }
   await store.storeStatus(db, link, local)
   if (status.state === 'ended') return
@@ -172,7 +327,7 @@ async function refresh(db: Database, key: Buffer, access: RelayAccess, runtime: 
 
 // One pass in the supplier worker: the state of the link, a renewed key and the
 // real price of finished orders. Nothing here buys anything.
-export function linkUpkeep(db: Database, key: Buffer, given?: RelayAccess) {
+export function linkUpkeep(db: Database, key: Buffer, given?: RelayAccess, origin?: string) {
   let silent = false
   return async (now = Date.now()) => {
     try {
@@ -192,13 +347,13 @@ export function linkUpkeep(db: Database, key: Buffer, given?: RelayAccess) {
     if (runtime?.leaving) await leave(db, key, access, runtime)
     if (runtime && !runtime.ended) {
       if (!runtime.statusAt || now - runtime.statusAt >= statusMs || runtime.state !== 'active')
-        await refresh(db, key, access, runtime)
+        await refresh(db, key, access, runtime, origin)
       await renew(access, runtime, now)
     }
     let unavailable: RelayUnavailable | undefined
-    for (const { id, link, text } of await store.due(db)) {
+    for (const { id, link, text, savedQuestion } of await store.due(db)) {
       try {
-        await settle(access, id, link, text)
+        await settle(access, id, link, text, savedQuestion)
       } catch (error) {
         if (error instanceof RelayUnavailable) unavailable = error
         else logError('connect.settle_failed', error, { operationId: id })
@@ -229,6 +384,7 @@ export function linkUpkeep(db: Database, key: Buffer, given?: RelayAccess) {
     id: string,
     link: string,
     text?: 'brief' | 'review' | 'saved',
+    savedQuestion = false,
   ) {
     const runtime = await store.runtime(db, link)
     if (!runtime) return
@@ -237,7 +393,7 @@ export function linkUpkeep(db: Database, key: Buffer, given?: RelayAccess) {
       await collectText(db, client, id, text)
       return
     }
-    const reply = await client.close(id)
+    const reply = await client.close(id, savedQuestion)
     if (reply.state === 'pending') return
     // An order Crawl Foundry never heard of has cost nothing.
     if (reply.state === 'refused') {
@@ -270,7 +426,7 @@ export function connectService(
     const runtime = await store.runtime(db)
     if (!runtime || runtime.ended) return
     if (!force && runtime.statusAt && Date.now() - runtime.statusAt < viewMs) return
-    asking ??= refresh(db, key, access(), runtime)
+    asking ??= refresh(db, key, access(), runtime, origin)
       .then(async () => {
         await changed()
       })
@@ -486,6 +642,34 @@ export function connectService(
         if (!stop.aborted) await resumeTracking(db, send)
       },
     }),
+    async invitationAccepted(receipt: string) {
+      if (db.serviceMode !== 'selfhost') return
+      try {
+        const runtime = await store.runtime(db)
+        if (!runtime || runtime.ended || runtime.leaving || runtime.state !== 'active') return
+        await linkOf(key, access(), runtime).mailAnswer(receipt)
+      } catch {
+        logEvent('warn', 'connect.mail_answer_failed', { code: 'unavailable' })
+      }
+    },
+    async originProof(raw: string | undefined) {
+      const nonce = z.uuid().safeParse(raw)
+      if (!nonce.success || db.serviceMode !== 'selfhost') throw new Fault('not_found')
+      const runtime = await store.runtime(db)
+      if (!runtime || runtime.ended || runtime.leaving) throw new Fault('not_found')
+      const own = identity(openLinkKey(key, runtime.sealed))
+      const { link, installation, epoch } = runtime
+      return {
+        signature: signed(own, contexts.origin, {
+          link,
+          installation,
+          epoch,
+          key: own.keyHash,
+          origin,
+          nonce: nonce.data,
+        }),
+      }
+    },
     textProof: (terms: readonly unknown[]) =>
       createHmac('sha256', key)
         .update(JSON.stringify(['cf/text/v1', ...terms]))

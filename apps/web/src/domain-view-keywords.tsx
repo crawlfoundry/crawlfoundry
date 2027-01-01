@@ -1,4 +1,7 @@
-import type { ReactNode } from 'react'
+import { MetricMoney } from './order-money.tsx'
+import { useState, type ReactNode } from 'react'
+import { useCommand } from './feature-state.tsx'
+import { useFreeTask } from './free-task.ts'
 import type { Column } from '@crawlfoundry/ui'
 import type { Intent } from '@crawlfoundry/contracts/keywords'
 import { usePage } from './context.ts'
@@ -71,11 +74,15 @@ export function keywordColumns(
   const lent = (title: 'dvIntent' | 'dvSerp') =>
     t(title) + (shared.foreign && shared.supplied?.held ? ' · ' + supplierNames.dataforseo : '')
   const money = (r: Ranked) =>
-    r.cpcMinor == null || !r.currency
-      ? '–'
-      : new Intl.NumberFormat(shared.locale, { style: 'currency', currency: r.currency }).format(
-          r.cpcMinor / 100,
-        )
+    r.cpcMinor == null || !r.currency ? (
+      '–'
+    ) : r.currency === 'USD' ? (
+      <MetricMoney value={r.cpcMinor / 100} rate={fmt.eurPerUsd} />
+    ) : (
+      new Intl.NumberFormat(shared.locale, { style: 'currency', currency: r.currency }).format(
+        r.cpcMinor / 100,
+      )
+    )
   return [
     {
       id: 'phrase',
@@ -277,17 +284,89 @@ export function KeywordTable<T extends Ranked>({
         columns={allowed ? [pick, ...columns] : columns}
         identify={(r) => r.phrase}
       />
-      <PageBar shared={shared} chosen={chosen} />
+      <PageBar
+        shared={shared}
+        chosen={chosen}
+        opportunity={
+          chosen.chosen.length === 1 ? rows.find((r) => r.phrase === chosen.chosen[0]) : undefined
+        }
+      />
       {allowed && <span className="sr">{t('dvChooseHint')}</span>}
     </>
   )
 }
 
+// A subject must fit 200 characters and cannot contain spaces.
+async function chanceSubject(domain: string, phrase: string) {
+  const key = domain + ':' + encodeURIComponent(phrase.toLowerCase())
+  if (key.length <= 200) return 'chance:' + key
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key))
+  return (
+    'chance:' + Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+  )
+}
+
+export function useChanceTask(shared: Shared, row: (Ranked & { gain?: number }) | undefined) {
+  const { t } = usePage()
+  const tasks = useFreeTask()
+  const [notice, setNotice] = useState<{ phrase: string; text: string }>()
+  const { run, pending, problem } = useCommand(row?.phrase)
+  const day = shared.docs.target?.keywords?.date ?? shared.docs.ranked?.date
+  if (!tasks.offered || !shared.own || !row || row.gain === undefined || !day) return {}
+  const { phrase, position, volume, gain, url } = row
+  const start = () => {
+    setNotice(undefined)
+    run(
+      async () =>
+        tasks.create({
+          subject: await chanceSubject(shared.domain, phrase),
+          goal: t('dvChanceGoal', { keyword: phrase }),
+          rationale: t('dvChanceWhy', { gain: shared.fmt.int(gain) }),
+          pages: url && url.length <= 1024 ? [url] : [],
+          measuredAt: Date.parse(day + 'T00:00:00Z'),
+          evidence: [
+            { label: t('dvPosition'), value: shared.fmt.int(position) },
+            { label: t('dvVolume'), value: shared.fmt.int(volume) },
+            { label: t('dvGain'), value: t('dvGainVisits', { count: shared.fmt.int(gain) }) },
+          ],
+        }),
+      ({ status }) => {
+        const labels = {
+          created: 'dvChanceCreated',
+          same: 'dvChanceSame',
+          dismissed: 'dvChanceDismissed',
+        } as const
+        setNotice({ phrase, text: t(labels[status]) })
+      },
+    )
+  }
+  return {
+    task: { run: start, busy: pending },
+    note: problem ?? (notice?.phrase === phrase && <span role="status">{notice.text}</span>),
+  }
+}
+
 // The shared bar for the keywords chosen on the page.
-function PageBar({ shared, chosen }: { shared: Shared; chosen: Chosen }) {
+function PageBar({
+  shared,
+  chosen,
+  opportunity,
+}: {
+  shared: Shared
+  chosen: Chosen
+  opportunity?: (Ranked & { gain?: number }) | undefined
+}) {
+  const chance = useChanceTask(shared, opportunity)
   const compare = useCompare(shared)
   return (
-    <AdoptionBar state={useWindow().state} phrases={chosen.chosen} chosen={chosen} compare={compare} />
+    <AdoptionBar
+      state={useWindow().state}
+      phrases={chosen.chosen}
+      chosen={chosen}
+      compare={compare}
+      task={chance.task}
+      extra={chance.note}
+    />
   )
 }
 // Compares the ranking domains of one keyword in the competitor analysis.

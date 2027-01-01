@@ -30,7 +30,7 @@ await test('analytics tools keep the names of AI services and still drop free ca
     'Mistral',
   ])
     assert.equal(label('referrer', name, 'garten.example', 'token'), name)
-  assert.equal(label('referrer', 'Kunde Mustermann', 'garten.example', 'token'), undefined)
+  assert.equal(label('referrer', 'Kunde Gartenprobe', 'garten.example', 'token'), undefined)
 })
 
 function firstView(address: string, referrer: string) {

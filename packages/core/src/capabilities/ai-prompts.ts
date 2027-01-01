@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import {
   AddPrompt,
+  FromKeywords,
+  KeywordsWatched,
   BulkPrompts,
   ChangePrompt,
   MarkTopics,
@@ -22,6 +24,7 @@ import {
   TopicsMarked,
   type NewPrompt,
 } from '@crawlfoundry/contracts/agent/ai-visibility'
+import { sample as keywords } from '@crawlfoundry/contracts/agent/keywords'
 import { instant, sorted } from '@crawlfoundry/contracts/agent/common'
 import { Deleted, Restored } from '@crawlfoundry/contracts/agent/items'
 import { DocumentId, Prompt } from '@crawlfoundry/contracts/documents'
@@ -34,6 +37,7 @@ import {
 import {
   changeQuestions,
   changeWatchedQuestions,
+  watchKeywords,
   clearTopic,
   Fault,
   listQuestions,
@@ -116,7 +120,7 @@ const one = capability({
   input: PromptInput,
   output: PromptDetail,
   rest: { method: 'GET', path: '/ai/prompts/{promptId}' },
-  untrusted: ['text', 'brand', 'topic', 'assistants.model'],
+  untrusted: ['text', 'brand', 'topic', 'assistants.model', 'keyword.lists'],
   example: { promptId: sample.prompt },
   async run(call, { promptId, ...input }) {
     const { period } = spanOf(call, input, '3m', reach.window)
@@ -128,6 +132,7 @@ const one = capability({
     return {
       data: {
         ...savedOf(question),
+        ...(question.keyword && { keyword: question.keyword }),
         assistants: cells.map((cell) => ({
           ...{ provider: cell.provider, model: cell.model, origin: cell.origin },
           ...{ ...at(cell.observedAt), ...cellOf(cell) },
@@ -206,6 +211,24 @@ async function stored(call: Call, db: Database, id: DocumentId) {
 const watched = <T>({ db, actor, site }: Call, run: (db: Database) => Promise<T>) =>
   changeWatchedQuestions(db, actor, site.id, run)
 
+const fromKeywords = capability({
+  id: 'ai_visibility.from_keywords',
+  right: 'write',
+  idempotent: true,
+  title: { de: 'Fragen beobachten', en: 'Watch keyword questions' },
+  text: {
+    de: 'Beobachtet bis zu 200 Keywords, die Fragen sind. Startet keine Messung. Laufende Zeitpläne können mehr kosten.',
+    en: 'Watch up to 200 saved keyword questions. Starts no run. Active schedules may cost more.',
+  },
+  input: FromKeywords,
+  output: KeywordsWatched,
+  rest: { method: 'POST', path: '/ai/prompts/from-keywords' },
+  untrusted: ['schedules.name'],
+  example: { keywordIds: [keywords.question], brand: sample.brand },
+  async run({ db, actor, site }, input) {
+    return { data: await watchKeywords(db, actor, site.id, input), link }
+  },
+})
 const add = capability({
   id: 'ai_visibility.prompt_add',
   right: 'write',
@@ -264,7 +287,7 @@ const change = capability({
   async run(call, { promptId, version, topic, ...wanted }) {
     const { result, watching } = await watched(call, async (db) => {
       const before = await stored(call, db, promptId)
-      if (before.version !== version) throw new Fault('conflict')
+      if (before.version !== version) throw new Fault('conflict', { reason: 'changed_since' })
       const { topic: old, ...held } = omit(before, 'id', 'version')
       const body = programInput(Prompt, { kind: 'prompt', ...held, ...wanted })
       const next = (Object.keys(held) as (keyof typeof held)[]).some((key) => held[key] !== body[key])
@@ -461,6 +484,7 @@ export const promptTools = [
 ]
 export const promptActions = {
   ...{ prompt_add: add, prompt_change: change, prompt_bulk: bulk },
+  from_keywords: fromKeywords,
   ...{ topic_rename: topicRename, topic_mark: topicMark },
 }
 export const promptRest = [remove, restore, topicClear]

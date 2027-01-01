@@ -19,7 +19,11 @@ An organization connects one computer that runs the official program of a provid
 - The sign-in of the provider stays on the computer. The [protocol](../apps/external-agent/src/computer/protocol.ts) and the [contract](../packages/contracts/src/computer.ts) use strict objects, so no address, plan or credential can leave it.
 - A computer without contact for three minutes counts as `silent`. If the service stops, `jobs.recover_agent_runs` closes the run.
 - A restored installation has a new epoch, so every device key of a backup is void.
-- `CF_COMPUTER_PACKAGE` names the package address. Without it the app offers no own computer. `CF_COMPUTER_SUBSCRIPTION=1` allows a subscription instead of an API key and must be set for the web server and the agent service.
+- Run the agent service (Compose profile `agent`). The signed installer supplies the same `CF_COMPUTER_PACKAGE` to the web server and the agent service in self-hosted and Cloud installations. For a custom deployment supply the verified Compose package address (`oci://…/computer-package@sha256:…`). Without an address the app hides this option.
+- Subscriptions are enabled by default. Only `CF_COMPUTER_SUBSCRIPTION=0` disables them. Apply it to both services and recreate them. When using the installer, pass the switch on each invocation. API keys still work.
+- Use one subscription per person. Claude Code and Codex offer the provider’s own sign-in or an API key. Gemini CLI requires an API key. Only the connecting person's tasks (last instruction or original request) and own schedules may use a personal sign-in. There is no automatic switch to credit.
+- The manager can send `allowScheduled: true` with the one-time code request. Omission means false, including for existing pairings. Only that code carries the choice to the new computer. The scheduler and admission both check it. Revoke by disconnecting and pair again to change it. Manual starts and API key schedules keep their existing rules.
+- Claude Code can announce `EndConversation`. It only ends the conversation. All other tools must belong to this run. Check provider terms before enabling use in a hosted service. The real provider and tunnel checks are still pending.
 
 ## Own model endpoint
 

@@ -5,6 +5,7 @@ import type { MarketExport } from '@crawlfoundry/contracts/domain-profile'
 import { marketDomain, marketNames } from '@crawlfoundry/contracts/market-domain'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
+import { Intent } from '@crawlfoundry/contracts/keywords'
 
 export * as supplied from './supplier-domains.ts'
 
@@ -43,7 +44,7 @@ export async function exportDecision(tx: Tx, s: Scope, query: MarketExport) {
 // Whether every one of these saved lists may leave in a file (market_insights.sql).
 export async function released(tx: Tx, s: Scope, documents: readonly string[]) {
   const result = await tx.execute(
-    sql`SELECT data.lists_released(${s.site},${list(documents)}::uuid[]) AS allowed`,
+    sql`SELECT data.lists_released(${s.site},${sql.param(documents)}::uuid[]) AS allowed`,
   )
   return result.rows[0]?.allowed === true
 }
@@ -246,6 +247,66 @@ export async function documents(
   return found.map((row) => ({ ...row, body: named(row.body) }))
 }
 
+const RankBatch = z.object({
+  ids: z.array(z.string()),
+  list: z.string(),
+  day: z.string(),
+  parts: number,
+  whole: z.boolean(),
+  matches: z.array(z.string()),
+  rows: z.array(
+    z.object({
+      phrase: z.string(),
+      own: z.number().int().positive(),
+      volume: z.number().int().nonnegative().nullable(),
+      difficulty: z.number().min(0).max(100).nullable(),
+      intent: Intent.nullable(),
+    }),
+  ),
+})
+
+// Keep the result of a rival scan to the intersection. Never load its full list in memory.
+export async function rankBatch(
+  tx: Tx,
+  s: Scope,
+  domain: string,
+  market: string,
+  to: string,
+  offset: number,
+  candidates?: string[],
+) {
+  const own = marketDomain(s.domain)
+  const parent = candidates && own.endsWith('.' + domain)
+  const result = await tx.execute(sql`WITH pages AS MATERIALIZED (
+      SELECT * FROM data.competitor_rank_pages(${s.site},${domain},${market},${to},${offset}::integer)
+    ), hits AS MATERIALIZED (
+      SELECT r->>'phrase' AS phrase,h.valid,h.pos,
+        ${candidates ? sql`NULL::jsonb` : sql`r->'stats'`} AS stats
+      FROM pages p CROSS JOIN LATERAL jsonb_array_elements(p.items) r
+      CROSS JOIN LATERAL (
+        SELECT count(*)>0 AS valid,min((item->>'position')::integer)
+          FILTER (WHERE ${parent ? sql`NOT data.rank_is_own(host,${own})` : sql`true`}) AS pos
+        FROM (SELECT item,data.rank_host(item->>'url') AS host
+          FROM jsonb_array_elements(r->'organic') item) urls
+        WHERE data.rank_is_own(host,${domain}) AND item->>'position' IS NOT NULL
+      ) h
+    )
+    SELECT array_agg(id) AS ids,list,day,parts,
+      bool_and(whole) AND NOT EXISTS (SELECT FROM hits WHERE NOT valid OR phrase IS NULL) AS whole,
+      ${
+        candidates
+          ? sql`ARRAY(SELECT c.key FROM unnest(${sql.param(candidates)}::text[]) c(key)
+            WHERE c.key IN (SELECT lower(phrase) FROM hits WHERE pos IS NOT NULL)) AS matches,
+            '[]'::jsonb AS rows`
+          : sql`ARRAY[]::text[] AS matches,
+            (SELECT coalesce(jsonb_agg(jsonb_build_object('phrase',phrase,'own',pos,
+              'volume',stats->'volume','difficulty',stats->'difficulty','intent',stats->'intent')),'[]')
+             FROM hits WHERE pos IS NOT NULL) AS rows`
+      }
+    FROM pages GROUP BY list,day,parts`)
+  return RankBatch.optional().parse(result.rows[0])
+}
+
 // The first and last stored month (YYYY-MM) of a monthly history, or undefined. Only the
 // current name counts, because the next fetch adds its months to that history.
 export async function months(
@@ -424,6 +485,13 @@ export async function entityPage(
 export async function open(tx: Tx, s: Scope, domain: string, surface: string) {
   await tx.execute(sql`SELECT data.domain_open(${s.site},${domain},${surface})`)
 }
+export async function recent(tx: Tx, s: Scope, limit: number | null) {
+  const result = await tx.execute(sql`SELECT domain,last_at FROM data.domain_visit
+    WHERE workspace_id=${s.site} AND organization_id=${s.org} AND user_id=${s.actor}
+    ORDER BY last_at DESC,domain LIMIT ${limit}`)
+  return z.array(z.object({ domain: z.string(), last_at: number })).parse(result.rows)
+}
+
 // First and last own fetch per surface of a domain, from every website of the customer.
 export async function opened(tx: Tx, s: Scope, domain: string) {
   const result =

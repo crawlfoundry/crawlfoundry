@@ -104,6 +104,15 @@ await test('a connection follows its websites and its person', async (suite) => 
   const second = await website(t)
   const both = { sites: [a, second] }
 
+  await suite.test('a closed area gives no website hints', async () => {
+    const program = await server.connect('mcp', { ...both, rights: { audit: ['read'] } })
+    for (const args of [{}, { site: c }, { site: randomUUID() }]) {
+      const reply = await server.call(program, 'keywords_list', args)
+      assert.equal(reply.status, 403)
+      assert.equal(reply.body.error, 'forbidden')
+      assert.doesNotMatch(reply.text, /garten\.example|laden\.example/)
+    }
+  })
   await suite.test('two websites need the name of one', async () => {
     const program = await server.connect('mcp', both)
     const without = await server.call(program, 'keywords_list', {})
@@ -270,9 +279,16 @@ await test('MCP offers the tools of the rights, all at once or few', async (suit
       'runs_get',
       'sites_card',
       'sites_connections',
+      'sites_figures',
+      'sites_my_records',
+      'sites_connection_read',
+      'sites_organization_read',
       'keywords_list',
       'keyword_groups_list',
+      'keywords_site_read',
+      'runs_organization_read',
       'exports_create',
+      'exports_organization_read',
     ])
     assert.equal(await status(server.call(reading, 'keywords_save', { action: 'add' })), 403)
     const few = (await tools(server.rpc(reading, 'tools/list', {}, reading.address + '?tools=compact')))
@@ -326,6 +342,65 @@ await test('MCP offers the tools of the rights, all at once or few', async (suit
   })
 })
 
+await test('REST distinguishes missing authorization, bad input and unknown objects', async () => {
+  await using t = await setup()
+  const { a } = t.fixture
+  await t.admin.query('UPDATE app.workspace SET offline=false WHERE id=$1', [a])
+  await using server = await agentServer(t)
+  const program = await server.connect('api')
+  const site = '/api/v1/sites/' + a
+  for (const path of ['/me', '/sites', '/knowledge/topics'])
+    assert.equal((await server.request('/api/v1' + path)).status, 401, path)
+  assert.equal((await server.request('/api/v1/me', { headers: { cookie: 'owner' } })).status, 401)
+  const path = site + '/audits/imports'
+  assert.equal((await server.request(path, { method: 'POST' })).status, 401)
+  const id = randomUUID()
+  const post = (part: string, value: object) => server.rest(program, 'POST', site + part, value)
+  assert.equal((await post('/audits/' + id + '/cancel', {})).status, 404)
+  assert.equal((await post('/audits/' + id + '/rechecks/preview', { urls: ['/'] })).status, 404)
+  assert.equal(
+    (
+      await post('/ai/lab/' + id + '/preview', {
+        revision: 1,
+        purpose: 'answers',
+        count: 5,
+      })
+    ).status,
+    404,
+  )
+  assert.equal((await server.rest(program, 'GET', site + '/reports/' + id + '/answers')).status, 404)
+  assert.partialDeepStrictEqual((await post('/index/checks', { urls: ['/rosen'] })).body, {
+    error: 'conflict',
+    reason: 'not_connected',
+    retry: 'no',
+  })
+  assert.equal((await server.rest(program, 'GET', site + '/index/pages/1')).status, 404)
+  const imported = await server.rest(program, 'POST', path, {
+    files: [{ path: '/', html: '<!doctype html><title>Garten</title><h1>Garten</h1>' }],
+    requestId: randomUUID(),
+  })
+  assert.partialDeepStrictEqual(imported.body, {
+    error: 'invalid_request',
+    fields: [{ path: 'siteId', issue: 'offline_required' }],
+  })
+  for (const json of [true, false]) {
+    const response = await server.request(path, {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer ' + program.token,
+        ...(json && { 'Content-Type': 'application/json' }),
+      },
+      body: new TextEncoder().encode('{'),
+    })
+    assert.equal(response.status, 400)
+    assert.partialDeepStrictEqual(await response.json(), {
+      fields: [
+        json ? { path: 'body', issue: 'invalid_json' } : { path: 'Content-Type', issue: 'required' },
+      ],
+    })
+  }
+})
+
 await test('the description of the REST API names what the server offers', async () => {
   await using t = await setup()
   await using server = await agentServer(t)
@@ -334,13 +409,36 @@ await test('the description of the REST API names what the server offers', async
   assert.equal(status, 200)
   const doc = body as {
     openapi: string
-    paths: Record<string, Record<string, { operationId: string; responses: object }>>
+    paths: Record<
+      string,
+      Record<string, { operationId: string; requestBody?: object; responses: object }>
+    >
   }
   assert.match(doc.openapi, /^3\.1\./)
   const operations = Object.values(doc.paths).flatMap((path) => Object.values(path))
   const ids = operations.map(({ operationId }) => operationId)
   assert.equal(new Set(ids).size, ids.length)
   assert.ok(ids.includes('keywords.list'))
+  const path = '/api/v1/workspaces/{workspaceId}/tasks/{packageId}/start'
+  const start = doc.paths[path]?.post
+  assert.partialDeepStrictEqual(start, {
+    operationId: 'actions.start_session',
+    security: [{ session: [] }],
+  })
+  assert.match(JSON.stringify(start?.requestBody), /"wallet"/)
+  assert.match(JSON.stringify(start?.responses), /"wallet"/)
+  const refused = await server.rest(
+    program,
+    'POST',
+    `/api/v1/workspaces/${t.fixture.a}/tasks/${randomUUID()}/start`,
+    {
+      key: randomUUID(),
+      maximumCents: 50,
+      wallet: { proof: 'a'.repeat(64), expiresAt: Date.now() + 5000 },
+    },
+  )
+  assert.equal(refused.status, 403)
+  assert.equal(refused.body.reason, 'start_forbidden')
   const anonymous = await server.request('/api/v1/openapi.json')
   assert.equal(anonymous.status, 200)
 })

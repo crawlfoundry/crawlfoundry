@@ -1,6 +1,7 @@
 // Rankings model additions on a real RLS database: one count per keyword and
 // day, topic and volume sums, flags and column filters, host sums with their
 // retention, measuring selections, missing order items and saved views.
+import { trackingExtras } from '../../apps/web/src/rankings-price.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
@@ -548,16 +549,37 @@ await test('rankings model', async (suite) => {
     assert.equal(fresh.maximumCents, preview.maximumCents)
     const shallow = await service.measurePrice(owner, a, { count: 150, depth: 10 })
     assert.ok(shallow.maximumCents < fresh.maximumCents)
+    const singlePrice = await service.measurePrice(owner, a, { count: 1, depth: 10 })
+    const doublePrice = await service.measurePrice(owner, a, { count: 2, depth: 10 })
+    assert.equal(doublePrice.steps?.length, 10)
+    for (const step of doublePrice.steps ?? []) {
+      const first = singlePrice.steps?.find((row) => row.depth === step.depth)
+      assert.ok(first)
+      assert.deepEqual(trackingExtras(singlePrice, doublePrice, step.depth, true), {
+        depthCents: step.maximumCents - doublePrice.maximumCents,
+        secondDeviceCents: step.maximumCents - first.maximumCents,
+      })
+    }
     assert.equal(await code(() => service.measurePrice(reader, a, { count: 1 })), 'forbidden')
     // A person sees every item before new keywords are saved, and what is left to spend: the own
     // limit of the month is below the balance.
     assert.equal(preview.offer, undefined)
+    const limit = {
+      scope: 'organization',
+      period: 'monthly',
+      remainingCents: 5000,
+      canRaise: true,
+      raise: null,
+    }
     assert.deepEqual(fresh.offer, {
       lines: fresh.offer?.lines,
       eurPerUsd: null,
       availableCents: 5000,
+      limit,
       blocked: null,
     })
+    assert.deepEqual(shallow.offer?.limit, limit)
+    for (const quote of quotes.quotes) assert.deepEqual(quote.limit, limit)
     assert.equal(
       fresh.offer?.lines.reduce((sum, line) => sum + (line.cents ?? 0), 0),
       fresh.maximumCents,
@@ -566,7 +588,22 @@ await test('rankings model', async (suite) => {
     await t.admin.query('UPDATE billing.wallet SET balance=0 WHERE organization_id=$1', [org])
     const short = await service.measurePrice(owner, a, { count: 150, depth: 100 })
     assert.equal(short.offer?.blocked, 'balance')
+    assert.deepEqual(short.offer?.limit, limit)
     await t.admin.query('UPDATE billing.wallet SET balance=100000 WHERE organization_id=$1', [org])
+    const monthly = (maximum: number) =>
+      t.admin.query(
+        `UPDATE billing.budget SET maximum=$2
+         WHERE kind='organization' AND subject=$1 AND unit='cents' AND period='monthly'`,
+        [org, maximum],
+      )
+    try {
+      await monthly(2147483647)
+      const unlimited = await service.measurePrice(owner, a, { count: 150, depth: 100 })
+      assert.equal(unlimited.offer?.limit, null)
+      assert.equal(unlimited.offer.availableCents, 100000)
+    } finally {
+      await monthly(5000)
+    }
     await assert.rejects(service.measurePrice(owner, a, {}), /Either a selection or a count/)
     const flagged = await service.measureQuotes(owner, a, {
       selection: { query: { period, filter: {}, flag: 'any', baseline: 'previous', sort: 'phrase' } },
@@ -706,4 +743,45 @@ await test('rankings model', async (suite) => {
     const removed = await service.removeView(owner, a, { area: 'rankings', id: view.id })
     assert.equal(removed.items.length, 49)
   })
+})
+
+await test('the ranking price and order cover only phrases without search commands', async () => {
+  await using t = await setup()
+  const { owner, a } = t.fixture
+  const service = rankingService(t.app, exampleRates())
+  const { ids } = await importKeywords(
+    t.app,
+    owner,
+    a,
+    keywords([
+      { phrase: 'Rosen', topic: null },
+      { phrase: '"rosen" -gelb site:x.de', topic: null },
+    ]),
+  )
+  assert.equal(ids.length, 2)
+  const single = await service.measurePrice(owner, a, { selection: { ids: [ids[0]!] } })
+  const mixed = await service.measurePrice(owner, a, { selection: { ids } })
+  const batch = await service.measureQuotes(owner, a, { selection: { ids } })
+  const added = await service.measurePrice(owner, a, {
+    count: ids.length,
+    candidates: { kind: 'ids', ids },
+  })
+  const rejected = await service.measurePrice(owner, a, {
+    count: 1,
+    candidates: { kind: 'ids', ids: [ids[1]!] },
+  })
+  assert.equal(rejected.keywords, 0)
+  assert.equal(rejected.maximumCents, 0)
+  assert.equal(rejected.offer, undefined)
+  assert.equal(added.unsuited, 1)
+  assert.equal(added.maximumCents, single.maximumCents)
+  assert.equal(mixed.unsuited, 1)
+  assert.equal(mixed.keywords, 1)
+  assert.equal(mixed.maximumCents, single.maximumCents)
+  assert.equal(batch.maximumCents, single.maximumCents)
+  assert.equal(batch.unsuited, 1)
+  assert.deepEqual(
+    batch.quotes.flatMap((q) => q.items.map((row) => row.id)),
+    [ids[0]],
+  )
 })

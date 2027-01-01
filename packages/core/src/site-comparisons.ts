@@ -18,6 +18,7 @@ import { workspaceCommand, workspaceQuery } from './access.ts'
 import { trafficOf } from './audit-traffic.ts'
 import { today } from './domain-insights.ts'
 import { Fault, noCrawler } from './fault.ts'
+import { withinPageBudget } from './page-parser.ts'
 import { mayPass, openPage, refusal } from './link-checks.ts'
 import { moduleQuery } from './modules.ts'
 import { bareHost } from './own-address.ts'
@@ -167,7 +168,7 @@ export async function startSiteComparison(
 type Reply = Extract<Awaited<ReturnType<FetchPage>>, { ok: true }>
 // Counts of one page and the rules of the audit it breaks, with the links of its own website.
 export function comparedPage(reply: Reply, origin: string) {
-  const { facts, links } = analyze(reply.html, origin, reply.path, reply.robots)
+  const { facts, links } = analyze(reply.html, origin, reply.path, { robots: reply.robots })
   const { technical: t, content, structured } = facts
   const ms = reply.response?.ttfb ?? reply.elapsed ?? null
   if (t && ms !== null) t.response = reply.response ?? { ttfb: ms, transferred: 0 }
@@ -206,11 +207,11 @@ export async function readComparedPage(
     ...{ organizationId: ticket.organizationId, workspaceId: ticket.workspaceId },
   })
   const refused = refusal(reply)
-  const page = !refused && reply.ok ? comparedPage(reply, origin) : null
+  const page = !refused && reply.ok ? withinPageBudget(() => comparedPage(reply, origin)) : null
   const found: store.ComparedFinding =
     page && !page.empty
       ? { reason: null, status: 200, facts: page.facts }
-      : { ...(refused ?? { reason: 'unsupported', status: 200 }), facts: null }
+      : { ...(refused ?? { reason: page ? 'unsupported' : 'oversize', status: 200 }), facts: null }
   if (ticket.home && page && !page.empty)
     found.links = page.links.slice(0, 3 * comparedPages).map((path) => origin + path)
   await store.finish(db, ticket, found, mayPass(found), at)

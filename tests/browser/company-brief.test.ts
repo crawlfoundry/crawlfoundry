@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
+import { readiness } from './agent-readiness.ts'
 import { build } from 'esbuild'
 import { AxeBuilder } from '@axe-core/playwright'
 import {
@@ -11,8 +12,10 @@ import {
   WriteCompanyBrief,
 } from '@crawlfoundry/contracts/company'
 import { AgentsView, ConfigureAgent } from '@crawlfoundry/contracts/agents'
+import { starterCommand } from '@crawlfoundry/contracts/computer'
 import { Order } from '@crawlfoundry/contracts/orders'
 import { verifyLayout } from './checks.ts'
+import { expectInvalidResponse } from './browser.ts'
 import { withComponent } from './component-page.ts'
 
 const [workspaceId, organizationId, analysis] = Array.from({ length: 3 }, () => randomUUID()) as [
@@ -36,7 +39,7 @@ const component = `
       modules:['knowledge','agents'],operations:[],latest:latest?{}:null}
     const feed={getSnapshot:()=>snapshot,refresh:()=>void cache.invalidateQueries({queryKey:['feature']}),restart:()=>{window.restarted=true}}
     return <PageContext.Provider value={{data:{identity:{session:window.session},sites:[site]},site,generation:1,locale,path:'/action',search:{},
-      t:translator(locale),feed,client:workspaceApi('test',site),openSite:()=>{window.left=true}}}>
+      t:translator(locale),feed,client:workspaceApi('test',site),openSite:()=>{window.left=true},go:()=>{window.left=true},href:()=>'/action'}}>
       <main id="main">{orders?<OrderRows rows={orders}/>:<AgentSetup/>}</main>
     </PageContext.Provider>
   }
@@ -62,7 +65,11 @@ const offer = {
 
 await test('the text about the company fills itself and starting the team confirms it once', async () => {
   const css = await build({
-    entryPoints: ['packages/ui/src/theme.css', 'apps/web/src/agents.css'].map((p) => resolve(p)),
+    entryPoints: [
+      'packages/ui/src/theme.css',
+      'apps/web/src/agents.css',
+      'apps/web/src/ai-connect.css',
+    ].map((p) => resolve(p)),
     bundle: true,
     write: false,
     outdir: 'out',
@@ -78,10 +85,14 @@ await test('the text about the company fills itself and starting the team confir
       paid: null as CompanyBrief['paid'],
       // Held back until the test lets it go.
       wait: undefined as Promise<void> | undefined,
+      reading: undefined as Promise<void> | undefined,
       profile: null as { id: string; version: number; updatedAt: number } | null,
       refuse: false,
       refuseTeam: false,
       broken: false,
+      // The own AI of the person, and why it cannot write.
+      ai: null as null | 'ready' | 'limit',
+      wallet: false,
     }
     let state = { ...fresh }
     let written: WriteCompanyBrief[] = []
@@ -99,12 +110,45 @@ await test('the text about the company fills itself and starting the team confir
           contentType: 'text/html',
           body: '<!doctype html><html lang="de"><title>Agenten einrichten</title><meta name="viewport" content="width=device-width"><body><div id="root"></div>',
         })
-      if (state.broken && path.includes('/company/brief'))
-        return json({ text: 5, offer: { maximumCents: 'viel' } })
-      if (path.endsWith('/company/brief'))
-        return json(
-          CompanyBrief.parse({ workspaceId, text: state.text, paid: state.paid, offer: state.offer }),
-        )
+      if (path.endsWith('/documents/read-source')) {
+        const { name, base64 } = body()
+        assert.equal(base64, Buffer.from('Beispiel').toString('base64'))
+        await state.reading
+        return json({ title: 'Preise', origin: name, content: 'Versand ab 5 Euro.' })
+      }
+      if (path.endsWith('/account/starter'))
+        return json({
+          enabled: true,
+          reopenCommand: starterCommand(new URL(request.url()).origin),
+          device: null,
+          orders: [],
+          failures: [],
+        })
+      if (path.endsWith('/ai-payer')) {
+        const reason = state.ai === 'ready' ? null : (state.ai ?? 'disconnected')
+        const payer = state.ai
+          ? { way: 'claude_computer', provider: 'Claude', ready: !reason, reason }
+          : { way: 'own_key', provider: 'OpenRouter', ready: true, reason: null }
+        return json({
+          ...{ preferred: null, models: [], wallet: state.wallet, chat: payer, text: payer },
+          ways: ['chatgpt_plan', 'claude_computer', 'gemini_key'].map((way) => ({
+            ...{ way, model: null, next: 'none', connected: !!state.ai && way === 'claude_computer' },
+            ...(state.ai && way === 'claude_computer'
+              ? { state: reason ? 'unavailable' : 'ready', reason }
+              : { state: 'disconnected', reason: 'disconnected' }),
+          })),
+        })
+      }
+      if (path.endsWith('/company/brief')) {
+        const { text, paid } = state
+        const { payWith } = body()
+        const offer = state.ai === 'limit' && !payWith ? null : state.offer
+        const brief = CompanyBrief.parse({ workspaceId, text, paid, offer })
+        if (!state.broken) return json(brief)
+        // Only the first read fails. Starting the team fetches the brief again.
+        state.broken = false
+        return json({ ...brief, text: 5, offer: { ...offer, maximumCents: 'viel', stored: null } })
+      }
       if (path.endsWith('/company/brief/text')) {
         written.push(WriteCompanyBrief.parse(body()))
         await state.wait
@@ -137,12 +181,7 @@ await test('the text about the company fills itself and starting the team confir
           analysis: null,
           outdated: [],
         })
-      if (path.endsWith('/agents/readiness'))
-        return json({
-          organizationId,
-          source: { kind: 'own_key', options: [{ kind: 'own_key', ready: true, blockedBy: [] }] },
-          place: { kind: 'crawlfoundry', blockedBy: [] },
-        })
+      if (path.endsWith('/agents/readiness')) return json(readiness(organizationId))
       if (path.endsWith('/agent-models'))
         return state.models
           ? json({
@@ -199,7 +238,7 @@ await test('the text about the company fills itself and starting the team confir
             agents: [],
           }),
         )
-      if (path.endsWith('/work-packages')) return json({ workspaceId, packages: [] })
+      if (path.endsWith('/work-packages')) return json({ workspaceId, revision: 1, packages: [] })
       if (path.endsWith('/start'))
         return json({ agentId: analysis, plannedAt: null, maximumCents: 40, availableCents: 2500 })
       if (path.endsWith('/documents/save')) {
@@ -384,13 +423,16 @@ await test('the text about the company fills itself and starting the team confir
     assert.equal(confirmed[0]?.text, 'Wir reparieren Räder.')
 
     // An answer nobody expects is the same as too little. The team still starts.
-    await show({ broken: true })
-    await button('Text').waitFor()
+    await expectInvalidResponse(page, /"endpoint":"brief".*invalid_type/, async () => {
+      await show({ broken: true, offer: { ...offer, stored: false, automatic: false } })
+      await button('Text').waitFor()
+    })
     assert.ok(await button('Team starten').isEnabled())
     await screens('broken')
     await button('Team starten').click()
     await dialog.getByText('Firmenprofil', { exact: true }).waitFor()
     assert.deepEqual([confirmed.length, agents.length, analyses], [0, 5, 1])
+    assert.equal(written.length, 0)
 
     // A document stays a document and also fills the empty text.
     await show({ result: { status: 'little' } })
@@ -410,6 +452,57 @@ await test('the text about the company fills itself and starting the team confir
     await gone()
     assert.equal(notes.length, 1)
     assert.equal(confirmed[0]?.text, summary)
+
+    // Reading a file does not itself buy a summary.
+    for (const name of ['Preise.pdf', 'Preise.docx']) {
+      await show({ offer: { ...offer, stored: false, automatic: false } })
+      await button('Unterlage').click()
+      const input = main.locator('input[type=file]')
+      assert.match((await input.getAttribute('accept')) ?? '', /\.pdf,\.docx/)
+      await input.setInputFiles({
+        name,
+        mimeType: 'application/octet-stream',
+        buffer: Buffer.from('Beispiel'),
+      })
+      await says(name)
+      assert.equal(written.length, 0)
+      await button('Infos holen').click()
+      await field.waitFor()
+      assert.deepEqual(written[0]?.source, { kind: 'document', text: 'Versand ab 5 Euro.' })
+    }
+
+    const upload = (name: string, text = 'Beispiel') =>
+      main
+        .locator('input[type=file]')
+        .setInputFiles({ name, mimeType: 'application/octet-stream', buffer: Buffer.from(text) })
+    // A document removed while the next one is read stays removed.
+    await show({ offer: { ...offer, stored: false, automatic: false } })
+    await button('Unterlage').click()
+    await upload('Alt.pdf')
+    await says('Alt.pdf')
+    const reading = Promise.withResolvers<void>()
+    state.reading = reading.promise
+    await upload('Neu.pdf')
+    await button('Alt.pdf entfernen').click()
+    await main.getByText('Alt.pdf').waitFor({ state: 'detached' })
+    reading.resolve()
+    await says('Neu.pdf')
+    assert.equal(await main.getByText('Alt.pdf').count(), 0)
+
+    // Words typed while a document is summarized stay, and its summary joins them.
+    await show({ result: { status: 'little' } })
+    await button('Unterlage').click()
+    const summing = Promise.withResolvers<void>()
+    Object.assign(state, { wait: summing.promise, result: { status: 'ready', text: summary } })
+    // The limit of a document falls into the middle of an emoji.
+    await upload('lang.md', 'a'.repeat(11_999) + '🌿 und mehr')
+    await says('lang.md')
+    await button('Text').click()
+    await main.getByLabel('Was macht deine Firma?').pressSequentially('Wir verleihen auch Räder.')
+    summing.resolve()
+    await field.waitFor()
+    assert.equal(await field.inputValue(), 'Wir verleihen auch Räder.\n\n' + summary)
+    assert.deepEqual(written.at(-1)?.source, { kind: 'document', text: 'a'.repeat(11_999) })
 
     // A dearer call waits for a click and names its price first.
     await show({ offer: { ...offer, maximumCents: 7, automatic: false } })
@@ -443,6 +536,17 @@ await test('the text about the company fills itself and starting the team confir
     assert.ok(await button('Team starten').isEnabled())
     await screens('cloud-short')
     assert.equal(written.length, 0)
+
+    // The own AI is used up. Nothing else steps in, until somebody asks for the balance.
+    await show({ ai: 'limit', wallet: true, offer: { ...cloud, balance: 'enough' } })
+    await says('Kontingent aufgebraucht')
+    assert.equal(await main.getByRole('button', { name: 'Infos holen' }).count(), 0)
+    await screens('own-ai')
+    await button('Mit Guthaben').click()
+    await says('Höchstens 0,04 €')
+    assert.equal(written.length, 0)
+    await button('Doch mit Claude').click()
+    await says('Kontingent aufgebraucht')
 
     // Without a model nothing is read before the start.
     await show({ models: false, offer: null })

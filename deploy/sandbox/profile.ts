@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { Installation } from '../config.ts'
+import { ComputerPackage } from '../manifest.ts'
 
 // Validate the effective Compose model, including the merged overlays, before
 // replacing any service. Only the broker gets the repository credential.
@@ -51,6 +52,14 @@ export function checkLabProfile(json: string, repository: boolean, installation?
       CF_DB_HOST: z.literal('postgres'),
       CF_EPOCH: z.uuid(),
       CF_TASK: z.literal('agent'),
+      CF_COMPUTER_PACKAGE: z.union([z.literal(''), ComputerPackage]).optional(),
+      CF_COMPUTER_SUBSCRIPTION: z.enum(['0', '1']).optional(),
+      CF_AGENT_SLOTS: installation
+        ? z.literal(String(installation.agentSlots ?? 2))
+        : z
+            .string()
+            .regex(/^[1-8]$/)
+            .optional(),
       CF_SERVICE_MODE: z.literal('selfhost'),
       CF_AGENT_KEY_MODE: z.literal('isolated'),
       CF_AGENT_SANDBOX: z.literal('firecracker'),

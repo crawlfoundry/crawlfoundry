@@ -5,6 +5,7 @@ import {
   type FeatureHosts,
   type SerpFeatures,
 } from '@crawlfoundry/contracts/keywords'
+import { googleRedirect } from './dataforseo-products.ts'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 
 const kinds = { ai: 'ai_overview', snippet: 'featured_snippet', local: 'local_pack' } as const
@@ -25,6 +26,7 @@ function host(value: unknown) {
   const name = WebsiteDomain.safeParse(domain).data
   if (domain != null && !name) return
   if (url == null) return name
+  if (googleRedirect(url)) return
   if (
     typeof url !== 'string' ||
     url.length > 8192 ||

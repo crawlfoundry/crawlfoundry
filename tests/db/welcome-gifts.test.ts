@@ -9,6 +9,7 @@ import { seed, welcomeGifts } from '@crawlfoundry/database/testing'
 import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { testDatabase } from '../../tools/test-database.ts'
 import { setup, type TestSystem } from '../setup.ts'
+import { preparePayments } from './payment-setup.ts'
 
 async function actor(t: TestSystem, who = t.fixture.owner, team = t.fixture.org) {
   const info = await t.app.read(who, (tx) => organizations.info(tx, team))
@@ -51,6 +52,29 @@ await test('one place funds both stages across teams and survives a pause', asyn
   assert.equal((await gifts.status()).status, 'off')
   assert.equal((await gifts.status()).committedCents, 1000)
   assert.equal((await t.admin.query("SELECT FROM billing.ledger_event WHERE kind='gift'")).rowCount, 1)
+})
+
+await test('a failed Polar refund restores the original bonus once', async () => {
+  await using t = await setup()
+  await using x = await preparePayments(t)
+  const gifts = welcomeGifts(t.admin, t.app)
+  await gifts.configure(1000, 1000, 1000, true)
+  const who = await actor(t)
+  const token = await gifts.review(x.org, who.subject, 'allow')
+  assert.equal(await gifts.claim(who, x.org, token, true), 'claimed')
+  const polar = { id: randomUUID(), provider: 'polar', reference: 'org-bonus' }
+  await x.save(polar.id, 0, 'polar', 'test', polar.reference, 'polar')
+  await x.enable(polar.id)
+  const p = x.purchase(polar, await x.order(polar.id, 1000), { net: 1000, tax: 190 })
+  assert.equal(await p.pay(), 'applied')
+  assert.equal((await x.state()).giftCents, 1000)
+  assert.equal(await p.refund(119, 100, undefined, 'partial'), 'applied')
+  assert.equal((await x.state()).giftCents, 500)
+  assert.equal((await gifts.status()).committedCents, 1000)
+  assert.equal(await p.failed('partial'), 'applied')
+  await p.failed('partial')
+  assert.equal((await x.state()).giftCents, 1000)
+  assert.equal((await gifts.status()).committedCents, 1000)
 })
 
 await test('verified email, manual review, attempt limit and permanent person binding', async () => {

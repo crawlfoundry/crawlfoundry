@@ -123,11 +123,12 @@ async function listings({ admin, app, owner, site }: Prepared) {
   ] as const)
     await admin.query(
       `INSERT INTO data.business_review(workspace_id,business_id,measure_id,digest,written_at,rating,body,language,
-         photos,answer,answered_at)
-       VALUES($1,$2,$3,$4,$5,$6,$7,'de',0,$8,$9)`,
+         photos,answer,answered_at,id)
+       VALUES($1,$2,$3,$4,$5,$6,$7,'de',0,$8,$9,$10)`,
       [
         ...[site, sample.business, spare, randomBytes(32), Date.now() - stars * day],
         ...[stars, text, answer, answer && Date.now() - day],
+        stars === 2 ? profileSample.review : randomUUID(),
       ],
     )
   await trashService(app).put(owner, site, { kind: 'local.reading', items: [deleted] })

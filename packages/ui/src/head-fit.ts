@@ -1,9 +1,11 @@
-// The room of a page head. Its order is fixed: title, tabs, actions. Without room the
-// period folds into its select first (PeriodPicker), then tabs fold behind "More"
-// (MoreTabs), and only a row too short for that button moves the tabs below.
+// The room of a page head. Its one row holds what changes the view on the left (tabs, else a
+// filter or the period) and the tools on the right. Without room the period folds into its
+// select first (PeriodPicker), then tabs fold behind "More" (MoreTabs), then icons move behind
+// "…" from the last to the first, and at the very end the main button gives up its words.
+// Without the side bar the tabs have a row of their own above the tools.
 
 // What the tabs need at least: the button that holds them.
-export const leastTabs = 96
+const leastTabs = 96
 export const widthOf = (part: Element | Range) => part.getBoundingClientRect().width
 export const gapOf = (part: Element) => parseFloat(getComputedStyle(part).columnGap) || 0
 // Every tab keeps its width in the row, also while it waits behind "More".
@@ -13,70 +15,90 @@ export const tabsWidth = (nav: Element) => {
   const gap = gapOf(nav)
   return tabParts(nav).reduce((sum, part) => sum + widthOf(part) + gap, -gap)
 }
-// What stands in the row of the actions. A control that only keeps its place (HeadRoom) has no
-// box of its own, an open window of a button takes no room.
-export const headParts = (row: Element): Element[] =>
+// What stands in the row. Groups and controls that only keep their place (HeadRoom) have no box
+// of their own. A window, a menu and an announcement take no room.
+const headParts = (row: Element): Element[] =>
   [...row.children].flatMap((child) =>
-    child.matches('.head-room') ? headParts(child) : child.matches('dialog') ? [] : [child],
+    child.matches('.head-part, .head-room')
+      ? getComputedStyle(child).display === 'none'
+        ? []
+        : headParts(child)
+      : child.matches('dialog, [popover], .sr, .page-more')
+        ? []
+        : [child],
   )
-// A small tool of the head keeps close to its neighbors with negative margins.
 export const takenBy = (part: Element) => {
   const { marginLeft, marginRight } = getComputedStyle(part)
   return widthOf(part) + (parseFloat(marginLeft) || 0) + (parseFloat(marginRight) || 0)
 }
-// Title and lead with the gaps behind them.
-export const titleWidth = (bar: Element) => {
-  const text = document.createRange()
-  const title = bar.querySelector(':scope > h1')
-  if (title) text.selectNodeContents(title)
-  const lead = bar.querySelector(':scope > .page-lead')
-  const gap = gapOf(bar)
-  return (lead ? takenBy(lead) + gap : 0) + (title ? widthOf(text) + gap : 0)
-}
-// Without the side bar the tabs always have a row of their own below the title, so they
-// stand still whatever a tab or a state of the area brings into the head.
+// Without the side bar the tabs always have a row of their own, so they stand still whatever a
+// tab or a state of the area brings into the head.
 export const stacked = () => matchMedia('(max-width: 1023px)').matches
 
-// Picks the first layout in which nothing in the head is cut. The title stays in every one.
-export function fitHead(bar: HTMLElement) {
-  const tabs = bar.querySelector(':scope > .tabs')
-  if (stacked()) return stackHead(bar)
-  for (const fit of ['full', 'wrap']) {
-    bar.dataset.fit = fit
-    const cut = [bar, ...bar.children].some(
-      (part) => part !== tabs && part.scrollWidth > part.clientWidth + 1,
-    )
-    if (!cut && !(tabs && tabs.clientWidth < leastTabs)) return
-  }
+const leftOf = (bar: Element) => bar.querySelector(':scope > .page-left')
+const toolsOf = (bar: Element) => bar.querySelector<HTMLElement>(':scope > .page-actions')
+// The parts of a group with the room they want, also those that wait behind "…".
+function wanted(group: HTMLElement | Element | null) {
+  if (!group) return []
+  group.toggleAttribute('data-whole', true)
+  const parts = headParts(group).map((part) => ({ part, width: takenBy(part) }))
+  group.toggleAttribute('data-whole', false)
+  return parts
+}
+const sumOf = (parts: { width: number }[], gap: number) =>
+  parts.length ? parts.reduce((sum, { width }) => sum + width + gap, -gap) : 0
+
+// Everything of the row but the tabs, without the one control that asks. The answer must not
+// depend on the form that control has right now, or it would change its form without end.
+export function rowWidth(bar: Element, own: Element) {
+  const groups = [leftOf(bar), toolsOf(bar)].flatMap((group) => {
+    const parts = wanted(group).map(({ part, width }) => ({
+      width: part === own ? 0 : part.contains(own) ? width - widthOf(own) : width,
+    }))
+    return group && parts.length ? [sumOf(parts, gapOf(group))] : []
+  })
+  return groups.reduce((sum, width) => sum + width, gapOf(bar) * Math.max(0, groups.length - 1))
 }
 
-// An icon button, also one whose words are hidden for lack of room.
-const iconWidth = 48
-// The title shares its row with all actions, else with the icons and the main button, which is
-// the last one, else with the icons alone. What finds no room there follows below the tabs.
-function stackHead(bar: HTMLElement) {
-  const actions = bar.querySelector(':scope > .page-actions')
-  const parts = actions ? headParts(actions) : []
-  // Beside the title every part has its own width.
-  bar.dataset.fit = 'stack'
-  for (const part of parts) part.removeAttribute('data-below')
-  const gap = gapOf(bar)
-  const rows = parts.map((part) => ({
-    part,
-    width: takenBy(part) + gap,
-    icon: widthOf(part) <= iconWidth,
-  }))
-  // The title brings the gap in front of the first part.
-  let room = bar.clientWidth + gap - titleWidth(bar)
-  const taken = (some: typeof rows) => some.reduce((sum, { width }) => sum + width, 0)
-  const last = parts.at(-1)
-  const main = last?.matches('.btn, :has(> .btn)') ? last : undefined
-  const few = rows.filter(({ icon, part }) => icon || part === main)
-  const beside = [rows, few].find((some) => taken(some) <= room)
-  // Icons without room leave from the left, so the last one keeps its place.
-  for (const row of rows.toReversed()) {
-    const fits = beside ? beside.includes(row) : row.icon && row.width <= room
-    if (!beside && row.icon) room = fits ? room - row.width : 0
-    row.part.toggleAttribute('data-below', !fits)
+// Hides what finds no room. Nothing in the head is cut and no row grows.
+export function fitHead(bar: HTMLElement) {
+  if (!bar.clientWidth) return
+  bar.dataset.fit = stacked() ? 'stack' : 'row'
+  const row = toolsOf(bar)
+  // While the hidden ones are open they are no part of the row.
+  if (!row || row.dataset.open === 'true') return
+  const gap = gapOf(row)
+  let shown = wanted(row)
+  const tabs = bar.querySelector(':scope > .tabs')
+  const left = leftOf(bar)
+  const view = left ? sumOf(wanted(left), gapOf(left)) : 0
+  const beside = view && view + gapOf(bar)
+  // On a phone the tools take a row of their own when the filter leaves too little.
+  const own = stacked() && sumOf(shown, gap) > bar.clientWidth - beside
+  const room =
+    bar.clientWidth +
+    1 -
+    (own ? 0 : beside) -
+    (tabs && !stacked() ? Math.min(leastTabs, tabsWidth(tabs)) + gapOf(bar) : 0)
+  // A place that is only kept free goes first, then the last icon.
+  const kept = ({ part }: { part: Element }) => !!part.closest('.head-room[data-on="false"]')
+  const tools = shown.filter(({ part }) => part.closest('[data-part="tools"]'))
+  const leaving = [...tools.filter(kept), ...tools.filter((tool) => !kept(tool)).reverse()]
+  const over = new Set<Element>()
+  let places = 0
+  // The button "…" is as wide as every icon.
+  const icon = parseFloat(getComputedStyle(row).getPropertyValue('--control-height')) + gap
+  const more = () => (places ? icon : 0)
+  while (leaving.length && sumOf(shown, gap) + more() > room) {
+    const last = leaving.shift()
+    if (!last) break
+    over.add(last.part)
+    if (!kept(last) && last.part instanceof HTMLElement)
+      last.part.style.setProperty('--at', String(places++))
+    shown = shown.filter((entry) => entry !== last)
   }
+  for (const { part } of tools) part.toggleAttribute('data-over', over.has(part))
+  row.toggleAttribute('data-more', places > 0)
+  row.style.setProperty('--places', String(places))
+  row.toggleAttribute('data-dense', sumOf(shown, gap) + more() > room)
 }

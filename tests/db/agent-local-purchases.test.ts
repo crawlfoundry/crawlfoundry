@@ -1,12 +1,16 @@
 // Programs measure local rankings and find businesses, from a simulated supplier.
 // Nothing leaves the computer.
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
+import { Cents, WorkspaceId } from '@crawlfoundry/contracts/access'
+import { connectionBudgets } from '@crawlfoundry/core'
+import { Grid, SavedGrid } from '@crawlfoundry/contracts/agent/local'
+import { Purchase, PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
 import { Purchases } from '@crawlfoundry/contracts/agent/sites'
 import type { Program, Reply } from '../agent.ts'
 import { purchaseCases } from '../purchase-cases.ts'
-import { buying, shareable, type Buying } from '../purchases.ts'
+import { buying, shareable, type Buying, samePendingOrder } from '../purchases.ts'
 import { rateScope } from '../../packages/core/src/keyword-quote.ts'
 import { at, day, hosted, minute, morning, selfhost } from './area-run-fixture.ts'
 import { businessSearch, followed } from './maps-run-fixture.ts'
@@ -32,7 +36,7 @@ async function shopOf(resources: AsyncDisposableStack) {
     ...{ app, worker, admin, fixture, options: { origin, cloudCard } },
     source: () => assert.fail('No keyword order here'),
   })
-  const work = (passes = 4) => at(morning, cloud.setClock, () => cloud.tick(passes))
+  const work = (passes = 4, now = morning) => at(now, cloud.setClock, () => cloud.tick(passes))
   // Runs start on the simulated day, so only there somebody reads them.
   const later = (step: () => Promise<unknown>) => at(morning + minute, cloud.setClock, step)
   return { ...t, supplier: cloud.supplier, work, later }
@@ -56,6 +60,454 @@ async function expense({ server, admin }: Buying, program: Program, id: string) 
   })
   return item
 }
+
+await test('a single measurement has no schedule to approve', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await shopOf(resources)
+  const program = await t.server.connect('mcp')
+  const { id, version } = t.data(
+    SavedGrid,
+    await t.server.call(program, 'local_save', {
+      action: 'grid_add',
+      location: 'Hamburg',
+      grid: 'ring9',
+      center: spot(0),
+      keywords: ['garden'],
+    }),
+  )
+  const reply = await t.server.call(program, 'local_preview', {
+    action: 'schedule',
+    gridId: id,
+    version,
+  })
+  assert.partialDeepStrictEqual(reply.body, {
+    error: 'conflict',
+    reason: 'grid_single',
+    retry: 'no',
+  })
+})
+
+await test('local schedules pay only for remaining runs under a current approval', async (suite) => {
+  await using resources = new AsyncDisposableStack()
+  const t = await shopOf(resources)
+  const { a, owner, other, foreignOrg, c, customerC } = t.fixture
+  const program = await t.server.connect('mcp')
+  const api = await t.server.connect('api')
+  const firstAt = new Date(morning).toISOString()
+  const draft = t.data(
+    SavedGrid,
+    await t.server.call(program, 'local_save', {
+      action: 'grid_add',
+      location: 'Hamburg',
+      grid: 'ring9',
+      center: spot(0),
+      keywords: ['garden'],
+      cadence: 'weekly',
+      maximumRuns: 3,
+      firstAt,
+    }),
+  )
+  const gridId = draft.id
+  const path = `/local/grids/${gridId}/preview`
+  const read = async (who = program) =>
+    t.data(Grid, await t.server.call(who, 'local_get', { view: 'grid', gridId }))
+  const price = async (resume = false) =>
+    t.data(
+      PurchasePreview,
+      await t.server.call(program, 'local_preview', {
+        action: 'schedule',
+        gridId,
+        version: (await read()).version,
+        resume,
+      }),
+    )
+  const pause = async () => {
+    const reply = await t.server.call(program, 'schedules_save', {
+      action: 'set_state',
+      scheduleIds: [gridId],
+      state: 'paused',
+    })
+    assert.partialDeepStrictEqual(
+      reply.body.data,
+      { items: [{ id: gridId, result: 'done', state: 'paused' }] },
+      reply.text,
+    )
+  }
+  await suite.test('a foreign organization and a reader cannot request a price', async () => {
+    const foreign = await t.server.connect('api', {
+      organization: foreignOrg,
+      person: other,
+      sites: [c],
+      customer: customerC,
+    })
+    const reader = await t.server.connect('api', { rights: { sites: ['read'], local: ['read'] } })
+    const body = { version: draft.version }
+    assert.deepEqual(refused(await t.send(foreign, path, body, c)), [404, 'not_found'])
+    assert.deepEqual(refused(await t.send(reader, path, body)), [403, 'forbidden'])
+  })
+  await suite.test('a price is tied to the draft version and the connection', async () => {
+    await t.agree(program)
+    const preview = await price()
+    assert.partialDeepStrictEqual(preview, {
+      state: 'ready',
+      kind: 'local.schedule',
+      items: [{ item: 'grid_point', quantity: 27 }],
+      schedule: { grid: { id: gridId, firstAt, maximumRuns: 3, runs: 3, cadence: 'weekly' } },
+    })
+    assert.equal(preview.maximumCents, 3 * (preview.schedule?.perRunCents ?? assert.fail()))
+    assert.equal(preview.schedule?.totalCents, preview.maximumCents)
+    assert.equal(preview.schedule?.perMonthCents, preview.maximumCents)
+    assert.equal(preview.schedule?.grid?.perRunUsd, null)
+    assert.equal((await read()).state, 'draft')
+    const invalid = await t.server.call(program, 'local_save', {
+      action: 'grid_change',
+      gridId,
+      version: draft.version,
+      firstAt: new Date(Date.now() + 91 * day).toISOString(),
+    })
+    assert.deepEqual(issues(invalid), [['firstAt', 'too_big']])
+    assert.deepEqual(refused(await t.send(api, '/purchases', { previewId: preview.previewId })), [
+      404,
+      'not_found',
+    ])
+    const changed = t.data(
+      SavedGrid,
+      await t.server.call(program, 'local_save', {
+        action: 'grid_change',
+        gridId,
+        version: draft.version,
+        cadence: 'daily',
+        firstAt,
+      }),
+    )
+    assert.equal(changed.state, 'draft')
+    assert.deepEqual(
+      refused(await t.server.call(program, 'purchases_confirm', { previewId: preview.previewId })),
+      [409, 'conflict'],
+    )
+    assert.equal((await read()).state, 'draft')
+    assert.equal(t.supplier.posts, 0)
+  })
+  await suite.test(
+    'approval reserves the series once, pause needs no purchase, resume buys only what remains',
+    async () => {
+      const preview = await price()
+      const bought = await t.confirm(program, preview.previewId)
+      assert.partialDeepStrictEqual(bought, {
+        state: 'accepted',
+        scheduleId: gridId,
+        budget: { totalLeftCents: 6000 - preview.maximumCents },
+      })
+      assert.deepEqual(await t.confirm(program, preview.previewId), bought)
+      const reader = await t.server.connect('mcp', { rights: { sites: ['read'], local: ['read'] } })
+      assert.partialDeepStrictEqual(await read(reader), {
+        state: 'active',
+        approvedPerRunCents: null,
+        approvedTotalCents: null,
+      })
+      await t.work()
+      assert.equal((await read()).runs, 1)
+      assert.ok(t.supplier.posts > 0)
+      await pause()
+      const remaining = await price(true)
+      assert.equal(remaining.schedule?.grid?.runs, 2)
+      assert.equal(remaining.maximumCents, 2 * (preview.schedule?.perRunCents ?? assert.fail()))
+      assert.equal((await t.confirm(program, remaining.previewId)).scheduleId, gridId)
+      const sent = t.supplier.posts
+      await t.setBudget(program, 'end')
+      await t.work()
+      assert.equal(t.supplier.posts, sent)
+      assert.equal((await read()).runs, 1)
+    },
+  )
+  await suite.test(
+    'the REST request waits for a person and revocation also stops an approved schedule',
+    async () => {
+      const current = await read()
+      const changed = t.data(
+        SavedGrid,
+        await t.server.call(program, 'local_save', {
+          action: 'grid_change',
+          gridId,
+          version: current.version,
+          firstAt,
+          maximumRuns: 4,
+        }),
+      )
+      await t.agree(api, { groups: ['local'] })
+      const offer = t.data(PurchasePreview, await t.send(api, path, { version: changed.version }))
+      assert.equal(offer.reason, 'not_included')
+      assert.equal(offer.state, 'needs_approval')
+      const question = await t.confirm(api, offer.previewId)
+      const number = question.approval?.number ?? assert.fail()
+      assert.equal((await read()).state, 'draft')
+      await assert.rejects(t.people.approval(t.fixture.reader, a, number), { code: 'not_found' })
+      const { offerId, preview } = await t.people.price(owner, a, number)
+      assert.equal(preview.schedule?.grid?.runs, 3)
+      await t.people.approve(owner, a, number, {
+        offerId: offerId ?? assert.fail(),
+        maximumCents: preview.maximumCents,
+        supplierUsd: preview.supplierUsd,
+        confirmed: true,
+      })
+      assert.equal((await read()).state, 'active')
+      const sent = t.supplier.posts
+      await t.server.end(api)
+      await t.work()
+      assert.equal(t.supplier.posts, sent)
+      assert.partialDeepStrictEqual(await read(), { state: 'blocked', reason: 'permission', runs: 1 })
+    },
+  )
+})
+
+async function dailyGrid(t: Buying, program: Program) {
+  const call = (name: string, input: object) =>
+    t.server.call(program, name, { site: t.fixture.a, ...input })
+  const { id: gridId } = t.data(
+    SavedGrid,
+    await call('local_save', {
+      action: 'grid_add',
+      location: 'Hamburg',
+      grid: 'ring9',
+      center: spot(0),
+      keywords: ['garden'],
+      cadence: 'daily',
+      maximumRuns: 3,
+      firstAt: new Date(morning).toISOString(),
+    }),
+  )
+  const read = async () => t.data(Grid, await call('local_get', { view: 'grid', gridId }))
+  const price = async (resume = false) => {
+    const input = { action: 'schedule', gridId, version: (await read()).version, resume }
+    const offer = t.data(PurchasePreview, await call('local_preview', input))
+    assert.equal(offer.state, 'ready')
+    return offer
+  }
+  const pause = async () => {
+    const reply = await call('schedules_save', {
+      action: 'set_state',
+      scheduleIds: [gridId],
+      state: 'paused',
+    })
+    assert.equal(reply.status, 200)
+    assert.equal((await read()).state, 'paused')
+  }
+  return { gridId, call, read, price, pause }
+}
+
+await test('two previews start one grid and a lower budget holds its resume for approval', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await shopOf(resources)
+  const { owner, org, a } = t.fixture
+  const program = await t.server.connect('mcp')
+  const budget = await t.agree(program)
+  const { gridId, call, read, price, pause } = await dailyGrid(t, program)
+  const offers = [await price(), await price()]
+  assert.notEqual(offers[0]?.previewId, offers[1]?.previewId)
+  const replies = await Promise.all(
+    offers.map(({ previewId }) => call('purchases_confirm', { previewId })),
+  )
+  const bought = t.data(Purchase, replies.find(({ status }) => status === 200) ?? assert.fail())
+  assert.partialDeepStrictEqual(bought, { state: 'accepted', scheduleId: gridId })
+  const lost = replies.find(({ status }) => status !== 200) ?? assert.fail()
+  assert.deepEqual(refused(lost), [409, 'conflict'])
+  assert.equal((await t.budget(program)).budget?.total.reservedCents, bought.maximumCents)
+
+  await pause()
+  const next = await price(true)
+  assert.ok(next.maximumCents > 1)
+  await connectionBudgets.lowerBudget(t.app, owner, org, program.connection.id, {
+    budgetId: budget.id,
+    totalCents: Cents.parse(1),
+  })
+  const confirm = () => t.confirm(program, next.previewId)
+  const [asked, retry] = await Promise.all([confirm(), confirm()])
+  assert.partialDeepStrictEqual(asked, { state: 'waiting_approval', reason: 'schedule', runs: [] })
+  const number = asked.approval?.number ?? assert.fail()
+  assert.equal(retry.approval?.number, number)
+  assert.equal((await read()).state, 'paused')
+  assert.equal((await t.budget(program)).budget?.total.reservedCents, 0)
+  assert.equal(t.supplier.posts, 0)
+  const { offerId, preview } = await t.people.price(owner, a, number)
+  await t.people.approve(owner, a, number, {
+    offerId: offerId ?? assert.fail(),
+    maximumCents: preview.maximumCents,
+    supplierUsd: preview.supplierUsd,
+    confirmed: true,
+  })
+  assert.partialDeepStrictEqual(await confirm(), { state: 'accepted', scheduleId: gridId })
+  const due = (await read()).nextRunAt ?? assert.fail()
+  await t.work(4, Date.parse(due))
+  assert.equal(t.supplier.posts, 1)
+  assert.equal((await read()).runs, 1)
+})
+
+await test('parallel start and resume bind one supplier invoice to the right website', async () => {
+  await using resources = new AsyncDisposableStack()
+  const own = await selfhost(resources)
+  const { app, worker, admin, fixture, a, source } = own
+  await shareable(admin, own.epoch, 'selfhost', rateScope(source.rates), ['area'])
+  const t = await buying(resources, {
+    app,
+    worker,
+    admin,
+    fixture,
+    options: { providers: { keywordRates: source.rates } },
+    source: () => assert.fail('No keyword order here'),
+  })
+  const other = WorkspaceId.parse(randomUUID())
+  await admin.query(
+    'INSERT INTO app.workspace(id,organization_id,customer_id,domain) VALUES($1,$2,$3,$4)',
+    [other, fixture.org, fixture.customerA, 'laden.example'],
+  )
+  const program = await t.server.connect('mcp', { sites: [a, other] })
+  await t.agree(program)
+  const { gridId, call, read, price, pause } = await dailyGrid(t, program)
+  const buy = async (resume: boolean, runs: number) => {
+    const offer = await price(resume)
+    const version = (await read()).version
+    assert.partialDeepStrictEqual(offer, {
+      payer: 'supplier',
+      supplierUsd: resume ? '0.0216' : '0.0324',
+      schedule: { grid: { runs, resume, perRunUsd: '0.0108' } },
+    })
+    const input = { previewId: offer.previewId }
+    const wrong = await call('purchases_confirm', { ...input, site: other })
+    assert.deepEqual(refused(wrong), [404, 'not_found'])
+    assert.equal((await read()).version, version)
+    const confirm = async () => t.data(Purchase, await call('purchases_confirm', input))
+    const [first, retry] = await Promise.all([confirm(), confirm()])
+    assert.deepEqual(retry, first)
+    assert.partialDeepStrictEqual(first, { state: 'accepted', scheduleId: gridId, payer: 'supplier' })
+    assert.equal((await t.budget(program)).budget?.total.reservedCents, offer.maximumCents)
+    assert.equal((await read()).state, 'active')
+  }
+  await buy(false, 3)
+  assert.equal(own.supplier.posts, 0)
+  own.supplier.ready = true
+  await at(morning, own.setClock, () => own.tick(4))
+  assert.equal(own.supplier.posts, 1)
+  assert.deepEqual(
+    (await own.run(gridId)).map(({ usd }) => usd),
+    ['0.0054'],
+  )
+  await pause()
+  assert.equal((await read()).runs, 1)
+  await buy(true, 2)
+  const due = (await read()).nextRunAt ?? assert.fail()
+  await t.server.end(program)
+  await at(Date.parse(due), own.setClock, () => own.tick(4))
+  assert.equal(own.supplier.posts, 1)
+  assert.equal((await own.run(gridId)).length, 1)
+  assert.partialDeepStrictEqual(await own.plan(gridId), { state: 'blocked', reason: 'permission' })
+  assert.deepEqual(await t.wallet(), { balance: 0, reserved: 0 })
+})
+
+await test('lowering the total stops unsent batches of an admitted grid', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await shopOf(resources)
+  const program = await t.server.connect('mcp')
+  const budget = await t.agree(program)
+  const { id, version } = t.data(
+    SavedGrid,
+    await t.server.call(program, 'local_save', {
+      action: 'grid_add',
+      location: 'Hamburg',
+      grid: '11x11',
+      center: spot(0),
+      keywords: ['garden'],
+      cadence: 'weekly',
+      maximumRuns: 2,
+      firstAt: new Date(morning).toISOString(),
+    }),
+  )
+  const offer = t.data(
+    PurchasePreview,
+    await t.server.call(program, 'local_preview', { action: 'schedule', gridId: id, version }),
+  )
+  await t.confirm(program, offer.previewId)
+  await t.work(1)
+  assert.ok(((await t.wallet())?.reserved ?? 0) > 1)
+  const { owner, org } = t.fixture
+  await connectionBudgets.lowerBudget(t.app, owner, org, program.connection.id, {
+    budgetId: budget.id,
+    totalCents: Cents.parse(1),
+  })
+  await t.admin.query(
+    "SELECT set_config('cf.epoch',epoch::text,false),set_config('cf.policy',policy,false) FROM app.installation",
+  )
+  const { rows } = await t.admin.query("SELECT jobs.agent_order_stop('schedule',$1) AS stop", [id])
+  assert.deepEqual(rows, [{ stop: 'budget' }])
+  const sent = t.supplier.posts
+  await t.work()
+  assert.equal(t.supplier.posts, sent)
+})
+
+await test('a partial grid releases the unused amount before the next date', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await shopOf(resources)
+  const program = await t.server.connect('mcp')
+  await t.agree(program)
+  // Use two dates at least 30 days apart even near February.
+  const first = new Date(morning)
+  if (first.getUTCMonth() === 1 || (first.getUTCMonth() === 0 && first.getUTCDate() > 28))
+    first.setUTCMonth(2, 1)
+  const { id, version } = t.data(
+    SavedGrid,
+    await t.server.call(program, 'local_save', {
+      action: 'grid_add',
+      location: 'Hamburg',
+      grid: '5x5',
+      center: spot(0),
+      keywords: ['garden', 'roses'],
+      cadence: 'monthly',
+      maximumRuns: 2,
+      firstAt: first.toISOString(),
+    }),
+  )
+  const offer = t.data(
+    PurchasePreview,
+    await t.server.call(program, 'local_preview', { action: 'schedule', gridId: id, version }),
+  )
+  const each = offer.schedule?.perRunCents ?? assert.fail()
+  assert.equal(offer.schedule?.perMonthCents, each)
+  await t.confirm(program, offer.previewId)
+  const read = async () =>
+    t.data(Grid, await t.server.call(program, 'local_get', { view: 'grid', gridId: id }))
+  await t.server.call(program, 'schedules_save', {
+    action: 'set_state',
+    scheduleIds: [id],
+    state: 'paused',
+  })
+  const resumed = t.data(
+    PurchasePreview,
+    await t.server.call(program, 'local_preview', {
+      action: 'schedule',
+      gridId: id,
+      version: (await read()).version,
+      resume: true,
+    }),
+  )
+  await t.confirm(program, resumed.previewId)
+  assert.partialDeepStrictEqual(await t.confirm(program, offer.previewId), {
+    state: 'incomplete',
+    reason: 'replaced',
+    afterSeconds: null,
+  })
+  t.supplier.found = 1
+  await t.work(6, first.getTime() + 3 * day)
+  const { chargedCents, budget } = await t.confirm(program, resumed.previewId)
+  assert.ok(chargedCents !== null && chargedCents > 0 && chargedCents < each)
+  assert.equal(budget?.totalLeftCents, 6000 - chargedCents - each)
+  assert.equal((await t.budget(program)).budget?.total.reservedCents, each)
+  assert.deepEqual(await t.wallet(), { balance: 1000 - chargedCents, reserved: 0 })
+  const sent = t.supplier.posts
+  const next = (await read()).nextRunAt ?? assert.fail()
+  await t.work(1, Date.parse(next))
+  assert.partialDeepStrictEqual(await read(), { runs: 1, state: 'blocked', reason: 'budget' })
+  assert.equal(t.supplier.posts, sent)
+  assert.equal((await t.budget(program)).budget?.total.reservedCents, 0)
+})
 
 await test('a program measures a place it names', async (suite) => {
   await using resources = new AsyncDisposableStack()
@@ -120,7 +572,7 @@ await test('a program measures a place it names', async (suite) => {
       ...{ state: 'queued', maximumCents: offer.maximumCents, cancellable: true },
       startedBy: program.connection.label,
     })
-    assert.deepEqual(await t.confirm(program, offer.previewId), bought)
+    samePendingOrder(bought, await t.confirm(program, offer.previewId))
     // It counts at once, before the run starts and reserves the money.
     assert.equal(bought.budget?.totalLeftCents, 6000 - offer.maximumCents)
     assert.equal(bought.budget.periodLeftCents, 2000 - offer.maximumCents)
@@ -248,7 +700,7 @@ await test('a program looks a business up', async (suite) => {
       items: [{ item: 'business_search', quantity: 1, cents: offer.maximumCents }],
     })
     const bought = await t.confirm(program, offer.previewId)
-    assert.deepEqual(await t.confirm(program, offer.previewId), bought)
+    samePendingOrder(bought, await t.confirm(program, offer.previewId))
     assert.equal((await price()).state, 'nothing_to_buy')
     await t.work()
     assert.equal(t.supplier.posts, 1)
@@ -309,8 +761,36 @@ await test('an account of its own shares what it paid for, and nothing it bought
     t.data(PurchasePreview, await t.server.call(program, 'local_preview', { action: 'grid', ...place }))
   const first = await price()
   assert.partialDeepStrictEqual(first, { state: 'ready', payer: 'supplier', supplierUsd: '0.0108' })
+  const draft = t.data(
+    SavedGrid,
+    await t.server.call(program, 'local_save', {
+      ...place,
+      center: spot(5),
+      action: 'grid_add',
+      cadence: 'daily',
+      maximumRuns: 2,
+    }),
+  )
+  const series = t.data(
+    PurchasePreview,
+    await t.server.call(program, 'local_preview', {
+      action: 'schedule',
+      gridId: draft.id,
+      version: draft.version,
+    }),
+  )
+  assert.partialDeepStrictEqual(series, {
+    state: 'ready',
+    payer: 'supplier',
+    supplierUsd: '0.0216',
+    schedule: { grid: { perRunUsd: '0.0108' } },
+  })
   // The price changes between the preview and the confirmation.
   rates.priceVersion++
+  assert.deepEqual(
+    refused(await t.server.call(program, 'purchases_confirm', { previewId: series.previewId })),
+    [409, 'conflict'],
+  )
   const late = await t.server.call(program, 'purchases_confirm', { previewId: first.previewId })
   assert.deepEqual(refused(late), [409, 'conflict'])
   Object.assign(rates, source.rates)

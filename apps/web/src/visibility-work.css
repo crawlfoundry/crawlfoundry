@@ -38,6 +38,20 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
+.kv-split.panel:has(> .kv-under) {
+  /* The suggestions of the topic reach below the frame. */
+  overflow: visible;
+}
+.kv-under {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+  container-type: inline-size;
+  &:empty {
+    display: none;
+  }
+}
 .kv-split.open .kv-halves {
   grid-template-columns: minmax(320px, 4fr) minmax(0, 6fr);
 }
@@ -434,6 +448,9 @@
   flex-wrap: wrap;
   gap: 4px;
   margin-left: -8px;
+  & > .sub {
+    margin-left: 8px;
+  }
   & .btn.ghost {
     min-height: 32px;
     height: 32px;
@@ -499,33 +516,99 @@
 .step-stage .segment {
   justify-self: start;
 }
+.kv-who {
+  display: grid;
+  gap: 8px;
+}
 .kv-who[data-off='true'] {
   opacity: 0.45;
 }
-.kv-pick {
+/* All assistants with their price, above the tiles of each (CheckTile). */
+.kv-every {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-inline: 13px;
+  & > .sub {
+    font-variant-numeric: tabular-nums;
+  }
+}
+.kv-tiles {
+  --columns: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
   margin: 0;
   padding: 0;
   list-style: none;
-  border: 1px solid var(--line);
-  border-radius: 10px;
   & > li {
+    position: relative;
+    display: grid;
+    flex: 1 1 calc((100% - (var(--columns) - 1) * 10px) / var(--columns) - 0.1px);
+    min-width: 0;
+  }
+  & input {
+    min-height: 0;
+  }
+  & b {
+    font-size: 13px;
+  }
+  & strong {
+    padding-right: 27px;
+    font-size: 13.5px;
+  }
+  & .sub {
+    overflow-wrap: anywhere;
+  }
+  /* What the last measurement missed stands beside the box, the way to this one alone beside
+     its name. */
+  & .kv-warn {
+    position: absolute;
+    top: 13px;
+    left: 35px;
     display: flex;
-    align-items: center;
-    gap: 12px;
-    min-height: 46px;
-    padding: 4px 14px;
-    & > :first-child {
-      flex: 1;
-      min-width: 0;
-    }
-    & > .sub {
-      flex: none;
-      font-size: 12.5px;
-      font-variant-numeric: tabular-nums;
+  }
+  & .btn.link {
+    position: absolute;
+    top: 33px;
+    right: 12px;
+    min-height: 24px;
+    font-size: 12.5px;
+    &[aria-pressed='true'] {
+      color: var(--sub);
+      text-decoration: none;
     }
   }
-  & > li + li {
-    border-top: 1px solid var(--line);
+}
+.kv-tiles[data-columns='2'] {
+  --columns: 2;
+}
+.kv-tiles[data-columns='3'] {
+  --columns: 3;
+}
+.kv-tiles[data-columns='4'] {
+  --columns: 4;
+}
+.kv-tiles[data-columns='5'] {
+  --columns: 5;
+}
+dialog:has(:is(.kd-buy, .step-form) .kv-tiles > :nth-child(4)) {
+  width: min(800px, calc(100vw - 28px));
+}
+.kv-sum {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  gap: 2px;
+  min-height: 58px;
+  .kd-buy > .kv-pane-foot > & {
+    flex-basis: 200px;
+  }
+  & > :last-child {
+    min-height: 24px;
+    padding: 0;
+    font-size: 12.5px;
   }
 }
 dialog:has(.kv-window) {
@@ -666,7 +749,7 @@ dialog:has(.kv-window) {
 }
 
 /* Narrower lists give the columns beside the name less room first. */
-@media (max-width: 1360px) {
+@container page (max-width: 1345px) {
   .kv-list {
     & th.col-answers {
       width: 132px;
@@ -679,7 +762,7 @@ dialog:has(.kv-window) {
     }
   }
 }
-@media (max-width: 1240px) {
+@container page (max-width: 1225px) {
   .kv-list [class*='by:'] {
     display: none;
   }
@@ -691,6 +774,7 @@ dialog:has(.kv-window) {
   /* The details take the place of the list and lead back to it. */
   .kv-split.open {
     & .kv-tools,
+    & .kv-under,
     & .kv-list {
       display: none;
     }
@@ -744,14 +828,50 @@ dialog:has(.kv-window) {
   .kv-rhythm.three {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  /* The name of the model has its own line, the price stays beside both. */
-  .kv-pick .check-control {
-    flex-wrap: wrap;
-    gap: 0 8px;
-    & > .sub {
-      flex: 1 1 100%;
-      padding-left: 24px;
-      overflow-wrap: anywhere;
+  .kd-buy-body:has(> .kv-tiles) {
+    gap: 8px;
+    padding-block: 12px;
+  }
+  .kv-sum {
+    min-height: 46px;
+  }
+  .kv-every {
+    padding-inline: 11px;
+  }
+  .kv-tiles {
+    gap: 6px;
+    & > li {
+      flex-basis: calc(50% - 3px);
+    }
+    & .dc-tile {
+      gap: 2px;
+      padding: 8px 10px;
+    }
+    & .kv-warn {
+      top: 10px;
+      left: 32px;
+    }
+    & .btn.link {
+      top: 27px;
+      right: 10px;
+    }
+  }
+  /* Between the steps and the price a long list has no room for the names of the models. */
+  .step-form .kv-tiles:has(> :nth-child(7)) > li:not([data-locked]) .sub {
+    display: none;
+  }
+  .step-form .kv-cost {
+    font-size: 12.5px;
+    line-height: 1.35;
+  }
+  .step-form .kv-who {
+    gap: 4px;
+  }
+  .kd-buy > .kv-pane-foot > :last-child {
+    flex: 1 1 100%;
+    & .btn,
+    &.btn {
+      width: 100%;
     }
   }
   .kv-list th.col-answers {
@@ -774,4 +894,19 @@ dialog:has(.kv-window) {
       font-size: 16px;
     }
   }
+}
+/* The price stands inside its button, so one click agrees to it. */
+.btn.kv-buy {
+  gap: 8px;
+}
+.kv-buy .held-text > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.kv-price {
+  font-size: 12.5px;
+  font-weight: 480;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }

@@ -1,34 +1,9 @@
 /* Automation head clock button, 2-col modal, tool 3-widget view, 4-week calendar, and job backref */
 
-.auto-ctl-wrap {
-  display: inline-flex;
-  align-items: center;
-}
-.btn.auto-ctl {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-  color: var(--fg);
-  font-size: 13px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.btn.auto-ctl:hover {
-  background: var(--hover);
-  border-color: var(--primary);
-}
-.btn.auto-ctl.is-open {
-  background: var(--inset);
-  border-color: var(--primary);
-  color: var(--primary);
-}
-.btn.auto-ctl.is-icon {
-  padding: 0 8px;
+.btn.auto-ctl > .auto-ctl-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
 }
 .auto-ctl-dot {
   width: 7px;
@@ -39,12 +14,6 @@
 }
 .auto-ctl-dot.is-paused {
   background: var(--viz-warn);
-}
-.auto-ctl-label {
-  display: inline-block;
-}
-.auto-ctl.is-icon .auto-ctl-label {
-  display: none;
 }
 .auto-col-select {
   width: 34px;
@@ -515,7 +484,7 @@
   height: 15px;
 }
 /* The schedule table needs its full width before runs and messages fit beside it. */
-@media (max-width: 1680px) {
+@container page (max-width: 1665px) {
   .auto-tool-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -523,7 +492,7 @@
     grid-column: 1 / -1;
   }
 }
-@media (max-width: 1180px) {
+@container page (max-width: 1165px) {
   .auto-tool-grid {
     grid-template-columns: minmax(0, 1fr);
   }

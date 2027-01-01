@@ -74,7 +74,7 @@ export function GoneRows({
                 name={row.name}
                 create={() =>
                   task.create({
-                    subject: 'gone:' + encodeURIComponent(row.name).slice(0, 200),
+                    gone: { by, name: row.name },
                     goal: t(by === 'page' ? 'gpTaskPage' : 'gpTaskQuery', {
                       name: row.name.slice(0, 300),
                     }),

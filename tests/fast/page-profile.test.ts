@@ -9,6 +9,20 @@ const html = `<title>Gartenhaus</title><nav><a href="/start">Start</a></nav><mai
   <h2><a href="/genehmigung">Genehmigung</a></h2><p>Mehr dazu auf <a href="https://shop.garten.example/">der Seite</a>
   und bei <a href="https://amt.example/">dem Amt</a>.</p></main>`
 
+await test('a profile counts destinations independently of their descriptions', () => {
+  const page =
+    '<a href="/news">News <object><a href="https://shop.example/">Shop</a></object></a>' +
+    '<a href="/contact"></a><a href="/contact">Contact</a><a href="mailto:info@example.org">Mail</a>'
+  const found = pageProfile(page, url)
+  assert.deepEqual([found.internalLinks, found.externalLinks], [3, 1])
+})
+
+await test('a heading keeps the labels of consecutive links', () => {
+  const found = pageProfile('<h1><a href="/a">Roses</a> and <a href="/b">lilies</a></h1>', url)
+  assert.deepEqual(found.outline, [{ level: 1, text: 'Roses and lilies' }])
+  assert.equal(found.internalLinks, 2)
+})
+
 await test('a page becomes counts, headings and words, never its text', () => {
   const found = pageProfile(html, url)
   assert.deepEqual(

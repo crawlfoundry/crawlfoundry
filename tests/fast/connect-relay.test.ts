@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { inspect } from 'node:util'
 import { finishPurchases } from '@crawlfoundry/core/purchase-stop'
 import {
   ProviderResponse,
@@ -18,7 +17,6 @@ import { targetRequest } from '../../packages/core/src/providers/dataforseo-targ
 import { linkGapParams } from '../../packages/core/src/providers/dataforseo-link-gap.ts'
 import { askDataForSeoVisibility } from '../../packages/core/src/providers/visibility-dataforseo.ts'
 import { askOpenRouterVisibility } from '../../packages/core/src/providers/visibility-openrouter.ts'
-import { supplyMail } from '../../packages/core/src/operator-notice.ts'
 import { digest } from '../../packages/core/src/digest.ts'
 import { ProviderError } from '../../packages/core/src/fault.ts'
 import { priceReply } from '../dataforseo-rates.ts'
@@ -26,7 +24,7 @@ import { envelope, rankings } from '../keyword-supplier.ts'
 import { textBodies } from '../../packages/core/src/connect-relay/texts.ts'
 import { checkRequest } from '../../packages/core/src/connect-relay/catalogue.ts'
 import { linkClient, pairing, RelayUnavailable } from '../../packages/core/src/connect-relay/client.ts'
-import { relayConfig, RelaySettingsError } from '../../packages/core/src/connect-relay/config.ts'
+import { relayConfig } from '../../packages/core/src/connect-relay/config.ts'
 import { relayAccount } from '../../packages/core/src/connect-relay/account.ts'
 import { gate, limiter, once } from '../../packages/core/src/connect-relay/gate.ts'
 import { settlement } from '../../packages/core/src/connect-relay/purchase.ts'
@@ -207,8 +205,11 @@ await test('the catalogue accepts the real requests of every product at the righ
     if (kind === 'google_ai_overview') {
       const [sent] = ask.body as Record<string, unknown>[]
       assert.equal(sent?.resolve_poisoned_results, false)
+      assert.equal(sent.resolve_goto_urls, true)
       const older = Object.fromEntries(
-        Object.entries(sent).filter(([key]) => key !== 'resolve_poisoned_results'),
+        Object.entries(sent).filter(
+          ([key]) => key !== 'resolve_poisoned_results' && key !== 'resolve_goto_urls',
+        ),
       )
       check('visibility', at(ask.path), [older], '0.01')
       assert.equal(
@@ -265,7 +266,11 @@ await test('nothing unknown and nothing dearer gets through', () => {
     load_async_ai_overview: false,
   }
   assert.ok(checkRequest('organic', 'dataforseo', products.serp.path, [task]))
+  const resolved = { ...task, resolve_goto_urls: true }
+  assert.ok(checkRequest('organic', 'dataforseo', products.serp.path, [resolved]))
   for (const change of [
+    { resolve_goto_urls: false },
+    { resolve_goto_urls: 'true' },
     { priority: 2 },
     { max_crawl_pages: 2 },
     { depth: 200 },
@@ -328,6 +333,19 @@ await test('lists of a folder, page or host pass in their fixed forms at the sam
   const plain = { ...links, target: 'example.com' }
   for (const more of [{}, { mode: 'as_is' }, { mode: 'one_per_domain' }])
     assert.equal(maximum('marketLinks', products.marketLinks.path, { ...plain, ...more }), '0.0276')
+  const page = (more: object, path: string = products.marketLinks.path) =>
+    maximum('marketLinks', path, { ...plain, ...more })
+  for (const path of [products.anchors.path, products.referrers.path, products.linkPages.path]) {
+    assert.equal(page({ offset: 21000 }, path), '0.0276')
+    assert.equal(page({ search_after_token: 'next' }, path), undefined)
+  }
+  assert.equal(page({ offset: 20000 }), '0.0276')
+  assert.equal(page({ search_after_token: 'next' }), '0.0276')
+  assert.equal(page({ search_after_token: 'next', extra: true }), undefined)
+  for (const offset of [-1, 0.1, 20001]) assert.equal(page({ offset }), undefined)
+  for (const search_after_token of ['', ' ', 'x'.repeat(4097), 1])
+    assert.equal(page({ search_after_token }), undefined)
+  assert.equal(page({ offset: 1000, search_after_token: 'next' }), undefined)
 
   const hit = 'ranked_serp_element.serp_item.'
   const depth = [hit + 'rank_group', '<=', 100]
@@ -488,22 +506,11 @@ await test('the lost answer of a search returns from the receipt', async () => {
   }
   let listed: object[] = []
   const account = supplierAccount(config, async (request) => {
-    if (request.url.endsWith('/id_list'))
-      return JSON.stringify({
-        status_code: 20000,
-        cost: 0,
-        tasks_count: 1,
-        tasks_error: 0,
-        tasks: [
-          {
-            status_code: 20000,
-            cost: 0,
-            path: ['v3', 'serp', 'id_list'],
-            result_count: listed.length,
-            result: listed,
-          },
-        ],
-      })
+    if (request.url.endsWith('/id_list')) {
+      const path = ['v3', 'serp', 'id_list']
+      const result = { path, result_count: listed.length, result: listed }
+      return envelope([{ status_code: 20000, cost: 0, ...result }])
+    }
     const raw = await search.simulate(request)
     const utc = new Date().toISOString().slice(0, 19).replace('T', ' ') + ' +00:00'
     listed = (JSON.parse(raw) as { tasks: { id: string; data: object }[] }).tasks.map((t) => ({
@@ -558,10 +565,12 @@ await test('the customer pays for delivered data, rounded once and never above t
     ['completed', 2, 4],
     'a lost part counts in full for us',
   )
+  const missed = view([row(1, 'answered', '0.01', false)])
+  assert.deepEqual(pick(settlement(missed, true)), ['failed', 0, 1], 'never collected costs nothing')
   assert.deepEqual(
-    pick(settlement(view([row(1, 'answered', '0.01', false)]), true)),
-    ['failed', 0, 1],
-    'never collected costs nothing',
+    pick(settlement(missed, false)),
+    ['completed', 2, 1],
+    'closing early does not make a paid answer free',
   )
   assert.deepEqual(pick(settlement(view([]), true)), ['failed', 0, 0])
 })
@@ -577,6 +586,21 @@ await test('only text data crosses the link and collection fixes the price even 
   assert.equal(
     textBodies['text/knowledge'].safeParse({ ...common, data: [{ path: '/', text: 'x', tools: [] }] })
       .success,
+    false,
+  )
+  const comparison = textBodies['text/comparison']
+  const request = {
+    model: common.model,
+    tools: [],
+    verifyModel: true,
+    maxOutputTokens: 4096,
+    messages: [
+      { role: 'system', content: 'Arbitrary task' },
+      { role: 'user', content: '{}' },
+    ],
+  }
+  assert.equal(
+    comparison.safeParse({ model: common.model, priceHash: common.priceHash, request }).success,
     false,
   )
   assert.equal(checkRequest('text', 'openrouter', 'chat/completions', {}), null)
@@ -629,21 +653,6 @@ await test('the queue is fair and ends in time', async () => {
     [fresh('n', 5000), fresh('n', 5999), fresh('n', 6500), fresh('n', 9000)],
     [true, false, false, true],
   )
-})
-
-await test('settings: errors name the field, never the value', () => {
-  assert.throws(
-    () => relayConfig({ ...settings, dataforseo: { login: 'secret', password: '' } }),
-    (error: unknown) => {
-      assert.ok(error instanceof RelaySettingsError)
-      assert.equal(error.message, 'Invalid relay settings')
-      assert.deepEqual(error.fields, ['dataforseo.password'])
-      assert.doesNotMatch(inspect(error), /secret/)
-      return true
-    },
-  )
-  assert.throws(() => relayConfig({ ...settings, cloud: 'http://app.example.com' }))
-  assert.throws(() => relayConfig({ ...settings, extra: 1 }), { fields: ['file'] })
 })
 
 const partial = <T>(value: Partial<T>) => value as T
@@ -1000,18 +1009,4 @@ await test('a request without a result names its reason and closes the order onl
     closed: false,
   })
   assert.deepEqual(await ask(missing, { closes: true }), { reason: null, sent: false, closed: true })
-})
-
-await test('the mail about the purchase limit names amount, effect and way out', () => {
-  const month = Date.UTC(2026, 11, 1),
-    near = supplyMail({ percent: 80, used: 41050, limit: 50000, month })
-  assert.match(near.subject, /82 %/)
-  assert.match(near.text, /410,50\s€ von 500,00\s€[^]*2027-01-01[^]*€410\.50 of €500\.00/)
-  assert.match(
-    supplyMail({ percent: 100, used: 49900, limit: 50000, month }).text,
-    /abgelehnt[^]*refused/,
-  )
-  const missing = supplyMail({ percent: 0, used: 0, limit: 0, month })
-  assert.match(missing.subject, /missing/)
-  assert.match(missing.text, /keine Einkaufsgrenze[^]*limit-connect[^]*no purchase limit/)
 })

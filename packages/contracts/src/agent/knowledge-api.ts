@@ -1,9 +1,11 @@
 import { z } from 'zod'
-import { CompanyField, CompanySource } from '../company.ts'
+import { CompanyField, CompanyProposal, CompanySource } from '../company.ts'
 import { DocumentId, DocumentTitle, Note, shortText } from '../documents.ts'
 import { ExportFormat } from '../exports.ts'
 import { Day, Id, Instant, StoredDay } from './common.ts'
 import { KnowledgeExportFormat, KnowledgeFilter, ProfileSave, ProfileSaved } from './knowledge.ts'
+
+export { AnalysisStatus } from '../website-knowledge.ts'
 
 // Knowledge about the client as agents and programs see it. The services behind it speak
 // agent/knowledge.ts, the bundled SEO knowledge is in agent/project.ts.
@@ -23,7 +25,7 @@ export const DocumentsInput = z.strictObject({
   category: category.describe('Decisions of the team are kept as decision.'),
   chamber: chamber.describe('Whom it is about.'),
   tag,
-  state: state.describe('Only reviewed, currently valid entries are returned.'),
+  state: state.describe('Only confirmed, currently valid entries are visible. open returns no entries.'),
 })
 const row = {
   id: Id,
@@ -50,7 +52,7 @@ export const DocumentInput = z.strictObject({
 export const DocumentText = z.strictObject({ ...row, ...more, text, part: z.int(), parts: z.int() })
 export const BriefingInput = z.strictObject({
   ids: z.array(DocumentId).min(1).max(25).describe('IDs from the view documents.'),
-  includeProfile: z.boolean().optional().describe('Adds brand, offer, audience and tone.'),
+  includeProfile: z.boolean().optional().describe('Adds brand, offer, audience, tone and word choices.'),
 })
 const profile = z.strictObject({
   id: Id,
@@ -58,6 +60,7 @@ const profile = z.strictObject({
   offer: text,
   audience: text,
   tone: text.nullable(),
+  words: ProfileSave.shape.words,
   updatedAt: Instant,
   version: z.int(),
 })
@@ -145,6 +148,7 @@ export const Profile = z.strictObject({
       outdated: z.boolean(),
       statements: z.array(proposed.extend({ sources: z.array(source) })),
       questions: z.array(proposed),
+      wordList: CompanyProposal.shape.wordList,
     })
     .nullable(),
 })
@@ -155,6 +159,7 @@ export const SaveProfile = z.strictObject({
   offer: fields.offer.describe('What it sells, in plain words.'),
   audience: fields.audience.describe('Whom it wants to reach.'),
   tone: fields.tone.describe('How it speaks to them.'),
+  words: fields.words.describe('Propose the complete list. Use null for no replacement, [] to clear.'),
   goal: fields.goal.describe('What the website should achieve.'),
   sources: fields.sources.describe('Proof required for new statements.'),
 })

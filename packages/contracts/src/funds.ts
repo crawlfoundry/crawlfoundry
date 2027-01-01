@@ -11,14 +11,20 @@ export const AvailableBalance = z.strictObject({
 })
 // The balance in the header. Each source keeps its own payer and currency:
 // wallet: prepaid with this installation. connect: prepaid with the paired cloud.
-// supplier: the operator's own prepaid account at the data provider, in US dollars.
+// supplier: the operator's own prepaid account at the data provider, in US dollars, with the
+// rate the operator set for it. Without one the page shows no amount in euros.
 // An unknown balance is never sent as zero.
 export const HeaderBalance = z.strictObject({
   organizationId: OrganizationId,
   balance: z.discriminatedUnion('source', [
     z.strictObject({ source: z.literal('wallet'), availableCents: Cents }),
     z.strictObject({ source: z.literal('connect'), availableCents: Cents, checkedAt: time }),
-    z.strictObject({ source: z.literal('supplier'), amountUsd: DecimalAmount, checkedAt: time }),
+    z.strictObject({
+      source: z.literal('supplier'),
+      amountUsd: DecimalAmount,
+      eurPerUsd: DecimalAmount.nullable(),
+      checkedAt: time,
+    }),
     // setup: no provider account yet. unavailable: could not be read right now.
     // none: there is no balance this person may see.
     z.strictObject({
@@ -50,8 +56,11 @@ const Booking = z.strictObject({
       'discovery',
       'area',
       'brief',
+      'chat',
       'review_answer',
       'website_analysis',
+      'answer_lab',
+      'comparison',
       'local_volume',
       'connect',
     ])
@@ -94,6 +103,9 @@ export const Funds = z
     }),
     supplier: SupplierSpend.optional(),
     limits: z.array(Limit),
+    customerLimits: z
+      .array(Limit.omit({ domain: true }).extend({ customer: z.uuid(), name: z.string() }))
+      .optional(),
     bookings: z.array(Booking).max(500),
     more: z.boolean(),
   })

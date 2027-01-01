@@ -19,6 +19,8 @@ import { check } from './rules.ts'
 // timeout, refused address). Only 'broken' and 'redirect' become findings.
 export type ExternalResult = {
   state: 'ok' | 'broken' | 'redirect' | 'unverified'
+  reason?: ExternalProof['reason']
+  measuredAt?: number
   status?: number | undefined
 }
 const rank: Record<ExternalProof['state'], number> = {
@@ -50,19 +52,26 @@ export function applyExternal(
     let checked = 0,
       broken = 0,
       redirected = 0
+    let oldestMeasurement: number | undefined
     const proof: ExternalProof[] = [...(prior.proof ?? [])]
     for (const url of targets[index] ?? []) {
       const result = results.get(url)
-      if (!result || result.state === 'unverified') continue
-      checked++
+      if (!result) continue
+      if (result.state !== 'unverified') {
+        checked++
+        if (result.measuredAt !== undefined)
+          oldestMeasurement = Math.min(oldestMeasurement ?? Infinity, result.measuredAt)
+      } else if (!result.reason) continue
       if (result.state === 'ok') continue
       if (result.state === 'broken') broken++
-      else redirected++
+      else if (result.state === 'redirect') redirected++
       const value = proofUrl(url)
       if (value)
         proof.push({
           url: value,
           state: result.state,
+          ...(result.reason && { reason: result.reason }),
+          ...(result.measuredAt !== undefined && { measuredAt: result.measuredAt }),
           ...(result.status !== undefined && { status: result.status }),
         })
     }
@@ -71,6 +80,7 @@ export function applyExternal(
     const external: ExternalFacts = {
       links: prior.links,
       checked,
+      ...(oldestMeasurement !== undefined && { oldestMeasurement }),
       ...(broken ? { broken } : {}),
       ...(redirected ? { redirected } : {}),
       ...(unverified > 0 ? { unverified } : {}),

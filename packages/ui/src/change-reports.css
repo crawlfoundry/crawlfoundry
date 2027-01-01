@@ -171,10 +171,8 @@ dialog:has(.cw-dialog.wide) {
   padding-inline: 0;
 }
 .cw-pages {
-  max-height: 340px;
   margin: 0;
   padding: 0;
-  overflow-y: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   list-style: none;
@@ -192,7 +190,12 @@ dialog:has(.cw-dialog.wide) {
 }
 .cw-pages .check-control {
   min-width: 0;
-  overflow-wrap: anywhere;
+}
+.cw-pages .check-control > span,
+.cw-pages strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .cw-dialog.wide .cw-pages li {
   grid-template-columns: minmax(0, 1.1fr) 9rem minmax(0, 1.3fr) auto;
@@ -200,7 +203,6 @@ dialog:has(.cw-dialog.wide) {
   min-height: 73px;
 }
 .cw-pages strong {
-  overflow-wrap: anywhere;
   font-weight: 560;
 }
 .cw-google {

@@ -2,7 +2,7 @@
 
 A [connected program](mcp.md) reads your real clicks and impressions, finds opportunities and losses and tells you which pages Google has not taken in.
 
-Everything here is free. The answers come from stored reports. Google is asked only when the program reads or checks. The figures of Bing are kept apart. `bing_performance` sets them beside Google with `view: compare`, see [Connect Bing Webmaster Tools](bing.md).
+These calls are free. Use `index_status` with `view: overview` for Google indexing. For [Bing](bing.md), `bing_performance` offers `view: compare`, `course` and `links`. Google and Bing figures stay separate.
 
 ## Ask like this
 
@@ -27,17 +27,33 @@ Search queries appear only in answers to connections that may read this area.
 
 Clicks and impressions in `search_opportunities` belong to the whole query. `pageImpressions` are those of the named page alone.
 
+For `search_performance`, use `view: connection` to check access and `view: query_pages` for query and page pairs.
+
+- `search_console_site_read` offers `view: series`, `index_page_by_id` with `pageId`, `export` and `index_export`.
+- `search_console_site_write` starts index monitoring with `POST /index`.
+- `search_console_site_run` refreshes local clicks with `POST /search/local-clicks`. You also need read access to `local`.
+
+## Google AI answers
+
+In chat or MCP ask for Google AI impressions and clicks with `search_performance`, view `summary`. The same `searchAi` field is available on the REST summary and series. It reports the latest 28 final days, the preceding 28 days and up to ten pages by impressions. Each period has its own dates. With `interval`, daily AI counts follow the requested date range. The pages view and page details include matched page values. Day and page exports include AI counts.
+
+These are part of the overall figures. Never add them. There is no AI position or query breakdown. Google may omit pages. An empty successful measurement means zero. An absent field, `unknown`, or a missing page means no measurement. `unsupported` means that Google does not yet provide the figures for this property. History starts on May 18, 2026 at the earliest.
+
 ## Periods and gaps
 
 In the overview you can fetch more rows for the selected report. The table, details and export show the last day Google delivered for each period.
 
 `period` counts back from the last day with data, because Google delivers two to three days later. `known` and `days` say how many days of the period are there. With `interval` a week or month with missing days names its own `known`, so its sum is not a drop. Queries and pages exist for periods that were read as a whole. If one is missing, `missing` names the reason `not_measured` and `search_sync` with `action: google` and the same `period` reads it.
 
-With `compare` the answer sets another period beside it, for example `year`. If nothing is stored for those days, `before` and `change` are `null` and `missing` says `no_comparison`.
+Use `compare: previous` for the preceding period or `compare: year` for the same number of days starting a year earlier. Only individual search rows have a 90-day limit. If those days are missing, `before` and `change` are `null` and `missing` says `no_comparison`. `availableFrom` gives the first stored day when known.
 
 The view `movers` lists either losers or winners. `difference` adds up only these, among the queries or pages Google names. The change of the whole website is in `search_performance`.
 
 Only a person can connect. `search_console_save` with `action: connect` returns the link for it.
+
+After sign-in, use `search_console_save` with `action: property` or `PATCH /search-console` to select another property or change daily updates. Use `action: index` to change index monitoring.
+
+With an `interval`, `search_performance` and the REST series include `googleUpdates` for the selected period. `googleUpdateCoverage.from` gives the start of the list and `asOf` its last review date. The list is updated with releases and may have gaps. Each overlapping entry includes its name, source, start and end. An ongoing update has `to: null`. An estimated end has `approximateEnd: true`. Overlap alone cannot explain a change.
 
 ## REST paths
 

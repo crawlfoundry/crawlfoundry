@@ -1,3 +1,4 @@
+import type { AssetCoverage } from '@crawlfoundry/contracts/audit-stats'
 import { searchPosition } from './search-position.ts'
 import { and, asc, desc, eq, sql, type SQLWrapper } from 'drizzle-orm'
 import type { AuditId, OperationId, PackageId } from '@crawlfoundry/contracts/access'
@@ -149,6 +150,7 @@ export async function runIndex(
       operationId: sql<OperationId | null>`(select jobs.id from ${j} jobs
         where jobs.workspace_id=${a}.workspace_id and jobs.result_id=${a}.id and jobs.status='completed')`,
       ruleVersion: a.ruleVersion,
+      assets: sql<AssetCoverage | null>`"data"."audit"."stats"->'assets'`,
       normalization: a.normalization,
       expiresAt: sql<number>`data.expiry(${a.checkedAt})`.mapWith(Number),
       // Only a scoped digest is needed for filtered audit trends. Do not
@@ -281,7 +283,26 @@ export async function overview(tx: Tx, s: Scope) {
     .select({ value: sql<Record<string, unknown>>`row_to_json(overview)` })
     .from(overviewQuery)
     .execute({ site: s.site })
-  const row = record?.value
+  return overviewRow(s, record?.value)
+}
+
+export async function overviews(tx: Tx, scopes: Scope[]) {
+  if (!scopes.length) return []
+  const { rows } = await tx.execute<{ site: string; stamp: string; value: Record<string, unknown> }>(
+    sql`SELECT site,stamp,card || CASE WHEN activity THEN
+      app.dashboard_activity(site,org,person,stamp,card->>'receivedAudits' IS NOT NULL)
+      ELSE '{"operations":[],"latest":null,"counts":null}'::jsonb END AS value
+      FROM app.dashboard_sites()`,
+  )
+  const bySite = new Map(rows.map((row) => [row.site, row]))
+  return scopes.map((s) => {
+    const row = bySite.get(s.site)
+    if (row?.stamp !== s.stamp) throw new StorageError('forbidden')
+    return overviewRow(s, row.value)
+  })
+}
+
+function overviewRow(s: Scope, row: Record<string, unknown> | undefined) {
   if (!row?.features) throw new StorageError('forbidden')
   const features = Modules.parse(row.features)
   if (features.workspaceId !== s.site) throw new StorageError('forbidden')

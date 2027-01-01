@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { browserBudgetResponse } from './budget-response.ts'
 import type { Context, MiddlewareHandler, TypedResponse } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { routePath } from 'hono/route'
@@ -11,19 +12,14 @@ import {
   type ErrorCode,
 } from '@crawlfoundry/contracts/errors'
 import { imagePreviewBytes, sniffImage, type ImageType } from '@crawlfoundry/contracts/fetch'
-import { Fault } from '@crawlfoundry/core'
+import { Fault, addresses } from '@crawlfoundry/core'
 import { checked } from '@crawlfoundry/core/capabilities/transport'
 import type { Services } from './services.ts'
 import { logContext, logError, logEvent, withLogContext, type LogFields } from '@crawlfoundry/core/log'
 import { StorageError } from '@crawlfoundry/database'
 
-export { checked, programInput } from '@crawlfoundry/core/capabilities/transport'
+export { appInput as input, checked, programInput } from '@crawlfoundry/core/capabilities/transport'
 export type { FailureStatus } from '@crawlfoundry/contracts/errors'
-export function input<S extends z.ZodType>(schema: S, raw: unknown): z.output<S> {
-  const result = schema.safeParse(raw)
-  if (!result.success) throw new Fault('invalid_request')
-  return result.data
-}
 // The first middleware: one ID per request, sent back as X-Request-Id on every
 // answer and carried by every log line written while the request runs. The
 // server always creates it. A client value is never taken over.
@@ -55,8 +51,14 @@ export function respond<T extends object, Status extends 200 | 202>(
   status: Status,
 ) {
   const payload: object = checked(schema, data)
-  const response: Response = c.json(payload, status)
+  const body = c.req.header('X-Crawl-Session')
+    ? browserBudgetResponse(schema, payload, c.req.header('X-Crawl-Budgets'))
+    : payload
+  const response: Response = c.json(body, status)
   return response as Response & TypedResponse<T, Status, 'json'>
+}
+export function respondAppRedirect(c: Context, origin: string, path: string) {
+  return c.redirect(addresses.appUrl(origin, path), 303)
 }
 // A raster image whose bytes prove its type, with a fixed type and no active content.
 // Only the user's browser may keep it, for maxAge seconds.

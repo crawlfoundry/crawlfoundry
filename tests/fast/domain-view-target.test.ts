@@ -84,6 +84,21 @@ await test('a dialog that only changes the country keeps how an address writes i
   })
 })
 
+await test('paid keywords need a matching host, even if a different ad mentions it', () => {
+  const saved = docs(snapshot([row('rosen', [1, '/'])]))
+  const foreign = { position: 1, url: 'https://other.example/shop.example' }
+  const impostor = { position: 2, url: 'https://notshop.example/' }
+  const own = { position: 3, url: 'https://de.shop.example/rosen' }
+  const paid = snapshot([
+    { phrase: 'rosen', paid: [foreign, impostor, own] },
+    { phrase: 'tulpen', paid: [foreign] },
+  ])
+  assert.deepEqual(
+    paidKeywords({ ...saved, paid }, domain).map((r) => [r.phrase, r.position, r.url]),
+    [['rosen', 3, own.url]],
+  )
+})
+
 await test('a keyword shows its best position inside the folder', () => {
   const list = docs(
     snapshot([row('rosen', [2, '/shop'], [7, '/blog/rosen']), row('tulpen', [1, '/blogger'])]),

@@ -85,3 +85,30 @@ await test('cloud: web server and worker name the same account, a new tariff kee
   const other = { ...card, approvedLoginHash: hash('other@example.org') }
   assert.notEqual(checkAccount(hosted(other), true)?.scope, scope)
 })
+
+await test('a linked account is scoped to its installation and never passes the signing key to direct adapters', () => {
+  const account = randomUUID()
+  const source = MarketSupplier.parse({
+    ...sources.file!.load(sources.file!.stored),
+    account,
+    dataforseo: {
+      login: 'connect.' + account,
+      password: 'sealed-test-value',
+      keywords: false,
+      eurPerUsd: '1',
+    },
+  })
+  const linked = checkAccount(source, true)
+  assert.ok(linked?.relay && linked.ai && linked.links)
+  assert.equal(
+    linked.scope,
+    hash(JSON.stringify(['dataforseo/installation/v1', account, 'connect.' + account])),
+  )
+  assert.equal(
+    checkAccount(MarketSupplier.parse({ ...source, organizationId: randomUUID() }), false)?.scope,
+    linked.scope,
+  )
+  assert.equal(checkAccount(source, false)?.ai, false)
+  assert.equal(checkAccount({ ...source, account: randomUUID() }, true), undefined)
+  assert.equal(JSON.stringify(linked).includes('sealed-test-value'), false)
+})

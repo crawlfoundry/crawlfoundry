@@ -1,18 +1,20 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
+  orderServices,
   OrderQuery,
   OrderKind,
   OrderOrigin,
   OrderStatus,
   type Order,
   type OrderAgentFilter,
-  type OrderConnection,
 } from '@crawlfoundry/contracts/orders'
 import { Button, Loading, Notice, Select } from '@crawlfoundry/ui'
 import { api, errorLabel, RequestError } from './api.ts'
 import { type Search, displayDate, usePage } from './context.ts'
+import { keepRows } from './feature-state.tsx'
 import { BundleDetails } from './order-bundle.tsx'
+import { serviceLabel } from './dashboard-services.ts'
 import { JobRows } from './dashboard-jobs.tsx'
 import { useBatchJobLinks } from './automation-job-backref.tsx'
 import {
@@ -24,75 +26,44 @@ import {
 } from './order-details.tsx'
 import { answerCount } from './visibility-run-lines.tsx'
 
-const emptyAgents: OrderConnection[] = []
+const agentStates = {
+  running: 'running',
+  waiting: 'sfWaitsForYou',
+  completed: 'completed',
+} as const
 
-type AgentFilterState = {
-  session: string | undefined
-  selected: OrderAgentFilter | undefined
-  agents: OrderConnection[]
-  known: Map<string, OrderConnection>
-}
-
-let agentStore: AgentFilterState = {
-  session: undefined,
-  selected: undefined,
-  agents: emptyAgents,
-  known: new Map(),
-}
-const agentListeners = new Set<() => void>()
-const subscribeAgentStore = (listener: () => void) => {
-  agentListeners.add(listener)
-  return () => {
-    agentListeners.delete(listener)
+// Changing the status keeps the service chosen on the dashboard.
+export function orderStatusFilter(search: Search, status: Search['status']): Search {
+  return {
+    status,
+    odArea: search.odAgents ? 'agents' : search.odArea,
+    odState: undefined,
+    odAgents: undefined,
   }
 }
-const getAgentStore = () => agentStore
-const emitAgentStore = () => {
-  for (const listener of agentListeners) listener()
-}
-const sameAgents = (a: OrderConnection[], b: OrderConnection[]) =>
-  a.length === b.length &&
-  a.every(
-    (entry, i) => entry.id === b[i]?.id && entry.client === b[i]?.client && entry.kind === b[i]?.kind,
-  )
 
-function setSelectedAgent(session: string, selected?: OrderAgentFilter) {
-  if (agentStore.session === session && agentStore.selected === selected) return
-  agentStore =
-    agentStore.session === session
-      ? { ...agentStore, selected }
-      : { session, selected, agents: emptyAgents, known: new Map() }
-  emitAgentStore()
-}
-
-function syncAgentStore(active: boolean, session: string, agents: OrderConnection[]) {
-  if (!active) {
-    if (agentStore.selected === undefined && !agentStore.agents.length && !agentStore.known.size) return
-    agentStore = { session, selected: undefined, agents: emptyAgents, known: new Map() }
-    emitAgentStore()
-    return
-  }
-  const sameSession = agentStore.session === session
-  if (sameSession && sameAgents(agentStore.agents, agents)) return
-  const known = sameSession ? new Map(agentStore.known) : new Map<string, OrderConnection>()
-  for (const agent of agents) known.set(agent.id, agent)
-  agentStore = {
-    session,
-    selected: sameSession ? agentStore.selected : undefined,
-    agents,
-    known,
-  }
-  emitAgentStore()
-}
+const runStates = {
+  queued: 'queued',
+  running: 'current',
+  completed: 'completed',
+  partial: 'koPartial',
+  failed: 'failed',
+  unresolved: 'sfNeedsYou',
+  cancelled: 'cancelled',
+} as const
 
 export function useOrders(active: boolean) {
   const { data, site, filterText, search, generation, feed, t, path, go } = usePage()
-  const agentState = useSyncExternalStore(subscribeAgentStore, getAgentStore, getAgentStore)
-  const selectedAgent = agentState.session === data.identity.session ? agentState.selected : undefined
+  const selectedAgent = search.orderAgent
   const query = OrderQuery.safeParse({
     view: data.view,
     organizationId: path === '/organisation' ? site.organizationId : search.org,
-    workspaceId: search.filter,
+    ...(search.filter === 'mine' ? { owned: 'yes' } : { workspaceId: search.filter }),
+    service: search.odArea,
+    state: search.odState,
+    agentState: search.odAgents,
+    from: search.odFrom,
+    receipt: search.receipt,
     term: filterText.trim().toLowerCase(),
     status: search.status,
     kind: search.dienst,
@@ -101,8 +72,10 @@ export function useOrders(active: boolean) {
     mine: search.zuordnung === 'mine' ? true : undefined,
     cursor: search.position,
   })
+  const queryKey = ['orders', generation, data.identity.session, query.data]
   const request = useQuery({
-    queryKey: ['orders', generation, data.identity.session, query.data],
+    queryKey,
+    placeholderData: keepRows(queryKey),
     enabled: active && query.success,
     queryFn: ({ signal }) =>
       query.success ? api.orders(data.identity.session, query.data, signal) : null,
@@ -126,24 +99,18 @@ export function useOrders(active: boolean) {
     }
   }, [active, conflict, feed, search.position, query.success])
   const result = active && !request.isError && query.success ? request.data : null
-  const agents = result?.agents ?? emptyAgents
-  useEffect(() => {
-    syncAgentStore(active, data.identity.session, agents)
-  }, [active, data.identity.session, agents])
-  useEffect(
-    () => () => syncAgentStore(false, data.identity.session, emptyAgents),
-    [data.identity.session],
-  )
   const counts: Record<string, number | undefined> = result?.counts ?? {}
   return {
     rows: result?.rows ?? [],
-    agentChosen: selectedAgent !== undefined,
+    agents: result?.agents ?? [],
+    own: result?.ownAgents ?? [],
     total: result?.total,
     counts,
-    previous: result?.previous,
-    next: result?.next,
+    // Rows still on their way have no next ones yet, the shown ones already led here.
+    previous: request.isPlaceholderData ? undefined : result?.previous,
+    next: request.isPlaceholderData ? undefined : result?.next,
     status:
-      !query.success || request.isError ? (
+      !query.success || (request.isError && !conflict) ? (
         <Notice
           tone="red"
           title={t(!query.success ? 'notAvailable' : errorLabel(request.error))}
@@ -164,41 +131,74 @@ export function useOrders(active: boolean) {
   }
 }
 
-export function OrderFilters({ change }: { change: (patch: Search) => void }) {
-  const { data, search, t } = usePage()
-  const agentState = useSyncExternalStore(subscribeAgentStore, getAgentStore, getAgentStore)
-  const selectedAgent = agentState.session === data.identity.session ? agentState.selected : undefined
-  const list = [...(agentState.session === data.identity.session ? agentState.agents : emptyAgents)]
-  if (
+export function OrderFilters({
+  change,
+  orders,
+}: {
+  change: (patch: Search) => void
+  orders: ReturnType<typeof useOrders>
+}) {
+  const { search, t, locale } = usePage()
+  const selectedAgent = search.orderAgent
+  const list = orders.agents
+  const own = orders.own.map(({ id, name }) => ({
+    value: 'agent:' + id,
+    label: (name ?? t('agAgent')) + ' · ' + id.slice(0, 8),
+  }))
+  const missing =
     selectedAgent &&
-    selectedAgent !== 'person' &&
-    selectedAgent !== 'connection' &&
-    !list.some((agent) => agent.id === selectedAgent)
-  ) {
-    const saved = agentState.known.get(selectedAgent)
-    if (saved) list.push(saved)
-  }
+    !['connection', 'person'].includes(selectedAgent) &&
+    !list.some((a) => a.id === selectedAgent) &&
+    !own.some((a) => a.value === selectedAgent)
   const clientCounts = new Map<string, number>()
   for (const agent of list) clientCounts.set(agent.client, (clientCounts.get(agent.client) ?? 0) + 1)
+  // A choice from the services of the dashboard stands first until another one replaces it.
+  const { odArea, odState, odAgents } = search
+  const area = odAgents || odArea === 'agents' ? t('dbAgents') : odArea && t(serviceLabel(odArea))
+  const state = odAgents ? t(agentStates[odAgents]) : odState && t(runStates[odState])
   return (
     <>
-      <Select<OrderKind | ''>
+      {search.odFrom !== undefined && (
+        <Button variant="link" icon="close" onClick={() => change({ odFrom: undefined })}>
+          {t('dbJobsSince', {
+            date: new Date(search.odFrom).toLocaleDateString(locale, { timeZone: 'UTC' }),
+          })}
+        </Button>
+      )}
+      {search.receipt && (
+        <Button variant="link" icon="close" onClick={() => change({ receipt: undefined })}>
+          {t('openRun')} · {search.receipt.slice(0, 8)}
+        </Button>
+      )}
+      <Select<OrderKind | 'chosen' | ''>
         label={t('service')}
-        value={search.dienst ?? ''}
+        value={area ? 'chosen' : (search.dienst ?? '')}
         options={[
           { value: '', label: t('dbAnyService') },
+          ...(area ? [{ value: 'chosen' as const, label: area }] : []),
           ...OrderKind.options.map((value) => ({ value, label: t(orderKindLabel(value)) })),
         ]}
-        change={(value) => change({ dienst: value || undefined })}
+        change={(value) => {
+          if (value !== 'chosen')
+            change({
+              dienst: value || undefined,
+              odArea: undefined,
+              odAgents: undefined,
+              receipt: undefined,
+            })
+        }}
       />
       <Select
         label={t('status')}
-        value={search.status ?? ''}
+        value={state ? 'chosen' : (search.status ?? '')}
         options={[
           { value: '', label: t('allStates') },
+          ...(state ? [{ value: 'chosen', label: state }] : []),
           ...OrderStatus.options.map((value) => ({ value, label: t(orderStatusLabel(value)) })),
         ]}
-        change={(value) => change({ status: value || undefined })}
+        change={(value) => {
+          if (value !== 'chosen') change(orderStatusFilter(search, value || undefined))
+        }}
       />
       <Select<OrderOrigin | ''>
         label={t('odTrigger')}
@@ -209,13 +209,15 @@ export function OrderFilters({ change }: { change: (patch: Search) => void }) {
         ]}
         change={(value) => change({ ausloeser: value || undefined })}
       />
-      <Select
+      <Select<OrderAgentFilter>
         label={t('odTriggeredBy')}
         value={selectedAgent ?? ''}
         options={[
           { value: '', label: t('odAllSources') },
           { value: 'person', label: t('odPerson') },
           { value: 'connection', label: t('odConnections') },
+          ...own,
+          ...(missing && selectedAgent ? [{ value: selectedAgent, label: t('notAvailable') }] : []),
           ...list.map((agent) => ({
             value: agent.id,
             label:
@@ -224,10 +226,7 @@ export function OrderFilters({ change }: { change: (patch: Search) => void }) {
                 : agent.client,
           })),
         ]}
-        change={(value) => {
-          setSelectedAgent(data.identity.session, value || undefined)
-          if (search.position) change({ position: undefined })
-        }}
+        change={(value) => change({ orderAgent: value || undefined })}
       />
       <Select<'mine' | ''>
         label={t('odAssignment')}
@@ -242,30 +241,31 @@ export function OrderFilters({ change }: { change: (patch: Search) => void }) {
   )
 }
 
-const service = {
-  audit: 'audit',
-  metrics: 'rankings',
-  serp: 'rankings',
-  tracking: 'rankings',
-  domainSnapshot: 'reports',
-  marketLinks: 'backlinks',
-  visibility: 'visibility',
-  companyBrief: 'content',
-  reviewAnswer: 'content',
-  websiteAnalysis: 'content',
-  localVolume: 'rankings',
-} as const
-const serviceOf = (order: Order) =>
-  order.kind !== 'bundle' ? service[order.kind] : order.detail.name === 'links' ? 'backlinks' : 'reports'
+const serviceOf = (order: Order) => {
+  if (order.kind === 'bundle') return order.detail.name === 'links' ? 'backlinks' : 'reports'
+  const service = orderServices[order.kind]
+  return service === 'agents' ? 'content' : service
+}
 const orderKey = (job: Order) => [job.workspaceId, job.kind, job.operationId].join(':')
 export function OrderRows({ rows }: { rows: Order[] }) {
-  const { data, locale, t, openSite, path, search } = usePage()
+  const { data, locale, t, openSite, path, search, go, setFilterText } = usePage()
   const [selected, choose] = useState<string>()
   const sites = new Map(data.sites.map((s) => [s.workspaceId, s]))
-  const links = useBatchJobLinks(rows.map((r) => ({ workspaceId: r.workspaceId, jobId: r.operationId })))
+  const links = useBatchJobLinks(
+    rows.flatMap((r) => (r.workspaceId ? [{ workspaceId: r.workspaceId, jobId: r.operationId }] : [])),
+  )
   const entries = rows.flatMap((order) => {
-    const site = sites.get(order.workspaceId)
-    if (!site) return []
+    const site = order.workspaceId ? sites.get(order.workspaceId) : undefined
+    if (
+      order.workspaceId &&
+      (!site || (order.organizationId && site.organizationId !== order.organizationId))
+    )
+      return []
+    const organization =
+      site?.organization ??
+      data.directory?.organizations.find((o) => o.organizationId === order.organizationId)?.name ??
+      order.organizationId ??
+      ''
     const id = orderKey(order)
     const title = orderTitle(order, t)
     const short = order.operationId.slice(0, 8)
@@ -281,56 +281,106 @@ export function OrderRows({ rows }: { rows: Order[] }) {
     const rival = detail.channel === 'market' && detail.report?.rival
     const slot = detail.channel === 'market' ? detail.scheduledAt : undefined
     const scheduleLink = links.get(order.operationId)
+    function destination() {
+      const link = order.target
+      if (link?.kind === 'domainCheck' && typeof link.id === 'number')
+        return () => go('/tools', { tool: 'check', org: order.organizationId, check: Number(link.id) })
+      if (!site) return
+      if (order.kind === 'audit')
+        return () =>
+          openSite(site, '/lauf', {
+            ...search,
+            from: path === '/organisation' ? 'organization' : 'jobs',
+            job: order.operationId,
+          })
+      if (link?.kind === 'area' && typeof link.id === 'string')
+        return () => openSite(site, '/gebiet', { areaDoc: String(link.id) })
+      if (link?.kind === 'discovery')
+        return () => openSite(site, '/keywords', { kwRun: Number(link.id) })
+      if (order.detail.channel === 'work' && !search.receipt)
+        return () => {
+          setFilterText('')
+          go(path, {
+            ansicht: 'jobs',
+            org: site.organizationId,
+            filter: site.workspaceId,
+            receipt: order.operationId,
+          })
+        }
+      return undefined
+    }
     return [
       {
         id,
         order,
-        site,
+        ...(site && { site }),
         ...(scheduleLink ? { scheduleLink } : {}),
         state: order.status,
         service: serviceOf(order),
         title,
-        label: site.domain,
+        label: site?.domain ?? organization,
         description: [
           target,
           rival && t('mrGapFor', { rival }),
           detail.channel === 'bundle' &&
             t('odBundleDone', { done: detail.delivered, total: detail.ordered }),
           t(orderOriginLabel(order.origin)),
-          order.agent ? order.agent.client : t('odPerson'),
+          order.kind === 'agent'
+            ? (order.detail.subject ?? t('agAgent'))
+            : (order.agent?.client ?? t('odPerson')),
           slot !== undefined && t('odScheduled') + ' ' + displayDate(slot, locale),
           short,
         ]
           .filter(Boolean)
           .join(' · '),
-        domain: site.displayName ?? site.domain,
-        organization: site.organization,
+        domain:
+          site?.displayName ??
+          site?.domain ??
+          (detail.channel === 'work' && detail.subject ? detail.subject : organization),
+        organization,
         when: displayDate(order.createdAt, locale),
         open: () => choose(id),
-        openRun:
-          order.kind === 'audit'
-            ? () =>
-                openSite(site, '/lauf', {
-                  ...search,
-                  from: path === '/organisation' ? 'organization' : 'jobs',
-                  job: order.operationId,
-                })
-            : undefined,
+        openRun: destination(),
       },
     ]
   })
   const current = entries.find((row) => row.id === selected)
+  const run = entries.find(
+    (row) => row.order.operationId === search.receipt && row.order.kind === 'agent',
+  )
+  const work = run?.order.detail.channel === 'work' ? run.order.detail : undefined
+  const task = work?.taskId
+  const target = run?.site
   return (
     <>
+      {run && work && (
+        <section className="panel stack">
+          <h2>{work.subject ?? run.title}</h2>
+          <span>
+            {run.domain} · {run.when} ·{' '}
+            {t(work.awaiting ? 'sfWaitsForYou' : orderStatusLabel(run.state))}
+          </span>
+          {task && target && (
+            <Button
+              variant="link"
+              onClick={() => openSite(target, '/action', { task, action: 'laeufe' })}
+            >
+              {t('acTask')}
+            </Button>
+          )}
+        </section>
+      )}
       <JobRows rows={entries} />
       {current &&
         (current.order.kind === 'bundle' ? (
-          <BundleDetails
-            key={current.id}
-            order={current.order}
-            site={current.site}
-            close={() => choose(undefined)}
-          />
+          current.site && (
+            <BundleDetails
+              key={current.id}
+              order={current.order}
+              site={current.site}
+              close={() => choose(undefined)}
+            />
+          )
         ) : (
           <OrderDetails
             key={current.id}
@@ -338,6 +388,7 @@ export function OrderRows({ rows }: { rows: Order[] }) {
             site={current.site}
             close={() => choose(undefined)}
             openAudit={current.openRun ?? (() => choose(undefined))}
+            organization={current.organization}
           />
         ))}
     </>

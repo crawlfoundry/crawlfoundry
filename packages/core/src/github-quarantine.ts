@@ -190,6 +190,7 @@ export async function prepare(api: Api, source: GithubQuarantine, target: Target
     base,
     head,
     diffDigest,
+    before,
     checks: evidence.checks,
     commit,
     update: { base_tree: baseTree, tree: files },

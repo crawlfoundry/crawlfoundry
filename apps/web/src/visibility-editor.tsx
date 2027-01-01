@@ -114,22 +114,22 @@ function Fields({
   )
 }
 
-// global: the question came from a check without a website, so that is chosen first.
+// An untied check supplies the websites it can be saved to.
 export function AddPrompt({
   text = '',
-  global = false,
+  sites,
   preset,
   close,
 }: {
   text?: string
-  global?: boolean
+  sites?: WorkspaceOverview[] | undefined
   preset?: Partial<Campaign> | undefined
   close: () => void
 }) {
   const { t, site } = usePage()
-  if (global)
+  if (sites)
     return (
-      <Destination title={t('kvNew')} feature="visibility" close={close}>
+      <Destination title={t('kvNew')} feature="visibility" sites={sites} close={close}>
         {(target, action) => <PromptForm action={action} text={text} target={target} preset={preset} />}
       </Destination>
     )

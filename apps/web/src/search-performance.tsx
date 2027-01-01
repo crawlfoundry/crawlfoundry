@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type {
   SearchRowBeside,
   SearchRowDimension,
@@ -22,6 +22,7 @@ import {
 } from '@crawlfoundry/ui'
 import { nearestStep, type GoogleReport, type SavedPeriod } from '@crawlfoundry/contracts/monitoring'
 import type { Connection } from '@crawlfoundry/contracts/sources'
+import { overviewAgainst } from './comparison.ts'
 import { usePage } from './context.ts'
 import { pagerText } from './overview-pager.ts'
 import { searchMetrics } from './analytics-data.ts'
@@ -58,6 +59,10 @@ const isRowDimension = (group: Group): group is SearchRowDimension =>
 // gone: rows of the period before that are missing now. They come with the report.
 type View = Focus | 'gone'
 const all = { text: '', focus: 'all' as View, band: 'all' as Band }
+// These views only exist beside earlier figures.
+const moved: readonly View[] = ['growth', 'decline', 'gone']
+// One load of the year before per stored state and visit, like every other period.
+const attempted = new Set<string>()
 // Queries, pages and their pairs share one table. Countries, devices, search
 // types and appearances are shown as their own cards (search-dimensions.tsx).
 const groups: Group[] = ['query', 'page', 'queryPage']
@@ -83,12 +88,15 @@ function GroupChoice<T extends string>(props: {
   label: string
   value: T
   options: { value: T; label: string }[]
+  // Choices that keep their place in the row until they are possible again.
+  blocked?: { value: T; label: string; title: string }[]
   change: (value: T) => void
 }) {
   if (props.options.length < 3) return <Segments {...props} />
+  const blocked = props.blocked?.map((option) => ({ ...option, blocked: true })) ?? []
   return (
     <div className="gp-switch">
-      <Segments {...props} />
+      <Segments {...props} options={[...props.options, ...blocked]} />
       <Select {...props} />
     </div>
   )
@@ -110,10 +118,12 @@ export function GoogleTables({
   data: GoogleReport
   source: Connection | undefined
 }) {
-  const { t, locale, site, client, search, go, path } = usePage()
+  const place = usePage()
+  const { t, locale, site, client, search, go, path, generation } = place
+  const against = overviewAgainst(place)
   const [selected, set] = useState<Group>('query')
   const [pivot, pin] = useState<Pivot>()
-  const [filters, filter] = useState(all)
+  const [held, filter] = useState(all)
   const [pageSize, setSize] = useState(10)
   const page = search.page ?? 1
   const setPage = (next: number) => {
@@ -124,6 +134,10 @@ export function GoogleTables({
   const initial = { column: alone ? 'bingClicks' : 'clicks', descending: true }
   const [order, sort] = useState(initial)
   const [side, choose] = useState<SearchRowBeside>('all')
+  const filters = held.focus !== all.focus ? visible() : held
+  function visible() {
+    return against !== 'previous' && moved.includes(held.focus) ? { ...held, focus: all.focus } : held
+  }
   const [syncIssue, setSyncIssue] = useState<SearchRowFailure>()
   const sync = useCommand('search-rows-sync')
 
@@ -181,6 +195,12 @@ export function GoogleTables({
     const server = useServerForRows || !!compared
     return { compared, serverActive: server && active !== undefined && isRowDimension(active) }
   }
+  const { yearly, earlier } = earlierRows()
+  function earlierRows() {
+    // Beside Bing the rows only know the period before.
+    const yearly = against === 'year' && !compared
+    return { yearly, earlier: against === 'previous' || yearly }
+  }
   const needle = filters.text.trim().slice(0, 200)
   const { goneRows, gone, rowFocus } = goneChoice()
   function goneChoice() {
@@ -202,6 +222,7 @@ export function GoogleTables({
                   ...((saved || hasInline) && { period: data.current.period }),
                 }),
             ...(compared && { beside: side }),
+            ...(yearly && { compare: 'year' as const }),
             ...(needle ? { search: needle } : {}),
             focus: rowFocus,
             band: filters.band,
@@ -233,7 +254,10 @@ export function GoogleTables({
     [data, active, pivot, locale, t, serverActive],
   )
   const serverData = serverActive ? serverResult.data : undefined
-  const serverRows = useMemo(() => (serverData ? serverData.items.map(toSearchRow) : []), [serverData])
+  const serverRows = useMemo(
+    () => serverData?.items.map((item) => toSearchRow(item, earlier)) ?? [],
+    [serverData, earlier],
+  )
   const effectiveOptions = useMemo(() => {
     if (!hasInline && serverData) {
       return groups.filter((group) =>
@@ -250,6 +274,34 @@ export function GoogleTables({
     source?.provider === 'gsc' &&
     !previousAccount(source) &&
     !!site.indicators?.search?.management?.permitted
+
+  // The rows of the year before load themselves once, free of charge like the rest of a period.
+  const wanted = missingYear()
+  function missingYear() {
+    return yearly && canManageSync && serverData?.comparisonReason && !serverResult.isPlaceholderData
+      ? [generation, source.id, saved?.span, serverData.fetchedAt].join('/')
+      : undefined
+  }
+  useEffect(() => {
+    if (!wanted || attempted.has(wanted)) return
+    attempted.add(wanted)
+    load('year')
+  }, [wanted])
+  function load(compare?: 'year') {
+    if (!source) return
+    setSyncIssue(undefined)
+    sync.run(
+      () =>
+        client.googleSyncSearchRows({
+          source: source.id,
+          ...(saved ? { span: saved.span } : {}),
+          ...(compare && { compare }),
+        }),
+      (res) => {
+        if (!res.ok) setSyncIssue(res.issue)
+      },
+    )
+  }
 
   if (!active || missingRows())
     return <Notice icon="search" title={t('docNoData')} action={syncButton()} />
@@ -271,19 +323,7 @@ export function GoogleTables({
         {...(variant ? { variant } : {})}
         icon={sync.pending ? 'loading' : 'refresh'}
         disabled={sync.pending}
-        onClick={() => {
-          setSyncIssue(undefined)
-          sync.run(
-            () =>
-              client.googleSyncSearchRows({
-                source: source.id,
-                ...(saved ? { span: saved.span } : {}),
-              }),
-            (res) => {
-              if (!res.ok) setSyncIssue(res.issue)
-            },
-          )
-        }}
+        onClick={() => load(yearly ? 'year' : undefined)}
       >
         {t(sync.pending ? 'ruWorking' : 'ruOpen')}
       </Button>
@@ -349,7 +389,7 @@ export function GoogleTables({
     const focuses: View[] = ['all', 'near', 'lowCtr']
     if (serverActive) {
       if (serverData?.hasOverlap) focuses.push('overlap')
-      if (serverData?.hasComparison) focuses.push('growth', 'decline')
+      if (earlier && serverData?.hasComparison) focuses.push('growth', 'decline')
     } else {
       if (overlap.size && inlineRows.some((row) => matchesFocus(row, 'overlap', overlap)))
         focuses.push('overlap')
@@ -408,7 +448,9 @@ export function GoogleTables({
               .join(', '),
           })
         : '',
-      (serverActive ? serverData?.limited : data.limited?.includes(active)) ? t('gpLimited') : '',
+      (serverActive ? serverData?.limited : data.limited?.includes(active))
+        ? t(serverActive && !alone ? 'gpGoogleLimit' : 'gpLimited')
+        : '',
       data.partial && explained === null ? t('msSearchSummary') : '',
       pairs ? t('gpPairHint') : '',
     ].filter(Boolean)
@@ -583,6 +625,13 @@ export function GoogleTables({
     choose('all')
     apply(all)
   }
+  // Another comparison takes nothing out of the row, so the fields beside it stand still.
+  function withoutEarlier() {
+    if (against === 'previous') return []
+    return moved
+      .filter((value) => !focuses.includes(value) && (value !== 'gone' || !pairs))
+      .map((value) => ({ value, label: t(focusLabels[value]), title: t('gpNoEarlier') }))
+  }
   function ownFilters() {
     if (!unfilteredCount && !(serverActive && filtered)) return null
     return (
@@ -596,7 +645,7 @@ export function GoogleTables({
             </Button>
           )}
         </div>
-        {actionable && <GroupChoice<View> {...focusChoice} />}
+        {actionable && <GroupChoice<View> {...focusChoice} blocked={withoutEarlier()} />}
       </div>
     )
   }
@@ -653,15 +702,23 @@ export function GoogleTables({
           <span className={gone ? 'sb-hold' : undefined}>
             <SearchExport
               saved={saved}
-              key={JSON.stringify([active, pivot, filters, order, locale, serverActive])}
+              key={JSON.stringify([
+                active,
+                pivot,
+                filters,
+                order,
+                locale,
+                serverQueryParams,
+                serverData?.fetchedAt,
+              ])}
               data={data}
               source={source}
               group={active}
               field={field}
-              rows={serverActive ? serverRows : list}
+              rows={serverActive ? (serverResult.isPlaceholderData ? [] : serverRows) : list}
               serverQuery={serverActive && serverQueryParams ? serverQueryParams : undefined}
-              serverUnfilteredTotal={serverData?.unfilteredTotal}
-              serverLimited={serverData?.limited}
+              shown={serverData}
+              earlier={earlier}
               beside={
                 compared && serverData?.beside?.period
                   ? { period: serverData.beside.period, alone }

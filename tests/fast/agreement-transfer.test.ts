@@ -5,6 +5,41 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { agreementCommand, prepareAgreement } from '../../deploy/supplier-contract.ts'
+import { agreementMail } from '../../packages/core/src/operator-notice.ts'
+
+await test('model-account accepts only the installation directory', () => {
+  const epoch = randomUUID()
+  const options = { home: 'instance' }
+  assert.deepEqual(agreementCommand('model-account', options, epoch), { action: 'model-account' })
+  assert.throws(() => agreementCommand('model-account', { ...options, confirm: true }, epoch))
+})
+
+await test('purchase reminders identify the channel and exact UTC cutoff, not a contract expiry', () => {
+  const warning = {
+    id: randomUUID(),
+    supplier: 'dataforseo',
+    reference: 'approval-123',
+    endsAt: Date.UTC(2027, 0, 7),
+    days: 7,
+    operator: null,
+  } as const
+  for (const channel of ['cloud', 'connect', 'selfhost'] as const) {
+    const approval = { ...warning, channel }
+    const de = agreementMail(approval, 'de')
+    const en = agreementMail(approval, 'en')
+    const name = { cloud: 'Cloud', connect: 'Connect', selfhost: null }[channel]
+    assert.ok(de.subject.includes(`DataForSEO (${name ?? 'Eigenbetrieb'})`))
+    assert.ok(en.subject.includes(`DataForSEO (${name ?? 'Self-hosted'})`))
+    assert.match(de.subject, /Einkaufsfreigabe endet am 7\. Januar 2027$/)
+    assert.match(en.subject, /Purchase approval expires on 7 January 2027$/)
+    assert.match(de.text, /7\. Januar 2027 um 00:00 UTC/)
+    assert.match(en.text, /7 January 2027 at 00:00 UTC/)
+    const both = agreementMail(approval)
+    assert.ok(both.text.includes(de.text) && both.text.includes(en.text))
+    assert.match(both.text, /approval-123/)
+    assert.doesNotMatch(both.text, /Vertrag|contract/i)
+  }
+})
 
 await test('only the reviewed scope and local receipt digest reach the ordinary operator command', async () => {
   await using folder = await mkdtempDisposable(join(tmpdir(), 'cf-agreement-'))

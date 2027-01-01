@@ -5,13 +5,13 @@ import { z } from 'zod'
 import { PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
 import { Purchases } from '@crawlfoundry/contracts/agent/sites'
 import { KeywordId } from '@crawlfoundry/contracts/keywords'
-import { addReading, modifyKeywords } from '@crawlfoundry/core'
-import type { Channel, Program, Reply } from '../agent.ts'
+import { addReading, getSettings, modifyKeywords, updateSettings } from '@crawlfoundry/core'
+import { without, type Channel, type Program, type Reply } from '../agent.ts'
 import type { Transport } from '@crawlfoundry/core/providers'
 import { priceReply } from '../dataforseo-rates.ts'
 import { envelope, rankings } from '../keyword-supplier.ts'
 import { finished, purchaseCases } from '../purchase-cases.ts'
-import { buying, hosted, selfHosted, type Buying } from '../purchases.ts'
+import { buying, hosted, selfHosted, type Buying, samePendingOrder } from '../purchases.ts'
 import { scripted } from '../rank-doubt.ts'
 import { partialTrackingOrder } from './rankings-fixture.ts'
 
@@ -60,6 +60,9 @@ for (const channel of ['mcp', 'api'] satisfies Channel[])
     const { ask, price, deliver } = measuring(t)
     const program = await t.server.connect(channel)
     await t.agree(program)
+    const empty = await ask(program, {})
+    assert.deepEqual(refused(empty), [404, 'not_found'])
+    assert.deepEqual(issues(empty), [['keywordIds', 'not_watched']])
     const ids = await t.add(['rosen', 'tulpen', 'lilien'])
     const [aside = assert.fail()] = await t.add(['nelken'])
     await modifyKeywords(t.app, owner, a, {
@@ -144,7 +147,7 @@ for (const channel of ['mcp', 'api'] satisfies Channel[])
       assert.equal(offer.items[0]?.quantity, 2)
       const bought = await t.confirm(program, offer.previewId)
       assert.deepEqual([bought.state, bought.runs.length], ['accepted', 1])
-      assert.deepEqual(await t.confirm(program, offer.previewId), bought)
+      samePendingOrder(bought, await t.confirm(program, offer.previewId))
       assert.deepEqual(await t.wallet(), { balance: 1000, reserved: offer.maximumCents })
       const [run = ''] = bought.runs
       // Whoever asks now hears that two of three are on their way.
@@ -266,6 +269,17 @@ await test('a second measurement belongs to the run that caused it', async () =>
   const inList = async () =>
     listed.parse((await get({ view: 'list' })).data).items.find((item) => item.id === run)
   assert.partialDeepStrictEqual(await inList(), open)
+  const rights = without('rankings', 'buy')
+  const reader = await t.server.connect('mcp', { rights })
+  const limited = await t.server.call(reader, 'runs_get', { site, view: 'one', runId: run })
+  assert.partialDeepStrictEqual(limited.body.data, {
+    chargedCents: null,
+    secondMeasurement: { runId: second.id, state: 'queued', togetherCents: null },
+  })
+  const api = await t.server.connect('api', { rights })
+  const path = `/api/v1/sites/${site}/rankings/measurements/${run}`
+  const measurement = await t.server.rest(api, 'GET', path)
+  assert.partialDeepStrictEqual(measurement.body.data, { maximumCents: null, chargedCents: null })
   // The purchase waits for it as well, and names no final amount.
   const waiting = await t.confirm(program, offer.previewId)
   assert.deepEqual([waiting.state, waiting.chargedCents], ['accepted', null])
@@ -428,3 +442,70 @@ await test('bought search volume reaches positions that were entered by hand', a
   await measure(1)
   assert.equal(await unknown(), 0)
 })
+
+for (const channel of ['mcp', 'api'] satisfies Channel[])
+  await test(`website targets and depth price new keywords over ${channel}`, async () => {
+    await using resources = new AsyncDisposableStack()
+    const { installation } = await hosted(resources)
+    const t = await buying(resources, installation)
+    const { a, owner } = t.fixture
+    const program = await t.server.connect(channel)
+    await t.agree(program)
+    const { revision, tracking } = await getSettings(t.app, owner, a)
+    await updateSettings(t.app, owner, a, {
+      revision,
+      tracking: { ...tracking, device: 'both', place: 'Köln', depth: 20 },
+    })
+    const add = (extra: object) => {
+      const input = { market: 'DE', language: 'de', keywords: [{ phrase: 'farn' }], ...extra }
+      return channel === 'api'
+        ? t.server.rest(program, 'POST', '/api/v1/sites/' + a + '/keywords', input)
+        : t.server.call(program, 'keywords_save', { site: a, action: 'add', ...input })
+    }
+    assert.partialDeepStrictEqual((await add({})).body.data, { added: 2 })
+    assert.partialDeepStrictEqual((await add({ device: 'desktop', location: null })).body.data, {
+      added: 1,
+    })
+    const { rows } = await t.admin.query(
+      "SELECT device,location FROM data.keyword WHERE workspace_id=$1 AND phrase='farn' ORDER BY device,location",
+      [a],
+    )
+    assert.deepEqual(rows, [
+      { device: 'desktop', location: '' },
+      { device: 'desktop', location: 'Köln' },
+      { device: 'mobile', location: 'Köln' },
+    ])
+    const wish = {
+      data: 'positions',
+      phrases: ['sonnenhut'],
+      market: 'DE',
+      language: 'de',
+      location: null,
+    }
+    const offer = await t.preview(program, wish)
+    assert.equal(offer.newKeywords, 2)
+    const single = await t.preview(program, { ...wish, device: 'desktop' })
+    assert.equal(single.newKeywords, 1)
+    assert.ok(offer.maximumCents >= single.maximumCents)
+    const keywordIds = await t.add(['rosen', 'tulpen', 'lilien'])
+    const { price } = measuring(t)
+    const own = await price(program, { keywordIds })
+    const explicit = await price(program, { keywordIds, depth: 20 })
+    assert.deepEqual(own.items, explicit.items)
+    assert.equal(own.maximumCents, explicit.maximumCents)
+    assert.ok(own.maximumCents < (await price(program, { keywordIds, depth: 100 })).maximumCents)
+    const next = await getSettings(t.app, owner, a)
+    await updateSettings(t.app, owner, a, {
+      revision: next.revision,
+      tracking: { ...next.tracking, device: 'mobile', depth: 100 },
+    })
+    await t.confirm(program, offer.previewId)
+    const stored = await t.admin.query(
+      "SELECT device,location FROM data.keyword WHERE workspace_id=$1 AND phrase='sonnenhut' ORDER BY device",
+      [a],
+    )
+    assert.deepEqual(stored.rows, [
+      { device: 'desktop', location: '' },
+      { device: 'mobile', location: '' },
+    ])
+  })

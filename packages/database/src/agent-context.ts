@@ -257,10 +257,23 @@ const oneThing = {
   business_reviews: sql`market,language,business_id`,
 } as const satisfies Record<keyof typeof newestOf, unknown>
 export type HeldData = keyof typeof newestOf
+function heldQuery(s: Scope, kind: HeldData, since: number) {
+  return sql`SELECT market,language,device,${held(since)}
+    FROM (SELECT ${newestOf[kind]}${s.site} GROUP BY ${oneThing[kind]}) v GROUP BY 1,2,3`
+}
 export async function heldData(tx: Tx, s: Scope, kind: HeldData, since: number) {
-  const { rows } = await tx.execute(sql`SELECT market,language,device,${held(since)}
-    FROM (SELECT ${newestOf[kind]}${s.site} GROUP BY ${oneThing[kind]}) v GROUP BY 1,2,3`)
-  return z.array(Held).parse(rows)
+  return z.array(Held).parse((await tx.execute(heldQuery(s, kind, since))).rows)
+}
+export async function heldGroups(tx: Tx, s: Scope, groups: { kind: HeldData; since: number }[]) {
+  if (!groups.length) return []
+  const queries = groups.map(
+    ({ kind, since }, i) =>
+      sql`SELECT ${i}::int AS n,coalesce(json_agg(v),'[]') AS items FROM (${heldQuery(s, kind, since)}) v`,
+  )
+  const { rows } = await tx.execute(
+    sql`SELECT items FROM (${sql.join(queries, sql` UNION ALL `)}) g ORDER BY n`,
+  )
+  return rows.map(({ items }) => z.array(Held).parse(items))
 }
 // The newest crawl that cost something.
 export async function paidCrawl(tx: Tx, s: Scope) {

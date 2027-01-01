@@ -117,9 +117,6 @@
 .proof-body {
   padding: var(--pad);
 }
-.proof-body .actions {
-  align-items: baseline;
-}
 .proof-pair {
   align-items: stretch;
 }
@@ -157,7 +154,7 @@
   display: grid;
   grid-template-columns: minmax(160px, 200px) minmax(0, 1fr);
   align-items: start;
-  gap: clamp(16px, 2.4vw, 32px);
+  gap: clamp(16px, 2.4 * var(--page-vw), 32px);
 }
 .settings-nav {
   display: grid;
@@ -200,7 +197,7 @@
 .setting-item strong {
   overflow-wrap: anywhere;
 }
-@media (max-width: 1030px) {
+@container page (max-width: 1015px) {
   .settings-layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -212,7 +209,7 @@
     width: auto;
   }
 }
-@media (max-width: 1030px) {
+@container page (max-width: 1015px) {
   .board {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

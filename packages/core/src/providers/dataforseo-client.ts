@@ -13,6 +13,7 @@ import { isLinkLogin, relayAccount, type Order } from '../connect-relay/account.
 import type { AppProvider } from '@crawlfoundry/contracts/visibility'
 import {
   apiRoot,
+  organicLiveMs,
   appProducts,
   bulkProducts,
   businessProducts,
@@ -225,11 +226,11 @@ export async function accountBalance(
 // A paired installation may give up before its hub and then reads the stored answer
 // through status. Everything free or repeatable keeps the short default.
 const liveTimeout = 35000
-// A result page is fetched from the search engine while we wait, up to ten pages for one phrase.
-// The lease of its order lasts 120 seconds from the moment it leaves (keyword-discovery-runner).
-const liveSearchTimeout = 75000
-const timeoutOf = (path: string) =>
-  path.endsWith('/live') ? liveTimeout : path.endsWith('/live/advanced') ? liveSearchTimeout : undefined
+const timeoutOf = (path: string) => {
+  if (path === products.liveSerp.path) return organicLiveMs
+  if (path.endsWith('/live/advanced')) return 75000
+  return path.endsWith('/live') ? liveTimeout : undefined
+}
 
 // The AI tools have no price per row to compare, so their check covers the login and
 // the prepaid balance. Their prices are fixed ceilings. Asked once per run of a check.
@@ -327,7 +328,8 @@ export function dataAccount(config: MarketSupplier, override?: Transport, checkV
     if (kind === 'domainSnapshot' || kind === 'marketLinks') return !!config[kind]
     if (kind === 'metrics' || kind === 'serp' || kind === 'tracking' || kind === 'maps')
       return settings.keywords
-    if (isDiscovery(kind) || kind === 'localKeywordMetrics') return settings.keywords
+    if (isDiscovery(kind) || kind === 'localKeywordMetrics')
+      return settings.keywords || (!!config.account && isLinkLogin(settings.login))
     if (isBulk(kind)) return !!config[kind === 'bulkTraffic' ? 'domainSnapshot' : 'marketLinks']
     return !!config[reportKind(kind)]
   }

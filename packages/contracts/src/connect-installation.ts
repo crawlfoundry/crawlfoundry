@@ -7,19 +7,23 @@ const at = z.int().nonnegative()
 const cents = z.int().nonnegative()
 const revision = z.int().nonnegative()
 
-export const ConnectProduct = z.enum([
+export const ConnectOrderProduct = z.enum([
   'keywordMetrics',
   'organic',
   'keywordDiscovery',
   'area',
   'areaMaps',
+  'visibility_app',
+  'localKeywordMetrics',
+  'businessProfiles',
   'domainSnapshot',
   'marketLinks',
   'visibility',
   'text',
   'agent',
 ])
-export type ConnectProduct = z.infer<typeof ConnectProduct>
+export type ConnectProduct = z.infer<typeof ConnectOrderProduct>
+export const ConnectProduct = ConnectOrderProduct
 export const SupplyArea = z.enum(['data', 'answers'])
 export type SupplyArea = z.infer<typeof SupplyArea>
 export const SupplySource = z.enum(['connect', 'own_key'])

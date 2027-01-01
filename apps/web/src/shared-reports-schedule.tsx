@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Badge, Button, DataTable, Dialog, Panel, Select } from '@crawlfoundry/ui'
+import { Badge, Button, DataTable, Dialog, Panel, Select, ToolButton } from '@crawlfoundry/ui'
 import type { DocumentInfo } from '@crawlfoundry/contracts/documents'
 import type {
   ReportSchedule,
@@ -7,6 +7,7 @@ import type {
   ScheduleCommand,
 } from '@crawlfoundry/contracts/shared-reports'
 import { displayDate, usePage } from './context.ts'
+import { useReportAnswers } from './report-answers.tsx'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
 import { periodLabel } from '@crawlfoundry/contracts/shared-reports'
 import { mailLabels } from './reports-library-messages.ts'
@@ -63,19 +64,21 @@ export function ScheduleButton({ record }: { record: DocumentInfo }) {
         }))
   return (
     <>
-      <Button
+      <ToolButton
         icon="clock"
+        className="auto-ctl"
+        label={t('rpSchedule')}
+        hint={t('rpSchedule') + (plan ? ' · ' + t(stateLabel(plan)) : '')}
         onClick={() => {
           setCadence(plan?.cadence ?? 'monthly')
           setDay(plan?.day ?? 1)
           setOpen(true)
         }}
       >
-        {t('rpSchedule')}
-      </Button>
-      {plan && plan.state !== 'ended' && (
-        <Badge {...(plan.state === 'active' && { tone: 'teal' as const })}>{t(stateLabel(plan))}</Badge>
-      )}
+        {plan && plan.state !== 'ended' && (
+          <span className={'auto-ctl-dot' + (plan.state === 'active' ? '' : ' is-paused')} />
+        )}
+      </ToolButton>
       {open && (
         <Dialog close={close} closeLabel={t('close')} title={t('rpSchedule')}>
           <div className="stack rp-release">
@@ -173,6 +176,7 @@ export function ReportEditions({ record }: { record: DocumentInfo }) {
   const { t, locale, site, openSite, search } = usePage()
   const { value } = useSchedule(record)
   const rows = value?.editions ?? []
+  const answers = useReportAnswers(rows.flatMap((row) => (row.documentId ? [row.documentId] : [])))
   if (!rows.length) return null
   return (
     <Panel className="table-panel rp-list">
@@ -214,6 +218,7 @@ export function ReportEditions({ record }: { record: DocumentInfo }) {
               row.state === 'ready' ? (
                 <>
                   <Badge tone="teal">{t('rpReady')}</Badge>
+                  {row.documentId && answers(row.documentId)}
                   {row.mail && <span className="sub"> · {t(mailLabels[row.mail.state])}</span>}
                 </>
               ) : (

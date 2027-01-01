@@ -111,9 +111,6 @@
 .ln-cols:is(.three, .half) > .ln-card > .panel-title {
   min-height: 67px;
 }
-.ln-card > .panel-title h2 {
-  white-space: nowrap;
-}
 .ln-growth {
   flex: 1;
   min-height: 236px;

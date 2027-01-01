@@ -7,19 +7,14 @@
 :where(.site-settings-main).operator-blue :is(.ad-two, .cn-two, .rg-page) {
   gap: 16px;
 }
-.op-back {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-.op-back .btn {
-  margin-inline-start: -8px;
-}
 .ad-two {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space);
+}
+/* A card that is only a head has one edge, not two. */
+.site-setting-head:last-child {
+  border-bottom: 0;
 }
 .ad-rows {
   list-style: none;
@@ -106,23 +101,6 @@
 :where(.site-settings-main).operator-blue .state-text {
   white-space: normal;
 }
-.ad-rows.ad-links > li {
-  padding: 0;
-}
-.ad-links .btn.row {
-  align-self: stretch;
-  width: 100%;
-  min-height: 56px;
-  padding: 8px var(--pad);
-  border-radius: 0;
-  font-weight: 420;
-}
-.ad-links .btn.row > svg {
-  color: var(--sub);
-}
-.ad-links .btn.row > svg:last-child {
-  width: 15px;
-}
 .ad-fold > details > summary {
   min-height: 56px;
   padding-block: 8px;
@@ -165,7 +143,61 @@
 .ad-mail {
   overflow-wrap: anywhere;
 }
+.ad-channel-help {
+  padding: 0 var(--pad) 14px;
+  margin: 0;
+  line-height: 1.5;
+}
+.ad-small-usage,
+.ad-small-state {
+  display: none;
+}
+@container (width > 40rem) {
+  .ad-cloud-users :is(th, td) {
+    padding-inline: 8px;
+  }
+  .ad-cloud-users th:first-child {
+    width: 21%;
+  }
+  .ad-cloud-users th:last-child {
+    width: 10%;
+  }
+  .ad-cloud-users .col-channels {
+    width: 16%;
+  }
+  .ad-cloud-users .col-channelSpend {
+    width: 16%;
+  }
+  .ad-cloud-users .col-organizations {
+    width: 13%;
+  }
+}
+@container (max-width: 56rem) {
+  .ad-cloud-users :is(.col-lastLoginAt, .col-state) {
+    display: none;
+  }
+  .ad-small-state {
+    display: block;
+    margin-top: 6px;
+  }
+}
+@container (40rem < width <= 56rem) {
+  .ad-cloud-users th:first-child {
+    width: 25%;
+  }
+  .ad-cloud-users .col-organizations {
+    width: 17%;
+  }
+  .ad-cloud-users .col-channels,
+  .ad-cloud-users .col-channelSpend {
+    width: 21%;
+  }
+}
 @container (max-width: 40rem) {
+  .ad-small-usage {
+    display: block;
+    margin-top: 6px;
+  }
   .ad-two {
     grid-template-columns: minmax(0, 1fr);
   }

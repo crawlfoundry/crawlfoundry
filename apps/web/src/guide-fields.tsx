@@ -135,6 +135,7 @@ export function useGuideFields(
     reason: answer?.reason,
     // Asks once more about the same values, such as after somebody agreed to what follows.
     retry: () => run(last.current),
+    checkStored: () => run({}),
     // Starts again with what is stored.
     reset() {
       setValues({})

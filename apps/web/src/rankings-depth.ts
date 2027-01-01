@@ -125,13 +125,15 @@ function usePaged<T extends Paged, K extends keyof T>(
         data,
         isError: !!failed,
         error: failed?.error ?? null,
+        // The rows still belong to the selection before.
+        isPlaceholderData: results.some((q) => q.isPlaceholderData),
         refetch: () => Promise.all(results.map((q) => q.refetch())),
       }
     },
   })
 }
 // The table selection without its own paging and facets.
-function omit<T extends object, K extends keyof T>(value: T, ...keys: K[]) {
+export function omit<T extends object, K extends keyof T>(value: T, ...keys: K[]) {
   return Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key as K))) as Omit<
     T,
     K
@@ -223,6 +225,7 @@ export function useCompetitorHeatmap(
   query: KeywordTableQuery,
   relation: Relation | 'shared' | undefined,
   gap?: 'behind' | 'ahead',
+  enabled = true,
 ) {
   const api = useDepthApi()
   const json = {
@@ -236,6 +239,7 @@ export function useCompetitorHeatmap(
     'rows',
     query.page,
     query.pageSize,
+    enabled,
   )
 }
 export function useSerp(r: Rankings, query: KeywordTableQuery) {

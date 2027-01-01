@@ -7,7 +7,7 @@ import {
   type GoalChanges,
 } from '@crawlfoundry/contracts/visitor-goals'
 import type { z } from 'zod'
-import { read } from './api-response.ts'
+import { read, write } from './api-response.ts'
 
 export type GoalView = z.infer<typeof GoalAddress>
 
@@ -19,6 +19,6 @@ export function goalsClient(headers: Record<string, string>, param: { workspaceI
       read(goals.$get({ param, query }, { init: { signal } }), GoalAnswer),
     goalEvents: (span: GoalView['span'], signal: AbortSignal) =>
       read(goals.events.$get({ param, query: { span } }, { init: { signal } }), GoalEvents),
-    saveGoals: (json: GoalChanges) => read(goals.$post({ param, json }), GoalEvents),
+    saveGoals: (json: GoalChanges) => write(goals.$post({ param, json }), GoalEvents),
   }
 }

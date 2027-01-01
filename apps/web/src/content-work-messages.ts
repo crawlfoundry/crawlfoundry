@@ -94,12 +94,18 @@ export const contentWorkMessages = {
   coPositionBefore: ['Davor Position {position}', 'Position {position} before'],
   // Reasons and next steps
   coReason: ['Grund', 'Reason'],
+  coReason_gone: ['Seite fehlt', 'Page is gone'],
+  coReasonText_gone: [
+    'Die Seite öffnet sich nicht. Prüfe, wohin ihre Links führen sollen.',
+    'The page does not open. Check where its links should lead.',
+  ],
+  coNext_gone: ['Links prüfen', 'Check links'],
   coReason_lost: ['Verliert Klicks', 'Losing clicks'],
   coReason_near: ['Kurz vor Seite 1', 'Close to page 1'],
   coReason_stale: ['Veraltet', 'Outdated'],
   coReason_overlap: ['Überschneidung', 'Overlap'],
   coReason_thin: ['Zu dünn', 'Too thin'],
-  coReason_missing: ['Seite fehlt', 'Page missing'],
+  coReason_missing: ['Thema ohne Seite', 'Topic without a page'],
   coReasonText_lost: [
     'Mindestens 20 % weniger Klicks als in den drei Monaten davor.',
     'At least 20% fewer clicks than in the three months before.',
@@ -159,6 +165,10 @@ export const contentWorkMessages = {
     'The last audit does not know this page. A new audit scores it.',
   ],
   // What happened
+  coTaskRemoved: [
+    '{count, plural, one {Eine entfernte Aufgabe bleibt entfernt.} other {# entfernte Aufgaben bleiben entfernt.}}',
+    '{count, plural, one {One removed task stays removed.} other {# removed tasks stay removed.}}',
+  ],
   coTaskNew: ['In die Planung übernommen.', 'Added to your plan.'],
   coAgentOn: ['Der Agent hat den Auftrag.', 'The agent has the task.'],
   coTaskThere: ['Steht schon in deiner Planung.', 'Already in your plan.'],
@@ -266,9 +276,6 @@ export const contentWorkMessages = {
   coWorth: ['Lohnt sich', 'Worth it'],
   coAllPages: ['Alle Seiten', 'All pages'],
   coClearReason: ['Grund entfernen', 'Remove reason'],
-  coDone: ['Fertig', 'Done'],
-  coDraft: ['Text', 'Text'],
-  coResult: ['Ergebnis', 'Result'],
   coSearch: ['Seite oder Thema', 'Page or topic'],
   coSearchLabel: ['Seiten durchsuchen', 'Search pages'],
   coMark: ['Auswahl', 'Selection'],

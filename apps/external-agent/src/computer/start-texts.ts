@@ -4,10 +4,9 @@ export const texts = {
     loading: (label: string, maker: string) => `2/3  ${label} wird direkt von ${maker} geladen`,
     ready: (label: string, version: string) => `2/3  ${label} ${version} geladen und geprüft`,
     choose: (maker: string) => `3/3  Bei ${maker} anmelden`,
-    options: ['Mit API-Schlüssel', 'Mit deinem Abo (Vorschau)', 'Andere Anmeldearten zeigen'],
-    pick: 'Auswahl, Eingabetaste für 1: ',
-    preview:
-      'Die Anmeldung mit einem Abo ist eine Vorschau und hier noch ausgeschaltet. Du brauchst einen API-Schlüssel.',
+    options: ['Mit einem API-Schlüssel', 'Mit deinem Abo', 'Andere Anmeldearten'],
+    pick: 'Gib 1, 2 oder 3 ein: ',
+    disabled: 'Abos sind hier ausgeschaltet. Du brauchst einen API-Schlüssel.',
     note: (maker: string) =>
       `Du meldest dich direkt bei ${maker} an. Crawl Foundry sieht deine Zugangsdaten nicht.`,
     already: (label: string) => `Du bist in ${label} schon angemeldet.`,
@@ -20,10 +19,9 @@ export const texts = {
     loading: (label: string, maker: string) => `2/3  Loading ${label} directly from ${maker}`,
     ready: (label: string, version: string) => `2/3  ${label} ${version} loaded and verified`,
     choose: (maker: string) => `3/3  Sign in to ${maker}`,
-    options: ['With an API key', 'With your subscription (preview)', 'Show other sign-in methods'],
-    pick: 'Choose, press Enter for 1: ',
-    preview:
-      'Signing in with a subscription is a preview and still switched off here. You need an API key.',
+    options: ['With an API key', 'With your subscription', 'Other sign-in methods'],
+    pick: 'Enter 1, 2 or 3: ',
+    disabled: 'Subscriptions are disabled here. You need an API key.',
     note: (maker: string) =>
       `You sign in directly with ${maker}. Crawl Foundry never sees your credentials.`,
     already: (label: string) => `You are already signed in to ${label}.`,

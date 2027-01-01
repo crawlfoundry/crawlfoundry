@@ -460,12 +460,29 @@ await test('domains and backlinks of the second supplier are a view of their own
   assert.partialDeepStrictEqual(closed.data, { totals: null, keywords: null, rivals: null })
   assert.deepEqual(shut(closed.missing, 'totals')?.fields, ['totals', 'keywords', 'rivals', 'history'])
   assert.equal(closed.origin, undefined)
+  const exportLinks = () =>
+    w.shop.server.rest(
+      w.programs.api,
+      'GET',
+      `/api/v1/sites/${w.a}/backlinks/export?type=second_source&part=links&format=json&domain=${domain}&search=ref.example%2F99`,
+    )
+  const exportAnchors = () =>
+    w.shop.server.call(w.programs.mcp, 'backlinks_site_read', {
+      site: w.a,
+      view: 'export',
+      type: 'second_source',
+      part: 'anchors',
+      domain,
+      search: 'shop',
+    })
   const none = await linksOf()
   assert.partialDeepStrictEqual(none.data, { totals: null, links: null, scale: null })
   assert.ok(shut(none.missing, 'links'))
   // The consent for the first supplier changes nothing about it.
   assert.ok((await w.allow('dataforseo')).ok)
   assert.ok(shut((await figuresOf()).missing, 'totals'))
+  for (const request of [exportLinks, exportAnchors])
+    assert.equal((await request()).body.error, 'not_shared')
 
   assert.ok((await w.allow('seranking')).ok)
   const open = await figuresOf()
@@ -499,8 +516,21 @@ await test('domains and backlinks of the second supplier are a view of their own
     domains: { rows: [{ domain: 'ref.example', links: 12, firstSeen: '2019-02-22' }] },
   })
   assert.equal(typeof (links.data.totals as Values).inlinkRank, 'number')
+  const saved = at(await exportLinks()).data
+  assert.equal(saved.rows, 1)
+  const anchors = at(await exportAnchors()).data
+  assert.equal(anchors.rows, 1)
+  const download = () =>
+    w.shop.server.rest(w.programs.api, 'GET', `/api/v1/sites/${w.a}/exports/${String(saved.id)}`)
+  const browser = (file = saved) =>
+    w.shop.server.request(String(file.url), { headers: { cookie: 'owner' } })
+  assert.partialDeepStrictEqual((await download()).body, [{ from: 'https://ref.example/99' }])
+  assert.partialDeepStrictEqual(await (await browser()).json(), [{ from: 'https://ref.example/99' }])
   const one = await linksOf({ part: 'links' })
-  const page = one.data.links as { rows: Values[]; next: number }
+  const page = one.data.links as { rows: Values[]; next: number; listId: string }
+  const continued = await linksOf({ part: 'links', skip: page.next })
+  assert.match(page.listId, /^[0-9a-f]{64}$/)
+  assert.equal((continued.data.links as Values).listId, page.listId)
   assert.deepEqual([page.rows.length, page.next, one.data.domains], [50, 50, null])
   assert.partialDeepStrictEqual(page.rows[0], {
     ...{ inlinkRank: 37, alsoFirst: false, title: 'Garden links', nofollow: false },
@@ -512,9 +542,54 @@ await test('domains and backlinks of the second supplier are a view of their own
   const narrow = await w.shop.server.connect('api', { rights })
   const path = `/api/v1/sites/${w.a}/domains/${domain}/second-source?market=DE`
   assert.equal((await w.shop.server.rest(narrow, 'GET', path)).status, 403)
+  assert.ok((await w.allow('seranking', false)).ok)
+  assert.equal((await exportAnchors()).body.error, 'not_shared')
+  assert.equal((await download()).status, 404)
+  assert.equal((await browser()).status, 404)
+  assert.ok((await w.allow('seranking')).ok)
+  assert.equal((await browser()).status, 200)
   // Rows from before the account was kept stay in the app.
   await w.t.admin.query('UPDATE data.supplier_domain SET account_hash=NULL')
   assert.ok(shut((await figuresOf()).missing, 'totals'))
+  await w.shop.server.end(w.programs.api)
+  assert.equal((await browser()).status, 404)
+  assert.equal((await browser(anchors)).status, 200)
+  assert.ok((await w.settings.save(w.owner, { ...second, version: 1, secret: seRankingKey + '1' })).ok)
+  assert.ok((await w.allow('seranking', true, 2)).ok)
+  assert.equal((await browser(anchors)).status, 404)
+})
+
+await test('a read-only connection can export links until its read right is withdrawn', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { t, a, owner, shop, allow, drain, stub } = await world(resources)
+  const service = linkDataService(t.app)
+  const domain = 'garten.example'
+  const { id, priceVersion, maximumCents } = await service.quote(owner, a, {
+    domain,
+    parts: ['links'],
+    limit: 100,
+  })
+  await service.confirm(owner, a, randomUUID(), { id, priceVersion, maximumCents, confirmed: true })
+  await drain()
+  assert.ok((await allow('seranking')).ok)
+  const { server } = shop
+  const reader = await server.connect('api', { rights: presetRights('view') })
+  const path = `/api/v1/sites/${a}/backlinks/export?type=second_source&part=links&format=json&domain=${domain}`
+  const create = async () => at(await server.rest(reader, 'GET', path)).data
+  const download = (file: Values) => server.request(String(file.url), { headers: { cookie: 'owner' } })
+  const first = await create()
+  assert.equal(first.rows, 100)
+  const opened = await server.rest(reader, 'GET', `/api/v1/sites/${a}/exports/${String(first.id)}`)
+  assert.partialDeepStrictEqual(opened.body, [{ from: 'https://ref.example/0' }])
+  assert.equal((await download(first)).status, 200)
+  const next = await create()
+  await t.admin.query(
+    "DELETE FROM app.grant_right WHERE grant_id=$1 AND area='backlinks' AND need='read'",
+    [reader.connection.id],
+  )
+  assert.equal((await download(next)).status, 404)
+  assert.equal((await server.rest(reader, 'GET', path)).status, 403)
+  assert.equal(stub.paid().length, 1)
 })
 
 await test('with one supplier nothing changes', async () => {

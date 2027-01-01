@@ -7,6 +7,7 @@ import { connect, modern } from '../client.ts'
 import { ok } from '../features.ts'
 import { measurementFixture } from '../measurement-reader.ts'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 await test('a key with measurements from before keeps its exact scope until it is revoked', async () => {
   const fixture = measurementFixture()
@@ -47,8 +48,8 @@ await test('a key with measurements from before keeps its exact scope until it i
     assert.equal(VisitorDays.parse(visits.structuredContent).expectedDays, 7)
     await assert.rejects(client.callTool({ name: 'content_summary', arguments: args }))
     await page.setViewportSize({ width: 1440, height: 940 })
-    await click('Sprache wechseln · EN')
-    await click('Dark theme')
+    await switchLanguage(page, 'EN')
+    await switchTheme(page, 'dark')
     await page.reload()
     await page.getByText('Earlier access', { exact: true }).waitFor()
     await page.getByText(/Audits and work packages · .*Daily Search Console totals/).waitFor()

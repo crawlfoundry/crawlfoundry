@@ -4,6 +4,7 @@ import { Button, Field, Notice } from '@crawlfoundry/ui'
 import { errorLabel } from './api.ts'
 import { ArchivePage } from './closure-archive.tsx'
 import { ArchivedNotice, CloseCard } from './closure-card.tsx'
+import { ChatPanel } from './chat-settings.tsx'
 import { ConnectedPanel } from './connect-installations.tsx'
 import { useSessionPage, type Search } from './context.ts'
 import { OrganizationConnections } from './organization-connections.tsx'
@@ -194,7 +195,13 @@ export function OrganizationSettings({ hasSite, ...page }: OrganizationPage & { 
   if (section === 'github') return <GithubSettings page={page} />
   if (section !== 'general') {
     if (!hasSite) return <Notice title={t('noSites')} />
-    return section === 'modules' ? <ModuleSettings /> : <ConnectionSection page={page} />
+    if (section === 'connections') return <ConnectionSection page={page} />
+    return (
+      <>
+        <ModuleSettings />
+        <ChatPanel org={o} />
+      </>
+    )
   }
   return (
     <>

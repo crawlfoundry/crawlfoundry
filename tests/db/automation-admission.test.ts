@@ -206,6 +206,31 @@ await test('automation checks the live slot, caller and remaining authorization'
       assert.equal((await p.orders()).length, 1)
     },
   )
+  await suite.test('a client budget blocks one slot once, even on redelivery', async () => {
+    const p = await plan(3)
+    const client = t.fixture.customerA
+    await t.admin.query(
+      "INSERT INTO billing.budget(id,kind,subject,unit,period,maximum) VALUES(gen_random_uuid(),'customer',$1,'cents','monthly',0)",
+      [client],
+    )
+    try {
+      await p.deliver()
+      await p.deliver()
+      assert.deepEqual(await p.orders(), [])
+      const { recentRuns } = await p.read()
+      assert.equal(recentRuns.length, 1)
+      assert.partialDeepStrictEqual(recentRuns[0], {
+        status: 'blocked_budget',
+        reason: 'denied',
+        costCents: 0,
+      })
+    } finally {
+      await t.admin.query(
+        "UPDATE billing.budget SET maximum=2147483647 WHERE kind='customer' AND subject=$1 AND unit='cents'",
+        [client],
+      )
+    }
+  })
   await suite.test('a used up organization limit declines the run instead of failing it', async () => {
     const p = await plan(3)
     const { rows } = await t.admin.query<{ id: string; maximum: number }>(
@@ -297,6 +322,14 @@ await test('automation checks the live slot, caller and remaining authorization'
         problems: ['quota'],
         quota: { sitePlanned: 2, siteLimit: 1, accountPlanned: 2, accountLimit: 1, exceeded: true },
       })
+      assert.deepEqual(second.quota?.conflict, { scope: 'site', runs: 2, limit: 1 })
+      const daily = await plans.preview(creator, a, {
+        scheduleId: existing.id,
+        scope,
+        rhythm: { ...rhythm, frequency: 'daily' },
+      })
+      assert.ok(daily.quota?.conflict && daily.quota.conflict.runs > daily.quota.conflict.limit)
+      assert.equal(daily.previewId, null)
       const edited = await plans.preview(creator, a, { scheduleId: existing.id, scope, rhythm })
       assert.partialDeepStrictEqual(edited, {
         problems: [],

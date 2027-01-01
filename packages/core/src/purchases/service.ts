@@ -1,4 +1,8 @@
 import { z } from 'zod'
+import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
+import { displayRate } from '../providers/market-supplier.ts'
+import { domainCheckService } from '../domain-checks.ts'
+import type { DocumentId } from '@crawlfoundry/contracts/documents'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   ApprovalPrice,
@@ -23,7 +27,12 @@ import {
   type PreviewState,
 } from '@crawlfoundry/contracts/agent/purchases'
 import type { ConflictReason } from '@crawlfoundry/contracts/errors'
-import { agentPurchases as records, type Database, type Principal } from '@crawlfoundry/database'
+import {
+  spendLimits,
+  agentPurchases as records,
+  type Database,
+  type Principal,
+} from '@crawlfoundry/database'
 import { requireBuyer, resolveScope, workspaceCommand, workspaceQuery } from '../access.ts'
 import { appUrl, organizationPath, sitePaths, workspacePath } from '../addresses.ts'
 import { eurOfUsd } from '../amount.ts'
@@ -31,7 +40,10 @@ import { backlinkService } from '../backlinks.ts'
 import { digest } from '../digest.ts'
 import { Fault } from '../fault.ts'
 import { secondUnconfirmed, withCause } from './consent.ts'
+import { namePayer } from './payer.ts'
 import { joined, tried } from './joined.ts'
+import { comparisonPurchases } from './content-comparison.ts'
+import type { ComparisonPurchases } from '../content-comparison.ts'
 import { purchaseSources } from './sources.ts'
 import {
   shortPrice,
@@ -67,7 +79,12 @@ const left = (budget: records.StoredLeft | null): BudgetLeft | null =>
     endsAt: instant(budget.endsAt),
   }
 export const ownBudget = async (db: Database, actor: Principal) =>
-  left(await db.read(actor, (tx) => records.ownBudget(tx)))
+  left(
+    await db.read(actor, async (tx) => {
+      await namePayer(db, tx)
+      return records.ownBudget(tx)
+    }),
+  )
 type Shown = Omit<
   z.input<typeof PurchasePreview>,
   'previewId' | 'state' | 'reason' | 'budget' | 'expiresAt' | 'link' | 'missingCents' | 'fitted'
@@ -80,6 +97,11 @@ function shown(source: PurchaseSource, offer: Offered<unknown>): Shown {
   const { times, count } = offer.reused
   return {
     kind: source.kind,
+    ...(offer.unavailable && { unavailable: offer.unavailable }),
+    ...(offer.omitted && { omitted: offer.omitted }),
+    ...(offer.emptyCents !== undefined && { emptyCents: offer.emptyCents }),
+    limit: offer.limit ?? null,
+    blocked: offer.blocked,
     payer: offer.payer,
     currency: 'EUR',
     items: offer.items,
@@ -92,7 +114,9 @@ function shown(source: PurchaseSource, offer: Offered<unknown>): Shown {
     maximumCents: offer.maximumCents,
     expectedCents: offer.expectedCents ?? Math.max(0, offer.maximumCents - heldBack(offer.items)),
     supplierUsd: offer.supplierUsd,
+    ...(offer.comparison && { comparison: offer.comparison }),
     ...(offer.analysis && { analysis: offer.analysis }),
+    ...(offer.exploration && { exploration: offer.exploration }),
     ...(offer.newKeywords && { newKeywords: offer.newKeywords }),
     ...(offer.unsuited && { unsuited: offer.unsuited }),
     // An own account has a daily limit, but no balance to show.
@@ -103,11 +127,26 @@ function shown(source: PurchaseSource, offer: Offered<unknown>): Shown {
           perMonthCents: offer.plan.perMonthCents,
           totalCents: offer.plan.totalCents,
           endsAt: instant(offer.plan.endsAt),
+          ...(offer.grid && {
+            grid: { ...offer.grid, perRunUsd: offer.payer === 'supplier' ? offer.grid.perRunUsd : null },
+          }),
         }
       : null,
   }
 }
+function approvalLimit(reason: ApprovalReason | null, budget: records.StoredLeft | null) {
+  if (!budget) return null
+  const fields = { scope: 'grant', canRaise: false, raise: null } as const
+  if (reason === 'per_purchase')
+    return { ...fields, period: 'purchase', remainingCents: budget.perPurchaseCents }
+  if (reason === 'per_period')
+    return { ...fields, period: '30days', remainingCents: budget.periodLeftCents }
+  if (reason === 'total') return { ...fields, period: 'lifetime', remainingCents: budget.totalLeftCents }
+  return null
+}
+
 function stateOf(offer: Offered<unknown>, reason: ApprovalReason | null): PreviewState {
+  if (offer.existingCheck || offer.unavailable) return 'check_unavailable'
   if (offer.order === null) return 'nothing_to_buy'
   if (offer.blocked) return offer.blocked === 'balance' ? 'insufficient_funds' : 'limit_reached'
   return reason ? 'needs_approval' : 'ready'
@@ -133,7 +172,21 @@ export function purchaseService(db: Database, deps: PurchaseDeps, origin: string
   }
   // On Connect the connected organization pays in euros, whatever the rates say.
   async function offered(source: PurchaseSource, call: PurchaseCall, input: unknown) {
-    const offer = await source.offer(call, input)
+    const raw = await source.offer(call, input)
+    const price = raw.plan?.perRunCents ?? raw.maximumCents
+    const room = await workspaceQuery(
+      call.db,
+      call.actor,
+      call.site,
+      spendLimits.PurchaseRoom,
+      (tx, scope) => spendLimits.purchase(tx, scope, price),
+    )
+    const offer = {
+      ...raw,
+      limit: price && room.limit ? { ...room.limit, canRaise: false, raise: null } : null,
+      blocked: price && room.blocked && raw.order !== null ? ('limit' as const) : raw.blocked,
+      budgetCents: room.limit?.remainingCents === null ? null : (raw.budgetCents ?? null),
+    }
     // What the supplier charges is only for an operator who pays it with their own account.
     if (offer.payer !== 'supplier') return { ...offer, supplierUsd: null }
     if (offer.certain) return offer
@@ -182,17 +235,28 @@ export function purchaseService(db: Database, deps: PurchaseDeps, origin: string
     },
   ): Promise<PurchasePreview> {
     const reason = saved.reason ?? null
-    const state = stateOf(offer, reason)
+    const mandateOnly = ['actions.start', 'knowledge.brief', 'local.answer'].includes(source.kind)
+    const state = mandateOnly && reason ? 'check_unavailable' : stateOf(offer, reason)
     // A schedule starts with the money of its next run. What is missing for all of them shows as well.
     const lacks = offer.maximumCents - (offer.availableCents ?? offer.maximumCents)
     const missing = state === 'insufficient_funds' || (offer.plan && lacks > 0) ? lacks : null
     const notes: Partial<Record<string, string>> = lineNotes
+    const fee = ['backlinks.domain_check', 'ai_visibility.check'].includes(source.kind)
+      ? lineNotes.check_fee
+      : lineNotes.fee
     return PurchasePreview.parse({
       ...shown(source, offer),
+      ...(offer.payer === 'supplier' &&
+        offer.supplierUsd &&
+        offer.eurPerUsd && {
+          eurPerUsd: offer.eurPerUsd,
+        }),
+      limit: approvalLimit(reason, saved.budget) ?? offer.limit ?? null,
       items: offer.items.map((line) => ({
         ...line,
-        note: notes[line.item] ?? (line.fee === null ? undefined : lineNotes.fee),
+        note: notes[line.item] ?? (line.fee === null ? undefined : fee),
       })),
+      ...(offer.existingCheck && { existingCheck: offer.existingCheck }),
       previewId: saved.id ?? null,
       state,
       reason,
@@ -251,8 +315,17 @@ export function purchaseService(db: Database, deps: PurchaseDeps, origin: string
   }
 
   return {
+    displayRate(actor: Principal, site: WorkspaceId) {
+      return workspaceQuery(db, actor, site, DecimalAmount.nullable(), (_tx, scope) =>
+        Promise.resolve(displayRate(deps.marketSupplier, scope) ?? null),
+      )
+    },
+    checkTerms: domainCheckService(db, deps.checkAccounts ?? (() => undefined)).terms,
     backlinkPackages(actor: Principal, site: WorkspaceId, domain: string) {
       return backlinkService(db, deps.marketSupplier).packageStates(actor, site, { domain })
+    },
+    comparisons(): ComparisonPurchases {
+      return comparisonPurchases(db, deps, this)
     },
     async previewBacklinks(actor: Principal, site: WorkspaceId, input: BacklinkPackageQuery) {
       if (actor.kind !== 'session') throw new Fault('forbidden')
@@ -296,6 +369,11 @@ export function purchaseService(db: Database, deps: PurchaseDeps, origin: string
         ),
       )
       return { orders: orders.map(({ id }) => id), maximumCents }
+    },
+    async reconcileExploration({ actor, site }: Omit<PurchaseCall, 'db'>, id: DocumentId) {
+      requireBuyer(actor)
+      if (!deps.questions) throw new Fault('not_configured')
+      return deps.questions().reconcileOrder(actor, site, id)
     },
     // For the capability …preview of an area.
     async preview(call: Omit<PurchaseCall, 'db'>, kind: string, input: unknown) {
@@ -351,16 +429,16 @@ export function purchaseService(db: Database, deps: PurchaseDeps, origin: string
       const buying = db.write(actor, async (tx, queue) => {
         await resolveScope(tx, site, 'start')
         const taken = given(await records.take(tx, site, id), 'already_bought')
-        if (!('take' in taken)) return taken
+        if (!('take' in taken)) return { view: taken, dispatch: undefined }
         const source = sourceOf(taken.kind)
         const inside = { db: joined(db, tx, queue), actor, site }
-        await source.accept(inside, taken.take, id).catch((error: unknown) => {
+        const dispatch = await source.accept(inside, taken.take, id).catch((error: unknown) => {
           throw outdated(error)
         })
         await resolveScope(tx, site, 'start')
-        return records.done(tx, site)
+        return { view: await records.done(tx, site), dispatch }
       })
-      const view = await buying.catch(async (error: unknown) => {
+      const { view, dispatch } = await buying.catch(async (error: unknown) => {
         if (!(error instanceof Fault) || error.code !== 'limit_reached') throw error
         const offer = await today({ db, actor, site }, place)
         // Somebody spent the balance since the preview. No limit is in the way.
@@ -368,10 +446,20 @@ export function purchaseService(db: Database, deps: PurchaseDeps, origin: string
           ? new Fault('limit_reached', { reason: 'insufficient_funds' })
           : error
       })
+      if (dispatch) await dispatch(db)
+      if (dispatch && view.kind === 'ai_visibility.exploration') {
+        // The models may already have settled the reservation.
+        const current = given(
+          await workspaceCommand(db, actor, site, (tx) => records.take(tx, site, id)),
+        )
+        if ('take' in current) throw new Fault('conflict')
+        return result(actor, current)
+      }
       // A person cannot allow any more what was bought since the question.
       if (view.state === 'waiting_approval') {
         const offer = await today({ db, actor, site }, place)
-        const known = offer && (offer.reused.count > 0 || offer.running.length > 0)
+        const known =
+          offer && (offer.existingCheck || offer.reused.count > 0 || offer.running.length > 0)
         if (known && offer.order === null && !offer.plan && !offer.blocked)
           throw new Fault('conflict', { reason: 'already_bought' })
       }
@@ -425,17 +513,23 @@ export function purchaseService(db: Database, deps: PurchaseDeps, origin: string
       raw: z.input<typeof ApprovePurchase>,
     ) {
       const consent = ApprovePurchase.parse(raw)
-      await explained(actor, () =>
+      const dispatch = await explained(actor, () =>
         db.write(actor, async (tx, queue) => {
           await resolveScope(tx, site, 'start')
           const taken = given(await records.takeApproval(tx, site, number, consent))
-          if ('done' in taken) return
+          if ('done' in taken) return undefined
           const source = sourceOf(taken.kind)
-          await source.accept({ db: joined(db, tx, queue), actor, site }, taken.take, taken.id)
+          const send = await source.accept(
+            { db: joined(db, tx, queue), actor, site },
+            taken.take,
+            taken.id,
+          )
           await resolveScope(tx, site, 'start')
           await records.done(tx, site)
+          return send
         }),
       )
+      if (dispatch) await dispatch(db)
       return approval(await single(actor, site, number))
     },
     async decline(actor: Principal, site: WorkspaceId, number: number) {

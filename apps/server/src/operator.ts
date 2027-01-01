@@ -32,9 +32,16 @@ async function run() {
       return { ok: true }
     case 'reconcile-agent':
       return maintain(url, epoch, Maintenance.parse(input), { operatorCents, runCents })
+    case 'finish-upgrade':
+      await migrate(url, epoch, policy, { online: 'finish', serviceMode })
+      return { ok: true }
     case 'migrate':
     case 'restore':
-      await migrate(url, epoch, policy, { restore: input.action === 'restore', serviceMode })
+      await migrate(url, epoch, policy, {
+        restore: input.action === 'restore',
+        ...(input.defer === true && { online: 'defer' as const }),
+        serviceMode,
+      })
       return { ok: true }
     case 'restart':
       return maintain(url, epoch, { action: 'restart', policy })

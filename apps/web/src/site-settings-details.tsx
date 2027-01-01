@@ -1,8 +1,13 @@
 import { useState } from 'react'
-import { canAdminister, type Organization } from '@crawlfoundry/contracts/organization'
-import { Preferences, type PreferencePatch, type Settings } from '@crawlfoundry/contracts/settings'
+import { canAdminister, canInvite, type Organization } from '@crawlfoundry/contracts/organization'
+import {
+  Preferences,
+  WebsiteDomain,
+  type PreferencePatch,
+  type Settings,
+} from '@crawlfoundry/contracts/settings'
 import { WorkspaceSlug } from '@crawlfoundry/contracts/slugs'
-import { Check, Field, Select } from '@crawlfoundry/ui'
+import { Button, Check, Field, Select } from '@crawlfoundry/ui'
 import { slugApi } from './address-book.ts'
 import { RequestError } from './api.ts'
 import { displayDate, usePage } from './context.ts'
@@ -10,6 +15,7 @@ import { useCommand } from './evidence.tsx'
 import { useOverviewAreas } from './overview-hidden.tsx'
 import { areas } from './overview-parts.tsx'
 import { useKeepOptions } from './site-options.ts'
+import { BudgetRow } from './site-settings-budget.tsx'
 import { ClientRow } from './site-settings-customer.tsx'
 import { SettingsSection } from './site-settings-form.tsx'
 import { CopyIcon, DetailRow, OpenRow, Pencil, useRow } from './site-settings-rows.tsx'
@@ -19,7 +25,7 @@ type RowProps = { current: Settings; reload: () => void; editable: boolean }
 
 // Saves one detail together with the value this person saw. Only a change of the same detail
 // by somebody else is a conflict.
-function useDetail(reload: () => void) {
+export function useDetail(reload: () => void) {
   const { site, client, t } = usePage()
   const keep = useKeepOptions()
   const row = useRow()
@@ -98,6 +104,66 @@ function NameRow({ current, reload, editable }: RowProps) {
         maxLength={Math.max(100, site.domain.length)}
         autoComplete="off"
       />
+    </OpenRow>
+  )
+}
+
+function DomainRow({ current, reload, editable }: RowProps) {
+  const { t } = usePage()
+  const detail = useDetail(reload)
+  const [seen, see] = useState(current)
+  const [text, write] = useState('')
+  const label = t('ssCorrectDomain')
+  const allowed = editable && current.canCorrectDomain
+  if (!detail.open || !allowed)
+    return (
+      <DetailRow
+        back={detail.back}
+        label={t('siteDomain')}
+        tip={t(allowed ? 'ssCorrectHint' : 'ssDomainHelp')}
+        value={current.domain}
+        action={
+          allowed && (
+            <Button
+              variant="ghost"
+              className="icon-only"
+              icon="edit"
+              aria-label={label}
+              title={label}
+              onClick={() => {
+                see(current)
+                write(current.domain)
+                detail.begin()
+              }}
+            />
+          )
+        }
+      />
+    )
+  const domain = WebsiteDomain.safeParse(text).data
+  return (
+    <OpenRow
+      label={label}
+      busy={detail.busy}
+      blocked={!domain || domain === seen.domain}
+      error={detail.error}
+      close={detail.close}
+      reload={detail.again}
+      save={() => {
+        if (domain) detail.send({ revision: seen.revision, domain })
+      }}
+    >
+      <Field
+        label={label}
+        value={text}
+        maxLength={253}
+        autoComplete="off"
+        change={(value) => {
+          write(value)
+          detail.dismiss()
+        }}
+      />
+      <p className="sub">{t('ssCorrectHint')}</p>
     </OpenRow>
   )
 }
@@ -363,7 +429,8 @@ export function SiteDetails({
     >
       <NameRow {...shared} />
       {administers && <ClientRow org={org} />}
-      <DetailRow label={t('siteDomain')} tip={t('ssDomainHelp')} value={site.domain} />
+      {org && canInvite(org) && editable && !site.archived && <BudgetRow org={org} />}
+      <DomainRow {...shared} />
       <MarketRow {...shared} />
       <AddressRow current={current} editable={administers} />
       <AreasRow editable={!!site.canManage && editable} />

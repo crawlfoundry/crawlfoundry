@@ -57,12 +57,18 @@ function serpBody(request: SerpRequest, { location_code, language_code }: Where)
     device: request.device,
     depth: request.depth,
     max_crawl_pages: request.depth / 10,
+    resolve_goto_urls: true,
     // Each of these would cost extra.
     resolve_poisoned_results: false,
     load_async_ai_overview: false,
   }
 }
-const optional = new Set(['max_crawl_pages', 'resolve_poisoned_results', 'load_async_ai_overview'])
+const optional = new Set([
+  'max_crawl_pages',
+  'resolve_goto_urls',
+  'resolve_poisoned_results',
+  'load_async_ai_overview',
+])
 const same = (a: unknown, b: unknown) =>
   typeof a === 'string' && typeof b === 'string' && normalize(a) === normalize(b)
 // The answer repeats the request. It may leave out an option, never change one.
@@ -149,7 +155,7 @@ function readCourse(raw: unknown, request: SerpRequest, where: Where): LookedUp 
   const read = new Map(
     (group.items ?? []).flatMap((item) => {
       const page = readMonth(item)
-      return page?.hits.length ? [[page.at, page] as const] : []
+      return page?.depth ? [[page.at, page] as const] : []
     }),
   )
   if (group.items_count && !read.size) return

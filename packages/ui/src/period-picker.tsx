@@ -1,21 +1,13 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import {
-  gapOf,
-  headParts,
-  leastTabs,
-  stacked,
-  tabsWidth,
-  takenBy,
-  titleWidth,
-  widthOf,
-} from './head-fit.ts'
+import { gapOf, rowWidth, stacked, tabsWidth, takenBy, widthOf } from './head-fit.ts'
+import { CompareMenu, type Compare } from './compare-menu.tsx'
 import { Button, Icon } from './primitives.tsx'
 
 export type PeriodOption<T extends string> = { value: T; label: string; title: string }
 
-// The one period choice of a page head: short segments, the comparison with the
-// previous period beside them. When the head row runs out of room the segments
+// The one period choice of a page head: short segments, beside them what the figures
+// compare with. When the head row runs out of room the segments
 // fold into a select, so the head stays one row.
 export function PeriodPicker<T extends string>({
   label,
@@ -29,21 +21,14 @@ export function PeriodPicker<T extends string>({
   value: T
   options: PeriodOption<T>[]
   change: (value: T) => void
-  compare?: {
-    label: string
-    on: boolean
-    disabled?: boolean
-    disabledLabel?: string
-    change: (on: boolean) => void
-  }
+  compare?: Compare | undefined
   // The folded select names the periods as short as the segments ("12 W").
   shortFold?: boolean
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [narrow, setNarrow] = useState(false)
-  // Widths of both forms: the segments as last shown, the select until measured.
-  const folded = useRef(0)
-  const select = useRef(100)
+  // Width of the segments as last shown.
+  const wide = useRef(0)
   const recheck = useRef<(apply: (narrow: boolean) => void) => void>(undefined)
   // Set up once: an observer that starts anew while observers report would only be
   // answered in the next frame, which the browser reports as an error.
@@ -53,28 +38,23 @@ export function PeriodPicker<T extends string>({
     if (!own || !bar) return
     // Everything beside this choice in the row, without the tabs of a head.
     const others = () => {
-      const actions = own.closest('.page-actions')
-      const row = actions ?? bar
-      const parts = headParts(row)
-      const rest = parts.reduce((sum, part) => sum + (part === own ? 0 : takenBy(part)), 0)
-      const inside = rest + gapOf(row) * Math.max(0, parts.length - 1)
-      return actions ? inside + titleWidth(bar) : inside
+      if (bar.matches('.page-bar')) return rowWidth(bar, own)
+      const parts = [...bar.children].filter((part) => part !== own)
+      return parts.reduce((sum, part) => sum + takenBy(part), gapOf(bar) * parts.length)
     }
     const isCrowded = () => {
       const tabs = bar.querySelector(':scope > .tabs')
       const rest = others()
       const fits = (more: number) => rest + more <= bar.clientWidth + 1
-      // Tabs in a row of their own leave this one to the title and its actions.
-      if (!tabs || stacked()) return !fits(folded.current)
+      // Tabs in a row of their own leave this one to the tools.
+      if (!tabs || stacked()) return !fits(wide.current)
       const gap = gapOf(bar)
-      // The segments give way before a tab folds. A row too short for title, tabs and the
-      // select has its tabs below, there the segments stay while the first row holds them.
-      if (fits(tabsWidth(tabs) + gap + folded.current)) return false
-      return fits(leastTabs + gap + select.current) || !fits(folded.current)
+      // The segments give way before a tab folds.
+      return !fits(tabsWidth(tabs) + gap + wide.current)
     }
     const check = (apply: (narrow: boolean) => void) => {
       const isNarrow = own.dataset.narrow === 'true'
-      ;(isNarrow ? select : folded).current = widthOf(own)
+      if (!isNarrow) wide.current = widthOf(own)
       const next = isCrowded()
       if (next !== isNarrow) apply(next)
     }
@@ -94,7 +74,10 @@ export function PeriodPicker<T extends string>({
       content.disconnect()
     }
   }, [])
-  useLayoutEffect(() => recheck.current?.(setNarrow), [narrow])
+  // Unfolded it has to find its room again. Folded it always has.
+  useLayoutEffect(() => {
+    if (!narrow) recheck.current?.(setNarrow)
+  }, [narrow])
   const current = options.find((o) => o.value === value)
   return (
     <div className="period-picker" role="group" aria-label={label} ref={ref} data-narrow={narrow}>
@@ -134,17 +117,7 @@ export function PeriodPicker<T extends string>({
           ))}
         </span>
       )}
-      {compare && (
-        <Button
-          className="icon-only period-compare"
-          icon="compare"
-          aria-pressed={compare.on && !compare.disabled}
-          disabled={compare.disabled}
-          aria-label={compare.label}
-          title={compare.disabled ? (compare.disabledLabel ?? compare.label) : compare.label}
-          onClick={() => compare.change(!compare.on)}
-        />
-      )}
+      {compare && <CompareMenu compare={compare} />}
     </div>
   )
 }

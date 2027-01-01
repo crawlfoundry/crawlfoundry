@@ -1,7 +1,12 @@
 import { sql } from 'drizzle-orm'
 import { fromDrizzle, type PgBoss } from 'pg-boss'
 import { z } from 'zod'
-import { ConnectMail } from '@crawlfoundry/contracts/connect-link'
+import {
+  AlertContent,
+  AlertTemplate,
+  ConnectMail,
+  DeliveryTemplate,
+} from '@crawlfoundry/contracts/connect-link'
 import {
   MailJob,
   MailSecurity,
@@ -22,18 +27,19 @@ const Queued = z
 export type Queued = z.infer<typeof Queued>
 
 // The outbox row and its delivery commit together. A repeated key adds neither.
-export async function schedule(tx: Tx, queue: PgBoss, raw: unknown) {
+export async function schedule(tx: Tx, queue: PgBoss, raw: unknown, priority = 0) {
   const value = Queued.parse(raw ?? null)
   if (value && 'id' in value && value.created) {
     const job = await queue.send(mailQueue, MailJob.parse({ v: 1, id: value.id }), {
       id: value.id,
+      priority,
       db: fromDrizzle(tx, sql),
     })
     if (job !== value.id) throw new Error('Mail delivery was not recorded')
   }
   return value
 }
-export async function enqueue(tx: Tx, queue: PgBoss, m: MailMessage) {
+export async function enqueue(tx: Tx, queue: PgBoss | null, m: MailMessage) {
   const r = await tx.execute(
     m.senderName || m.replyTo
       ? sql`SELECT app.enqueue_mail_from(${m.key},${m.to},${m.subject},${m.text},${m.html ?? null},${
@@ -41,8 +47,38 @@ export async function enqueue(tx: Tx, queue: PgBoss, m: MailMessage) {
         },${m.replyTo ?? null}) AS value`
       : sql`SELECT app.enqueue_mail(${m.key},${m.to},${m.subject},${m.text},${m.html ?? null}) AS value`,
   )
-  return schedule(tx, queue, r.rows[0]?.value)
+  return queue ? schedule(tx, queue, r.rows[0]?.value) : Queued.parse(r.rows[0]?.value ?? null)
 }
+export const route = async (tx: Tx, kind: DeliveryTemplate) => {
+  const result = await tx.execute(sql`SELECT app.mail_route(${kind}) AS value`)
+  return z.enum(['smtp', 'connect']).nullable().parse(result.rows[0]?.value)
+}
+
+export async function linkRoute(tx: Tx, kind: 'invite' | 'handover' | 'received', hash: string) {
+  const r = await tx.execute(sql`SELECT app.link_route(${kind},${hash}) AS value`)
+  return z.enum(['smtp', 'connect', 'copy']).nullable().parse(r.rows[0]?.value)
+}
+
+export async function enqueuePerson(
+  tx: Tx,
+  queue: PgBoss,
+  message: MailMessage,
+  template: DeliveryTemplate,
+  language: 'de' | 'en',
+  via: 'smtp' | 'connect',
+) {
+  const { key, to, subject, text } = message
+  const result = await tx.execute(
+    sql`SELECT app.enqueue_person_mail(${key},${to},${subject},${text},${template},${language},${via}) AS value`,
+  )
+  return schedule(
+    tx,
+    queue,
+    result.rows[0]?.value,
+    ['code', 'reset', 'address'].includes(template) ? 10 : 0,
+  )
+}
+
 export async function enqueueNotice(
   tx: Tx,
   queue: PgBoss,
@@ -131,7 +167,19 @@ export function test(db: Database, actor: Principal, subject: string, text: stri
     return schedule(tx, queue, r.rows[0]?.value)
   })
 }
+export async function setOrigin(db: Database, origin: string) {
+  await db.entry((tx) => tx.execute(sql`SELECT app.set_mail_origin(${origin})`))
+}
 export const Claim = z.strictObject({
+  alert: AlertContent.extend({
+    template: AlertTemplate,
+    origin: z.url().nullable(),
+    entries: z
+      .array(z.strictObject({ name: z.string(), title: z.string(), message: z.string() }))
+      .min(1),
+    language: ConnectMail.shape.language,
+  }).optional(),
+  reportPdf: z.boolean().optional(),
   id: z.uuid(),
   attempt: z.int().min(1),
   to: z.string(),
@@ -145,6 +193,7 @@ export const Claim = z.strictObject({
       name: z.string().regex(/^[A-Za-z0-9._-]{1,60}$/),
       type: z.literal('application/pdf'),
       content: z.string(),
+      bytes: z.int().positive().optional(),
     })
     .nullable(),
   settings: z.strictObject({
@@ -159,13 +208,24 @@ export const Claim = z.strictObject({
 export type Claim = z.infer<typeof Claim>
 const Connected = z.strictObject({ id: z.uuid(), attempt: z.int().positive(), connect: z.literal(true) })
 const Dispatch = z.strictObject({ link: z.uuid(), attempt: z.int().positive(), notice: ConnectMail })
-const Deferred = z.strictObject({ deferred: z.uuid(), due: z.int().positive() })
+const Person = z.strictObject({
+  event: z.uuid(),
+  template: DeliveryTemplate,
+  language: ConnectMail.shape.language,
+  to: z.string(),
+  body: z.string(),
+  alert: AlertContent.optional(),
+})
+export type Person = z.infer<typeof Person>
+const PersonDispatch = Dispatch.omit({ notice: true }).extend({ person: Person })
+const Deferred = z.strictObject({ deferred: z.uuid(), due: z.int().positive(), alert: z.boolean() })
 
 // A new delivery has its own queue identity. The relay event stays the outbox ID.
 async function reschedule(tx: Tx, queue: PgBoss, raw: unknown) {
-  const { deferred: id, due } = Deferred.parse(raw)
+  const { deferred: id, due, alert } = Deferred.parse(raw)
   const job = await queue.send(mailQueue, MailJob.parse({ v: 1, id }), {
     id,
+    priority: alert ? -1 : 0,
     startAfter: new Date(due),
     db: fromDrizzle(tx, sql),
   })
@@ -173,10 +233,17 @@ async function reschedule(tx: Tx, queue: PgBoss, raw: unknown) {
   return null
 }
 
-export function deferNotice(db: Database, id: string, attempt: number, tomorrow: boolean) {
+export function deferNotice(
+  db: Database,
+  id: string,
+  attempt: number,
+  delay: boolean | 'confirmation_pending' | 'limit' | 'recipient_limit',
+) {
   return db.process(async (tx) => {
     const row = await tx.execute(
-      sql`SELECT app.defer_connect_mail(${id},${attempt},${tomorrow}) AS value`,
+      typeof delay === 'boolean'
+        ? sql`SELECT app.defer_connect_mail(${id},${attempt},${delay}) AS value`
+        : sql`SELECT app.defer_member_mail(${id},${attempt},${delay}) AS value`,
     )
     const value = row.rows[0]?.value
     if (value) await reschedule(tx, db.queue, value)
@@ -186,7 +253,7 @@ export function deferNotice(db: Database, id: string, attempt: number, tomorrow:
 export function nextNotice(db: Database) {
   return db.process(async (tx) => {
     const row = await tx.execute(sql`SELECT app.next_connect_mail() AS value`)
-    const job = z.union([Dispatch, Deferred]).nullable().parse(row.rows[0]?.value)
+    const job = z.union([Dispatch, PersonDispatch, Deferred]).nullable().parse(row.rows[0]?.value)
     return job && 'deferred' in job ? reschedule(tx, db.queue, job) : job
   })
 }
@@ -203,9 +270,33 @@ export function claim(db: Database, id: string) {
     return job && 'deferred' in job ? reschedule(tx, db.queue, job) : job
   })
 }
-export function finish(db: Database, id: string, attempt: number, outcome: 'sent' | MailFailure) {
+export function reportPart(db: Database, id: string, attempt: number, position: number) {
   return db.process(async (tx) => {
-    const r = await tx.execute(sql`SELECT app.finish_mail(${id},${attempt},${outcome}) AS value`)
+    const row = await tx.execute(sql`SELECT app.report_mail_part(${id},${attempt},${position}) AS part`)
+    return z.string().nullable().parse(row.rows[0]?.part)
+  })
+}
+
+export function reportLink(db: Database, id: string, attempt: number) {
+  return db.process(async (tx) => {
+    const row = await tx.execute(sql`SELECT app.report_mail_link(${id},${attempt}) AS allowed`)
+    return row.rows[0]?.allowed === true
+  })
+}
+
+export function finish(
+  db: Database,
+  id: string,
+  attempt: number,
+  outcome: 'sent' | 'uncertain' | MailFailure,
+  report?: { tooLarge: boolean; uncertain: boolean },
+) {
+  return db.process(async (tx) => {
+    const r = await tx.execute(
+      report
+        ? sql`SELECT app.finish_report_mail(${id},${attempt},${outcome},${report.tooLarge},${report.uncertain}) AS value`
+        : sql`SELECT app.finish_mail(${id},${attempt},${outcome}) AS value`,
+    )
     return z.enum(['sent', 'failed', 'retry', 'same']).parse(r.rows[0]?.value)
   })
 }

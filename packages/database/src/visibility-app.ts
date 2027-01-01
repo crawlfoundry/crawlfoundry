@@ -85,11 +85,21 @@ export type AppOrderOffer = {
   // The operator's price permission, exactly when the operator pays.
   binding?: Record<string, unknown> | undefined
 }
+const Relay = z.strictObject({
+  operation: z.uuid(),
+  part: z.int().positive(),
+  maximumCents: z.int().positive(),
+  usd: DecimalAmount,
+  priceVersion: z.int().positive(),
+})
+export type Relay = z.infer<typeof Relay>
+
 const Order = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('account') }),
   z.strictObject({
     state: z.literal('ok'),
     dispatch: z.uuid(),
+    relay: Relay.optional(),
     queue: Queue,
     maximumUsd: DecimalAmount,
     tasks: z.array(AppQuestion).min(1).max(100),
@@ -105,6 +115,7 @@ export type AppReceipt = {
   missing?: string[]
 }
 type Steps = {
+  authorize: undefined
   receipt: { tasks: AppReceipt[] }
   refused: { http: number; code?: number | undefined }
   unclear: undefined
@@ -140,6 +151,8 @@ export async function order(
 }
 
 const Claim = z.strictObject({
+  relay: Relay.optional(),
+  original: z.array(AppQuestion).max(100).optional(),
   provider: App,
   queue: Queue,
   account: z.string(),

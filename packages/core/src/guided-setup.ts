@@ -130,17 +130,21 @@ function offersFor(
   link: ConnectOverview['link'],
   answers: boolean,
   released: { agents: boolean; texts: boolean },
+  mail: boolean,
 ): Sources['offers'] {
   // A trusted relay can pair installations before it sells any products.
-  if (!live || !link) return { seo: false, answers: false, texts: false, agents: false, mail: false }
+  if (!live || !link) return { seo: false, answers: false, texts: false, agents: false, mail }
   return {
     seo:
       connectOffers.seo &&
-      link.products.some((p) => p !== 'visibility' && ConnectProduct.safeParse(p).success),
+      link.products.some(
+        (p) =>
+          p !== 'visibility' && p !== 'text' && p !== 'agent' && ConnectProduct.safeParse(p).success,
+      ),
     answers: connectOffers.answers && link.products.includes('visibility') && answers,
-    texts: connectOffers.texts && released.texts,
-    agents: connectOffers.agents && released.agents,
-    mail: connectOffers.mail,
+    texts: connectOffers.texts && released.texts && link.products.includes('text'),
+    agents: connectOffers.agents && released.agents && link.products.includes('agent'),
+    mail,
   }
 }
 
@@ -155,6 +159,14 @@ async function suppliersFor(
   return metricsOnly ? [...connectSuppliers, 'seranking'] : [...connectSuppliers]
 }
 
+function seoAvailable(data: ReturnType<ProviderHub['profile']>['dataforseo']) {
+  return (
+    !!data?.opened &&
+    data.validUntil > Date.now() &&
+    !!(data.settings.keywords || data.settings.domainRows || data.settings.linkRows)
+  )
+}
+
 async function sources(
   db: Database,
   actor: Principal,
@@ -167,19 +179,18 @@ async function sources(
   // Do not redeem an installation ticket or call the relay from a diagnostic.
   const view = sellsConnect(db) ? null : await connect.status(actor)
   await hub.refresh()
-  const mail = await db.entry(signup.mailReady)
+  const mail = await db.entry(signup.codeRoute)
   const profile = hub.profile()
   const link = view?.link
   const available = view?.available ?? false
   const connected = !!link && link.state !== 'ended'
   const live = available && link?.state === 'active' && view?.reachable === true && link.stopped === null
   const data = profile.dataforseo
-  const seo =
-    !!data?.opened &&
-    data.validUntil > Date.now() &&
-    !!(data.settings.keywords || data.settings.domainRows || data.settings.linkRows)
+  const seo = seoAvailable(data)
   const answers = answerCoverage(hub, link?.id)
-  const offers = offersFor(live, link ?? null, answers.offered, released)
+  const mailOffered =
+    mail === 'connect' && available && link?.state === 'active' && view?.reachable === true
+  const offers = offersFor(live, link ?? null, answers.offered, released, mailOffered)
   const linkedSeo = live && offers.seo && view.sources.data.source === 'connect' && hub.linked() && seo
   const ownTexts = channelOf(db) !== 'connect' && !!platformGateway(hub.profile).eurPerUsd?.()
   const ownSeo =
@@ -196,10 +207,10 @@ async function sources(
       seo: coverage(linkedSeo, ownSeo),
       answers: coverage(live && offers.answers, answers.own),
       texts: coverage(live && offers.texts, ownTexts),
-      agents: coverage(live && released.agents, profile.ai.openrouter?.agentReady === true),
-      mail: mail ? 'own' : 'missing',
+      agents: coverage(live && offers.agents, profile.ai.openrouter?.agentReady === true),
+      mail: coverage(offers.mail, mail === 'smtp'),
     },
-    providers: providers(hub, mail),
+    providers: providers(hub, mail === 'smtp'),
   }
 }
 

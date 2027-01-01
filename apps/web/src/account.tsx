@@ -1,11 +1,13 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AccountChange, type AccountState } from '@crawlfoundry/contracts/account'
-import { Button, Check, Dialog, Field, Icon, Loading, Notice, Panel } from '@crawlfoundry/ui'
+import { Button, Check, Dialog, Field, Icon, Loading, Notice, Panel, Popover } from '@crawlfoundry/ui'
 import { AccountClosureCard, ClosedOrganizations } from './account-closure.tsx'
+import { OwnAi } from './ai-account.tsx'
 import { SessionList, sessionsKey } from './account-sessions.tsx'
 import { api, errorLabel, RequestError } from './api.ts'
 import { displayDate, useSessionPage } from './context.ts'
+import { CodeField } from './entry.tsx'
 import { LoadProblem } from './evidence.tsx'
 import type { Label } from './messages.ts'
 import { euro } from './order-money.tsx'
@@ -15,19 +17,31 @@ import { SettingDialog } from './site-settings-form.tsx'
 import { SettingsFrame } from './site-settings-frame.tsx'
 
 type Action = AccountChange['action']
-type Feedback = { action: Action; error: boolean; message: Label }
+type Feedback = { action: Action; error: boolean; message: Label; retryAt?: number }
 const saved = {
   profile: 'acSaved',
   revoke: 'acRevoked',
   password: 'acChanged',
-  appearance: 'acDefaultSaved',
-  purchases: 'acSaved',
+  appearance: 'acBalanceSaved',
+  purchases: 'acBalanceSaved',
   endSession: 'acSessionEnded',
   email: 'acEmailSent',
+  confirmEmail: 'emDone',
   cancelEmail: 'acEmailCancelled',
   headerBalance: 'acBalanceSaved',
+  aiDisplay: 'acBalanceSaved',
+  alertMail: 'acBalanceSaved',
 } as const
-const failed = { current: 'acWrong', same: 'acSame', conflict: 'acConflict' } as const
+const failed = {
+  code: 'acCodeWrong',
+  current: 'acWrong',
+  same: 'acSame',
+  conflict: 'acConflict',
+} as const
+
+// Once per failure, so a closed reason stays closed.
+const unfold = (alert: HTMLElement | null) =>
+  alert?.querySelector<HTMLElement>('[popover]')?.showPopover()
 
 function useChanges(reload: () => void) {
   const { t, data, feed, generation } = useSessionPage()
@@ -35,11 +49,38 @@ function useChanges(reload: () => void) {
   const [pending, setPending] = useState<Action>()
   const [feedback, setFeedback] = useState<Feedback>()
   const busy = pending !== undefined
+  const words = ({ retryAt, message }: Feedback) =>
+    retryAt ? t('suRetry', { time: new Date(retryAt).toLocaleString() }) : t(message)
   function notice(action: Action) {
     return (
-      feedback?.action === action && (
-        <p role={feedback.error ? 'alert' : 'status'}>{t(feedback.message)}</p>
-      )
+      feedback?.action === action && <p role={feedback.error ? 'alert' : 'status'}>{words(feedback)}</p>
+    )
+  }
+  // Beside a checkbox. Its place is always there, so nothing below moves. A reason opens over the page.
+  function mark(action: Action) {
+    return (
+      <div className="account-mark">
+        {feedback?.action !== action ? null : feedback.error ? (
+          <div role="alert" ref={unfold}>
+            <Popover
+              label={t('acNotSaved')}
+              face={
+                <>
+                  <Icon name="warning" />
+                  <span>{t('acNotSaved')}</span>
+                </>
+              }
+            >
+              <p className="account-why">{words(feedback)}</p>
+            </Popover>
+          </div>
+        ) : (
+          <div role="status">
+            <Icon name="check" />
+            <span>{t(feedback.message)}</span>
+          </div>
+        )}
+      </div>
     )
   }
   function save(change: AccountChange, done?: () => void) {
@@ -56,14 +97,13 @@ function useChanges(reload: () => void) {
             action,
             error: true,
             message:
-              action === 'appearance' || action === 'purchases'
+              action === 'purchases'
                 ? 'acChoiceConflict'
                 : action === 'email' && result.issue === 'same'
                   ? 'acEmailSame'
                   : failed[result.issue],
           })
-          if (action === 'appearance') feed.refresh()
-          if (result.issue === 'conflict') reload()
+          if (result.issue === 'conflict' || result.issue === 'code') reload()
           return
         }
         const queryKey = accountKey(data.identity.session, generation)
@@ -71,19 +111,14 @@ function useChanges(reload: () => void) {
         if (feed.getSnapshot().generation !== generation) return
         // A newly reopened page may still be waiting for its first read.
         if (queries.getQueryState(queryKey)) queries.setQueryData(queryKey, result.account)
-        if (action === 'appearance')
-          feed.applyAppearance(data.identity.session, change.expected, result.account.appearance)
-        else if (action === 'profile' || action === 'headerBalance') feed.refresh()
+        if (['profile', 'headerBalance', 'aiDisplay', 'confirmEmail'].includes(action)) feed.refresh()
         // The list of sessions reads its own answer.
         if (action === 'endSession' || action === 'revoke' || action === 'password')
           await queries.invalidateQueries({ queryKey: sessionsKey(data.identity.session, generation) })
         setFeedback({
           action,
           error: false,
-          message:
-            action === 'appearance' && !result.account.appearance?.choice
-              ? 'acDefaultRemoved'
-              : saved[action],
+          message: saved[action],
         })
         done?.()
       })
@@ -94,129 +129,103 @@ function useChanges(reload: () => void) {
           (error.code === 'unauthorized' || error.code === 'forbidden')
         )
           feed.fail(error)
-        else setFeedback({ action, error: true, message: errorLabel(error) })
+        else
+          setFeedback({
+            action,
+            error: true,
+            message: errorLabel(error),
+            ...(error instanceof RequestError && error.code === 'rate_limited' && error.retryAfter
+              ? { retryAt: Date.now() + error.retryAfter * 1000 }
+              : {}),
+          })
       })
       .finally(() => setPending(undefined))
   }
-  return { pending, busy, notice, save, setFeedback }
+  return { pending, busy, notice, mark, save, setFeedback }
 }
 type Changes = ReturnType<typeof useChanges>
 type SectionProps = { state: AccountState; changes: Changes }
 
-// Small market data purchases below the limit skip the confirmation dialog.
-function QuietPurchases({ state, changes }: SectionProps) {
+function Choice({
+  label,
+  hint,
+  checked,
+  changes,
+  action,
+  change,
+}: {
+  label: string
+  hint: string
+  checked: boolean
+  changes: Changes
+  action: Action
+  change: (value: boolean) => AccountChange
+}) {
+  return (
+    <div className="setting-item account-choice">
+      <div>
+        {label}
+        <div className="sub">{hint}</div>
+      </div>
+      {changes.mark(action)}
+      <Check
+        label={label}
+        hiddenLabel
+        checked={checked}
+        disabled={changes.busy}
+        change={(value) => changes.save(change(value))}
+      />
+    </div>
+  )
+}
+
+// Language, light and dark are in the menu of the person (account-menu.tsx).
+function Choices({ state, changes }: SectionProps) {
   const { t, locale } = useSessionPage()
   const { purchases } = state
+  const limit = euro(purchases.limitCents, locale)
   return (
-    <div className="setting-item account-choice">
-      <div>
-        {t('kdQuietPurchases')}
-        <div className="sub">
-          {t('kdQuietPurchasesHint', { limit: euro(purchases.limitCents, locale) })} {t('ppRecheckNote')}
-        </div>
-        {changes.notice('purchases')}
-      </div>
-      <Check
-        label={t('kdQuietPurchases')}
-        hiddenLabel
-        checked={purchases.quiet}
-        disabled={changes.busy}
-        change={(quiet) =>
-          changes.save({ action: 'purchases', purchases: { ...purchases, quiet }, expected: purchases })
-        }
-      />
-    </div>
-  )
-}
-
-// The choice belongs to the person, so every device shows the header the same way.
-function BalanceVisibility({ state, changes }: SectionProps) {
-  const { t } = useSessionPage()
-  return (
-    <div className="setting-item account-choice">
-      <div>
-        {t('acBalance')}
-        <div className="sub">{t('acBalanceHint')}</div>
-        {changes.notice('headerBalance')}
-      </div>
-      <Check
+    <Panel title={t('acChoices')}>
+      {/* The choice belongs to the person, so every device shows the header the same way. */}
+      <Choice
         label={t('acBalance')}
-        hiddenLabel
+        hint={t('acBalanceHint')}
         checked={!state.balanceHidden}
-        disabled={changes.busy}
-        change={(visible) => changes.save({ action: 'headerBalance', visible })}
+        changes={changes}
+        action="headerBalance"
+        change={(visible) => ({ action: 'headerBalance', visible })}
       />
-    </div>
-  )
-}
-
-function AppearanceSettings({ state, changes }: SectionProps) {
-  const { t, locale, dark, data, toggleLocale, toggleTheme } = useSessionPage()
-  const { save, busy, notice, setFeedback } = changes
-  const current = data.appearance?.choice
-  const theme = dark ? 'dark' : 'light'
-  const same = current?.locale === locale && current.theme === theme
-  const expected = data.appearance?.version ?? null
-  return (
-    <Panel title={t('acAppearance')}>
-      <div className="setting-item">
-        <span>{t('acLanguage')}</span>
-        <Button
-          icon="language"
-          disabled={busy}
-          onClick={() => {
-            setFeedback(undefined)
-            toggleLocale()
-          }}
-        >
-          {locale === 'de' ? 'English' : 'Deutsch'}
-        </Button>
-      </div>
-      <div className="setting-item">
-        <span>{t('display')}</span>
-        <Button
-          icon={dark ? 'sun' : 'moon'}
-          disabled={busy}
-          onClick={() => {
-            setFeedback(undefined)
-            toggleTheme()
-          }}
-        >
-          {t(dark ? 'light' : 'dark')}
-        </Button>
-      </div>
-      <BalanceVisibility state={state} changes={changes} />
-      <QuietPurchases state={state} changes={changes} />
-      <div className="settings-fields stack compact">
-        <strong>{t('acDefaults')}</strong>
-        <p className="sub">
-          {current
-            ? t('acRemoteChoice', {
-                locale: current.locale === 'de' ? 'Deutsch' : 'English',
-                theme: t(current.theme),
-              })
-            : t('acLocalChoice')}
-        </p>
-        <div className="feature-row">
-          <Button
-            icon="check"
-            disabled={busy || same}
-            onClick={() => save({ action: 'appearance', appearance: { locale, theme }, expected })}
-          >
-            {t(current ? 'acUpdateDefault' : 'acApplyDefault')}
-          </Button>
-          {current && (
-            <Button
-              variant="ghost"
-              disabled={busy}
-              onClick={() => save({ action: 'appearance', appearance: null, expected })}
-            >
-              {t('acDropDefault')}
-            </Button>
-          )}
-        </div>
-        {notice('appearance')}
-      </div>
+      {/* Everything an AI writes or does. The organization has switches of its own. */}
+      <Choice
+        label={t('acAi')}
+        hint={t('acAiHint')}
+        checked={!state.aiHidden}
+        changes={changes}
+        action="aiDisplay"
+        change={(visible) => ({ action: 'aiDisplay', visible })}
+      />
+      {/* Small market data purchases below the limit skip the confirmation dialog. */}
+      <Choice
+        label={t('kdQuietPurchases')}
+        hint={t('kdQuietPurchasesHint', { limit }) + ' ' + t('ppRecheckNote')}
+        checked={purchases.quiet}
+        changes={changes}
+        action="purchases"
+        change={(quiet) => ({
+          action: 'purchases',
+          purchases: { ...purchases, quiet },
+          expected: purchases,
+        })}
+      />
+      {/* Only the e-mail stops. The alert itself stays in the app for everyone. */}
+      <Choice
+        label={t('acAlerts')}
+        hint={t('acAlertsHint')}
+        checked={!state.alertsOff}
+        changes={changes}
+        action="alertMail"
+        change={(enabled) => ({ action: 'alertMail', enabled })}
+      />
     </Panel>
   )
 }
@@ -225,6 +234,7 @@ function EmailAddress({ state, changes }: SectionProps) {
   const { t, locale, data, go } = useSessionPage()
   const { busy, notice, save, setFeedback } = changes
   const [draft, setDraft] = useState<{ email: string; current: string }>()
+  const [code, setCode] = useState('')
   const waiting = state.pendingEmail
   const change = AccountChange.safeParse({ action: 'email', ...draft })
   const edit = (value?: typeof draft) => {
@@ -236,23 +246,38 @@ function EmailAddress({ state, changes }: SectionProps) {
       <div>
         {t('email')}
         <div className="sub" aria-live="polite">
-          {!state.mail
+          {!state.mail && !waiting
             ? t('acEmailNoMail')
             : waiting
-              ? t('acEmailPending', {
+              ? t(waiting.code === false ? 'acOtherSession' : 'acEmailPending', {
                   email: waiting.email,
                   time: displayDate(waiting.expiresAt, locale),
                 })
               : t('acEmailHint')}
         </div>
-        {!draft && (notice('email') || notice('cancelEmail'))}
+        {!draft && (notice('email') || notice('cancelEmail') || notice('confirmEmail'))}
+        {waiting?.code && (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (code.length !== 6 || busy) return
+              save({ action: 'confirmEmail', code })
+              setCode('')
+            }}
+          >
+            <CodeField label={t('suCode')} value={code} change={setCode} />
+            <Button type="submit" disabled={busy || code.length !== 6}>
+              {t('emConfirm')}
+            </Button>
+          </form>
+        )}
       </div>
-      {!state.mail ? (
+      {!state.mail && !waiting ? (
         data.directory?.operator && (
           <Button onClick={() => go('/betreiber', { s: 'providers' })}>{t('acEmailSetup')}</Button>
         )
       ) : waiting ? (
-        <Button disabled={busy} onClick={() => save({ action: 'cancelEmail' })}>
+        <Button disabled={busy} onClick={() => save({ action: 'cancelEmail' }, () => setCode(''))}>
           {t('acEmailWithdraw')}
         </Button>
       ) : (
@@ -324,7 +349,7 @@ function Profile({ state, changes }: SectionProps) {
         </div>
         {state.passwordEnabled && <EmailAddress state={state} changes={changes} />}
       </Panel>
-      <AppearanceSettings state={state} changes={changes} />
+      <Choices state={state} changes={changes} />
       {editing && (
         <SettingDialog
           title={t('ssEditName')}
@@ -519,6 +544,7 @@ function PersonalSettings({
       ) : (
         <>
           <Profile state={state} changes={changes} />
+          <OwnAi />
           <ClosedOrganizations />
           {state.passwordEnabled && <AccountClosureCard email={state.email} />}
         </>
@@ -528,7 +554,7 @@ function PersonalSettings({
 }
 
 export function Account() {
-  const { t, data, feed, generation, search } = useSessionPage()
+  const { t, data, generation, search } = useSessionPage()
   const { session } = data.identity
   const security = search.s === 'security'
   const status = useQuery({
@@ -549,19 +575,7 @@ export function Account() {
     queries.invalidateQueries({ queryKey: sessionsKey(session, generation) }).catch(() => undefined)
   }
   return (
-    <SettingsFrame
-      point={{ path: '/konto', section: security ? 'security' : 'account' }}
-      actions={
-        <Button
-          icon="logout"
-          onClick={() => {
-            api.logout(session).then(feed.restart).catch(feed.fail)
-          }}
-        >
-          {t('signOut')}
-        </Button>
-      }
-    >
+    <SettingsFrame point={{ path: '/konto', section: security ? 'security' : 'account' }}>
       {inactive ? (
         <Notice icon="user" title={t('acInactive')} />
       ) : status.isError ? (

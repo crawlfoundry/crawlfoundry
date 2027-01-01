@@ -1,13 +1,15 @@
+import { amountOf } from './order-money-data.ts'
 import {
   ClickCurrency,
   Description,
   ImportKeywords,
   importLimit,
+  importRows,
   Intent,
   type ImportResult,
   type KeywordId,
   normalize,
-  Phrase,
+  KeywordInput,
   ReadingInput,
   type RefusedEntry,
   Statistics,
@@ -18,17 +20,17 @@ import { RowError } from './delimited.ts'
 // Reads keywords from a CSV file, a table copied out of a spreadsheet or a plain
 // list. A bad row is named and left out, the others stay. The browser sends the
 // result in requests of importLimit keywords.
-export const importRows = 10000
+export { importRows }
 export const importBytes = 4_000_000
 
 type Entries = ImportKeywords['entries']
-export type Row = { line: number; cells: string[] }
+export type Row = { line: number; cells: string[]; malformed?: boolean }
 // Column index per role. A role without a column stays out.
 export type Mapping = Partial<Record<Role, number>>
-export type Refused = { line: number; text: string; role: Role; value: string }
+export type Refused = { line: number; text: string; role: Role | 'row'; value: string }
 export type Duplicate = { line: number; text: string; first: number }
 
-const missing = /^(?:[-–—]|n\/?a)$/iu
+const missing = /^(?:[-–—]|n\/?a)?$/iu
 const whole = (text: string) => {
   const grouped = /^\d{1,3}(?:[.,'’\s]\d{3})+$/u.test(text)
   const digits = grouped ? text.replace(/\D/gu, '') : text
@@ -42,21 +44,26 @@ const percent = (text: string) => {
 const cents = (text: string) => {
   const digits = /^(?:[€$£]|[A-Z]{3})?\s*([\d.,]+)\s*(?:[€$£]|[A-Z]{3})?$/iu.exec(text)?.[1]
   if (!digits) return Number.NaN
+  if (!/^(?:\d+|\d*[.,]\d+|\d{1,3}(?:\.\d{3})+,\d+|\d{1,3}(?:,\d{3})+\.\d+)$/u.test(digits))
+    return Number.NaN
   const at = Math.max(digits.lastIndexOf('.'), digits.lastIndexOf(','))
   const [units, fraction] = at < 0 ? [digits, ''] : [digits.slice(0, at), digits.slice(at + 1)]
-  return Math.round(Number(units.replace(/[.,]/gu, '') + '.' + fraction) * 100)
+  const wholePart = units.replace(/[.,]/gu, '') || '0'
+  return amountOf(fraction ? wholePart + '.' + fraction : wholePart) ?? Number.NaN
 }
 const day = (text: string) => {
   const at = Date.parse(readDay(text) ?? '')
-  return at <= Date.now() ? at : Number.NaN
+  return at <= Date.now() && ReadingInput.options[0].shape.observedAt.safeParse(at).success
+    ? at
+    : Number.NaN
 }
 export const currencies = ClickCurrency.options
 export type Currency = (typeof currencies)[number]
 const currency = (text: string) => currencies.find((c) => c === text.toUpperCase())
 const months = (text: string) =>
   text.split(/\s+/u).map((item) => {
-    const [month, volume = ''] = item.split('=')
-    return { month: month + '-01', volume: whole(volume) }
+    const [month, volume = '', extra] = item.split('=')
+    return { month: month + '-01', volume: extra === undefined ? whole(volume) : Number.NaN }
   })
 
 // Column names of the own template and of common SEO exports, German and English.
@@ -71,7 +78,7 @@ const names = {
   cpc_minor: /^cpc minor$/u,
   currency: /^(?:currency|währung)$/u,
   intent: /^(?:(?:search )?intent|suchabsicht|suchintention)$/u,
-  date: /^(?:date|datum|stand|last update)$/u,
+  date: /^(?:date|datum|stand|last update|metrics at)$/u,
   trend: /^trend$/u,
 }
 export type Role = keyof typeof names
@@ -99,7 +106,7 @@ const readable: Record<Role, (text: string) => boolean> = {
 }
 
 // Filled rows with the line they start on. A quoted cell may span lines.
-export function readRows(text: string): Row[] {
+export function readRows(text: string, head?: boolean): Row[] {
   const source = text.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n')
   const first = source.split('\n', 1)[0] ?? ''
   const delimiter = [',', ';', '\t'].toSorted((a, b) => first.split(b).length - first.split(a).length)[0]
@@ -107,6 +114,8 @@ export function readRows(text: string): Row[] {
   let cells: string[] = []
   let cell = ''
   let quoted = false
+  let closed = false
+  let malformed = false
   let line = 1
   let start = 1
   for (let i = 0; i <= source.length; i++) {
@@ -117,22 +126,35 @@ export function readRows(text: string): Row[] {
       else if (source[i + 1] === '"') {
         cell += '"'
         i++
-      } else quoted = false
-    } else if (char === '"' && !cell.trim()) {
+      } else {
+        quoted = false
+        closed = true
+      }
+    } else if (char === '"' && !closed && !cell.trim()) {
       cell = ''
       quoted = true
     } else if (char === delimiter || char === '\n') {
+      closed = false
       cells.push(cell.trim())
       cell = ''
       if (char === '\n') {
-        if (cells.some(Boolean)) rows.push({ line: start, cells })
+        if (malformed || cells.some(Boolean))
+          rows.push({ line: start, cells, ...(malformed && { malformed }) })
+        malformed = false
         cells = []
         start = ++line
       }
+    } else if (closed) {
+      if (char.trim()) malformed = true
     } else cell += char
   }
   // An open quote swallows the rest of the file.
   if (quoted) throw new RowError(start)
+  const width = rows[0]?.cells.length
+  if (width && (head ?? hasHead(rows))) {
+    for (const row of rows)
+      if (row.cells.length > width && row.cells.slice(width).some(Boolean)) row.malformed = true
+  }
   return rows
 }
 export const readLines = (text: string): Row[] =>
@@ -144,16 +166,20 @@ export const readLines = (text: string): Row[] =>
 export const isTable = (text: string) => (text.split('\n', 1)[0] ?? '').includes('\t')
 export const hasHead = (rows: Row[]) => !!rows[0]?.cells.some((cell) => roleOf(cell) === 'keyword')
 
-// The suggested column of each role. A column whose values cannot be read as
-// that role, such as "High" for ad competition, stays out until a person picks it.
+// Skip unsupported formats such as "High" for ad competition until a person picks them.
 export function suggestMapping(rows: Row[], head: boolean): Mapping {
   if (!head) return { keyword: 0 }
   const mapping: Mapping = {}
-  const sample = rows.slice(1, 51)
+  const sample = rows.slice(1, 51).filter((row) => !row.malformed)
   for (const [i, name] of (rows[0]?.cells ?? []).entries()) {
     const role = roleOf(name)
     if (!role || mapping[role] !== undefined) continue
-    const values = sample.map((row) => row.cells[i] ?? '').filter((v) => v && !missing.test(v))
+    // Never hide a bad price, date or trend just because every sample is invalid.
+    if (role === 'date' || role === 'cpc' || role === 'cpc_minor' || role === 'trend') {
+      mapping[role] = i
+      continue
+    }
+    const values = sample.map((row) => row.cells[i] ?? '').filter((v) => !missing.test(v))
     if (!values.length || values.some(readable[role])) mapping[role] = i
   }
   return mapping
@@ -164,6 +190,7 @@ const priceCodes = (text: string) =>
 export function firstCurrency(rows: Row[], price: number | undefined): Currency | undefined {
   if (price === undefined) return
   for (const row of rows) {
+    if (row.malformed) continue
     const code = priceCodes(row.cells[price] ?? '')[0]
     if (code) return code
   }
@@ -175,7 +202,11 @@ export const headCurrency = (name = '') =>
   currencies.find((c) => new RegExp('\\b' + c + '\\b', 'u').test(name))
 
 const measures = ['volume', 'difficulty', 'competition', 'cpc', 'cpc_minor', 'intent', 'trend'] as const
-export const hasMeasures = (mapping: Mapping) => measures.some((role) => mapping[role] !== undefined)
+export function needsDate(mapping: Mapping, rows: Row[]) {
+  if (!measures.some((role) => mapping[role] !== undefined)) return false
+  const column = mapping.date
+  return column === undefined || rows.some(({ cells }) => missing.test(cells[column] ?? ''))
+}
 
 export function readKeywords(
   rows: Row[],
@@ -187,14 +218,18 @@ export function readKeywords(
   const refused: Refused[] = []
   const duplicates: Duplicate[] = []
   const seen = new Map<string, number>()
-  for (const { line, cells } of rows) {
+  for (const { line, cells, malformed } of rows) {
     const cell = (role: Role) => {
       const value = cells[mapping[role] ?? -1] ?? ''
       return missing.test(value) && role !== 'keyword' ? '' : value
     }
     const text = cell('keyword')
     const refuse = (role: Role, value = cell(role)) => refused.push({ line, text, role, value })
-    const phrase = Phrase.safeParse(text)
+    if (malformed) {
+      refused.push({ line, text, role: 'row', value: '' })
+      continue
+    }
+    const phrase = KeywordInput.shape.phrase.safeParse(text)
     if (!phrase.success) {
       refuse('keyword')
       continue
@@ -237,7 +272,9 @@ export function readKeywords(
       trend: cell('trend') ? months(cell('trend')) : [],
     })
     if (!value.success) {
-      refuse(roles.find((role) => role === value.error.issues[0]?.path[0]) ?? 'trend')
+      const field = value.error.issues[0]?.path[0]
+      if (field === 'cpc' && !cell('cpc')) refuse('cpc_minor')
+      else refuse(roles.find((role) => role === field) ?? 'trend')
       continue
     }
     if (value.data.trend.some((m) => Date.parse(m.month) > observedAt)) {
@@ -272,15 +309,19 @@ export async function sendKeywords(
   sent: Sent,
   progress: (sent: Sent) => void,
   stopped: () => boolean,
+  both = false,
 ) {
   let done = sent
-  while (done.count < input.entries.length && !stopped()) {
-    const entries = input.entries.slice(done.count, done.count + importLimit)
+  const size = input.entries.length
+  while (done.count < size * (both ? 2 : 1) && !stopped()) {
+    const device = both ? (done.count < size ? 'desktop' : 'mobile') : input.device
+    const offset = done.count % size
+    const entries = input.entries.slice(offset, offset + importLimit)
     const {
       ids,
       changed,
       refused = [],
-    } = await send(ImportKeywords.parse({ ...input, entries, skipRefused: true }))
+    } = await send(ImportKeywords.parse({ ...input, device, entries, skipRefused: true }))
     done = {
       count: done.count + entries.length,
       ids: [...done.ids, ...ids],

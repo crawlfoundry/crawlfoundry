@@ -246,6 +246,36 @@ await test('an installation buys figures of the second supplier through Connect'
     await own.admin.query('UPDATE data.discovery_task SET held_until=1 WHERE id=$1', [id])
     await worker.process(keywordDiscovery.sweep)
     assert.deepEqual(await task(id), ['unresolved', 0, 0])
+
+    // Credit receipts have no USD cost. The twentieth uncollected answer still stops the link.
+    const allowed = (product: string) =>
+      value<boolean>(
+        cloud.admin,
+        'billing.connect_losses_ok(grant_id,settled_at,$2) FROM billing.connect_sale WHERE operation_id=$1',
+        [id, product],
+      )
+    await cloud.admin.query('BEGIN')
+    try {
+      await cloud.admin.query(
+        `INSERT INTO billing.connect_part(sale_id,n,request_hash,path,tags,maximum_usd,maximum_credits,
+           state,sent_at,closed_at,cost_usd,used_credits)
+         SELECT p.sale_id,nr,p.request_hash,p.path,p.tags,0,p.maximum_credits,p.state,p.sent_at,p.closed_at,0,p.used_credits
+         FROM billing.connect_part p JOIN billing.connect_sale s ON s.id=p.sale_id
+         CROSS JOIN generate_series(2,20) nr WHERE s.operation_id=$1 AND p.n=1`,
+        [id],
+      )
+      assert.equal(await allowed('text'), false)
+      assert.equal(await allowed('seranking'), false)
+      assert.equal(await allowed('keywordMetrics'), true)
+      await cloud.admin.query(
+        `UPDATE billing.connect_part p SET served_at=p.closed_at FROM billing.connect_sale s
+         WHERE s.id=p.sale_id AND s.operation_id=$1 AND p.n=2`,
+        [id],
+      )
+      assert.equal(await allowed('seranking'), true)
+    } finally {
+      await cloud.admin.query('ROLLBACK')
+    }
   })
 
   await suite.test('replies lost on the way are asked for again, nothing is bought twice', async () => {

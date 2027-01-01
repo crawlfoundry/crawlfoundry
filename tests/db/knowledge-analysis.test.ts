@@ -1,3 +1,6 @@
+import { studyService, studyTexts, processStudyText } from '@crawlfoundry/core/competitor-study'
+import { StudyScope, StudyResult } from '@crawlfoundry/contracts/competitor-study'
+import { competitorPoolService } from '@crawlfoundry/core/competitors'
 // The paid analysis of a website from end to end, with a played model. Nothing leaves the computer.
 import { modelProbe } from '../visibility-model.ts'
 import assert from 'node:assert/strict'
@@ -13,13 +16,14 @@ import {
   readKnowledgePages,
   reviewStatements,
 } from '@crawlfoundry/core/website-knowledge'
+import { Cents } from '@crawlfoundry/contracts/access'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
 import { company, readSpending, websiteKnowledge } from '@crawlfoundry/database'
 import { setPurchaseChannel } from '../../packages/database/src/purchase-channel.ts'
 import { agreedCloud } from '../cloud-purchase.ts'
 import { setup } from '../setup.ts'
 import { usage } from './company-brief-fixture.ts'
-import { analysing, key } from './knowledge-analysis-fixture.ts'
+import { analysing, analysisSite, comparisonQuote, key } from './knowledge-analysis-fixture.ts'
 
 const numbered = (n: number) => ['/', ...Array.from({ length: n - 1 }, (_, i) => `/seite-${i + 1}`)]
 async function own(stack: AsyncDisposableStack) {
@@ -122,6 +126,40 @@ await test('a person chooses which pages are read, and each group has its price'
   await assert.rejects(t.service.preview(owner, a, { groups: ['guide', 'guide'] }))
 })
 
+await test('a larger selection pays for dispatched groups and continues with unread pages', async () => {
+  await using stack = new AsyncDisposableStack()
+  const t = await own(stack)
+  const { owner, a, service } = t
+  const paths = numbered(501)
+  await t.pages(paths)
+  for (const pages of [9, 501, 10.5]) await assert.rejects(service.preview(owner, a, { pages }))
+  const large = await service.preview(owner, a, { pages: 500 })
+  assert.partialDeepStrictEqual(large.offer, { pages: 500, groups: 50, unchangedFree: true })
+  const { offer } = await service.preview(owner, a, { pages: 130 })
+  assert.ok(offer && offer.supplierUsd)
+  assert.equal(offer.payer, 'supplier')
+  assert.equal(offer.groups, 13)
+  assert.equal(Number(offer.supplierUsd).toFixed(8), (13 * Number(offer.unitPrice)).toFixed(8))
+  assert.equal(t.sent.length, 0)
+  const { previewId: id, maximumCents } = offer
+  await service.start(owner, a, { previewId: id, maximumCents, confirmed: true })
+  for (let i = 0; i < 12; i++) await t.group()
+  assert.ok(t.fetched.includes(paths[100]!))
+  assert.equal(t.sent.length, 12)
+  await service.cancel(owner, a, { id })
+  await t.group()
+  const stopped = await t.status(id)
+  assert.partialDeepStrictEqual(stopped, { state: 'cancelled', processed: 120 })
+  assert.ok(stopped.chargedCents && stopped.chargedCents <= maximumCents)
+  assert.equal((await t.held()).held, 0)
+  assert.equal(t.sent.length, 12)
+  const next = await t.start()
+  await t.group()
+  assert.deepEqual(t.fetched.slice(120).sort(), paths.slice(120, 130).sort())
+  await service.cancel(owner, a, { id: next.id })
+  await t.group()
+})
+
 await test('two previews at once start one analysis, and a higher price needs a new yes', async () => {
   await using stack = new AsyncDisposableStack()
   const t = await own(stack)
@@ -187,6 +225,9 @@ await test('every group is paid once, and the rest of the maximum comes back', a
   assert.equal(t.sent.length, 3)
   // Three calls at 0.4 cents are rounded once.
   assert.equal(run.chargedCents, 2)
+  const hidden = { ...run, maximumCents: null, chargedCents: null }
+  const read = await analysisStatus(t.app, t.fixture.reader, t.a, { id: run.id })
+  assert.deepEqual(read, { run: hidden, completed: hidden })
   assert.deepEqual(await usage(t.admin), [{ maximum: run.maximumCents, cost: 2 }])
   assert.deepEqual(await t.held(), { held: 0, used: 2 })
   assert.equal(new Set(t.fetched).size, 25)
@@ -228,6 +269,31 @@ await test('every group is paid once, and the rest of the maximum comes back', a
   assert.equal(t.sent.length, 4)
 })
 
+await test('only a buyer sees the costs of both a stopped run and its completed predecessor', async () => {
+  await using stack = new AsyncDisposableStack()
+  const t = await own(stack)
+  const { owner, reader, a, b } = t.fixture
+  await t.pages(['/'])
+  const completed = await t.run()
+  assert.equal(completed.state, 'completed')
+  assert.equal(completed.chargedCents, 1)
+  await t.pages(numbered(12))
+  const { id } = await t.start()
+  await t.group()
+  await t.service.cancel(owner, a, { id })
+  await t.group()
+  const run = await t.status(id)
+  assert.partialDeepStrictEqual(run, { state: 'cancelled', processed: 10, chargedCents: 1 })
+  assert.ok(run.maximumCents && completed.maximumCents)
+  assert.deepEqual(await analysisStatus(t.app, owner, a, {}), { run, completed })
+  const hidden = { maximumCents: null, chargedCents: null }
+  assert.deepEqual(await analysisStatus(t.app, reader, a, {}), {
+    run: { ...run, ...hidden },
+    completed: { ...completed, ...hidden },
+  })
+  await assert.rejects(analysisStatus(t.app, owner, b, { id }), { code: 'not_found' })
+})
+
 await test('only the first twenty unreadable pages of all groups are kept', async () => {
   await using stack = new AsyncDisposableStack()
   const t = await own(stack)
@@ -239,6 +305,42 @@ await test('only the first twenty unreadable pages of all groups are kept', asyn
   assert.equal(new Set(run.unreadable?.map(({ path }) => path)).size, 20)
   assert.ok(run.unreadable?.every(({ reason }) => reason === 'unreachable'))
   assert.equal(t.sent.length, 0)
+})
+
+await test('unreadable pages move behind fresh pages and get another turn after a day', async () => {
+  await using stack = new AsyncDisposableStack()
+  const t = await own(stack)
+  const paths = numbered(101)
+  await t.pages(paths)
+  t.html.clear()
+  assert.partialDeepStrictEqual(await t.run(), { skipped: 100, chargedCents: 0 })
+  assert.equal(t.sent.length, 0)
+  await t.pages(paths)
+  const next = await t.start()
+  await t.group()
+  assert.ok(t.fetched.slice(100, 110).includes(paths[100]!))
+  await t.service.cancel(t.owner, t.a, { id: next.id })
+  await t.group()
+  const last = paths[99]!
+  const due = await t.admin.query(
+    'UPDATE data.knowledge_page SET retry_at=1 WHERE workspace_id=$1 AND page=$2 AND retry_at>billing.now_ms()',
+    [t.a, last],
+  )
+  assert.equal(due.rowCount, 1)
+  const retry = await t.start()
+  await t.group()
+  assert.ok(t.fetched.slice(110, 120).includes(last))
+  assert.equal(
+    (
+      await t.admin.query(
+        'SELECT FROM data.knowledge_page WHERE workspace_id=$1 AND page=$2 AND retry_at IS NULL AND fingerprint<>$3',
+        [t.a, last, ''],
+      )
+    ).rowCount,
+    1,
+  )
+  await t.service.cancel(t.owner, t.a, { id: retry.id })
+  await t.group()
 })
 
 await test('a lost receipt is never asked for again, a lost server is', async () => {
@@ -500,6 +602,42 @@ await test('a later analysis changes nothing a person decided', async () => {
   )
 })
 
+await test('the next free slot serves a waiting website before another group of the oldest job', async () => {
+  await using stack = new AsyncDisposableStack()
+  const t = await own(stack)
+  const { app, worker, admin, owner, options } = t
+  const second = await analysisSite({ app, worker, admin, owner, a: t.fixture.b }, options)
+  await t.pages(numbered(100))
+  await second.pages(['/'])
+  const first = await t.start()
+  const waiting = await second.start()
+  await admin.query('UPDATE jobs.knowledge_analysis SET created_at=created_at-1000 WHERE id=$1', [
+    first.id,
+  ])
+  await t.group()
+  assert.equal((await t.status(first.id)).processed, 10)
+  const next = await websiteKnowledge.next(app, () => Promise.resolve())
+  assert.equal(next?.id, waiting.id)
+  assert.equal(next?.stop, null)
+})
+
+await test('a job older than two hours continues after a successful group', async () => {
+  await using stack = new AsyncDisposableStack()
+  const t = await own(stack)
+  await t.pages(numbered(12))
+  const { id } = await t.start()
+  await t.admin.query(
+    `WITH x AS (UPDATE jobs.company_brief SET created_at=created_at-7300000 WHERE id=$1)
+     UPDATE jobs.knowledge_analysis SET created_at=created_at-7300000 WHERE id=$1`,
+    [id],
+  )
+  await t.group()
+  await company.closeBriefs(t.worker)
+  assert.partialDeepStrictEqual(await t.status(id), { state: 'queued', processed: 10 })
+  await t.group()
+  assert.partialDeepStrictEqual(await t.status(id), { state: 'completed', processed: 12 })
+})
+
 await test('hours without a server end in the worker with the known amount', async () => {
   await using stack = new AsyncDisposableStack()
   const t = await own(stack)
@@ -508,7 +646,8 @@ await test('hours without a server end in the worker with the known amount', asy
   await t.group()
   const late = () =>
     t.admin.query(
-      'WITH x AS (UPDATE jobs.company_brief SET created_at=created_at-7300000 WHERE id=$1) UPDATE jobs.knowledge_analysis SET created_at=created_at-7300000 WHERE id=$1',
+      `WITH x AS (UPDATE jobs.company_brief SET created_at=created_at-7300000 WHERE id=$1)
+       UPDATE jobs.knowledge_analysis SET created_at=created_at-7300000,progress_at=progress_at-7300000 WHERE id=$1`,
       [id],
     )
   await company.closeBriefs(t.worker)
@@ -626,6 +765,26 @@ await test('in the Cloud the balance pays for what was usable, under one name ev
   const { rows } = await cash.query<{ hash: string }>('SELECT billing.model_account() AS hash')
   await cloud.agree({ supplier: 'openrouter', products: ['agent'], accountHash: rows[0]!.hash })
   const before = await wallet()
+  // An open text without a receipt already holds the euro of this day.
+  const held = randomUUID()
+  await cash.query(
+    `WITH u AS (INSERT INTO app.provider_usage(id,kind,maximum_cents,created_at)
+       VALUES($1,'openrouter',100,$2) RETURNING id)
+     INSERT INTO jobs.company_brief(id,workspace_id,organization_id,customer_id,actor,automatic,source,
+       created_at,maximum_cents,price_version)
+     SELECT u.id,w.id,w.organization_id,w.customer_id,$3,false,'document',$2,150,2
+     FROM app.workspace w,u WHERE w.id=$4`,
+    [held, Date.now(), owner.subject, a],
+  )
+  const blocked = await t.service.preview(owner, a, {})
+  assert.equal(blocked.status, 'ai_day')
+  assert.equal(blocked.offer, null)
+  assert.ok(blocked.choices.every((choice) => choice.maximumCents === null))
+  assert.deepEqual(await wallet(), before)
+  await cash.query('UPDATE app.provider_usage SET cost_cents=0,settled_at=$2 WHERE id=$1', [
+    held,
+    Date.now(),
+  ])
   const offer = await t.quote()
   assert.deepEqual([offer.payer, offer.supplierUsd], ['wallet', null])
   assert.equal(offer.availableCents, before!.balance)
@@ -701,4 +860,138 @@ await test('the latest audit invalidates deleted and redirected sources even on 
   assert.equal((await t.run()).reused, 1)
   const missing = (await t.list()).filter((row) => row.evidenceMissing === 'outdated')
   assert.deepEqual(missing.map((row) => row.page).sort(), paths.slice(1).sort())
+})
+
+await test('study wording is confined to the own account and a confirmed single order', async () => {
+  await using stack = new AsyncDisposableStack()
+  const t = await own(stack)
+  const { app, owner, a, options } = t
+  const host = 'rival.auditfixture'
+  const day = new Date().toISOString().slice(0, 10)
+  const scope = StudyScope.parse({
+    host,
+    period: { from: day, to: day },
+    market: { market: 'DE', language: 'de', engine: 'google', device: 'desktop', location: null },
+    filter: {},
+  })
+  await competitorPoolService(app).change(owner, a, {
+    domain: host,
+    state: 'confirmed',
+    source: 'analysis',
+  })
+  const study = studyService(app)
+  const { id } = await study.start(owner, a, { scope, requestId: randomUUID() })
+  const input = { id, language: 'de' as const }
+  const result = StudyResult.parse({
+    rival: host,
+    own: 'garten.example',
+    day,
+    area: '/blog/',
+    coverage: {
+      listed: 1,
+      total: null,
+      visitsListed: 20,
+      visitsTotal: null,
+      articles: 1,
+      read: 0,
+      sitemapArticles: 0,
+      floor: null,
+      fourFifths: null,
+      gaps: [],
+    },
+    authority: { rival: null, own: null },
+    history: [],
+    topics: [],
+    patterns: [],
+    versus: [],
+    avoid: [],
+    sources: [],
+    newWinners: [],
+    previousId: null,
+    ideas: [
+      {
+        id: 'topic:rosen',
+        kind: 'topic',
+        subject: 'Rosen',
+        confidence: 'hint',
+        evidence: [{ url: 'https://' + host + '/blog/rosen', title: 'Rosen', visits: 20 }],
+        figures: { pages: 1, listed: 1, strong: 1, missing: 1 },
+        target: null,
+        ownPages: [],
+        benefit: null,
+        effort: 'small',
+        phrases: [],
+        title: 'Rosen',
+        why: 'Rosen',
+        firstStep: 'Prüfen',
+        question: 'Rosen?',
+        check: 'Lesen',
+        wording: 'fixed',
+        ref: null,
+        packageId: null,
+      },
+    ],
+  })
+  await t.admin.query(
+    "UPDATE jobs.competitor_study SET state='completed',finished_at=created_at WHERE workspace_id=$1 AND id=$2",
+    [a, id],
+  )
+  await t.admin.query(
+    "INSERT INTO data.competitor_study_result(workspace_id,run_id,result,wording_state) VALUES ($1,$2,$3,'idle')",
+    [a, id, result],
+  )
+  const signal = new AbortController().signal
+  for (const serviceMode of ['cloud', 'connect-local', 'connect-cloud'] as const) {
+    const db = { ...app, serviceMode }
+    assert.deepEqual(await studyTexts(db, options).preview(owner, a, input), {
+      status: 'closed',
+      offer: null,
+    })
+    assert.equal(await processStudyText(db, options, signal), false)
+  }
+  const texts = studyTexts(app, options)
+  await assert.rejects(texts.preview(t.fixture.reader, a, input), { code: 'forbidden' })
+  await assert.rejects(texts.preview(owner, t.fixture.b, input))
+  const preview = await texts.preview(owner, a, input)
+  assert.equal(preview.status, 'ready')
+  assert.ok(preview.offer)
+  const { previewId, maximumCents } = preview.offer
+  const order = { ...input, previewId, maximumCents, confirmed: true as const }
+  await assert.rejects(
+    texts.confirm(owner, a, { ...order, maximumCents: Cents.parse(maximumCents + 1) }),
+    {
+      code: 'conflict',
+    },
+  )
+  assert.deepEqual([t.sent.length, await usage(t.admin)], [0, []])
+  assert.equal((await texts.confirm(owner, a, order)).wordingState, 'pending')
+  assert.equal((await texts.confirm(owner, a, order)).wordingState, 'pending')
+  t.model.content = '{"strategies":[]}'
+  assert.equal(await processStudyText(app, options, signal), true)
+  assert.equal(await processStudyText(app, options, signal), false)
+  assert.equal(t.sent.length, 1)
+  const detail = await study.detail(owner, a, { id })
+  assert.equal(detail.wordingReason, 'invalid_response')
+  assert.equal(detail.result?.ideas[0]?.wording, 'fixed')
+  assert.equal((await usage(t.admin)).length, 1)
+})
+
+await test('stopping an own-key comparison before dispatch releases the entire model order', async () => {
+  await using stack = new AsyncDisposableStack()
+  const t = stack.use(await setup())
+  const worker = stack.adopt(await t.worker(), (db) => db.close())
+  const { owner, a } = t.fixture
+  const system = { app: t.app, worker, admin: t.admin, owner, a }
+  const { options, sent } = await analysing(system)
+  const { call, consent } = await comparisonQuote(system, options)
+  const { id } = await call(owner, a, 'start', consent)
+  await call(owner, a, 'stop', { id })
+  const { rows } = await t.admin.query(
+    `SELECT b.maximum_cents,b.charged_cents,b.result FROM jobs.company_brief b
+      JOIN jobs.comparison_purchase c ON c.ref=b.id AND c.workspace_id=b.workspace_id
+      WHERE c.workspace_id=$1 AND c.run=$2 AND b.source='comparison' AND b.settled_at IS NOT NULL`,
+    [a, id],
+  )
+  assert.deepEqual(rows, [{ maximum_cents: consent.maximumCents, charged_cents: 0, result: 'failed' }])
+  assert.deepEqual(sent, [])
 })

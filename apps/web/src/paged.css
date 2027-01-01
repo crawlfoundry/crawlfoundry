@@ -1,0 +1,22 @@
+/* A list in a window turns pages instead of scrolling (Paged). The arrows stay at the foot of
+   the place the list takes, also when a page or a search has fewer entries. */
+.paged {
+  justify-content: space-between;
+  min-width: 0;
+}
+.paged > .pager {
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+}
+.paged > .pager > .pager-range {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.paged > .pager > .pager-pages {
+  flex: none;
+}

@@ -58,6 +58,13 @@
 .src-tip dl > div {
   display: contents;
 }
+/* Without a date the third column would take the next name. */
+.src-tip dl:not(:has(dd.sub:not(:empty))) {
+  grid-template-columns: auto auto;
+  & dd {
+    white-space: normal;
+  }
+}
 .src-tip :is(dt, dd) {
   margin: 0;
   font-variant-numeric: tabular-nums;

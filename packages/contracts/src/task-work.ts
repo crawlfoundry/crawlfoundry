@@ -1,6 +1,8 @@
 import { AgentStartReason } from './agent-start-reasons.ts'
 import { z } from 'zod'
+import { visibleIssue, visibleText } from './whitespace.ts'
 import { PackageId, WorkspaceId } from './access.ts'
+import { ContentGate } from './content-gate.ts'
 import { Window } from './analytics.ts'
 import type { Operation } from './audit.ts'
 import {
@@ -31,7 +33,7 @@ import {
   ActionPackage,
   CreatePackage,
   CreateSearchWork,
-  DataSnapshot,
+  DataSuggestion,
   DataWorkPackage,
   workListLimit,
   type DataSource,
@@ -129,12 +131,27 @@ export const priorityRank = { high: 0, normal: 1, low: 2 } as const satisfies Re
 
 const dataOrigin = {
   ranking: 'rankings',
+  answer_lab: 'answer_lab',
+  comparison: 'comparison',
   gap: 'competitors',
+  study: 'competitors',
   market: 'market',
   link: 'backlinks',
   spam: 'backlinks',
 } as const satisfies Record<DataSource, OriginKind>
-export const TaskSource = z.enum(['audit', 'search', 'ranking', 'gap', 'link', 'market', 'spam', 'free'])
+export const TaskSource = z.enum([
+  'audit',
+  'search',
+  'ranking',
+  'gap',
+  'link',
+  'market',
+  'spam',
+  'answer_lab',
+  'comparison',
+  'study',
+  'free',
+])
 export type TaskSource = z.infer<typeof TaskSource>
 export function taskSource(task: AnyTask): TaskSource {
   if (!('workspaceId' in task)) return 'free'
@@ -148,11 +165,14 @@ export function requesterOf(task: AnyTask): Requester {
   if (task.kind === 'data') return { kind: 'source', source: dataOrigin[task.source] }
   return { kind: 'source', source: task.kind === 'search' ? 'search_console' : 'site_audit' }
 }
-// Pages and subject of a task: the rule, the search term or the goal.
+// Pages and subject of a task: the rule, the search term, the competitor or the goal.
 export function taskPages(task: AnyTask, origin: string): string[] {
   if (!('workspaceId' in task)) return task.pages
   if (task.before.state !== 'retained' || !task.before.snapshot) return []
+  if ('group' in task.before && task.before.group)
+    return task.before.group.pages.map((path) => (path.startsWith('/') ? origin + path : path))
   const found = task.before.snapshot
+  if (task.kind === 'data' && task.source === 'gap') return task.targetPage ? [task.targetPage] : []
   if ('path' in found) return [origin + found.path]
   return 'url' in found && found.url ? [found.url] : []
 }
@@ -166,8 +186,10 @@ export function taskSubject(task: AnyTask): string | null {
 }
 export function findingSubject(found: Snapshot): string | null {
   if ('rule' in found) return found.rule
+  if ('question' in found) return found.question
   if ('keyword' in found) return found.keyword
   if ('query' in found) return found.query ?? found.url
+  if (found.source === 'study') return found.rival
   return found.source === 'spam' ? found.domain : found.url
 }
 
@@ -179,9 +201,10 @@ export const TaskItem = z.strictObject({
   // The number in the address of the app.
   number: z.int().positive(),
   source: TaskSource,
-  // What a person reads: a finding with its page in the language of the website, else the subject.
+  // What a person reads: a finding with its page or an idea in the language of the website, else the
+  // subject.
   title: z.string().nullable(),
-  // The rule, search term or page. The rule is a code.
+  // The rule, search term, competitor or page. The rule is a code.
   subject: z.string().nullable(),
   goal: z.string().nullable(),
   pages: z.array(z.string()),
@@ -369,6 +392,7 @@ export const SubmitResult = z
   .refine(({ kind, change }) => !change || kind === 'instruction', { path: ['change'] })
 export type SubmitResult = z.infer<typeof SubmitResult>
 export const ResultSubmitted = z.strictObject({
+  content: ContentGate,
   status: z.enum(['ready', 'same']),
   proposalId: ProposalId,
 })
@@ -379,18 +403,24 @@ export const TaskLinked = z.strictObject({ status: z.enum(['added', 'same']), li
 
 // Opening and changing tasks --------------------------------------------------------
 
-export const TaskSuggestion = z.strictObject({ ref: z.string(), checkedAt: at, finding: DataSnapshot })
+export const TaskSuggestion = DataSuggestion
 export type TaskSuggestion = z.infer<typeof TaskSuggestion>
 export const TaskPageInput = z.strictObject({ text: text(2500) })
 export const TaskPageMatches = z.strictObject({ pages: z.array(PublicPage).max(3) })
 export const FreeTaskInput = z.strictObject({
+  gone: z
+    .strictObject({
+      by: z.enum(['page', 'query']),
+      name: text(1024).refine((value) => value.isWellFormed()),
+    })
+    .optional(),
   // What the task is about, such as "link:example.org". The same subject is the same
   // task, whatever its wording and language. Without one goal and pages decide.
   subject: z
     .string()
     .regex(/^[a-z]{2,20}:\S{1,200}$/)
     .optional(),
-  goal: text(500),
+  goal: text(500).refine(visibleText, visibleIssue),
   rationale: text(2000),
   pages: pages.default([]),
   evidence: z.array(StatedEvidence).max(20).default([]),
@@ -568,3 +598,4 @@ export const ActionEvent = z.strictObject({
   reference: z.string().max(80),
 })
 export type ActionEvent = z.infer<typeof ActionEvent>
+export * from './suggestion-review.ts'

@@ -69,7 +69,10 @@ export async function readAddress(
       company.readPage(tx, s, id),
     )
     if (!page || page.state === 'failed') return undefined
+    if (page.output === 'timeout') break
     if (page.output) return page.output
   }
+  if (purpose === 'content')
+    throw new Fault('unavailable', { fields: [{ path: 'url', issue: 'page_timeout' }] })
   return undefined
 }

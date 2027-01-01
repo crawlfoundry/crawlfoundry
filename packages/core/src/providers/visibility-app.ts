@@ -1,7 +1,10 @@
 import { z } from 'zod'
+import type { PartReply, RefusalReason } from '@crawlfoundry/contracts/connect-link'
 import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
 import type { AppProvider, VisibilityOffer } from '@crawlfoundry/contracts/visibility'
 import type { visibilityApp } from '@crawlfoundry/database'
+import { checkRelay } from '../connect-relay/checks.ts'
+import { isLinkLogin } from '../connect-relay/account.ts'
 import { decimal, units } from '../amount.ts'
 import type { PurchaseChannel } from '../wallet-purchase.ts'
 import { answerText, scraped } from './dataforseo-ai-tools.ts'
@@ -26,6 +29,7 @@ export type AppAccount = {
   priceVersion: number
   validUntil: number | null
   simulated?: boolean | undefined
+  connect?: boolean
   // The price permission of the operator. Missing where the balance of the customer pays.
   binding?: Record<string, unknown> | undefined
 }
@@ -41,6 +45,7 @@ export function appOffer(
   const usd = appProducts[provider][queue]
   return buildProviderOffer({
     provider,
+    ...(account.connect && { via: 'connect' as const }),
     ...(account.binding && { payer: 'operator' as const }),
     channel: options.channel,
     estimatedUsd: usd,
@@ -131,6 +136,24 @@ export type AppSubmission =
   | { state: 'refused'; http: number; code?: number }
   | { state: 'unclear' }
 const unclear = { state: 'unclear' } as const
+const retry = { state: 'refused', http: 429 } as const
+
+function relayRefusal(reason: RefusalReason): AppSubmission {
+  if (reason === 'balance') return { state: 'refused', http: 402 }
+  if (reason === 'link' || reason === 'blocked') return { state: 'refused', http: 403 }
+  return retry
+}
+
+function relayReceipt(
+  reply: PartReply,
+  provider: AppProvider,
+  queue: Queue,
+  questions: readonly Question[],
+): AppSubmission {
+  if (reply.state === 'answered') return readReceipt(reply.answer, provider, queue, questions)
+  if (reply.state === 'refused') return relayRefusal(reply.reason)
+  return reply.state === 'failed' && reply.free ? retry : unclear
+}
 
 function readReceipt(
   raw: string,
@@ -218,8 +241,9 @@ function readAnswer(
     (result.search_results ?? []).map((source) => source.url),
   )
   const followUps = cleanFollowUps(result.fan_out_queries ?? [])
+  const response = cleanResponseText(text)
   const shortened = [
-    ...(Array.from(text).length > 48000 ? ['response'] : []),
+    ...(response.length < text.length ? ['response'] : []),
     ...(links.citations.length === 50 && cited.length > 50 ? ['citations'] : []),
     ...(links.sources.length === 50 && (result.search_results?.length ?? 0) > 50 ? ['sources'] : []),
     ...(followUps.length === 25 && (result.fan_out_queries?.length ?? 0) > 25 ? ['followUps'] : []),
@@ -227,10 +251,14 @@ function readAnswer(
   return {
     state: 'complete',
     answer: {
-      response: cleanResponseText(text),
+      response,
       ...links,
       followUps,
-      receipt: { ...receipt, ...(shortened.length && { shortened }) },
+      receipt: {
+        ...receipt,
+        ...(shortened.length && { shortened }),
+        ...(shortened.includes('response') && { wholeWords: true }),
+      },
     },
     issue: null,
   }
@@ -239,8 +267,14 @@ function readAnswer(
 const listed = z.object({ id: taskId, tag: z.string() })
 
 export type AppSupplier = ReturnType<typeof appSupplier>
-export function appSupplier(account: Pick<AppAccount, 'login' | 'password'>, override?: Transport) {
-  const service = appAnswerAccount(account, override)
+export function appSupplier(
+  account: Pick<AppAccount, 'login' | 'password'>,
+  override?: Transport,
+  relay?: visibilityApp.Relay,
+  createClient = checkRelay,
+) {
+  const service = isLinkLogin(account.login) ? null : appAnswerAccount(account, override)
+  const client = !service && relay ? createClient(account.password) : null
   return {
     // Whether the account sells one full call at the known price.
     covers: (
@@ -248,13 +282,30 @@ export function appSupplier(account: Pick<AppAccount, 'login' | 'password'>, ove
       queue: Queue,
       authorize: () => Promise<boolean>,
     ): Promise<Refusal | null> =>
-      service.covers(provider, decimal(units(appProducts[provider][queue]) * 100n), authorize),
+      service
+        ? service.covers(provider, decimal(units(appProducts[provider][queue]) * 100n), authorize)
+        : Promise.resolve(null),
 
-    // Exactly one request, whatever happens. Only a refusal of the supplier proves that nothing was bought.
+    async collect(provider: AppProvider, queue: Queue, questions: readonly Question[]) {
+      if (!client || !relay) return unclear
+      const { operation, part } = relay
+      try {
+        const reply = await client.part({ action: 'fetch', operation, part })
+        if (reply.state === 'refused' && (reply.reason === 'unknown' || reply.reason === 'closed'))
+          return unclear
+        return relayReceipt(reply, provider, queue, questions)
+      } catch {
+        // A failed lookup cannot rule out a previous purchase.
+        return unclear
+      }
+    },
+
+    // Opening reserves funds. Only the subsequent send can buy a part.
     async submit(
       provider: AppProvider,
       queue: Queue,
       questions: readonly Question[],
+      authorize?: () => Promise<boolean>,
     ): Promise<AppSubmission> {
       const { body } = asJson(
         questions.map((question) => ({
@@ -267,12 +318,45 @@ export function appSupplier(account: Pick<AppAccount, 'login' | 'password'>, ove
           ...(provider === 'chatgpt_app' && { force_web_search: false }),
         })),
       )
+      if (service && !relay) {
+        try {
+          return readReceipt(await service.submit(provider, body), provider, queue, questions)
+        } catch (error) {
+          return error instanceof ProviderResponse && [401, 402, 403, 429].includes(error.status)
+            ? { state: 'refused', http: error.status }
+            : unclear
+        }
+      }
+      if (!client || !relay) return unclear
+      const { operation, part, usd, maximumCents, priceVersion } = relay
       try {
-        return readReceipt(await service.submit(provider, body), provider, queue, questions)
-      } catch (error) {
-        return error instanceof ProviderResponse && [401, 402, 403, 429].includes(error.status)
-          ? { state: 'refused', http: error.status }
-          : unclear
+        const opened = await client.open({
+          operation,
+          product: 'visibility_app',
+          supplier: 'dataforseo',
+          usd,
+          maximumCents,
+          priceVersion,
+        })
+        if (opened.state !== 'open') return relayRefusal(opened.reason)
+        if (!(await authorize?.())) return { state: 'refused', http: 403 }
+      } catch {
+        return retry
+      }
+      try {
+        const reply = await client.part(
+          {
+            action: 'send',
+            operation,
+            part,
+            path: appProducts[provider].path + '/task_post',
+            body: JSON.parse(body),
+          },
+          () => Promise.resolve(false),
+        )
+        return relayReceipt(reply, provider, queue, questions)
+      } catch {
+        return unclear
       }
     },
 
@@ -283,6 +367,14 @@ export function appSupplier(account: Pick<AppAccount, 'login' | 'password'>, ove
       authorize: () => Promise<boolean>,
     ): Promise<AppReading> {
       try {
+        if (client && relay && (await authorize())) {
+          const { operation, part } = relay
+          const reply = await client.part({ action: 'read', operation, part, task: question.providerId })
+          return reply.state === 'answered'
+            ? readAnswer(reply.answer, provider, queue, question)
+            : pending
+        }
+        if (!service || relay) return pending
         const raw = await service.read(provider, question.providerId, authorize)
         return readAnswer(raw, provider, queue, question)
       } catch {
@@ -293,6 +385,7 @@ export function appSupplier(account: Pick<AppAccount, 'login' | 'password'>, ove
     // Finished answers that nobody fetched yet, by our own tag. Orders of others are ignored.
     async find(provider: AppProvider, answers: readonly string[], authorize: () => Promise<boolean>) {
       try {
+        if (!service || relay) return []
         const body = envelope
           .extend({ tasks: z.tuple([z.object({ result: z.array(z.unknown()).nullish() })]) })
           .parse(invoiceJson(await service.finished(provider, authorize)))

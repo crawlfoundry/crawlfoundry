@@ -4,6 +4,11 @@ import type { MarketSelection } from '@crawlfoundry/contracts/market-library'
 import type { MarketReportType } from '@crawlfoundry/contracts/market-reports'
 import type { AppProvider } from '@crawlfoundry/contracts/visibility'
 
+// Resolving Google redirects can take 260 seconds including the search.
+export const organicLiveMs = 300_000
+// Google sometimes returns only a redirect, with no identifiable publisher.
+const redirect = /^(?:https?:\/\/(?:www\.)?google\.[a-z.]{2,6})?\/(?:goto|url|aclk)(?:[/?#]|$)/i
+export const googleRedirect = (url: unknown) => typeof url === 'string' && redirect.test(url)
 export const apiOrigin = 'https://api.dataforseo.com'
 export const apiRoot = apiOrigin + '/v3/'
 export const resultRoot = apiRoot + 'serp/google/organic/task_get/advanced/'
@@ -100,6 +105,7 @@ export const products = {
   rivals: labs('competitors_domain'),
   gap: labs('domain_intersection'),
   paid: labs('ranked_keywords'),
+  lostKeywords: labs('ranked_keywords'),
   linkTotals: backlinks('summary'),
   anchors: backlinks('anchors'),
   referrers: backlinks('referring_domains'),
@@ -159,7 +165,7 @@ export const products = {
 } as const satisfies Record<ProductKey, unknown>
 
 // Answers from the apps of ChatGPT and Gemini, ordered now and fetched later. Each queue has its own
-// price per question. They are not sold through the relay.
+// price per question. Both queues use the same receipt format.
 export const appProducts = {
   chatgpt_app: {
     path: 'ai_optimization/chat_gpt/llm_scraper',
@@ -174,6 +180,11 @@ export const appProducts = {
     priority: '0.0024',
   },
 } as const satisfies Record<AppProvider, unknown>
+
+export const appPosts = Object.values(appProducts).map((app) => ({
+  ...app,
+  post: `${app.path}/task_post` as const,
+}))
 
 export type PurchasePath = (typeof products)[ProductKey]['path']
 export function receiptUrl(api: (typeof products)[ProductKey]['metadata']['api']) {

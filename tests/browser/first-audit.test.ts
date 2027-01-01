@@ -10,6 +10,7 @@ import { samples } from '@crawlfoundry/worker/sample'
 import { addClient } from './clients.ts'
 import { product } from './product.ts'
 import { accessibility, verifyLayout } from './checks.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 await test('a new organization site has a direct first audit in both views and keeps the selected period on return', async () => {
   await using p = await product()
@@ -92,6 +93,7 @@ await test('a new organization site has a direct first audit in both views and k
   await page.setViewportSize({ width: 1440, height: 940 })
   await crawl.click()
   const start = dialog.getByRole('button', { name: 'Crawl starten' })
+  const ready = dialog.getByRole('button', { name: 'Crawl starten', disabled: false })
   const input = dialog.locator('input[type=file]')
   const mode = dialog.getByRole('combobox', { name: 'Quelle' })
   assert.ok(await start.isDisabled())
@@ -103,7 +105,7 @@ await test('a new organization site has a direct first audit in both views and k
   }
   await input.setInputFiles(valid)
   await dialog.getByText(/1 Seite ausgewählt/).waitFor()
-  assert.ok(await start.isEnabled())
+  await ready.waitFor()
   assert.doesNotMatch(await dialog.innerText(), /never rendered|start\.html/)
   await input.setInputFiles({ ...valid, buffer: Buffer.from([255]) })
   await dialog.getByRole('alert').getByText(/UTF-8/).waitFor()
@@ -125,8 +127,8 @@ await test('a new organization site has a direct first audit in both views and k
   await field.fill(domain)
   await accept('Öffnen')
   await crawl.waitFor()
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   const english = page.locator('main').getByRole('button', { name: 'New crawl', exact: true })
   await english.click()
   await dialog.getByRole('combobox', { name: 'Source' }).selectOption('page')
@@ -163,7 +165,7 @@ await test('a new organization site has a direct first audit in both views and k
   await dialog.waitFor({ state: 'detached' })
   // The started run shows its queue state and can be cancelled.
   await page.getByRole('button', { name: 'Cancel audit', exact: true }).first().waitFor()
-  await page.locator('.audit-screen').getByText('Queued', { exact: true }).first().waitFor()
+  await page.locator('.audit-screen').getByRole('button', { name: 'Queued', exact: true }).waitFor()
   await page.goBack()
   await root.getByText(domain, { exact: true }).waitFor()
   assert.equal(await root.getByRole('button', { name: /First audit/ }).count(), 0)
@@ -194,7 +196,7 @@ await test('an approved HTTPS lab shows the exact test origin and disables the a
   await visible('HTTPS-Labor nicht verfügbar')
   assert.equal(await page.getByRole('button', { name: 'Website prüfen' }).count(), 0)
   assert.doesNotMatch(await page.locator('body').innerText(), /HTML-Export ist nicht verbunden/)
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await visible('HTTPS lab unavailable')
   await installation.heartbeat(worker, true, profile)
   await click('Audit website')

@@ -14,6 +14,7 @@ import { local } from '../../tools/local.ts'
 import { connect, legacy, modern } from '../client.ts'
 import { launch } from './browser.ts'
 import { verifyLayout, accessibility } from './checks.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 const day = 86400000
 const capture = (page: Page, name: string) =>
   page.screenshot({
@@ -112,8 +113,12 @@ await test('a manual edit, a separate decision and a verified comparison survive
     )
     const firstAudit = Operation.parse(await run.json()).auditId ?? ''
     assert.ok(firstAudit)
-    // The health card names the finding to fix first and opens it in place.
-    await page.locator('.ahc-foot').filter({ hasText: 'Seitentitel fehlt' }).click()
+    // What matters first names the finding and opens its pages in one click.
+    await page
+      .getByRole('button', { name: /Seitentitel fehlt/ })
+      .first()
+      .click()
+    await page.getByRole('button', { name: /Seiten? ansehen/ }).click()
     await page.getByRole('heading', { name: 'Seitentitel fehlt' }).waitFor()
     await page.getByText('/garten/', { exact: true }).first().waitFor()
     await capture(page, 'findings')
@@ -456,7 +461,6 @@ await test('a manual edit, a separate decision and a verified comparison survive
       .filter({ hasText: 'Behoben' })
       .locator('.ac-open')
       .click()
-    await page.getByRole('button', { name: 'Aufgabe öffnen', exact: true }).click()
     await page.getByText(title, { exact: true }).waitFor()
     assert.deepEqual(issues, [])
   } catch (e) {
@@ -479,8 +483,8 @@ await test('a manual edit, a separate decision and a verified comparison survive
         await tab.goto(taskLink)
         await tab.getByText('Gartenpflege im Juni', { exact: true }).waitFor()
         assert.equal(await tab.getByRole('button', { name: 'Nachprüfung starten' }).count(), 0)
-        await tab.getByRole('button', { name: 'Dunkle Darstellung' }).click()
-        await tab.getByRole('button', { name: 'Sprache wechseln · EN' }).click()
+        await switchTheme(tab, 'dark')
+        await switchLanguage(tab, 'EN')
         await tab.getByText('Fixed', { exact: true }).waitFor()
         for (const toggle of await tab.locator('summary').filter({ hasText: 'Evidence details' }).all())
           await toggle.click()

@@ -78,10 +78,10 @@ export async function gapTasks(
   s: Scope,
   market: string,
   rivals: readonly string[],
-  phrases: readonly string[],
+  refs: readonly string[],
 ) {
   const result = await tx.execute(
-    sql`SELECT created,known FROM data.keyword_gap_tasks(${s.site},${market},${texts(rivals)},${texts(phrases)})`,
+    sql`SELECT created,known FROM data.keyword_gap_tasks(${s.site},${market},${texts(rivals)},${texts(refs)})`,
   )
   return z.object({ created: z.int(), known: z.int() }).parse(result.rows[0])
 }

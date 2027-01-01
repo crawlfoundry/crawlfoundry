@@ -10,6 +10,14 @@ import { decimal, scale, units } from './amount.ts'
 import { Fault } from './fault.ts'
 import { markupPercent, type PurchaseChannel } from './wallet-purchase.ts'
 
+export function missingAssistant(available: VisibilityProvider[], path = 'providers') {
+  return new Fault('not_configured', {
+    fields: [
+      { path, issue: 'not_configured', ...(available.length && { allowed: available.slice(0, 20) }) },
+    ],
+  })
+}
+
 export function salesChannel(mode: ServiceMode | undefined): PurchaseChannel {
   return mode === 'cloud' ? 'cloud' : mode === 'connect-cloud' ? 'connect' : 'selfhost'
 }

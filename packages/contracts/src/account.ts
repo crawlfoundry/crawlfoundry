@@ -1,4 +1,7 @@
+import { AiExtract } from './ai-payer.ts'
 import { z } from 'zod'
+import { ChatHistory } from './chat.ts'
+import { SearchExtract } from './search.ts'
 import { Cents, Identity } from './access.ts'
 import { Credentials, Setup, Theme } from './session.ts'
 
@@ -36,17 +39,48 @@ export const AccountState = z.strictObject({
   otherSessions: z.int().nonnegative(),
   passwordEnabled: z.boolean(),
   appearance: StoredAppearance.optional(),
+  alertsOff: z.literal(true).optional(),
   // Present only when this person hides the amount in the header.
   balanceHidden: z.literal(true).optional(),
+  // Present only when this person hides what an AI writes or does for them.
+  aiHidden: z.literal(true).optional(),
   purchases: PurchasePreference,
   // Whether this installation can send mail. Without it the address cannot change.
   mail: z.boolean(),
-  // Waits for the mailed link. Until then the old address stays in use.
+  // Only the session that requested the change may submit its code.
   pendingEmail: z
-    .strictObject({ email: Credentials.shape.email, expiresAt: z.int().positive() })
+    .strictObject({
+      email: Credentials.shape.email,
+      expiresAt: z.int().positive(),
+      code: z.boolean().optional(),
+    })
     .optional(),
 })
 export type AccountState = z.infer<typeof AccountState>
+
+export const PersonalExtract = z.strictObject({
+  ai: AiExtract.optional(),
+  account: AccountState.pick({
+    name: true,
+    email: true,
+    createdAt: true,
+    appearance: true,
+    purchases: true,
+    balanceHidden: true,
+    aiHidden: true,
+  }),
+  alertsByEmail: z.boolean(),
+  chats: z.array(ChatHistory),
+  searches: z.array(SearchExtract),
+  openings: z.array(
+    z.strictObject({
+      workspaceId: SearchExtract.shape.workspaceId,
+      organizationId: SearchExtract.shape.organizationId,
+      domain: z.string(),
+      lastAt: z.int().positive(),
+    }),
+  ),
+})
 // Where the person is signed in. The ID is a hash that no request accepts as a
 // sign-in. usedAt is exact to the hour. No network address is returned.
 export const SessionHandle = z.string().regex(/^[0-9a-f]{64}$/)
@@ -83,13 +117,16 @@ export const AccountChange = z.discriminatedUnion('action', [
     email: Setup.shape.email,
     current: Credentials.shape.password,
   }),
+  z.strictObject({ action: z.literal('confirmEmail'), code: z.string().regex(/^\d{6}$/) }),
   z.strictObject({ action: z.literal('cancelEmail') }),
   z.strictObject({
     action: z.literal('appearance'),
     appearance: Appearance.nullable(),
     expected: z.uuid().nullable(),
   }),
+  z.strictObject({ action: z.literal('alertMail'), enabled: z.boolean() }),
   z.strictObject({ action: z.literal('headerBalance'), visible: z.boolean() }),
+  z.strictObject({ action: z.literal('aiDisplay'), visible: z.boolean() }),
   z.strictObject({
     action: z.literal('purchases'),
     purchases: PurchasePreference,
@@ -104,7 +141,7 @@ export const AccountChange = z.discriminatedUnion('action', [
 export type AccountChange = z.infer<typeof AccountChange>
 export const AccountResult = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(true), account: AccountState }),
-  z.strictObject({ ok: z.literal(false), issue: z.enum(['current', 'same', 'conflict']) }),
+  z.strictObject({ ok: z.literal(false), issue: z.enum(['current', 'same', 'conflict', 'code']) }),
 ])
 export type AccountResult = z.infer<typeof AccountResult>
 // The mailed link, without a session.

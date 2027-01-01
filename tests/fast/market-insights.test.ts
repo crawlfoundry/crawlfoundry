@@ -1,6 +1,7 @@
 // The shared rules of the domain, competitor and backlink answers: filters, movements between two
 // lists, keyword gaps, paging and what a read page says about a link.
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { gapMatches, KeywordGapFilter, sharedGaps } from '@crawlfoundry/contracts/competitor-insights'
 import {
@@ -29,6 +30,12 @@ const list = (rows: Entry[], host = 'garten.example'): Ranked[] =>
     }),
   )
 const names = (rows: { phrase: string }[]) => rows.map((row) => row.phrase)
+
+await test('release notes explain the heatmap count and position changes in both languages', async () => {
+  const notes = await readFile(new URL('../../CHANGELOG.md', import.meta.url), 'utf8')
+  assert.match(notes, /heatmap.*subdomains.*Only you.*positions.*gaps/i)
+  assert.match(notes, /Heatmap.*Subdomains.*Nur du.*Positionen.*Abstände/)
+})
 
 await test('a keyword filter never takes an unknown value for a match', () => {
   const rows = list([
@@ -88,6 +95,13 @@ await test('shared keywords compare the own position with the best competitor', 
   assert.deepEqual(names(sharedGaps(own, rivals, 'shared')), ['rosen', 'hecke'])
   assert.deepEqual(names(sharedGaps(own, rivals, 'weaker')), ['rosen'])
   assert.deepEqual(names(sharedGaps(own, rivals, 'stronger')), ['hecke'])
+  const exclusive = sharedGaps(own, rivals, 'exclusive')
+  assert.deepEqual(names(exclusive), ['allein'])
+  assert.deepEqual(exclusive[0]?.rivals, [])
+  assert.deepEqual(sharedGaps(own, new Map(), 'exclusive'), [])
+  const filter = KeywordGapFilter.parse({ kind: 'exclusive', minRivals: 2, search: 'LEI' })
+  assert.deepEqual(names(exclusive.filter(gapMatches(filter, new Set()))), ['allein'])
+  assert.deepEqual(exclusive.filter(gapMatches(filter, new Set(['allein']))), [])
   const shown = (filter: object) =>
     names(
       sharedGaps(own, rivals, 'shared').filter(
@@ -116,6 +130,12 @@ await test('a read page says whether the link still stands', () => {
   const saved = { to: 'https://garten.example/rosen', anchor: 'Rosen  pflegen', follow: true }
   const judge = (html: string, followed?: boolean) =>
     judgeLink(saved, pageLinks(html, page, followed), 200)
+  const linked = '<a href="/news">Spring <img alt="garden"> guide</a>'
+  assert.equal(pageLinks(linked, page)[0]?.anchor, 'Spring garden guide')
+  const indent = '\n                '.repeat(130)
+  const card = '<a href="https://garten.example/rosen">Rosen' + indent + '<b>pflegen</b></a>'
+  assert.equal(pageLinks(card, page)[0]?.anchor, 'Rosen pflegen')
+  assert.equal(judge(card).state, 'present')
   const present = judge('<a href="https://www.garten.example/rosen/"><b>rosen</b>\n pflegen</a>')
   assert.deepEqual([present.state, present.reason, present.changes], ['present', null, []])
   assert.deepEqual(

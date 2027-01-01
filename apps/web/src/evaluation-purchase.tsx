@@ -1,19 +1,20 @@
 import './evaluation-purchase.css'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQueries, type UseQueryResult } from '@tanstack/react-query'
-import { Button, Dialog, Loading, Notice, type SymbolName } from '@crawlfoundry/ui'
+import { Button, Loading, Notice, StepDialog, type DialogStep, type SymbolName } from '@crawlfoundry/ui'
 import type { AskEvaluation, EvaluationQuote } from '@crawlfoundry/contracts/evaluations'
 import { errorLabel, missingSource } from './api.ts'
+import { payerText } from './balance-wording.ts'
 import { usePage } from './context.ts'
 import { joinQuotes, type JoinedQuote } from './evaluation-quotes.ts'
 import { dayText, useEvaluations } from './evaluations-api.ts'
 import { ProblemReference, useExpired } from './evidence.tsx'
 import { useCommand } from './feature-state.tsx'
-import { euro, shortPrice, usd } from './order-money.tsx'
+import { euro } from './order-money.tsx'
 import { itemText } from './program-budget.tsx'
 import { PurchasePreview } from './purchase-preview.tsx'
-import { OwnLimit } from './team-spending-request.tsx'
-import { TopUpButton } from './top-up.tsx'
+import { PriceShort } from './price-short.tsx'
+import { useNarrow } from './window-frame.tsx'
 
 // A preview is free but freezes an offer for a few minutes, so it is asked for once per request
 // and again only when it expired.
@@ -62,21 +63,17 @@ function Price({
   icon,
   title,
   detail,
-  close,
 }: {
   quote: JoinedQuote
   offer: Offer
   icon: SymbolName
   title: string
   detail: string
-  close: () => void
 }) {
-  const page = usePage()
-  const { t, locale, site, data } = page
+  const { t, locale, site, data } = usePage()
   const payer = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
   const own = offer.usd !== null
   const { oldest, count } = quote.reused
-  const rest = euro(quote.availableCents ?? 0, locale)
   return (
     <>
       <PurchasePreview
@@ -90,15 +87,17 @@ function Price({
           label: fee ? t('evFee', { item: itemText(t, item) }) : itemText(t, item),
           quantity,
           unit: unitPrice,
-          amount: own ? usd(amount, locale) : shortPrice(amount, locale, 'EUR'),
+          ...(own ? { usd: amount } : { eur: amount }),
         }))}
+        cents={offer.maximumCents}
         reused={
           count > 0 && oldest !== null
             ? { label: t('evReused', { count, date: dayText(oldest, locale) }) }
             : undefined
         }
-        payer={own ? t('ppOwnAccess') : t('ppBalanceOf', { name: payer?.name ?? '' })}
+        payer={payerText(t, quote.payer, payer?.name ?? '')}
         available={quote.availableCents}
+        limit={offer.limit}
         supplier={
           offer.usd
             ? {
@@ -111,19 +110,6 @@ function Price({
         blocked={offer.blocked !== null}
         note={[quote.running > 0 && t('evPartOnWay'), t('evBilled')].filter(Boolean).join(' ')}
       />
-      {offer.blocked && (
-        <OwnLimit needed={offer.maximumCents} available={quote.availableCents} close={close}>
-          <Notice
-            tone="amber"
-            icon="wallet"
-            title={t(offer.blocked === 'balance' ? 'lvNoBalance' : 'lvNoLimit', { rest })}
-            action={
-              offer.blocked === 'balance' &&
-              payer && <TopUpButton {...page} view={{ organization: payer }} variant="primary" />
-            }
-          />
-        </OwnLimit>
-      )}
     </>
   )
 }
@@ -159,8 +145,8 @@ function Refused({ error, retry }: { error: unknown; retry: () => void }) {
   )
 }
 
-// The one window that buys market data outside of a research: what is asked for on top, its
-// price below and one button that names the amount.
+// The one window that buys market data outside of a research: what is asked for, its price and
+// one button that names the amount. A list to choose from has a step of its own.
 export function EvaluationDialog({
   title,
   icon,
@@ -183,7 +169,7 @@ export function EvaluationDialog({
   detail: string
   // The fields of the request.
   children?: ReactNode
-  // Fields beside the price. The window gets two columns, children on the left.
+  // Fields beside the price. Children are a list then and come one step before.
   aside?: ReactNode
   // What else is possible while every value is still fresh.
   free?: { label: string; hint: string; run: () => Promise<unknown>; done: () => void } | undefined
@@ -224,7 +210,7 @@ export function EvaluationDialog({
     if (!ask) return <p className="sub ev-first">{missing ?? t('evFirst')}</p>
     if (settled && query.error) return <Refused error={query.error} retry={renew} />
     if (!quote) return <Loading label={t('loading')} />
-    if (offer) return <Price {...{ quote, offer, icon, detail, close }} title={subject} />
+    if (offer) return <Price {...{ quote, offer, icon, detail }} title={subject} />
     if (quote.running) return <Notice icon="clock" title={t('evOnWay')} description={t('evOnWayHint')} />
     return (
       <Notice
@@ -242,59 +228,97 @@ export function EvaluationDialog({
     )
   }
   const nothing = !!quote && !offer
-  return (
-    <Dialog title={title} closeLabel={t('close')} close={close}>
-      <div className={'kd-buy ev-buy' + (aside ? ' ev-wide' : '')}>
-        <div className="kd-buy-body">
-          {aside ? <div className="ev-main">{children}</div> : children}
-          <div className="ev-side">
-            {aside}
-            <div className="ev-price" aria-live="polite">
-              {result()}
-            </div>
-            {command.problemIn(close)}
-          </div>
-        </div>
-        <div className="actions end">
-          <Button onClick={close}>{t(nothing ? 'close' : 'cancel')}</Button>
-          {nothing && free && !quote.running && (
-            <Button
-              variant="primary"
-              icon={command.pending ? 'loading' : 'bookmark'}
-              disabled={command.pending}
-              onClick={() => command.run(free.run, free.done)}
-            >
-              {free.label}
-            </Button>
-          )}
-          {!nothing &&
-            (offer && (expired || refused === quote.id) ? (
-              <Button variant="primary" icon="refresh" onClick={renew}>
-                {t('ppRenew')}
-              </Button>
-            ) : (
-              <Button
-                variant="primary"
-                icon={command.pending ? 'loading' : 'download'}
-                disabled={!offer || offer.blocked !== null || command.pending}
-                onClick={() => {
-                  if (!offer) return
-                  command.run(async () => {
-                    for (const { kind, offer: one } of quote.offers) {
-                      const { id, maximumCents, priceVersion } = one
-                      const consent = { id, maximumCents, priceVersion, confirmed: true } as const
-                      // At once, so the first one is followed even if the next one fails.
-                      bought((await api.buy({ kind, ...consent }, keyOf(id))).id)
-                    }
-                    return true
-                  }, close)
-                }}
-              >
-                {offer ? t('evBuy', { price: euro(offer.maximumCents, locale) }) : t('evLoad')}
-              </Button>
-            ))}
-        </div>
+  const stale = !!offer && (expired || refused === quote.id)
+  const box = useRef<HTMLDivElement>(null)
+  const narrow = useNarrow(box, 620)
+  // Why the price cannot be paid. It stands below the fields where they are beside the price.
+  const short = ask && quote && offer && (
+    <PriceShort offer={offer} available={quote.availableCents} raised={renew} close={close} />
+  )
+  const beside = !!aside && !narrow
+  const price = (
+    <div className="ev-side">
+      <div className="ev-price" aria-live="polite">
+        {result()}
+        {!beside && short}
       </div>
-    </Dialog>
+      {command.problemIn(close)}
+    </div>
+  )
+  const steps: DialogStep[] = !aside
+    ? [
+        {
+          id: 'price',
+          label: t('evStepPrice'),
+          content: (
+            <>
+              {children}
+              {price}
+            </>
+          ),
+        },
+      ]
+    : [
+        { id: 'choice', label: t('evStepChoice'), content: <div ref={box}>{children}</div> },
+        // On a phone the fields and the price do not fit below each other.
+        ...(narrow
+          ? [
+              {
+                id: 'options',
+                label: t('evStepOptions'),
+                content: <div className="ev-aside">{aside}</div>,
+              },
+            ]
+          : []),
+        {
+          id: 'price',
+          label: t('evStepPrice'),
+          content: narrow ? (
+            price
+          ) : (
+            <div className="ev-both">
+              <div className="ev-aside">
+                {aside}
+                {short}
+              </div>
+              {price}
+            </div>
+          ),
+        },
+      ]
+  function finish() {
+    if (nothing)
+      return free && !quote.running
+        ? { label: free.label, icon: 'bookmark' as const, run: () => command.run(free.run, free.done) }
+        : { label: t('close'), quiet: true, run: close }
+    if (stale) return { label: t('ppRenew'), icon: 'refresh' as const, run: renew }
+    return {
+      label: offer ? t('evBuy', { price: euro(offer.maximumCents, locale) }) : t('evLoad'),
+      icon: 'download' as const,
+      ready: !!offer && offer.blocked === null,
+      quiet: !!offer?.blocked,
+      run: () => {
+        if (!offer) return
+        command.run(async () => {
+          for (const { kind, offer: one } of quote.offers) {
+            const { id, maximumCents, priceVersion } = one
+            const consent = { id, maximumCents, priceVersion, confirmed: true } as const
+            // At once, so the first one is followed even if the next one fails.
+            bought((await api.buy({ kind, ...consent }, keyOf(id))).id)
+          }
+          return true
+        }, close)
+      },
+    }
+  }
+  return (
+    <StepDialog
+      title={title}
+      closeLabel={t('close')}
+      close={close}
+      busy={command.pending}
+      steps={steps}
+      finish={finish()}
+    />
   )
 }

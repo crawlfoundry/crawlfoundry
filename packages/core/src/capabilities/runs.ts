@@ -29,43 +29,46 @@ function areaOf({ area }: Run) {
 }
 
 // The first order says what it cost itself. Whoever reports the cost needs both.
-function secondOf({ cost, second }: Run): Pick<RunRow, 'secondMeasurement'> {
+function secondOf({ cost, second }: Run, payer: boolean): Pick<RunRow, 'secondMeasurement'> {
   if (!second) return {}
   const { id: runId, state, maximumCents, chargedCents } = second
   const cents = goesOn(state) ? maximumCents : chargedCents
-  const togetherCents = cost.chargedCents === null || cents === null ? null : cost.chargedCents + cents
+  const togetherCents =
+    payer && cost.chargedCents !== null && cents !== null ? cost.chargedCents + cents : null
   return { secondMeasurement: { runId, state, togetherCents } }
 }
-const runRow = (run: Run): RunRow => ({
+const runRow = (run: Run, payer: boolean): RunRow => ({
   id: run.id,
   kind: run.kind,
+  ...(run.agentId && { agentId: run.agentId }),
   area: areaOf(run),
   state: run.state,
   subject: run.subject,
   parts: run.parts,
-  chargedCents: run.cost.chargedCents,
+  chargedCents: payer ? run.cost.chargedCents : null,
   reason: run.reason,
   next: run.next,
-  ...secondOf(run),
+  ...secondOf(run, payer),
   createdAt: instant(run.createdAt),
   finishedAt: run.finishedAt === null ? null : instant(run.finishedAt),
 })
-const runDetail = (run: Run): RunDetail => ({
-  ...runRow(run),
+const runDetail = (run: Run, payer: boolean): RunDetail => ({
+  ...runRow(run, payer),
   siteId: run.workspaceId,
   number: run.number,
   origin: run.origin,
   scheduleId: run.scheduleId,
   startedBy: run.connection?.client ?? null,
-  maximumCents: run.cost.maximumCents,
-  reservedCents: run.cost.reservedCents,
-  supplierUsd: run.cost.supplierUsd,
+  maximumCents: payer ? run.cost.maximumCents : null,
+  reservedCents: payer ? run.cost.reservedCents : null,
+  supplierUsd: payer ? run.cost.supplierUsd : null,
   cancellable: run.cancellable,
   stopping: run.stopping,
   result: run.result,
 })
-const answer = (run: Run): Answer<RunDetail> => ({
-  data: runDetail(run),
+const payer = (call: Call<Reach>, run: Run) => !!call.as(areaOf(run), 'buy')
+const answer = (call: Call<Reach>, run: Run): Answer<RunDetail> => ({
+  data: runDetail(run, payer(call, run)),
   asOf: run.finishedAt,
   link,
 })
@@ -80,11 +83,28 @@ async function settled(load: () => Promise<Run>, seconds = 0) {
   return run
 }
 function query(
-  { kinds, runStates, scheduleId, search, startedFrom, startedBefore }: z.output<typeof RunListInput>,
-  { page }: Pick<Call<Reach>, 'page'>,
+  {
+    agentId,
+    connectionId,
+    origin,
+    mine,
+    kinds,
+    runStates,
+    scheduleId,
+    search,
+    startedFrom,
+    startedBefore,
+  }: z.output<typeof RunListInput>,
+  { page, as, connection, parentConnectionId }: Call<Reach>,
 ): RunQuery {
+  if (connectionId && (connectionId !== (parentConnectionId ?? connection.id) || !as('sites', 'read')))
+    throw new Fault('not_found')
   return {
     limit: Math.min(page.limit, 200),
+    ...(agentId && { agentId }),
+    ...(connectionId && { ownConnection: true }),
+    ...(origin && { origin }),
+    ...(mine !== undefined && { mine }),
     ...(kinds && { kinds }),
     ...(runStates && { states: runStates }),
     ...(scheduleId && { scheduleId }),
@@ -109,8 +129,10 @@ const one = capability({
   rest: { method: 'GET', path: '/runs/{runId}' },
   untrusted: ['subject', 'startedBy'],
   example: { runId: sample },
-  run: async ({ db, actor, site }, { runId, waitSeconds }) =>
-    answer(await settled(() => runService(db).get(actor, site.id, runId), waitSeconds)),
+  async run(call, { runId, waitSeconds }) {
+    const load = () => runService(call.db).get(call.actor, call.site.id, runId)
+    return answer(call, await settled(load, waitSeconds))
+  },
 })
 const list = capability({
   id: 'runs.list',
@@ -128,12 +150,13 @@ const list = capability({
   example: { kinds: ['audit'] },
   async run(call, input) {
     const page = await runService(call.db).list(call.actor, call.site.id, query(input, call))
-    return { data: { items: page.items.map(runRow) }, next: page.nextCursor, link }
+    const items = page.items.map((run) => runRow(run, payer(call, run)))
+    return { data: { items }, next: page.nextCursor, link }
   },
 })
 const cancelText = {
-  de: 'Hält auf, was noch nicht gesendet ist. Was schon gesendet wurde, wird noch geliefert und wie vereinbart berechnet. chargedCents nennt das Berechnete, reservedCents das noch Zurückgehaltene. Der Rest ist wieder frei.',
-  en: 'Stops what was not sent yet. What was already sent is still collected and charged as agreed: chargedCents says how much, reservedCents what is still held back, the rest of maximumCents is free again. A crawl keeps the pages it has. A run that ended before answers as it is, so repeating is harmless. already_sent means it can no longer be stopped.',
+  de: 'Stoppt weitere Anfragen. Bei der Recherche zahlst du nur für beantwortete Anfragen. Sonst gelten die bestätigten Bedingungen. chargedCents zeigt den Betrag, reservedCents die verbleibende Reservierung.',
+  en: 'Stops further requests. Research charges cover answered requests only. Other runs follow the terms you confirmed. chargedCents shows the charge and reservedCents the remaining hold. A crawl keeps the pages it has. Repeating is harmless. already_sent means the run can no longer be stopped.',
 }
 const cancel = capability({
   id: 'runs.cancel',
@@ -146,10 +169,11 @@ const cancel = capability({
   rest: { method: 'POST', path: '/runs/{runId}/cancel' },
   untrusted: ['subject', 'startedBy'],
   example: { runId: sample },
-  async run({ db, site, reader, within }, { runId }) {
+  async run(call, { runId }) {
+    const { db, site, reader, within } = call
     const service = runService(db)
     const run = await service.get(reader, site.id, runId)
-    return answer(await service.cancel(within(areaOf(run)), site.id, runId))
+    return answer(call, await service.cancel(within(areaOf(run)), site.id, runId))
   },
 })
 
@@ -170,7 +194,7 @@ const organizationOne = capability({
   async run(call, { runId, waitSeconds }) {
     const { organization } = runService(call.db)
     const load = () => organization.get(call.actor, organizationOf(call), runId)
-    return { ...answer(await settled(load, waitSeconds)), link: undefined }
+    return { ...answer(call, await settled(load, waitSeconds)), link: undefined }
   },
 })
 const organizationList = capability({
@@ -193,7 +217,10 @@ const organizationList = capability({
       ...query(input, call),
       ...(siteIds && { sites: siteIds }),
     })
-    const items = page.items.map((run) => ({ siteId: run.workspaceId, ...runRow(run) }))
+    const items = page.items.map((run) => ({
+      siteId: run.workspaceId,
+      ...runRow(run, payer(call, run)),
+    }))
     return { data: { items }, next: page.nextCursor }
   },
 })
@@ -214,7 +241,7 @@ const organizationCancel = capability({
     const org = organizationOf(call)
     const run = await organization.get(call.reader, org, runId)
     return {
-      ...answer(await organization.cancel(call.within(areaOf(run)), org, runId)),
+      ...answer(call, await organization.cancel(call.within(areaOf(run)), org, runId)),
       link: undefined,
     }
   },

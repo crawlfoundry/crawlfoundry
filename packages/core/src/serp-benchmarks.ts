@@ -30,6 +30,7 @@ import { today } from './backlinks-analysis.ts'
 import { Fault, noCrawler } from './fault.ts'
 import { namedKeyword } from './keyword-insights.ts'
 import { ownPage } from './keywords.ts'
+import { withinPageBudget } from './page-parser.ts'
 import { mayPass, openPage, refusal } from './link-checks.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { addressIssue, briefAddress } from './page-address.ts'
@@ -267,11 +268,12 @@ export async function readBenchmarkPage(
     ...{ organizationId: ticket.organizationId, workspaceId: ticket.workspaceId },
   })
   const refused = refusal(reply)
-  const facts = !refused && reply.ok ? pageProfile(reply.html, origin + reply.path) : null
+  const facts =
+    !refused && reply.ok ? withinPageBudget(() => pageProfile(reply.html, origin + reply.path)) : null
   // Without any word its scripts probably write the text, so nothing was counted.
   const found: store.PageFinding = facts?.words
     ? { reason: null, status: 200, facts }
-    : { ...(refused ?? { reason: 'unsupported', status: 200 }), facts: null }
+    : { ...(refused ?? { reason: facts ? 'unsupported' : 'oversize', status: 200 }), facts: null }
   await store.finish(db, ticket, found, mayPass(found), at)
   return true
 }

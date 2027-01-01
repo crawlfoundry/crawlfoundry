@@ -1,7 +1,52 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
+import { Client } from 'pg'
+import { answeredReport } from '../capabilities/reports.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
+
+await test('the mobile bell opens the answered report and keeps replies out of print', async () => {
+  await using p = await product(undefined, undefined, undefined, { open: false })
+  const { page, site, screens } = p
+  const admin = new Client({ connectionString: site.urls.migrate })
+  await admin.connect()
+  await using cleanup = new AsyncDisposableStack()
+  cleanup.defer(() => admin.end())
+  const { title, question } = await answeredReport({ admin, app: site.db, fixture: site.fixture })
+  await page.goto(site.origin)
+  const top = page.locator('header.top')
+  await top.getByRole('button', { name: '2 ungelesene Meldungen' }).click()
+  const bell = page.getByRole('dialog', { name: 'Meldungen' })
+  await bell.getByRole('link', { name: /Zustimmung zum Bericht/ }).waitFor()
+  const link = bell.getByRole('link', { name: /Frage zum Bericht/ })
+  assert.ok((await link.innerText()).includes(title))
+  assert.ok(!(await bell.innerText()).includes(question))
+  await screens('report-notices')
+  await page.setViewportSize({ width: 375, height: 900 })
+  await link.click()
+  const report = page.getByRole('article')
+  await report.getByRole('heading', { name: title }).waitFor()
+  await top.getByRole('button', { name: '1 ungelesene Meldung', exact: true }).waitFor()
+  await page.setViewportSize({ width: 1440, height: 940 })
+  await page.getByRole('button', { name: /1 Zustimmung.*1 Frage/ }).click()
+  await page.getByRole('dialog').getByText(question, { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  await page.evaluate(() => {
+    window.print = () => {
+      document.documentElement.dataset.printRequested = 'yes'
+    }
+  })
+  await page.getByRole('button', { name: 'Mit internen Quellen drucken' }).click()
+  await page.locator('html[data-print-requested=yes]').waitFor()
+  await page.emulateMedia({ media: 'print' })
+  assert.match(await report.innerText(), /Search Console/)
+  const printed = await page.locator('body').innerText()
+  assert.ok(printed.includes(title) && !printed.includes(question))
+  assert.doesNotMatch(printed, /1 Zustimmung|1 Frage/)
+  p.clean()
+})
 
 await test('the bell in the top bar lists notifications of every website, marks them read and opens the schedules', async () => {
   await using p = await product()
@@ -100,7 +145,7 @@ await test('the bell in the top bar lists notifications of every website, marks 
   await rows.nth(1).click()
   await page.waitForURL(/\/schedules\?.*site=/)
   await list.waitFor({ state: 'hidden' })
-  await page.getByRole('button', { name: 'Sprache wechseln · EN' }).click()
+  await switchLanguage(page, 'EN')
   await page.locator('header.top').getByRole('button', { name: 'Notifications', exact: true }).click()
   assert.match(
     await page.getByRole('dialog', { name: 'Notifications' }).innerText(),
@@ -117,6 +162,6 @@ await test('the bell in the top bar lists notifications of every website, marks 
       .count(),
     0,
   )
-  assert.equal(await page.getByRole('main').locator('[aria-expanded]').count(), 0)
+  assert.equal(await page.getByRole('main').locator('[aria-expanded]:visible').count(), 0)
   p.clean()
 })

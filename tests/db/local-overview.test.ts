@@ -17,6 +17,7 @@ import {
 } from '@crawlfoundry/contracts/documents'
 import { areaScheduleService, readLocalOverview, storeDocument } from '@crawlfoundry/core'
 import { areaFixture } from '../area-fixture.ts'
+import { webGrid } from '../local-fixture.ts'
 import { mapsConfig, mapsFixture } from '../maps-fixture.ts'
 import { storeMaps } from '../maps-store.ts'
 import { setup, type TestSystem } from '../setup.ts'
@@ -153,13 +154,36 @@ await test('a place adds up the newest reading of its keywords and compares like
   )
   await assert.rejects(readLocalOverview(t.app, other, a, { surface: 'organic' }))
 })
+function importedGrid(day: number) {
+  const options = { spot: mitte, location: mitte.location }
+  return { ...webGrid('Gärtnerei', when(day), () => 1, options), source: 'Import' }
+}
+
+await test('an import with other points stays separate from a planned grid', async () => {
+  await using t = await setup()
+  const { a, owner } = t.fixture
+  const grid = await plan(t, mitte)
+  const measured = await store(t, importedGrid(2))
+  const document = await store(t, areaFixture(when(3)))
+  const read = (query: Omit<LocalOverviewQuery, 'surface'>) =>
+    readLocalOverview(t.app, owner, a, { surface: 'organic', ...query })
+  const planned = await read({ place: grid.id })
+  assert.equal(planned.rows.items[1]?.id, measured)
+  const separate = await read({ document })
+  assert.notEqual(separate.chosen, grid.id)
+  assert.deepEqual(
+    separate.rows.items.map((row) => row.id),
+    [document],
+  )
+})
+
 await test('a stored grid shows its keywords in their order, measured or not', async () => {
   await using t = await setup()
   const { a, owner, reader } = t.fixture
-  await store(t, areaFixture(when(2)))
-  await store(t, { ...areaFixture(when(3)), phrase: 'Baum' })
+  await store(t, importedGrid(2))
+  await store(t, { ...importedGrid(3), phrase: 'Baum' })
   // Measured by Crawl Foundry for a keyword that is no longer part of the grid.
-  await store(t, { ...areaFixture(when(3)), phrase: 'Alt', source: 'Local Tracking' })
+  await store(t, { ...importedGrid(3), phrase: 'Alt', source: 'Local Tracking' })
   const item = await plan(t, mitte)
   const found = await readLocalOverview(t.app, owner, a, { surface: 'organic' })
   assert.deepEqual(
@@ -230,7 +254,7 @@ await test('Google Maps compares the listing over the same points', async () => 
 await test('planned terms already shown do not become waiting on page two', async () => {
   await using t = await setup()
   const { a, owner } = t.fixture
-  const grid = areaFixture(when(3))
+  const grid = importedGrid(3)
   await store(t, grid)
   for (let i = 0; i < 40; i++) await store(t, { ...grid, phrase: 'Baum ' + i })
   await plan(t, mitte)

@@ -447,7 +447,7 @@ await test('signatures and published images switch the rules for own builds off'
     join(dirname(next.cli), 'images/published.json'),
     JSON.stringify({ platforms: ['linux/amd64'], images }),
   )
-  assert.match(await refused(next.cli), /does not support that predecessor/)
+  assert.match(await refused(next.cli), /Update your own build with "node deploy\/start\.mjs --update"/)
 })
 
 await test('a signed installation takes no package from source', async (t) => {

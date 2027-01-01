@@ -320,7 +320,8 @@ export function stripe(transport: Transport): PaymentProvider {
       const charge = payment?.latest_charge
       if (found.payment_status !== 'paid' || payment?.status !== 'succeeded' || !charge) {
         // A bank debit is complete before it is paid, and may still bounce.
-        const bounced = payment?.status === 'requires_payment_method' || payment?.status === 'canceled'
+        if (payment?.status === 'canceled') return { ...empty, state: 'cancelled' }
+        const bounced = payment?.status === 'requires_payment_method'
         return {
           ...empty,
           state:

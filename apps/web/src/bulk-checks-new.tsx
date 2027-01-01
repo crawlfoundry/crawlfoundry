@@ -20,6 +20,7 @@ import { LoadProblem } from './evidence.tsx'
 import { useSiteQuery } from './feature-state.tsx'
 import { marketNames } from './keyword-dialogs.tsx'
 import type { Label } from './messages.ts'
+import { Paged } from './paged.tsx'
 import { useSiteOptions } from './site-options.ts'
 
 // What a check starts with. Empty: a new one.
@@ -62,6 +63,10 @@ const figureNames = {
   spam: 'dcSpam',
 } as const satisfies Record<BulkKind, Label>
 type Place = CheckSource | 'chosen' | 'paste'
+// Rows of a source at once. The chosen ones have no search above and hold one more. On a phone
+// a row of a source has two lines.
+const listed = 6
+const most = () => (matchMedia('(max-width: 760px)').matches ? listed - 1 : listed)
 
 // Pasted entries: one per line, or separated by commas, semicolons or spaces.
 function readPasted(text: string) {
@@ -120,10 +125,10 @@ export function CheckWindow({
     .map((source) => ({ source, size: [...ticked.values()].filter((s) => s === source).length }))
     .filter(({ size, source }) => size > 0 && source !== 'checks')
     .sort((a, b) => b.size - a.size)[0]?.source
-  const listed = (name ?? (origin ? t(names[origin]) : '')).trim()
+  const saveAs = (name ?? (origin ? t(names[origin]) : '')).trim()
   const where = { market: market ?? options?.market, language: language ?? options?.language }
   const known = Market.pick({ market: true, language: true }).safeParse(where).data
-  const wish = BulkPreview.safeParse({ targets, figures, ...where, ...(listed && { name: listed }) })
+  const wish = BulkPreview.safeParse({ targets, figures, ...where, ...(saveAs && { name: saveAs }) })
   const save = (tick: readonly string[], source: CheckSource | null, on: boolean) => {
     const next = new Map(ticked)
     for (const target of tick)
@@ -200,7 +205,7 @@ export function CheckWindow({
             label={t('dcName')}
             placeholder={t('dcNameExample')}
             maxLength={64}
-            value={name ?? listed}
+            value={name ?? saveAs}
             change={setName}
           />
           {known ? (
@@ -326,22 +331,26 @@ function Known({
       ) : query.isPending ? (
         <Loading label={t('loading')} />
       ) : rows.length ? (
-        <ul className="dc-known">
-          {rows.map((row) => (
-            <li key={row.target}>
-              <Check
-                label={row.target}
-                checked={ticked.has(row.target)}
-                change={(on) => tick([row.target], on)}
-              />
-              <span className="sub">
-                {[row.count !== null && t(counts[source], { count: row.count }), seen(row)]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </span>
-            </li>
-          ))}
-        </ul>
+        <Paged items={rows} most={most()} of={words}>
+          {(shown) => (
+            <ul className="dc-known">
+              {shown.map((row) => (
+                <li key={row.target}>
+                  <Check
+                    label={row.target}
+                    checked={ticked.has(row.target)}
+                    change={(on) => tick([row.target], on)}
+                  />
+                  <span className="sub">
+                    {[row.count !== null && t(counts[source], { count: row.count }), seen(row)]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Paged>
       ) : (
         <p className="sub dc-known-none">{words ? t('dcNoneFound', { text }) : t(nothing[source])}</p>
       )}
@@ -353,22 +362,26 @@ function Chosen({ targets, remove }: { targets: string[]; remove: (target: strin
   const { t } = usePage()
   if (!targets.length) return <p className="sub dc-known-none">{t('dcNothingChosen')}</p>
   return (
-    <ul className="dc-known chosen">
-      {targets.map((target) => (
-        <li key={target}>
-          <SiteMark domain={target.replace(/^https?:\/\/(www\.)?/, '')} />
-          <bdi>{target}</bdi>
-          <Button
-            variant="ghost"
-            icon="close"
-            className="icon-only"
-            aria-label={t('dcRemove', { target })}
-            title={t('dcRemove', { target })}
-            onClick={() => remove(target)}
-          />
-        </li>
-      ))}
-    </ul>
+    <Paged items={targets} most={listed + 1}>
+      {(shown) => (
+        <ul className="dc-known chosen">
+          {shown.map((target) => (
+            <li key={target}>
+              <SiteMark domain={target.replace(/^https?:\/\/(www\.)?/, '')} />
+              <bdi>{target}</bdi>
+              <Button
+                variant="ghost"
+                icon="close"
+                className="icon-only"
+                aria-label={t('dcRemove', { target })}
+                title={t('dcRemove', { target })}
+                onClick={() => remove(target)}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </Paged>
   )
 }
 

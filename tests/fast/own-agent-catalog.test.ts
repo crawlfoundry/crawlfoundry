@@ -598,6 +598,14 @@ await test('an answer nobody collects frees its place at the socket', async (t) 
 
 await test('own cannot grant deletion, spending, connections, permissions or publication', () => {
   const blocked = [
+    'content.comparison_start',
+    'content.comparison_retry',
+    'content.comparison_page',
+    'content.comparison_preview',
+    'content.comparison_task',
+    'content.comparison_draft',
+    'content.comparison_stop',
+    'content.comparison_remove',
     'items.delete',
     'items.trash',
     'actions.bulk_delete',

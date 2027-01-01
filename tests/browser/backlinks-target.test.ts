@@ -65,10 +65,7 @@ await test('choosing a folder leads to its links without an address of its own',
   const rows = page.locator('.ln-panel .ln-table tbody tr')
   await page.goto(start)
   await page.getByRole('button', { name: 'Andere Domain ansehen', exact: true }).click()
-  await dialog
-    .getByRole('textbox')
-    .first()
-    .fill(foreign + '/magazin')
+  await dialog.getByRole('searchbox').fill(foreign + '/magazin')
   await dialog.getByRole('button', { name: 'Ansehen', exact: true }).click()
   await rows.first().waitFor()
   assert.match(page.url(), /magazin/)
@@ -99,7 +96,7 @@ await test('the export of a folder follows the saved links, not the referring do
   const { site, page } = p
   const { ws } = await backlinkWorkspace(p)
   const situation = site.origin + '/#/backlinks?site=' + ws + '&blDomain=' + foreign
-  const output = page.getByRole('button', { name: 'Exportieren', exact: true })
+  const output = page.getByRole('button', { name: 'Exportieren', exact: true, disabled: false })
   const ready = page.getByRole('button', { name: 'Andere Domain ansehen', exact: true })
   // Links alone are enough for a folder.
   await seedBacklinks(site.urls.migrate, ws, foreign, [], {

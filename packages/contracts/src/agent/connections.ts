@@ -34,6 +34,7 @@ const buying: ReadonlySet<AgentArea> = new Set([
   'audit',
   'content',
   'knowledge',
+  'actions',
   'automation',
 ])
 export function presetRights(preset: Exclude<ConnectionPreset, 'custom'>): ConnectionRights {

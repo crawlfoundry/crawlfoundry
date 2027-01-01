@@ -29,7 +29,11 @@ const Limit = z.strictObject({
   used: count,
 })
 export const limits = (tx: Tx, team: OrganizationId) =>
-  known(tx, z.array(Limit), sql`billing.team_limits(${team})`)
+  known(
+    tx,
+    z.array(z.union([Limit, Limit.omit({ domain: true }).extend({ customer: z.uuid() })])),
+    sql`billing.team_limits(${team}) || billing.team_customer_limits(${team})`,
+  )
 
 export type ActivityQuery = {
   zone: string
@@ -69,3 +73,17 @@ const Person = z.strictObject({
 })
 export const people = (tx: Tx, team: OrganizationId) =>
   known(tx, z.array(Person), sql`app.team_people(${team})`)
+
+export async function whole(
+  tx: Tx,
+  team: OrganizationId,
+  area: 'team' | 'actions',
+  right: 'read' | 'run',
+) {
+  return known(tx, z.boolean(), sql`app.whole_connection(${team},${area},${right})`)
+}
+export const records = (
+  tx: Tx,
+  team: OrganizationId,
+  part: 'members' | 'modules' | 'installations' | 'closures',
+) => known(tx, z.array(z.unknown()), sql`app.program_team(${team},${part})`)

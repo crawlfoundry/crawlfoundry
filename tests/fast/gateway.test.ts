@@ -108,6 +108,9 @@ await test('robots policy combines applicable groups and keeps the longest match
   const permitted = robots(
     'User-agent: *\nDisallow: /\nUser-agent: CrawlFoundry\nDisallow: /intern/\nAllow: /intern/start$\nUser-agent: crawlfoundry\nDisallow: /*.pdf$\nDisallow: /privat # no access',
   )
+  const catalog = robots('User-agent: *\nDisallow: /shop/*/archive/*.pdf$')
+  assert.equal(catalog('/shop/books/archive/spring.pdf'), false)
+  assert.equal(catalog('/shop/books/archive/spring.pdf.html'), true)
   assert.ok(permitted('/'))
   assert.ok(permitted('/intern/start'))
   for (const target of ['/intern/start/here', '/x.pdf', '/privat', '/intern/'])
@@ -115,6 +118,7 @@ await test('robots policy combines applicable groups and keeps the longest match
   // Lenient like Google: malformed lines are ignored, a pattern without a slash
   // starts at the root, Sitemap lines are collected.
   assert.ok(robots('<html>unexpected</html>')('/anything'))
+  assert.throws(() => robots('\u0001\u0002 unreadable'), /robots/)
   const lenient = robots(
     'Sitemap: https://studio.example/news.xml\nUser-agent: *\nDisallow: bad\nnonsense\nDisallow: *?s=\nDisallow: /%zz',
   )
@@ -122,6 +126,20 @@ await test('robots policy combines applicable groups and keeps the longest match
   assert.equal(lenient('/search?s=x'), false)
   assert.ok(lenient('/good'))
   assert.deepEqual(lenient.sitemaps, ['https://studio.example/news.xml'])
+})
+
+await test('robots refuses incomplete policies and matches encoded octets literally', () => {
+  const group = 'User-agent: *\n'
+  assert.throws(() => robots(group + 'Allow: /\n'.repeat(10_000) + 'Disallow: /shop'))
+  assert.throws(() => robots(group + 'Other: x\n'.repeat(16_383) + 'Disallow: /shop'))
+  const allowed = robots(group + 'Disallow: /a%2Fb\nDisallow: /q?v=%24\nDisallow: /%2A')
+  assert.equal(allowed('/a%2fb'), false)
+  assert.equal(allowed('/a/b'), true)
+  assert.equal(allowed('/q?v=%24'), false)
+  assert.equal(allowed('/q?v=$'), true)
+  assert.equal(allowed('/%2a'), false)
+  assert.equal(robots(group + 'Disallow: /猫*\nAllow: /*ab')('/%E7%8C%ABab'), false)
+  assert.equal(robots(group + 'Disallow: /%7e')('/~'), false)
 })
 
 await test('a change in DNS during redirects never reaches the protected endpoint or yields its contents', async () => {
@@ -144,6 +162,50 @@ await test('a change in DNS during redirects never reaches the protected endpoin
   assert.equal(lookups, 3)
   assert.deepEqual(contacts, ['/robots.txt', '/'])
   assert.deepEqual(answer, { ok: false, reason: 'denied' })
+})
+
+await test('a 500 during a policy refresh is no explicit sitemap block', async () => {
+  const fetch = gateway(
+    allowed,
+    () => Promise.resolve([address]),
+    (_url, _ip, policy) => {
+      assert.ok(policy)
+      return Promise.resolve({ status: 500, body: '' })
+    },
+  )
+  const signal = AbortSignal.timeout(5000)
+  const reply = await fetch({ origin, run: randomUUID(), path: '/policy' }, signal)
+  assert.deepEqual(reply, { ok: false, reason: 'robots', unreadable: true })
+  const paths = new Set(['/policy', '/blocked', '/dns', '/gone'])
+  const result = await collect(
+    origin,
+    randomUUID(),
+    10,
+    ({ path }) => {
+      if (path === '/policy') return Promise.resolve(reply)
+      if (path === '/blocked') return Promise.resolve({ ok: false, reason: 'robots' })
+      if (path === '/dns') return Promise.resolve({ ok: false, reason: 'dns' })
+      return Promise.resolve({
+        ok: true,
+        path,
+        status: path === '/gone' ? 404 : 200,
+        html: '',
+        redirects: 0,
+      })
+    },
+    signal,
+    { retries: [], sitemap: () => Promise.resolve({ paths, limited: false }) },
+  )
+  assert.ok(result.ok)
+  assert.deepEqual(result.details.pages[0]?.facts?.listing, {
+    errors: 1,
+    errorPaths: ['/gone'],
+    blocked: 1,
+    blockedPaths: ['/blocked'],
+    files: 0,
+    transport: 1,
+    unknownPolicy: 1,
+  })
 })
 
 await test('worker socket has no default route and the guarded channel denies foreign redirects and a disallowed page', async () => {
@@ -208,6 +270,43 @@ await test('too many HTML nodes are a size failure even below the byte limit', a
     AbortSignal.timeout(10000),
   )
   assert.deepEqual(result, { ok: false, reason: 'oversize' })
+})
+await test('an audit skips a large page and reads the next address once', async () => {
+  const calls: string[] = []
+  const pages = new Map([
+    ['/', '<main><a href="/archive">Archive</a><a href="/team">Team</a></main>'],
+    ['/archive', '<ul>' + '<li>Article</li>'.repeat(parserNodeLimit / 2) + '</ul>'],
+    ['/team', '<title>Team</title><h1>Our team</h1>'],
+  ])
+  const entries: unknown[] = []
+  const run = randomUUID()
+  const read = () =>
+    collect(
+      origin,
+      run,
+      8,
+      ({ path }) => {
+        calls.push(path)
+        return Promise.resolve({ ok: true, status: 200, html: pages.get(path)!, path, redirects: 0 })
+      },
+      AbortSignal.timeout(10000),
+      {
+        journal: {
+          replay: entries.slice(),
+          record: (index, entry) => {
+            entries[index] = entry
+            return Promise.resolve(true)
+          },
+        },
+      },
+    )
+  for (const result of [await read(), await read()]) {
+    assert.ok(result.ok)
+    assert.deepEqual(result.keys, ['/', '/team'])
+    assert.equal(result.crawl.stop, 'skipped')
+  }
+  assert.partialDeepStrictEqual(entries[1], { path: '/archive', observation: { analysis: 'oversize' } })
+  assert.deepEqual(calls, ['/', '/archive', '/team'])
 })
 await test('sensitive and ambiguous routes, invalid policies, over-budget bodies and incomplete responses never enter evidence', () => {
   for (const route of [

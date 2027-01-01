@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { SearchRowQuery } from '@crawlfoundry/contracts/analytics'
 import { Inspection, type Inspect } from '@crawlfoundry/contracts/google'
-import { GoogleReport, PeriodSeries } from '@crawlfoundry/contracts/monitoring'
+import { GoogleReport, PeriodSeries, searchAiStart } from '@crawlfoundry/contracts/monitoring'
 import {
   ProviderResponse,
   searchConsole,
@@ -58,6 +58,7 @@ const outsidePrefix = [
 type Query = {
   dimensions: string[]
   type: string
+  scope?: string
   startDate: string
   endDate: string
   rowLimit: number
@@ -368,7 +369,10 @@ await test('GSC uses the same 30 days for both the native report and its stored 
     assert.equal(report.previous?.availableTo, previousDelivered)
     assert.deepEqual(stored.current, report.current)
     assert.deepEqual(stored.previous, report.previous)
-    const queries = calls.filter((item) => item.body).map(queryOf)
+    const all = calls.filter((item) => item.body).map(queryOf)
+    // Google's AI answers have a window and a query of their own.
+    assert.equal(all.filter((q) => q.scope === 'generativeAi').length > 0, delivered >= searchAiStart)
+    const queries = all.filter((q) => !q.scope)
     const dayQueries = queries.filter((q) => q.dimensions.join() === 'date')
     assert.equal(dayQueries.length, 4)
     // The report and its stored trend each read devices and countries by day.
@@ -834,6 +838,10 @@ await test('GSC streamRows paginates with rowLimit 25000 and startRow up to 5000
   assert.deepEqual(windows.period, { from: '2026-02-14', to: '2026-03-12' })
   // The previous window has the same length as the current one (rangeEnding).
   assert.deepEqual(windows.previous, { from: '2026-01-15', to: '2026-02-10' })
+  const year = searchRowWindows(30, now, 'year')
+  assert.deepEqual(year.previous, { from: '2025-02-14', to: '2025-03-15' })
+  assert.deepEqual(year.delivered.previous, { from: '2025-02-14', to: '2025-03-12' })
+  assert.throws(() => searchRowWindows(180, now, 'year'))
   const report = searchRowWindows(30, now)
   assert.equal(report.clipped, false)
   assert.deepEqual(report.period, { from: '2026-02-14', to: '2026-03-15' })
@@ -998,6 +1006,8 @@ await test('GSC streamRows sanitizes PII, marks partial limits and unavailable s
     SearchRowQuery.parse({ dimension: 'query', pivot: { field: 'query', value: 'x' } }),
   )
   assert.throws(() => SearchRowQuery.parse({ dimension: 'query', pageSize: 1001 }))
+  assert.throws(() => SearchRowQuery.parse({ dimension: 'query', span: 180, compare: 'year' }))
+  assert.ok(SearchRowQuery.safeParse({ dimension: 'query', span: 90, compare: 'year' }).success)
   assert.throws(() => SearchRowQuery.parse({ dimension: 'query', search: 'x'.repeat(201) }))
   assert.doesNotThrow(() =>
     SearchRowQuery.parse({

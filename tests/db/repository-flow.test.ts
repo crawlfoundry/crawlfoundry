@@ -11,12 +11,21 @@ import {
   RepositorySettings,
   RepositoryView,
 } from '@crawlfoundry/contracts/repository'
-import { digest } from '@crawlfoundry/core'
+import { DocumentId } from '@crawlfoundry/contracts/documents'
+import { digest, storeDocument } from '@crawlfoundry/core'
 import type { ApprovedChange } from '@crawlfoundry/core/github-forge'
 import { repositoryService } from '@crawlfoundry/core/repository'
 import { readTaskFiles, siteProject, taskSource } from '@crawlfoundry/core/repository-change'
 import { claimWork, submitResult, withdrawResult } from '@crawlfoundry/core/task-work'
-import { claimTask, proposeTask, releaseTask, TaskBoard } from '@crawlfoundry/core/tasks'
+import {
+  approveTask,
+  claimTask,
+  proposeTask,
+  releaseTask,
+  reviewTask,
+  TaskBoard,
+  taskDetail,
+} from '@crawlfoundry/core/tasks'
 import { agents, type Principal } from '@crawlfoundry/database'
 import * as store from '@crawlfoundry/database/repository'
 import { createApp } from '@crawlfoundry/server/app'
@@ -377,6 +386,7 @@ await test('a person connects a repository and one approval brings an agent chan
     await assert.rejects(taskSource(t.app, source, b, github.reader, w.claim))
     await assert.rejects(w.read({ runId: randomUUID() }), conflict)
     await assert.rejects(w.read({ repositoryId: 47 }))
+    await assert.rejects(w.read({ base: w.proposal.change.base, paths: ['web/build/run.js'] }), invalid)
     for (const path of ['../x.html', '.github/workflows/ci.yml', 'web/.env', 'other/index.html'])
       await assert.rejects(
         w.propose({ change: { ...w.proposal.change, files: [{ path, content: 'x' }] } }),
@@ -460,13 +470,16 @@ await test('a person connects a repository and one approval brings an agent chan
       })
     await assert.rejects(submit('other/index.html'), invalid)
     await assert.rejects(submit(file, 'password: "geheim1234"'), invalid)
-    const { status, proposalId } = await submit(file)
+    const { status, proposalId, content } = await submit(file)
     assert.equal(status, 'ready')
-    assert.deepEqual(await submit(file), { status: 'same', proposalId })
+    assert.equal(content.state, 'unchecked')
+    assert.equal(content.reason, 'no_facts')
+    assert.deepEqual(await submit(file), { status: 'same', proposalId, content })
     const act = async (body: unknown) => json(RepositoryResult, await request(base_(id), body))
     const { review, state } = await act({ action: 'review', proposalId })
     assert.ok(review?.token)
     assert.equal(state, 'review')
+    assert.deepEqual(review.content, content)
     // Looking at a result does not hold it back.
     await withdrawResult(t.app, editor, a, id, proposalId)
     const kept = await t.admin.query('SELECT 1 FROM data.change_files WHERE proposal_id=$1', [
@@ -789,6 +802,7 @@ await test('a person connects a repository and one approval brings an agent chan
     const f = await approved('Garten tauschen')
     const seen = await f.review()
     assert.deepEqual([seen.access, seen.review?.publishes], ['pull_request', null])
+    assert.ok(seen.review?.content)
     const draft = await f.act({ action: 'approve', token: seen.review?.token, confirmed: true })
     assert.deepEqual([draft.state, draft.stage], ['draft', 'on_github'])
     for (let round = 0; round < 3; round++) await drive()
@@ -825,11 +839,107 @@ await test('a person connects a repository and one approval brings an agent chan
     await reconnect('merge')
   })
 
+  await ctx.test('only a person can override the exact findings of the current review', async () => {
+    const note = async (content: string) =>
+      storeDocument(t.app, owner, a, {
+        id: DocumentId.parse(randomUUID()),
+        version: null,
+        title: 'Garten',
+        maximumCents: 0,
+        body: {
+          kind: 'note',
+          category: 'fact',
+          chamber: 'client',
+          reviewed: true,
+          content,
+          origin: null,
+          tags: [],
+        },
+      })
+    await note('Unser Garten hat 10 Bäume.')
+    const f = await approved('Unser Team hat 15 Gärtner.')
+    const before = (await f.review()).review
+    assert.ok(before)
+    assert.equal(before.content.state, 'clear')
+    assert.equal(before.content.reason, 'unlinked')
+    assert.ok(before.content.unproven.some((hit) => hit.page === file))
+    const fact = await storeDocument(t.app, owner, a, {
+      id: DocumentId.parse(randomUUID()),
+      version: null,
+      title: 'Team',
+      maximumCents: 0,
+      body: {
+        kind: 'note',
+        category: 'fact',
+        chamber: 'client',
+        reviewed: true,
+        content: 'Unser Team hat 12 Gärtner.',
+        origin: null,
+        tags: [],
+      },
+    })
+    const approve = { action: 'approve', confirmed: true, override: true } as const
+    const writes = hub.writes.length
+    const path = base_(f.id)
+    assert.equal((await request(path, { ...approve, token: before.token })).status, 409)
+    const { review } = await f.review()
+    assert.ok(review)
+    assert.equal(review.content.reason, 'conflict')
+    assert.equal(review.content.checksum, before.content.checksum)
+    assert.deepEqual(
+      review.content.conflicts.map((hit) => hit.page),
+      ['https://garten.example/', file],
+    )
+    assert.equal(review.content.conflicts[0]?.fact.documentId, fact.id)
+    const token = review.token
+    const refused = await request(path, { action: 'approve', confirmed: true, token })
+    assert.equal(refused.status, 409)
+    assert.equal((JSON.parse(refused.text) as { error: string }).error, 'content_conflict')
+    await assert.rejects(service.act(source, a, f.id, { ...approve, token }), forbidden)
+    assert.equal(await steps(f.id, 'Content override'), 0)
+    assert.equal(hub.writes.length, writes)
+    assert.equal((await f.act({ ...approve, token })).state, 'draft')
+    assert.equal(await steps(f.id, 'Content override'), 1)
+    await note('Die Werkstatt hat 5 Fenster.')
+    assert.equal((await f.act({ action: 'reconcile' })).state, 'merged')
+    hub.publish()
+    assert.equal((await f.act({ action: 'reconcile' })).state, 'verified')
+    assert.equal(await steps(f.id, 'Content override'), 1)
+
+    const next = await approved('Unser Team hat 12 Gärtner.')
+    assert.equal((await next.approve()).state, 'draft')
+    // The matching fact is no longer valid, just as on the day after validUntil.
+    await storeDocument(t.app, owner, a, {
+      id: fact.id,
+      version: fact.version,
+      title: 'Team',
+      maximumCents: 0,
+      body: {
+        kind: 'note',
+        category: 'fact',
+        chamber: 'client',
+        reviewed: true,
+        content: 'Unser Team hat 12 Gärtner.',
+        origin: null,
+        tags: [],
+        validUntil: '2020-01-01',
+      },
+    })
+    const paused = await next.act({ action: 'reconcile' })
+    assert.deepEqual([paused.state, paused.reason], ['stale', 'content'])
+    assert.equal((await board(next.id))?.canApprove, true)
+    assert.equal((await next.approve()).state, 'draft')
+    assert.equal((await next.act({ action: 'reconcile' })).state, 'merged')
+    hub.publish()
+    assert.equal((await next.act({ action: 'reconcile' })).state, 'verified')
+  })
+
   await ctx.test(
     'an ended connection stops every open step and leaves nothing at the broker',
     async () => {
       hub.state.checks = 'pending'
       hub.state.deployed = false
+      const manual = await approved('Garten 2027')
       const f = await approved('Garten teilen')
       assert.equal((await f.approve()).state, 'draft')
       hub.state.checks = 'success'
@@ -837,6 +947,20 @@ await test('a person connects a repository and one approval brings an agent chan
       const { revision } = await view()
       const ended = await request(base + '/repository', { action: 'disconnect', revision })
       assert.equal(json(RepositorySettings, ended).connection, null)
+      const { revision: current, briefVersion } = await taskDetail(t.app, owner, a, manual.id)
+      const choice = { proposalId: manual.proposalId, revision: current, briefVersion }
+      const { content, key, expiresAt } = await reviewTask(t.app, owner, a, manual.id, choice)
+      assert.deepEqual(
+        content.unproven.map((hit) => hit.page),
+        ['https://garten.example/'],
+      )
+      const decision = await approveTask(t.app, owner, a, manual.id, {
+        target: 'result',
+        ...choice,
+        key,
+        expiresAt,
+      })
+      assert.equal(decision.status, 'approved')
       await drive()
       assert.equal(hub.count('merge'), merges)
       assert.equal((await request(base_(f.id), { action: 'status' })).status, 403)

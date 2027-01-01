@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import type { Page } from 'playwright'
 import { Accepted } from '@crawlfoundry/contracts/audit'
+import { ContentGate } from '@crawlfoundry/contracts/agent/content'
 import { AgentsView, AgentWork, TaskDetail } from '@crawlfoundry/contracts/agents'
+import { DocumentId } from '@crawlfoundry/contracts/documents'
 import { WorkList, WorkPackage } from '@crawlfoundry/contracts/evidence'
 import {
   RepositoryAction,
@@ -15,6 +17,7 @@ import { openDatabase } from '@crawlfoundry/database'
 import { policy } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { sampleSource } from '@crawlfoundry/worker/sample'
+import { windowEverywhere } from './checks.ts'
 import { product } from './product.ts'
 
 // The real product and a real finding. Only the answers about GitHub are played.
@@ -75,19 +78,25 @@ await test('finished changes wait in their own column until they are live on the
   const finding = WorkPackage.parse(await (await created).json())
   await visible('Wer daran arbeitet')
 
-  // Without GitHub the group says how to connect it.
+  // The list names every group and keeps those without a task out until somebody picks them.
   await page.goto(root)
-  const board = page.locator('.ac-board')
-  const column = board.locator('[data-lane="live"]')
+  const view = page.getByRole('group', { name: 'Darstellung' })
+  await view.getByRole('button', { name: 'Liste', exact: true }).click()
+  const list = page.locator('.ac-list')
   const lanes = page.getByRole('group', { name: 'Bereich im Plan' }).getByRole('button')
   await lanes.nth(5).waitFor()
   assert.deepEqual(
     (await lanes.allInnerTexts()).map((text) => text.replace(/ \d+$/, '')),
     ['Alle', 'Zu prüfen', 'Geplant', 'In Arbeit', 'Live schalten', 'Erledigt'],
   )
-  // Groups without a task stay out of the list until somebody picks them.
-  assert.equal(await column.count(), 0)
+  assert.equal(await list.locator('[data-lane="live"]').count(), 0)
   await click('Live schalten 0')
+  await list.getByText('Verbinde GitHub, damit fertige Änderungen').waitFor()
+
+  // The board shows it as a column. Without GitHub the column says how to connect it.
+  await view.getByRole('button', { name: 'Board', exact: true }).click()
+  const board = page.locator('.ac-board')
+  const column = board.locator('[data-lane="live"]')
   await column.getByRole('heading', { name: 'Live schalten', exact: true }).waitFor()
   await column
     .getByText('Verbinde GitHub, damit fertige Änderungen hier auf deine Freigabe warten.')
@@ -186,6 +195,9 @@ await test('finished changes wait in their own column until they are live on the
     }),
   )
   const sent: string[] = []
+  let content: ContentGate = {
+    ...{ state: 'clear', reason: null, conflicts: [], unproven: [], checksum: 'a'.repeat(64) },
+  }
   await page.route('**/workspaces/' + a + '/tasks/*/repository', async (route) => {
     const id = route.request().url().split('/').at(-2)
     const row = rows.find(({ packageId }) => packageId === id)
@@ -215,6 +227,7 @@ await test('finished changes wait in their own column until they are live on the
         checkedAt: null,
         ...(action === 'review' && {
           review: {
+            content,
             token: 'a'.repeat(43),
             expiresAt: Date.now() + 3600000,
             checks: true,
@@ -290,18 +303,31 @@ await test('finished changes wait in their own column until they are live on the
   // Only the change found on the website is done.
   const done = board.locator('[data-lane="done"] .task-card').filter({ hasText: 'Sprache gesetzt' })
   await done.getByText('Live und nachgeprüft', { exact: true }).waitFor()
-  await page.getByRole('button', { name: '2 Freigaben prüfen', exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Freigaben prüfen 2', exact: true }).waitFor()
   await screens('action-live')
-  // One list of full-width groups, without a sideways scroll.
-  for (const width of [1440, 1280]) {
-    await page.setViewportSize({ width, height: 900 })
-    const size = await board.evaluate((node) => [
-      node.scrollWidth - node.clientWidth,
-      new Set([...node.children].map((child) => child.getBoundingClientRect().left)).size,
-      document.documentElement.scrollWidth - innerWidth,
-    ])
-    assert.deepEqual([size[0], size[1], Math.max(0, size[2]!)], [0, 1, 0], String(width))
+  // Five columns beside each other or one list of full-width groups, without a sideways scroll.
+  const places = async (part: typeof board, columns: number) => {
+    for (const width of [1440, 1280]) {
+      await page.setViewportSize({ width, height: 900 })
+      const size = await part.evaluate((node) => [
+        node.scrollWidth - node.clientWidth,
+        new Set([...node.children].map((child) => child.getBoundingClientRect().left)).size,
+        document.documentElement.scrollWidth - innerWidth,
+      ])
+      assert.deepEqual([size[0], size[1], Math.max(0, size[2]!)], [0, columns, 0], String(width))
+    }
   }
+  await places(board, 5)
+  await view.getByRole('button', { name: 'Liste', exact: true }).click()
+  await list.waitFor()
+  await places(list, 1)
+  await view.getByRole('button', { name: 'Board', exact: true }).click()
+  await board.waitFor()
+  const source = page.getByRole('combobox', { name: 'Quelle', exact: true })
+  await source.selectOption('audit')
+  await click('Freigaben prüfen 2')
+  assert.equal(await source.inputValue(), 'all')
+  assert.equal(await column.getAttribute('data-active'), 'true')
   // The phone keeps the choice of the column.
   await page.setViewportSize({ width: 375, height: 840 })
   await page.getByRole('button', { name: 'Live schalten 6', exact: true }).click()
@@ -323,10 +349,39 @@ await test('finished changes wait in their own column until they are live on the
   await dialog.waitFor({ state: 'detached' })
   assert.ok(await card.locator('.ac-open').evaluate((node) => node === document.activeElement))
 
+  // A conflict goes back with its passages as an instruction, ready to be changed.
+  const calm = content
+  content = ContentGate.parse({
+    ...{ ...calm, state: 'review', reason: 'conflict' },
+    conflicts: [
+      {
+        ...{ page: 'https://garten.example/garten/', paragraph: 1, kind: 'number' },
+        quote: 'Unser Team hat 20 Gärtner.',
+        fact: {
+          ...{ documentId: DocumentId.parse(randomUUID()), title: 'Teamgröße', updatedAt: now },
+          quote: 'Unser Team hat 12 Gärtner.',
+        },
+      },
+    ],
+  })
+  await card.locator('.ac-open').click()
+  await dialog.getByText('Eine Stelle widerspricht deinem Wissen').waitFor()
+  await dialog.getByRole('button', { name: 'Trotzdem live stellen', exact: true }).waitFor()
+  await accept('Zurück an den Agenten')
+  await dialog.getByRole('heading', { name: 'Zurück an den Agenten' }).waitFor()
+  assert.match(
+    await dialog.getByRole('textbox').inputValue(),
+    /Unter \/garten\/ steht „Unser Team hat 20 Gärtner“\./,
+  )
+  await windowEverywhere(page, 'live-zurueck')
+  await accept('Schließen')
+  await dialog.waitFor({ state: 'detached' })
+  content = calm
+
   // A single approval opens right from the head. The dialog outlives the move of its card.
   rows = rows.filter(({ stage }) => stage !== 'stopped')
   await page.goto(page.url())
-  await click('1 Freigabe prüfen')
+  await click('Freigaben prüfen 1')
   await dialog.getByText('Pflanzen im Sommer | Garten').waitFor()
   await dialog.getByRole('heading', { name: 'Seitentitel ergänzt' }).waitFor()
   await page.screenshot({ path: '.agent-work/staging/browser/action-live-dialog-1440.png' })

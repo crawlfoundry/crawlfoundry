@@ -140,6 +140,10 @@ await test('isolated login requires its own secret, rotates and can only process
         'SELECT * FROM app.provider_setting',
         'SELECT * FROM billing.agent_dispatch',
         'SELECT * FROM jobs.agent_run',
+        'SELECT * FROM app.repository_connection',
+        'SELECT * FROM data.change_files',
+        "SELECT data.agent_project('{}')",
+        "SELECT data.agent_change('{}','{}',gen_random_uuid(),'x','{}','x','[]')",
         'SET ROLE cf_worker',
         "SELECT app.reserve_provider_usage('openrouter',gen_random_uuid(),1)",
         'SELECT app.provider_former()',
@@ -151,10 +155,19 @@ await test('isolated login requires its own secret, rotates and can only process
       assert.equal((await raw.query('SELECT FROM pgboss.job_common WHERE id=$1', [foreign])).rowCount, 0)
       assert.equal((await raw.query('DELETE FROM pgboss.job_common WHERE id=$1', [foreign])).rowCount, 0)
       await assert.rejects(db.queue.send('audit-v1', {}), { code: '42501' })
+      // The parent table must not open another queue.
+      await assert.rejects(raw.query("INSERT INTO pgboss.job(name) VALUES('audit-v1')"), {
+        code: '42501',
+      })
+      await assert.rejects(raw.query('SELECT FROM pgboss.job'), { code: '42501' })
       const id = await db.queue.send(agentQueue, { runId: randomUUID() })
       assert.ok(id)
       const [job] = await db.queue.fetch(agentQueue)
       assert.equal(job?.id, id)
+      assert.equal((await db.queue.fail(agentQueue, id)).affected, 1)
+      await sys.admin.query('UPDATE pgboss.job SET start_after=now() WHERE id=$1', [id])
+      const [again] = await db.queue.fetch(agentQueue)
+      assert.equal(again?.id, id)
       await db.queue.complete(agentQueue, id)
     } finally {
       await raw.end()

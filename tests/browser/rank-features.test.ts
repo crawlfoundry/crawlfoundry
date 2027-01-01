@@ -61,7 +61,7 @@ await test('manual features and exact historical evidence retain their sources a
   await click('Eigene Messung eintragen')
   await accept('Suchergebnisse eintragen')
   await dialog.getByRole('textbox', { name: /Eine URL je Zeile/ }).fill('https://other.example/')
-  await dialog.getByText('SERP-Merkmale', { exact: true }).click()
+  await accept('Weiter')
   await dialog.getByRole('combobox', { name: 'KI-Übersicht' }).selectOption('own')
   await dialog.getByRole('combobox', { name: 'Hervorgehobenes Snippet' }).selectOption('present')
   await page.setViewportSize({ width: 375, height: 900 })

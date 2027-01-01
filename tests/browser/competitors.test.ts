@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { Detail, MutationResult } from '@crawlfoundry/contracts/keywords'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 await test('competitor research compares a linked rival and checks landing pages before selecting keywords for a list', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
@@ -14,8 +15,8 @@ await test('competitor research compares a linked rival and checks landing pages
   })
   // The pool overview replaced the suggestion cards. A link with rivals keeps
   // the direct comparison of the domain research.
-  await page.goto(path + '&rivals=velo-magazin.de')
-  await visible('garten.example im Vergleich mit velo-magazin.de')
+  await page.goto(path + '&rivals=radheft.example')
+  await visible('garten.example im Vergleich mit radheft.example')
   assert.equal(details.length, 0)
 
   const owner = await featureClient(site, 'owner')
@@ -149,7 +150,7 @@ await test('competitor research compares a linked rival and checks landing pages
   await accept('Domain hinzufügen')
   await visible('garten.example im Vergleich mit andere.example')
   await click('Mit shop.example vergleichen')
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await click('Opportunities')
   await click('Ranking pages for Rosenbogen kaufen')
   await dialog.getByText('https://www.garten.example/ratgeber/0').waitFor()

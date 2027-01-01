@@ -1,9 +1,16 @@
+import { ComparisonOffer } from './content-comparison.ts'
+export { comparisonKind } from './content-comparison.ts'
+import { AgentStartReason } from '../reasons.ts'
+import { DiscoveryQuote } from '../keyword-discovery.ts'
 import { z } from 'zod'
 import { AgentArea, Id, Instant } from './common.ts'
 import { Cents } from '../access.ts'
 import { AreaGridSize } from '../area-measurement.ts'
+import { Answer, Prompt } from '../documents.ts'
+import { explorerEngineLimit } from '../visibility.ts'
+import { Cadence } from '../rank-campaigns.ts'
 import { ScheduleId } from '../automation.ts'
-import { DecimalAmount } from '../order-money.ts'
+import { Payer, PurchaseLimit, DecimalAmount } from '../order-money.ts'
 import { AnalysisPreview } from '../website-knowledge.ts'
 
 // Purchases of programs (docs/adr/0020-agent-access.md). An area offers a price, one
@@ -22,6 +29,7 @@ export const PurchaseGroup = AgentArea.extract([
   'audit',
   'content',
   'knowledge',
+  'actions',
   'automation',
 ])
 export type PurchaseGroup = z.infer<typeof PurchaseGroup>
@@ -29,11 +37,7 @@ export type PurchaseGroup = z.infer<typeof PurchaseGroup>
 export const PurchaseKind = z.string().regex(/^[a-z_]{2,40}\.[a-z][a-z_]{1,39}$/)
 export type PurchaseKind = `${PurchaseGroup}.${string}`
 
-// wallet: the balance of the organization. connect: the Connect balance of this installation.
-// supplier: the installation's own account there. Its invoice comes from the supplier in US
-// dollars, so cents are an estimate in euros and supplierUsd is what counts.
-export const Payer = z.enum(['wallet', 'connect', 'supplier'])
-export type Payer = z.infer<typeof Payer>
+export { Payer }
 
 // Lines that their name does not explain. Pages for people have words of their own.
 export const lineNotes = {
@@ -49,6 +53,7 @@ export const lineNotes = {
     'Held back, not spent yet. The other lines show the usual price of an answer. A longer answer costs more, all of them together never more than this amount on top. What is not needed is released.',
   // Any line with a fee.
   fee: 'fee counts once for this line, not per unit. cents = quantity x unitPrice + fee, rounded up.',
+  check_fee: 'fee counts once per line. cents is the line’s share of the rounded total.',
 } as const
 export const PurchaseLine = z.strictObject({
   // A neutral name such as 'keyword_metrics'. Never a supplier.
@@ -57,6 +62,8 @@ export const PurchaseLine = z.strictObject({
   // Unrounded, in euros or with payer supplier in US dollars, second_source always in euros. Runs of a schedule are always
   // in euros, at the price expected today.
   unitPrice: DecimalAmount,
+  // Unrounded EUR equivalent for a direct supplier invoice.
+  unitEur: DecimalAmount.optional(),
   // A fixed part on top of the units, once for the whole line. Included in cents.
   fee: DecimalAmount.nullable(),
   cents: Cents,
@@ -74,6 +81,7 @@ export const PreviewState = z.enum([
   'insufficient_funds',
   'limit_reached',
   'nothing_to_buy',
+  'check_unavailable',
 ])
 export type PreviewState = z.infer<typeof PreviewState>
 // Why the budget of the connection does not cover it.
@@ -115,6 +123,15 @@ export const PurchasePreview = z.strictObject({
   // Null: nothing to buy, or impossible at the moment.
   previewId: Id.nullable(),
   state: PreviewState,
+  unavailable: AgentStartReason.or(z.enum(['closed', 'setup', 'limit', 'account', 'little'])).optional(),
+  existingCheck: z
+    .strictObject({
+      reason: z.enum(['not_shared', 'running']),
+      number: z.int().positive().optional(),
+    })
+    .optional(),
+  limit: PurchaseLimit.nullable().optional(),
+  blocked: z.enum(['limit', 'balance']).nullable().optional(),
   reason: ApprovalReason.nullable(),
   kind: PurchaseKind,
   payer: Payer,
@@ -122,6 +139,8 @@ export const PurchasePreview = z.strictObject({
   items: z.array(PurchaseLine).max(20),
   // Bought values that are current enough. They cost nothing. Figures a person or a program
   // entered do not count.
+  omitted: DiscoveryQuote.shape.omitted,
+  emptyCents: Cents.optional(),
   reused: z.strictObject({
     count: z.int().min(0),
     oldestAt: Instant.nullable(),
@@ -135,12 +154,16 @@ export const PurchasePreview = z.strictObject({
   expectedCents: Cents,
   // Only with payer supplier: the most its invoice shows for this order.
   supplierUsd: DecimalAmount.nullable(),
+  eurPerUsd: DecimalAmount.optional(),
   // What the payer has. Null when this person may not see it or the supplier bills later.
   availableCents: Cents.nullable(),
   // What the balance lacks for maximumCents. A schedule can still be ready: each run needs its
   // own money on its day and is skipped without it.
   missingCents: Cents.nullable(),
   budget: BudgetLeft.nullable(),
+  exploration: Prompt.pick({ text: true, brand: true, market: true, language: true })
+    .extend({ models: z.array(Answer.shape.model).min(1).max(explorerEngineLimit) })
+    .optional(),
   // Limits of a schedule. Null for a single purchase.
   schedule: z
     .strictObject({
@@ -148,11 +171,24 @@ export const PurchasePreview = z.strictObject({
       perMonthCents: Cents,
       totalCents: Cents,
       endsAt: Instant,
+      grid: z
+        .strictObject({
+          id: Id,
+          location: z.string(),
+          cadence: Cadence,
+          firstAt: Instant.nullable(),
+          perRunUsd: DecimalAmount.nullable(),
+          maximumRuns: z.int().positive(),
+          runs: z.int().positive(),
+          resume: z.boolean(),
+        })
+        .optional(),
     })
     .nullable(),
   expiresAt: Instant.nullable(),
   // Where a person approves, tops up or changes the budget.
   link: z.url().nullable(),
+  comparison: ComparisonOffer.optional(),
   analysis: z
     .strictObject({
       pages: z.int().nonnegative(),
@@ -163,9 +199,16 @@ export const PurchasePreview = z.strictObject({
     .optional(),
   // Phrases that are saved as keywords together with the purchase.
   newKeywords: z.int().min(1).optional(),
-  // Selected keywords excluded because they cannot be ordered for the requested data.
+  // Keywords or lists excluded from the order.
   unsuited: z
-    .strictObject({ count: z.int().positive(), reason: z.literal('invalid_request') })
+    .discriminatedUnion('reason', [
+      z.strictObject({ count: z.int().positive(), reason: z.literal('invalid_request') }),
+      z.strictObject({
+        count: z.int().positive(),
+        reason: z.literal('not_configured'),
+        part: z.literal('lost_keywords'),
+      }),
+    ])
     .optional(),
   // Only with maxCents. The preview shows the largest choice that costs no more: count of the
   // things asked for. 0: not even one fits, so nothing can be confirmed.

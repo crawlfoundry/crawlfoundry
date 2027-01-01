@@ -1,4 +1,6 @@
-import { Hono } from 'hono'
+import { priceRefresh } from '@crawlfoundry/core/agent-model-catalog-service'
+import { randomUUID } from 'node:crypto'
+import { Hono, type Context } from 'hono'
 import { z } from 'zod'
 import { bodyLimit } from 'hono/body-limit'
 import { html } from 'hono/html'
@@ -8,6 +10,7 @@ import {
   PairCall,
   SignedCall,
   type LinkCall,
+  type PartReply,
 } from '@crawlfoundry/contracts/connect-link'
 import { relayModels } from '@crawlfoundry/core/platform-catalog'
 import type { Transport } from '@crawlfoundry/core/providers'
@@ -19,6 +22,7 @@ import {
   limiter,
   once,
   purchases,
+  questionCatalog,
   relayMail,
   relayTracking,
   unsubscribePath,
@@ -29,6 +33,7 @@ import {
   type SupplierAccount,
 } from '@crawlfoundry/core/connect-relay'
 import { connectLinks, type Database } from '@crawlfoundry/database'
+import { answerPage, reportPage } from './relay-page.ts'
 import { collector } from './collector.ts'
 import { problem, requestContext } from './transport.ts'
 
@@ -37,7 +42,23 @@ type Caller = connectLinks.Caller
 type RelayStore = connectLinks.RelayStore
 
 const clockMs = 30_000
+// Installations up to 0.0.6 check replies strictly and do not ask for the reason.
+const reasoned = (call: { reasons?: true | undefined }, reply: PartReply): PartReply =>
+  call.reasons || reply.state !== 'failed'
+    ? reply
+    : { state: 'failed', ...(reply.free && { free: true }) }
 const mailRequest = z.object({ envelope: z.object({ call: z.object({ action: z.literal('mail') }) }) })
+
+function reportHeaders(c: Context) {
+  const nonce = randomUUID()
+  const language = /^de\b/i.test(c.req.header('accept-language') ?? '') ? 'de' : 'en'
+  c.header('referrer-policy', 'no-referrer')
+  c.header(
+    'content-security-policy',
+    `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+  )
+  return { nonce, language } as const
+}
 
 export function createRelay({
   config,
@@ -46,6 +67,7 @@ export function createRelay({
   supplier,
   patience,
   mailSender,
+  originSend,
   trackingSend,
   parallel,
   clock = Date.now,
@@ -55,13 +77,14 @@ export function createRelay({
   store: RelayStore
   supplier?: SupplierAccount
   patience?: number
+  originSend?: Transport
   mailSender?: Parameters<typeof relayMail>[3]
   trackingSend?: Transport
   parallel?: [number, number]
   clock?: () => number
 }) {
   const sales = 'mode' in config ? null : config
-  const mail = relayMail(sales ?? {}, store, db, mailSender)
+  const mail = relayMail(sales ?? {}, store, db, mailSender, clock)
   const tracking = config.tracking && relayTracking(config.tracking, db, store, trackingSend, clock)
   const shop =
     sales &&
@@ -69,7 +92,7 @@ export function createRelay({
       config: sales,
       db,
       store,
-      supplier: supplier ?? supplierAccount(sales),
+      supplier: supplier ?? supplierAccount(sales, undefined, priceRefresh(db.entry)),
       ...(patience !== undefined && { patience }),
       ...(parallel && { parallel }),
     })
@@ -77,6 +100,7 @@ export function createRelay({
   const strangers = limiter(60, 600_000)
   const addresses = limiter(3000, 60_000)
   const links = limiter(1200, 60_000)
+  const mailQueries = limiter(30, 60_000)
   const fresh = once(2 * clockMs)
   const app = new Hono()
 
@@ -89,11 +113,11 @@ export function createRelay({
     }
   }
 
-  async function status(caller: Caller, confirmed: boolean) {
-    const state = await store.seen(caller, confirmed)
+  async function status(caller: Caller, call: Extract<LinkCall, { action: 'status' }>) {
+    const state = await store.seen(caller, call.confirmedEpoch === true)
     const { slug, products, rights, supplyCents, ...rest } = await store.status(
       caller,
-      shop?.offers() ?? [],
+      shop?.offers(call.catalogue ?? 1) ?? [],
     )
     return LinkStatus.parse({
       state,
@@ -124,22 +148,42 @@ export function createRelay({
   }
 
   async function run(caller: Caller, call: LinkCall) {
-    if (call.action === 'status') return status(caller, call.confirmedEpoch === true)
+    if (call.action === 'status') return status(caller, call)
     if (call.action === 'uses') return uses(caller)
+    if (call.action === 'question-sources') return shop ? shop.questionSources(caller, call.ai) : null
     if (call.action === 'rotate')
       return { state: await store.rotate(caller, keyHash(call.publicKey), call.publicKey) }
     if (call.action === 'leave') return { state: await store.leave(caller) }
-    if (call.action === 'mail-ready') return mail.offered(caller)
+    if (call.action === 'origin') return mail.origin(caller, call.origin, originSend)
+    if (call.action === 'mail-reports') return mail.reports(caller)
+    if (call.action === 'mail-consent' || call.action === 'mail-receipt') {
+      if (!mailQueries.count(caller.link)) return null
+      return call.action === 'mail-consent'
+        ? mail.consent(caller, call)
+        : mail.receipt(caller, call.event)
+    }
+    if (call.action === 'mail-kinds') return mail.kinds(caller)
+    if (call.action === 'mail-ready') return mail.offered(caller, call.templates)
+    if (call.action === 'mail-answer') return mail.answer(caller, call.receipt)
+    if (call.action === 'mail-send') return mail.submit(caller, call)
     if (call.action === 'mail') return mail.deliver(caller, call)
     if (call.action === 'tracking') return tracking ? tracking.run(caller, call.query) : null
     if (!shop) {
-      if (call.action === 'agent-models' || call.action === 'ranking') return null
+      if (
+        call.action === 'agent-models' ||
+        call.action === 'question-model' ||
+        call.action === 'ranking'
+      )
+        return null
       // A purchase started by a selling relay must be reconciled by that relay.
       // Never tell a retry that an earlier dispatch was refused.
       if ('operation' in call && (await store.sale(caller, call.operation))) return undefined
       return { state: 'refused', reason: 'blocked' }
     }
     switch (call.action) {
+      case 'question-model':
+        if ((await store.seen(caller, false)) !== 'active') throw new Denied()
+        return questionCatalog(await relayModels(db))
       case 'agent-models':
         if ((await store.seen(caller, false)) !== 'active') throw new Denied()
         return relayModels(db)
@@ -153,9 +197,9 @@ export function createRelay({
       case 'agent-turn':
         return shop.turn(caller, await store.seen(caller, false), call)
       case 'send':
-        return shop.send(caller, await store.seen(caller, false), call)
+        return reasoned(call, await shop.send(caller, await store.seen(caller, false), call))
       case 'fetch':
-        return shop.fetch(caller, call)
+        return reasoned(call, await shop.fetch(caller, call))
       case 'read':
         return shop.read(caller, call)
       case 'close':
@@ -191,6 +235,82 @@ export function createRelay({
     return c.json({ status: alive ? 'ok' : 'unavailable' }, alive ? 200 : 503)
   })
 
+  app.get('/v1/mail/reports', (c) => {
+    const { language, nonce } = reportHeaders(c)
+    return c.html(reportPage(language, nonce))
+  })
+  app.post('/v1/mail/reports', async (c) => {
+    const form = new URLSearchParams(await c.req.text())
+    const answer = form.get('answer')
+    const proof = form.get('proof') ?? ''
+    if (answer === 'preview') {
+      const { de, en } = mail.reportWords
+      const labels = await mail.preview(proof)
+      return labels ? c.json(labels) : c.text(de.expired + ' / ' + en.expired, 400)
+    }
+    const { language, nonce } = reportHeaders(c)
+    if (proof.startsWith('alert-')) {
+      if (answer !== 'alerts' || !(await mail.decide(proof, true)))
+        return c.html(answerPage(language, nonce, 'alertExpired'), 400)
+      return c.html(answerPage(language, nonce, 'alertAccepted'))
+    }
+    const yes = answer === 'yes'
+    if ((!yes && answer !== 'no') || !(await mail.decide(proof, yes)))
+      return c.html(answerPage(language, nonce, 'expired'), 400)
+    return c.html(answerPage(language, nonce, yes ? 'accepted' : 'declined'))
+  })
+
+  // Keep the proof in the fragment, out of request targets and proxy logs.
+  app.get(mail.blockPath, (c) => {
+    const nonce = randomUUID()
+    c.header('referrer-policy', 'no-referrer')
+    c.header(
+      'content-security-policy',
+      `default-src 'none'; script-src 'nonce-${nonce}'; form-action 'self'; frame-ancestors 'none'`,
+    )
+    return c.html(
+      html`<p>${mail.confirm}</p>
+        <form method="post">
+          <input type="hidden" name="proof" />
+          <button hidden name="confirm" value="answer">${mail.answerLabel}</button>
+          <button name="confirm" value="stopAlerts">${mail.stopAlerts}</button>
+          <button name="confirm" value="resumeAlerts">${mail.resumeAlerts}</button>
+          <button name="confirm" value="block">${mail.blockLabel}</button>
+          <button name="confirm" value="unblock">${mail.unblockLabel}</button>
+        </form>
+        <script nonce="${nonce}">
+          document.querySelector('input').value = location.hash.slice(1)
+          if (location.hash.split('.').length === 5)
+            document.querySelector('[value=answer]').hidden = false
+          history.replaceState(null, '', location.pathname)
+        </script>`,
+    )
+  })
+  app.post(mail.blockPath, async (c) => {
+    const form = new URLSearchParams(await c.req.text())
+    const action = form.get('confirm')
+    if (action === 'answer')
+      return (await mail.block(form.get('proof') ?? '', false, true))
+        ? c.text(mail.answered)
+        : c.text(mail.expired, 400)
+    if (action === 'stopAlerts' || action === 'resumeAlerts') {
+      const enable = action === 'resumeAlerts'
+      if (!(await mail.block(form.get('proof') ?? '', enable, false, true)))
+        return c.text(mail.expired, 400)
+      return c.text(enable ? mail.alertsResumed : mail.alertsStopped)
+    }
+    const resume = action === 'unblock'
+    if ((!resume && action !== 'block') || !(await mail.block(form.get('proof') ?? '', resume)))
+      return c.text(mail.expired, 400)
+    return c.text(resume ? mail.unblocked : mail.blocked)
+  })
+  app.post(mail.hookPath, async (c) => {
+    const valid = await mail.webhook(c.req.raw.headers, await c.req.text()).catch(() => null)
+    if (valid === null) return c.body(null, 503)
+    if (!valid) return c.json(refuse(c.req.header('x-real-ip')), 401)
+    return c.body(null, 200)
+  })
+
   // A link preview must never unsubscribe the payer.
   app.get(unsubscribePath + '/:token', (c) => {
     c.header('referrer-policy', 'no-referrer')
@@ -203,7 +323,13 @@ export function createRelay({
   })
   app.post(unsubscribePath + '/:token', async (c) => {
     const resume = c.req.query('resume') === '1'
-    if (!(await mail.preference(c.req.param('token') ?? '', resume))) return c.text(mail.expired)
+    const subscription = !resume && (await mail.stop(c.req.param('token') ?? ''))
+    if (subscription === 'alerts') return c.text(mail.alertsStopped)
+    if (subscription === 'reports') {
+      const { de, en } = mail.reportWords
+      return c.text(de.declined + ' / ' + en.declined)
+    }
+    if (!(await mail.preference(c.req.param('token') ?? '', resume))) return c.text(mail.expired, 400)
     if (resume) return c.text(mail.resumed)
     c.header('referrer-policy', 'no-referrer')
     c.header('content-security-policy', "default-src 'none'; form-action 'self'; frame-ancestors 'none'")

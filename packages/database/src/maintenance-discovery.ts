@@ -20,8 +20,10 @@ export async function pendingDiscovery(db: Client) {
 // enters the handoff. The local operator meter can settle before the receipt.
 async function discoveryBooks(db: Client) {
   const available = await db.query<{
+    questions: boolean
     archived: boolean
-  }>(`SELECT to_regclass('billing.discovery_proofs') IS NOT NULL AS archived
+  }>(`SELECT to_regproc('billing.discovery_question_proof') IS NOT NULL AS questions,
+    to_regclass('billing.discovery_proofs') IS NOT NULL AS archived
     WHERE to_regclass('data.discovery_send') IS NOT NULL`)
   if (!available.rowCount) return
   const archived = available.rows[0]!.archived
@@ -32,7 +34,11 @@ async function discoveryBooks(db: Client) {
     ? 'billing.discovery_proofs'
     : `(SELECT s.task_id,s.step,s.part,s.cost_eur,false AS operator_only,
       to_jsonb(s)->'receipt' AS receipt FROM data.discovery_send s)`
-  return { archived, from: `${orders} d JOIN ${lines} s ON s.task_id=d.id` }
+  return {
+    archived,
+    questions: available.rows[0]!.questions,
+    from: `${orders} d JOIN ${lines} s ON s.task_id=d.id`,
+  }
 }
 
 export async function discoveryUnverified(db: Client) {
@@ -44,7 +50,8 @@ export async function discoveryUnverified(db: Client) {
       count(*) FILTER(WHERE s.cost_eur IS NULL)::int AS "unknownCost"
     FROM ${books.from}
     WHERE d.finished_at IS NOT NULL AND d.held_cents=0
-      AND (s.cost_eur IS NULL OR s.receipt->>'hash' IS NULL OR s.receipt->>'usd' IS NULL)`)
+      AND (s.cost_eur IS NULL OR s.receipt->>'hash' IS NULL OR s.receipt->>'usd' IS NULL)
+      ${books.questions ? 'AND NOT billing.discovery_question_proof(s)' : ''}`)
   const gaps = result.rows[0]!
   return gaps.withCost || gaps.zeroCost || gaps.unknownCost ? gaps : undefined
 }

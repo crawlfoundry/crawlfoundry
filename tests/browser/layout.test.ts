@@ -10,6 +10,8 @@ import { policy, startAudit } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { local } from '../../tools/local.ts'
 import { standard } from '../setup.ts'
+import { switchLanguage, switchTheme } from './language.ts'
+import { back } from './shell.ts'
 
 await test('live layout, navigation, blocked-job return, keyboard, themes and translations', async (suite) => {
   await using demo = await local({ web: true, worker: false })
@@ -79,7 +81,7 @@ await test('live layout, navigation, blocked-job return, keyboard, themes and tr
           await page.getByRole('heading', { name: /^Prüflauf · / }).waitFor()
           await page.getByText('Die Berechtigung oder Zuordnung hat sich geändert.').waitFor()
           await verifyLayout(page, 'Run ' + width)
-          await click('Zurück zu den Aufträgen')
+          await back(page, 'Alle Aufträge')
           assert.equal(await page.getByRole('combobox', { name: 'Status' }).inputValue(), 'blocked')
           assert.equal(await page.getByRole('searchbox').inputValue(), 'garten')
           await nav('Dashboard')
@@ -90,7 +92,12 @@ await test('live layout, navigation, blocked-job return, keyboard, themes and tr
           await page.getByRole('button', { name: longDomain, exact: true }).first().click()
           await page.getByRole('heading', { name: 'Übersicht' }).waitFor()
           await verifyLayout(page, 'Overview ' + width)
-          await click('Organisation und Website wechseln')
+          // Without the side bar the switch waits in the menu.
+          if (width < 1024) await page.locator('.bottom').getByRole('button', { name: 'Mehr' }).click()
+          await page
+            .getByRole('button', { name: 'Organisation und Website wechseln', exact: true })
+            .filter({ visible: true })
+            .click()
           await page.getByRole('dialog').getByRole('searchbox').fill('garten')
           await page
             .getByRole('dialog')
@@ -131,7 +138,7 @@ await test('live layout, navigation, blocked-job return, keyboard, themes and tr
           await click('Erneut versuchen')
           await page.getByRole('heading', { name: /^Prüflauf · / }).waitFor()
           await page.getByText('Die Berechtigung oder Zuordnung hat sich geändert.').waitFor()
-          await click('Zurück zu den Aufträgen')
+          await back(page, 'Alle Aufträge')
           await page.getByRole('heading', { name: 'Alle Aufträge', exact: true }).waitFor()
           assert.equal(await page.getByRole('combobox', { name: 'Status' }).inputValue(), 'blocked')
           assert.equal(await page.getByRole('searchbox').inputValue(), 'garten')
@@ -150,8 +157,8 @@ await test('live layout, navigation, blocked-job return, keyboard, themes and tr
         await page.keyboard.press('Escape')
         await reportDialog.waitFor({ state: 'detached' })
         if (engine === chromium) await accessibility(page)
-        await click('Dunkle Darstellung')
-        await click('Sprache wechseln · EN')
+        await switchTheme(page, 'dark')
+        await switchLanguage(page, 'EN')
         await page.locator('html[lang=en]').waitFor({ state: 'attached' })
         await button('Websites').waitFor()
         assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
@@ -167,6 +174,18 @@ await test('live layout, navigation, blocked-job return, keyboard, themes and tr
         })
         await page.screenshot({ path: '.agent-work/staging/browser/zoom-' + engine.name() + '.png' })
         await verifyLayout(page, '200 percent layout zoom')
+        // The account keeps the choice, so the next browser needs German again.
+        await page.evaluate(() => {
+          document.documentElement.style.zoom = ''
+        })
+        await switchLanguage(page, 'DE')
+        const saved = page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/api/v1/account') &&
+            !!response.request().postData()?.includes('"light"'),
+        )
+        await switchTheme(page, 'light')
+        await saved
         assert.deepEqual(issues, [])
       } finally {
         await browser.close()

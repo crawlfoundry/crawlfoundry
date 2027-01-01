@@ -4,6 +4,8 @@ import { test } from 'node:test'
 import type { Cents, OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   CreateScheduleInput,
+  AuditScopeConfig,
+  scheduledCrawl,
   NotificationRuleInput,
   ScheduleRhythm,
   ScheduleScope,
@@ -18,6 +20,49 @@ import {
   upcomingRuns,
   zonedParts,
 } from '@crawlfoundry/core/automation-schedule'
+
+await test('scheduled audits keep the website crawler contract without broadening a bad plan', () => {
+  const job = (fields: object) =>
+    scheduledCrawl(AuditScopeConfig.parse({ kind: 'audit', maxPages: 3, ...fields }))
+  assert.deepEqual(job({ include: ['/shop'], exclude: ['/shop/old'] }), {
+    mode: 'http',
+    pageLimit: 3,
+    assets: true,
+    sitemap: true,
+    scope: { include: ['/shop'], exclude: ['/shop/old'] },
+  })
+  assert.deepEqual(job({ mode: 'sitemap', assets: false, render: false, include: ['/shop'] }), {
+    mode: 'http',
+    pageLimit: 3,
+    crawl: 'sitemap',
+    rendering: 'off',
+    scope: { include: ['/shop'] },
+  })
+  assert.deepEqual(job({ mode: 'list', urls: ['/a/', '/b'] }), {
+    mode: 'http',
+    pageLimit: 3,
+    assets: true,
+    crawl: 'list',
+    urls: ['/a/', '/b'],
+  })
+  for (const bad of [
+    { mode: 'sample' },
+    { mode: 'render' },
+    { render: true },
+    { sitemap: false },
+    { mode: 'list' },
+    { mode: 'list', urls: ['/a', '/a'] },
+    { mode: 'list', urls: ['https://elsewhere.example/a'] },
+    { mode: 'list', urls: ['/a', '/b'], maxPages: 1 },
+    { mode: 'list', urls: ['/a'], include: ['/a'] },
+    { mode: 'sitemap', urls: ['/a'] },
+    { urls: ['/a'] },
+    { include: [] },
+    { exclude: ['/private'] },
+    { include: ['/shop'], maxPages: 1 },
+  ])
+    assert.equal(job(bad), null, JSON.stringify(bad))
+})
 
 const ws1 = '11111111-1111-4111-8111-111111111111' as WorkspaceId
 const ws2 = '22222222-2222-4222-8222-222222222222' as WorkspaceId

@@ -1,174 +1,47 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import {
   Badge,
   Brand,
   Button,
   Dialog,
-  Field,
-  Icon,
   PagePeriod,
+  PageTrail,
   SiteMark,
   Select,
+  Titled,
 } from '@crawlfoundry/ui'
 import type { SymbolName } from '@crawlfoundry/ui'
 import {
-  groups,
   usePage,
   useSessionPage,
   jobCount,
   isBlocked,
-  optionalPages,
   pageTitles,
   jobsArea,
   type Route,
 } from './context.ts'
-import { Appearance } from './appearance.tsx'
-import { api } from './api.ts'
+import { AccountMenu } from './account-menu.tsx'
 import { useSitePeriod } from './period-header.tsx'
 import { HeaderBalance } from './header-balance.tsx'
 import { NotificationBell } from './notifications.tsx'
 import { Guide } from './help.tsx'
 import { Report, ReportButton } from './support.tsx'
 import { NewOrganizationDialog } from './new-organization.tsx'
-import { administered, SiteDialog } from './new-site.tsx'
-import { operatorEntry } from './operator-places.ts'
+import { SiteDialog } from './new-site.tsx'
 import { organizationLabel, organizationPlace } from './organization-places.ts'
-import { useOrganizationViews } from './organization-views.ts'
+import { onOrganization, usePagePath } from './page-path.ts'
+import { useAi } from './ai-display.ts'
+import { useReturnWithout } from './ai-return.ts'
+import { SearchField } from './search-field.tsx'
+import { refused } from './api-response.ts'
+import { chatTierQuery } from './chat-state.ts'
+import { DockHits } from './dock-hits.tsx'
+import { DockContext, SideDock, useDock } from './side-dock.tsx'
+import { areaOpen, siteAreas, toolsOpen } from './site-areas.ts'
+import { Switcher, type Creation } from './site-switcher.tsx'
 
-type Overlay = 'report' | 'guide' | 'switcher' | 'account' | 'menu'
-// Dialogs that bring their own frame (new-site.tsx, new-organization.tsx).
-type Creation = 'site' | 'organization'
-function Switcher({ close, create }: { close: () => void; create: (kind: Creation) => void }) {
-  const { t, data, site, openSite, go, href } = usePage()
-  const [q, setQ] = useState('')
-  const search = q.trim().toLocaleLowerCase()
-  const { clientOf } = useOrganizationViews()
-  const managed = administered({ data })
-  const hits = data.sites.filter((s) =>
-    [s.domain, s.displayName, s.organization, clientOf.get(s.workspaceId)?.name].some((v) =>
-      v?.toLocaleLowerCase().includes(search),
-    ),
-  )
-  const recent = (sessionStorage.getItem('cf.site.' + data.identity.subject + '.recent') ?? '')
-    .split(',')
-    .flatMap((id) => hits.filter((s) => s.workspaceId === id))
-  const organizations = data.directory
-    ? data.directory.organizations
-        .filter((o) => o.scope !== 'none' || o.billing)
-        .map((o) => ({
-          name: o.name,
-          org: o.organizationId,
-          sites: data.sites.filter((s) => s.organizationId === o.organizationId),
-        }))
-    : groups(data.sites)
-  const [expanded, toggle] = useState<string[]>([site.organizationId])
-  function row(s: typeof site, details: boolean) {
-    const sub = [clientOf.get(s.workspaceId)?.name, details ? s.organization : undefined]
-      .filter(Boolean)
-      .join(' · ')
-    return (
-      <Button
-        key={s.workspaceId}
-        variant="row"
-        className="site-option"
-        active={s.workspaceId === site.workspaceId}
-        href={href('/uebersicht', { site: s.workspaceId })}
-        onClick={() => {
-          close()
-          openSite(s)
-        }}
-      >
-        <SiteMark domain={s.domain} />
-        <span className="truncate">
-          {s.domain} {sub && <small className="sub">{sub}</small>}
-        </span>
-        {s.workspaceId === site.workspaceId && <Icon name="check" />}
-      </Button>
-    )
-  }
-  return (
-    <div className="site-picker stack compact">
-      <Field label={t('searchSites')} value={q} change={setQ} />
-      <div className="site-options">
-        {search ? (
-          hits.length ? (
-            hits.map((s) => row(s, true))
-          ) : (
-            <p>{t('noHits')}</p>
-          )
-        ) : (
-          <>
-            {recent.length > 0 && (
-              <>
-                <div className="nav-label">{t('orgRecentlyUsed')}</div>
-                {recent.map((s) => row(s, true))}
-              </>
-            )}
-            <div className="nav-label">{t('orgSelect')}</div>
-            {organizations.map((o) => {
-              const open = expanded.includes(o.org)
-              return (
-                <div key={o.org}>
-                  <div className="group-switch">
-                    <Button
-                      variant="row"
-                      icon="org"
-                      href={href(data.directory ? '/dashboard' : '/organisation', { org: o.org })}
-                      onClick={() => {
-                        close()
-                        go(data.directory ? '/dashboard' : '/organisation', { org: o.org })
-                      }}
-                    >
-                      <span className="truncate">{o.name}</span>
-                      <small className="sub">{o.sites.length}</small>
-                    </Button>
-                    {o.sites.length > 0 && (
-                      <Button
-                        variant="ghost"
-                        aria-expanded={open}
-                        aria-label={t('orgSwitchButton', { name: o.name })}
-                        icon={open ? 'expand' : 'next'}
-                        onClick={() =>
-                          toggle(open ? expanded.filter((id) => id !== o.org) : [...expanded, o.org])
-                        }
-                      />
-                    )}
-                  </div>
-                  {open && <div className="group-sites">{o.sites.map((s) => row(s, false))}</div>}
-                </div>
-              )
-            })}
-          </>
-        )}
-      </div>
-      {(managed.length > 0 || data.directory?.canCreate) && (
-        <div className="site-picker-add">
-          {managed.length > 0 && (
-            <Button variant="row" icon="plus" onClick={() => create('site')}>
-              <span className="truncate">
-                {t('addSite')}
-                <small className="sub">{t('orgAddSiteWhen')}</small>
-              </span>
-            </Button>
-          )}
-          {data.directory?.canCreate && (
-            <Button variant="row" icon="org" onClick={() => create('organization')}>
-              <span className="truncate">
-                {t(managed.length ? 'orgNewFurther' : 'orgNewOwn')}
-                <small className="sub">{t(managed.length ? 'orgNewWhen' : 'orgNewOwnWhen')}</small>
-              </span>
-            </Button>
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
-function onOrganization(path: Route) {
-  return (
-    path === '/organisation' || path === '/org' || (path.startsWith('/org/') && path !== '/org/kunden')
-  )
-}
+type Overlay = 'report' | 'guide' | 'switcher' | 'menu'
 // Clients open from the dashboard, a new organization opens over it.
 function onDashboard(path: Route) {
   return path === '/dashboard' || path === '/org/kunden' || path === '/organisation/neu'
@@ -176,41 +49,6 @@ function onDashboard(path: Route) {
 // Settings of operator, organization, website and account open in one place.
 function onSettings(path: Route) {
   return ['/betreiber', '/einstellungen', '/org/einstellungen', '/konto'].includes(path)
-}
-// The operator's pages belong to no website: Dashboard, Operator, the page, and one below it.
-function OperatorTrail() {
-  const { t, go, href, search } = useSessionPage()
-  const { section, label } = operatorEntry(search.s)
-  const deeper = search.s === 'connect' || (section === 'users' && !!search.entry)
-  return (
-    <>
-      <Button variant="link" href={href('/dashboard')} onClick={() => go('/dashboard')}>
-        {t('dashboard')}
-      </Button>
-      <Icon name="next" />
-      <Button variant="link" href={href('/betreiber')} onClick={() => go('/betreiber')}>
-        {t('adArea')}
-      </Button>
-      <Icon name="next" />
-      {deeper ? (
-        <Button
-          variant="link"
-          href={href('/betreiber', { s: section })}
-          onClick={() => go('/betreiber', { s: section })}
-        >
-          {t(label)}
-        </Button>
-      ) : (
-        <strong>{t(label)}</strong>
-      )}
-      {search.s === 'connect' && (
-        <>
-          <Icon name="next" />
-          <strong>{t('cnTitle')}</strong>
-        </>
-      )}
-    </>
-  )
 }
 function Navigation({ show, close }: { show: (name: Overlay) => void; close: () => void }) {
   const { t, site, go, path, search, openSite, data, href } = usePage()
@@ -234,8 +72,7 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
     else openSite(site, target)
   }
   function item(target: Route, icon: SymbolName) {
-    const feature = optionalPages[target]
-    if (feature && !site.modules?.includes(feature)) return null
+    if (!areaOpen(site, target)) return null
     return (
       <Button
         key={target}
@@ -247,7 +84,7 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
         }
         active={
           path === target ||
-          (target === '/ki/tracking' && (path === '/ki/prompts' || path === '/ki/zitate')) ||
+          (target === '/ki/tracking' && ['/ki/prompts', '/ki/zitate'].includes(path)) ||
           (target === '/datenbank' && path === '/keyword') ||
           (target === '/keywords' && path === '/ergebnisse') ||
           (target === '/audit' && path === '/lauf')
@@ -326,11 +163,7 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
         >
           {t('allJobs')}
         </Button>
-        {(keywords ||
-          site.modules?.includes('visibility') ||
-          site.modules?.includes('backlinks') ||
-          !!data.directory?.tools?.length) &&
-          item('/tools', 'tools')}
+        {toolsOpen({ site, data }) && item('/tools', 'tools')}
       </div>
       <div className="nav-section nav-context">
         <Button
@@ -398,22 +231,13 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
         {(keywords || site.modules?.includes('backlinks') || site.modules?.includes('competition')) && (
           <div className="nav-label">{t('researchGroup')}</div>
         )}
-        {item('/domain', 'dashboard')}
-        {item('/keywords', 'search')}
-        {item('/datenbank', 'bookmark')}
-        {item('/domains', 'globe')}
-        {item('/backlinks', 'link')}
+        {siteAreas.researchGroup.map(([target, icon]) => item(target, icon))}
         {(keywords || site.modules?.includes('visibility')) && (
           <div className="nav-label">{t('monitoringGroup')}</div>
         )}
-        {item('/rankings', 'trend')}
-        {item('/gebiet', 'target')}
-        {item('/ki/tracking', 'target')}
+        {siteAreas.monitoringGroup.map(([target, icon]) => item(target, icon))}
         <div className="nav-label">{t('siteGroup')}</div>
-        {item('/audit', 'audit')}
-        {item('/content', 'pages')}
-        {item('/berichte', 'chart')}
-        {item('/wissen', 'book')}
+        {siteAreas.siteGroup.map(([target, icon]) => item(target, icon))}
       </div>
       <div className="nav-section nav-bottom">
         <Button
@@ -425,6 +249,19 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
           onClick={() => link('settings')}
         >
           {t('settings')}
+        </Button>
+        {/* The top bar of a small screen has no room for these two. */}
+        <Button
+          variant="row"
+          className="mobile"
+          icon="help"
+          data-help="guide"
+          onClick={() => show('guide')}
+        >
+          {t('help')}
+        </Button>
+        <Button variant="row" className="mobile" icon="bug" onClick={() => show('report')}>
+          {t('report')}
         </Button>
       </div>
     </nav>
@@ -443,12 +280,6 @@ function OverlayContent({
   create: (kind: Creation) => void
   sent: () => void
 }) {
-  const page = usePage()
-  const { t, data, feed } = page
-  const organization = data.directory?.organizations.find(
-    (o) => o.organizationId === page.site.organizationId,
-  )
-  const place = data.directory ? organizationPlace(organization) : '/organisation'
   switch (name) {
     case 'menu':
       return <Navigation show={show} close={close} />
@@ -458,71 +289,12 @@ function OverlayContent({
       return <Guide close={close} />
     case 'report':
       return <Report close={close} sent={sent} />
-    case 'account':
-      return (
-        <div className="stack">
-          <strong>{data.identity.name}</strong>
-          <div className="stack compact">
-            <Button
-              icon="user"
-              variant="row"
-              href={page.href('/konto')}
-              onClick={() => {
-                close()
-                page.go('/konto')
-              }}
-            >
-              {t('account')}
-            </Button>
-            <Button
-              icon="org"
-              variant="row"
-              href={page.href(place, { org: page.site.organizationId })}
-              onClick={() => {
-                close()
-                page.go(place, { org: page.site.organizationId })
-              }}
-            >
-              {data.directory ? organizationLabel(organization, t) : t('organization')}
-            </Button>
-            {data.directory?.operator && (
-              <Button
-                icon="monitor"
-                variant="row"
-                className="admin-entry"
-                aria-label={t('adArea')}
-                href={page.href('/betreiber')}
-                onClick={() => {
-                  close()
-                  page.go('/betreiber')
-                }}
-              >
-                <span>
-                  {t('adArea')}
-                  <small className="sub">{t('adAreaWhat')}</small>
-                </span>
-              </Button>
-            )}
-          </div>
-          <div className="actions">
-            <Appearance {...page} />
-          </div>
-          <Button
-            icon="logout"
-            onClick={() => {
-              api.logout(data.identity.session).then(feed.restart).catch(feed.fail)
-            }}
-          >
-            {t('signOut')}
-          </Button>
-        </div>
-      )
   }
 }
 
 export function AccountLayout({ children }: { children: ReactNode }) {
   const page = useSessionPage()
-  const { t, go, data, feed, href } = page
+  const { t, go, data, href } = page
   const groups = data.directory?.organizations.filter((o) => o.scope !== 'none' || o.billing) ?? []
   const current = page.search.org
     ? groups.find((o) => o.organizationId === page.search.org)
@@ -531,102 +303,77 @@ export function AccountLayout({ children }: { children: ReactNode }) {
       : undefined
   return (
     <div className={'shell session-shell' + (page.path === '/tools' ? ' tools-shell' : '')}>
-      <div className="body">
-        <header className="top">
-          <Brand home={() => go('/dashboard')} href={href('/dashboard')} />
-          <div className="utilities">
-            {groups.length > 1 ? (
-              <Select
-                label={t('orgSelect')}
-                value={
-                  page.path.startsWith('/org')
-                    ? (page.search.org ?? groups[0]?.organizationId ?? '')
-                    : ''
-                }
-                options={[
-                  { value: '', label: t('orgSelect') },
-                  ...groups.map((o) => ({ value: o.organizationId, label: o.name })),
-                ]}
-                change={(org) => {
-                  const chosen = groups.find((o) => o.organizationId === org)
-                  if (chosen) go(organizationPlace(chosen), { org })
-                }}
-              />
-            ) : (
-              groups.map((o) => (
+      <Titled>
+        <div className="body">
+          <header className="top">
+            <Brand home={() => go('/dashboard')} href={href('/dashboard')} />
+            <PageTrail {...usePagePath()} />
+            <div className="utilities">
+              {groups.length > 1 ? (
+                <Select
+                  label={t('orgSelect')}
+                  value={
+                    page.path.startsWith('/org')
+                      ? (page.search.org ?? groups[0]?.organizationId ?? '')
+                      : ''
+                  }
+                  options={[
+                    { value: '', label: t('orgSelect') },
+                    ...groups.map((o) => ({ value: o.organizationId, label: o.name })),
+                  ]}
+                  change={(org) => {
+                    const chosen = groups.find((o) => o.organizationId === org)
+                    if (chosen) go(organizationPlace(chosen), { org })
+                  }}
+                />
+              ) : (
+                groups.map((o) => (
+                  <Button
+                    key={o.organizationId}
+                    variant="ghost"
+                    icon="org"
+                    title={o.name}
+                    href={href(organizationPlace(o), { org: o.organizationId })}
+                    onClick={() => go(organizationPlace(o), { org: o.organizationId })}
+                  >
+                    <span className="top-label truncate">{o.name}</span>
+                  </Button>
+                ))
+              )}
+              {current?.billing && current.level !== 'customer' && <HeaderBalance org={current} />}
+              {data.directory?.tools?.length ? (
                 <Button
-                  key={o.organizationId}
-                  variant="link"
-                  href={href(organizationPlace(o), { org: o.organizationId })}
-                  onClick={() => go(organizationPlace(o), { org: o.organizationId })}
+                  variant="ghost"
+                  icon="tools"
+                  aria-label={t('tools')}
+                  title={t('tools')}
+                  href={href('/tools')}
+                  onClick={() => go('/tools')}
                 >
-                  <span className="truncate">{o.name}</span>
+                  <span className="top-label">{t('tools')}</span>
                 </Button>
-              ))
-            )}
-            {current?.billing && current.level !== 'customer' && <HeaderBalance org={current} />}
-            {data.directory?.tools?.length ? (
-              <Button
-                variant="ghost"
-                icon="tools"
-                aria-label={t('tools')}
-                title={t('tools')}
-                href={href('/tools')}
-                onClick={() => go('/tools')}
-              >
-                <span className="top-label">{t('tools')}</span>
-              </Button>
-            ) : null}
-            {(data.sites.length > 0 || page.path !== '/dashboard') && (
-              <Button
-                variant="ghost"
-                icon="dashboard"
-                aria-label={t('dashboard')}
-                title={t('dashboard')}
-                href={href('/dashboard')}
-                onClick={() => go('/dashboard')}
-              >
-                <span className="top-label">{t('dashboard')}</span>
-              </Button>
-            )}
-            {data.directory?.operator && (
-              <Button
-                variant="ghost"
-                icon="monitor"
-                aria-label={t('adArea')}
-                title={t('adArea')}
-                href={href('/betreiber')}
-                onClick={() => go('/betreiber')}
-              >
-                <span className="top-label">{t('adArea')}</span>
-              </Button>
-            )}
-            <NotificationBell />
-            <Button
-              variant="ghost"
-              icon="user"
-              aria-label={t('account')}
-              href={href('/konto')}
-              onClick={() => go('/konto')}
-            />
-            {/* The account page has these three as well, a phone leaves them there. */}
-            <span className="top-session">
-              <Appearance {...page} />
-              <Button
-                icon="logout"
-                variant="ghost"
-                aria-label={t('signOut')}
-                onClick={() => {
-                  api.logout(data.identity.session).then(feed.restart).catch(feed.fail)
-                }}
-              />
-            </span>
-          </div>
-        </header>
-        <main id="main" tabIndex={-1}>
-          {children}
-        </main>
-      </div>
+              ) : null}
+              {data.directory?.operator && (
+                <Button
+                  variant="ghost"
+                  icon="monitor"
+                  aria-label={t('adArea')}
+                  title={t('adArea')}
+                  href={href('/betreiber')}
+                  onClick={() => go('/betreiber')}
+                >
+                  <span className="top-label">{t('adArea')}</span>
+                </Button>
+              )}
+              <NotificationBell />
+              <AccountMenu />
+            </div>
+          </header>
+          <main id="main" tabIndex={-1}>
+            {children}
+          </main>
+        </div>
+      </Titled>
       {page.path === '/organisation/neu' && (
         <NewOrganizationDialog close={() => go('/dashboard', {}, true)} />
       )}
@@ -634,12 +381,37 @@ export function AccountLayout({ children }: { children: ReactNode }) {
   )
 }
 
+const ChatDock = lazy(() => import('./chat-dock.tsx').then((m) => ({ default: m.ChatDock })))
+const ChatOffDock = lazy(() => import('./chat-off.tsx').then((m) => ({ default: m.ChatOffDock })))
+
 export function Layout({ children }: { children: ReactNode }) {
   const page = usePage()
   const { t, go, site, openSite, path, search, connected, demo, data, href } = page
+  const place = usePagePath()
   const siteHref = (target: Route = '/uebersicht') => href(target, { site: site.workspaceId })
   const [overlay, setOverlay] = useState<Overlay>()
-  const [collapsed, setCollapsed] = useState(false)
+  // The title of the page took the room of the search beside an open bar.
+  const [short, shorten] = useState(false)
+  const { session, subject } = data.identity
+  const ai = useAi()
+  useReturnWithout(ai)
+  const chat = useQuery({ ...chatTierQuery(session, site), enabled: ai })
+  const asks = ai && !refused(chat.error) && !!chat.data?.length
+  const known = !ai || !chat.isPending
+  const off = ai && !asks && known
+  const dock = useDock(subject, path === '/chat' ? false : known ? asks : undefined, off)
+  const { view } = dock
+  const chatFrame = <SideDock dock={dock} title={t('chatTitle')} note={site.domain} />
+  const ask = (question: string) => {
+    // The page of the conversations has a field of its own for a new one.
+    if (asks && !question && path === '/chat') go('/chat', { site: site.workspaceId })
+    else
+      dock.open({
+        kind: 'chat',
+        ...(question ? { question } : { write: true }),
+        ...(!asks && { offered: true }),
+      })
+  }
   const period = useSitePeriod()
   const [creation, setCreation] = useState<Creation>()
   const close = () => setOverlay(undefined)
@@ -649,15 +421,6 @@ export function Layout({ children }: { children: ReactNode }) {
     setCreation(undefined)
     if (path === '/organisation/neu') go('/dashboard', {}, true)
   }
-  const { clientOf, views } = useOrganizationViews(site.organizationId)
-  // The way back: dashboard, client, website.
-  const client =
-    path === '/org/kunden'
-      ? views.flatMap((view) => view.customers).find((c) => c.id === search.kunde)
-      : onDashboard(path) || onOrganization(path)
-        ? undefined
-        : clientOf.get(site.workspaceId)
-  const clientAddress = { org: site.organizationId, kunde: client?.id }
   // A short confirmation after a problem report left the closed dialog.
   const [reported, setReported] = useState(false)
   useEffect(() => {
@@ -666,19 +429,12 @@ export function Layout({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer)
   }, [reported])
   const dash = path === '/dashboard' || path === '/organisation/neu'
-  const current = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
-  const showNav = () => {
-    if (window.matchMedia('(max-width: 1023px)').matches) setOverlay('menu')
-    else setCollapsed(!collapsed)
-  }
-  const initial = data.identity.name
-    .split(' ')
-    .map((part) => part[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase()
+  const selected = path === '/dashboard' || path === '/tools' ? search.org : undefined
+  const current = data.directory?.organizations.find(
+    (o) => o.organizationId === (selected ?? site.organizationId),
+  )
   return (
-    <div className={'shell ' + (collapsed ? 'collapsed' : '')}>
+    <div className={'shell ' + dock.fold}>
       <Button className="skip" onClick={() => document.getElementById('main')?.focus()}>
         {t('skipToContent')}
       </Button>
@@ -686,132 +442,87 @@ export function Layout({ children }: { children: ReactNode }) {
         <Brand home={() => go('/dashboard')} href={href('/dashboard')} />
         <Navigation show={setOverlay} close={close} />
       </aside>
-      <div className="body">
-        <header className="top">
-          <Button
-            variant="ghost"
-            icon="panel"
-            aria-label={t(collapsed ? 'showNavigation' : 'hideNavigation')}
-            className="desktop"
-            onClick={showNav}
-          />
-          <Button
-            variant="ghost"
-            icon="menu"
-            aria-label={t('menu')}
-            className="mobile"
-            onClick={showNav}
-          />
-          <div className="breadcrumb desktop">
-            {path === '/konto' ? (
-              t(pageTitles[path])
-            ) : path === '/betreiber' ? (
-              <OperatorTrail />
-            ) : path === '/tools' ? (
-              t('tools')
-            ) : dash ? (
-              t(jobsArea(search.ansicht) ? 'allJobs' : 'dashboard')
-            ) : (
-              <>
-                <Button variant="link" href={href('/dashboard')} onClick={() => go('/dashboard')}>
-                  {t('dashboard')}
-                </Button>
-                {client && (
-                  <>
-                    <Icon name="next" />
-                    {path === '/org/kunden' ? (
-                      <strong className="truncate">{client.name}</strong>
-                    ) : (
-                      <Button
-                        variant="link"
-                        href={href('/org/kunden', clientAddress)}
-                        onClick={() => go('/org/kunden', clientAddress)}
-                      >
-                        <span className="truncate">{client.name}</span>
-                      </Button>
-                    )}
-                  </>
+      <Titled>
+        <div className="frame" inert={dock.place === 'full'}>
+          <div className="body">
+            <header className="top">
+              <Button
+                variant="ghost"
+                icon="panel"
+                aria-label={t(dock.folded ? 'showNavigation' : 'hideNavigation')}
+                className="desktop"
+                onClick={dock.toggleNavigation}
+              />
+              <PageTrail {...place} given={shorten} />
+              <div className="utilities">
+                <div className="desktop">
+                  {demo && (
+                    <Badge tone="blue" icon="monitor">
+                      {t('demo')}
+                    </Badge>
+                  )}
+                </div>
+                {current?.billing && current.level !== 'customer' && (
+                  <HeaderBalance org={current} showName={dash || path === '/tools'} />
                 )}
-                {onOrganization(path) && (
-                  <>
-                    <Icon name="next" />
-                    <strong className="truncate">{site.organization}</strong>
-                  </>
+                {/* Another page starts with an empty field. */}
+                <SearchField
+                  key={site.workspaceId + path}
+                  short={short}
+                  all={(text) => dock.open({ kind: 'hits', text })}
+                  asks={known ? asks : undefined}
+                  ask={ask}
+                />
+                <NotificationBell />
+                <Button
+                  className="desktop"
+                  variant="ghost"
+                  icon="help"
+                  data-help="guide"
+                  aria-label={t('help')}
+                  title={t('help')}
+                  onClick={() => setOverlay('guide')}
+                />
+                <ReportButton open={() => setOverlay('report')} />
+                <AccountMenu />
+              </div>
+            </header>
+            <div className="page-scroll">
+              <main id="main" tabIndex={-1}>
+                {!connected && (
+                  <div className="connection" role="status">
+                    <Badge tone="amber" icon="offline">
+                      {t('offline')}
+                    </Badge>
+                  </div>
                 )}
-                {!onOrganization(path) && path !== '/org/kunden' && (
-                  <>
-                    <Icon name="next" />
-                    <Button variant="link" href={siteHref()} onClick={() => openSite(site)}>
-                      <strong className="truncate">{site.domain}</strong>
-                    </Button>
-                  </>
-                )}
-              </>
-            )}
-          </div>
-          <Button
-            variant="ghost"
-            className="mobile site-title"
-            title={site.domain}
-            href={siteHref()}
-            onClick={() => openSite(site)}
-          >
-            <strong className="truncate">{site.domain}</strong>
-            {demo && <small className="mobile-demo">{t('demo')}</small>}
-          </Button>
-          <Button
-            className="mobile"
-            variant="ghost"
-            aria-label={t('switcher')}
-            title={t('switcher')}
-            icon="switch"
-            onClick={() => setOverlay('switcher')}
-          />
-          <div className="utilities">
-            <div className="desktop">
-              {demo && (
-                <Badge tone="blue" icon="monitor">
-                  {t('demo')}
-                </Badge>
-              )}
+                <DockContext value={dock}>
+                  <PagePeriod period={period}>{children}</PagePeriod>
+                </DockContext>
+              </main>
             </div>
-            {current?.billing && current.level !== 'customer' && (
-              <HeaderBalance org={current} showName={dash || path === '/tools'} />
-            )}
-            <NotificationBell />
-            <Button
-              variant="ghost"
-              icon="help"
-              data-help="guide"
-              aria-label={t('help')}
-              onClick={() => setOverlay('guide')}
-            >
-              <span className="large">{t('help')}</span>
-            </Button>
-            <ReportButton open={() => setOverlay('report')} />
-            <Appearance {...page} />
-            <Button
-              className="avatar"
-              variant="ghost"
-              aria-label={t('account') + ' · ' + initial}
-              onClick={() => setOverlay('account')}
-            >
-              {initial}
-            </Button>
           </div>
-        </header>
-        <main id="main" tabIndex={-1}>
-          {!connected && (
-            <div className="connection" role="status">
-              <Badge tone="amber" icon="offline">
-                {t('offline')}
-              </Badge>
-            </div>
-          )}
-          <PagePeriod period={period}>{children}</PagePeriod>
-        </main>
-      </div>
-      <nav className="mobile bottom" aria-label={t('menu')}>
+        </div>
+      </Titled>
+      {view?.kind === 'hits' && <DockHits key={site.workspaceId} dock={dock} text={view.text} />}
+      {view?.kind === 'chat' &&
+        (off ? (
+          <Suspense fallback={chatFrame}>
+            <ChatOffDock key={site.workspaceId} dock={dock} question={dock.question} chat={chat} />
+          </Suspense>
+        ) : chat.data ? (
+          <Suspense fallback={chatFrame}>
+            <ChatDock
+              key={site.workspaceId + site.accessRevision}
+              dock={dock}
+              question={dock.question}
+              tiers={chat.data}
+            />
+          </Suspense>
+        ) : (
+          chatFrame
+        ))}
+      <nav className="mobile bottom" aria-label={t('menu')} inert={dock.place === 'full'}>
         <Button
           variant="ghost"
           icon="dashboard"

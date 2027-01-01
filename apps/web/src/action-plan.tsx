@@ -1,124 +1,33 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { Lane } from '@crawlfoundry/contracts/agents'
-import type { DataWorkPackage } from '@crawlfoundry/contracts/evidence'
-import {
-  taskLane,
-  taskSource,
-  type AnyTask,
-  type FreeTask,
-  type TaskSource,
-} from '@crawlfoundry/contracts/task-work'
-import { Button, Loading, Pager, Segments } from '@crawlfoundry/ui'
-import { liveRank, type workPlan } from './action-data.ts'
-import { LiveEmpty } from './action-live.tsx'
-import { useOpenRun } from './action-runs.tsx'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { Button, Loading, Pager, pageScroller, Segments } from '@crawlfoundry/ui'
+import { useAi } from './ai-display.ts'
 import { AgentStateNotice, useAgentState } from './agent-state.tsx'
 import { Duo } from './backlinks-duo.tsx'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import { pagerText } from './overview-pager.ts'
-import type { Publication } from './repository-api.ts'
-import { DataTaskCard, RunCard, TaskCard } from './task-card.tsx'
+import { columns, LaneEmpty, type PlanParts } from './plan-sections.tsx'
 import { TaskPane } from './task-pane.tsx'
-
-export const lanes = Lane.options
-export const columns = {
-  review: ['acReview', 'acEmptyReview'],
-  planned: ['acPlanned', 'acEmptyPlanned'],
-  working: ['acWorking', 'acEmptyWorking'],
-  live: ['ghColumn', 'ghColumnEmpty'],
-  done: ['completed', 'acEmptyDone'],
-} as const
-
-type Groups = ReturnType<typeof workPlan>
-// Tasks from stored data and tasks somebody wrote down keep no crawl to follow.
-export type Other = DataWorkPackage | FreeTask
-export const itemSource = (item: Groups[Lane][number]) => (item.task ? taskSource(item.task) : 'audit')
-export type Shown = Lane | 'all'
 
 // Rows of each group while all of them are shown. The rest is one step away.
 const groupRows = 20
 
-type Row = { key: string; task?: AnyTask; row: (open: () => void, current: boolean) => ReactNode }
-
 // The plan as one list, grouped by what happens next. A task opens beside it.
-export function Plan({
-  groups,
-  data,
-  filter,
-  shown,
-  pick,
-  box,
-  changes,
-  review,
-  query,
-}: {
-  groups: Groups
-  data: Other[]
-  filter: TaskSource | 'all'
-  shown: Shown
-  pick: (lane: Shown) => void
-  box: RefObject<HTMLDivElement | null>
-  changes: Map<string, Publication> | undefined
-  review: (task: AnyTask) => void
-  // What the lanes are made of besides the stored evidence.
-  query: { isPending: boolean; isError: boolean; error: unknown; refetch: () => Promise<unknown> }
-}) {
+export function Plan({ sections, shown, pick, box, query }: PlanParts) {
   const { t, locale, site, search, go } = usePage()
-  const openRun = useOpenRun()
+  const ai = useAi()
   const { state } = useAgentState()
   const opened = search.task
   const open = (task?: string) =>
-    go('/action', { site: site.workspaceId, task, action: task ? 'plan' : undefined }, !!opened)
+    go(
+      '/action',
+      { site: site.workspaceId, ansicht: 'list', task, action: task ? 'plan' : undefined },
+      !!opened,
+    )
   const [{ page, pageSize }, turn] = useState({ page: 1, pageSize: 50 })
   const frame = useRef<HTMLDivElement>(null)
   const duo = useRef<HTMLDivElement>(null)
   const place = useRef(0)
-  const rows = (lane: Lane): Row[] => {
-    const all = [
-      ...groups[lane]
-        .filter((item) => filter === 'all' || itemSource(item) === filter)
-        .map(({ task, run }): Row => ({
-          key: task ? task.packageId : run.operationId,
-          ...(task ? { task } : {}),
-          row: (show, current) =>
-            task ? (
-              <TaskCard
-                task={task}
-                run={run}
-                open={show}
-                current={current}
-                change={changes?.get(task.packageId)}
-                review={() => review(task)}
-              />
-            ) : (
-              <RunCard run={run} open={() => openRun(run)} />
-            ),
-        })),
-      ...data
-        .filter((task) => taskLane(task) === lane && (filter === 'all' || taskSource(task) === filter))
-        .map((task): Row => ({
-          key: task.packageId,
-          task,
-          row: (show, current) => {
-            const props = {
-              open: show,
-              current,
-              change: changes?.get(task.packageId),
-              review: () => review(task),
-            }
-            return 'kind' in task ? (
-              <DataTaskCard task={task} {...props} />
-            ) : (
-              <TaskCard task={task} {...props} />
-            )
-          },
-        })),
-    ]
-    if (lane !== 'live') return all
-    return all.sort((a, b) => liveRank(changes?.get(a.key)) - liveRank(changes?.get(b.key)))
-  }
-  const sections = lanes.map((lane) => ({ lane, rows: rows(lane) }))
   const total = sections.reduce((sum, section) => sum + section.rows.length, 0)
   const listed = sections.filter(({ lane, rows }) =>
     shown === 'all' ? rows.length > 0 : lane === shown,
@@ -130,11 +39,11 @@ export function Plan({
     const alone = frame.current?.querySelector('.ln-duo-list')?.getClientRects().length === 0
     if (side && alone) frame.current?.scrollIntoView({ block: 'start' })
     return () => {
-      if (side && alone) window.scrollTo(0, place.current)
+      if (side && alone) pageScroller().scrollTo(0, place.current)
     }
   }, [side])
   const list = (
-    <div className="ac-board" ref={box}>
+    <div className="ac-list" ref={box}>
       {listed.map(({ lane, rows }) => {
         const pages = Math.max(1, Math.ceil(rows.length / pageSize))
         const at = Math.min(page, pages)
@@ -153,19 +62,20 @@ export function Plan({
             </header>
             {rows.length ? (
               <ul className="feature-plain">
-                {part.map(({ key, row }) => (
+                {part.map(({ key, card }) => (
                   <li key={key}>
-                    {row(() => {
-                      if (!side) place.current = window.scrollY
-                      open(key === opened ? undefined : key)
-                    }, key === opened)}
+                    {card({
+                      open: () => {
+                        if (!side) place.current = pageScroller().scrollTop
+                        open(key === opened ? undefined : key)
+                      },
+                      current: key === opened,
+                    })}
                   </li>
                 ))}
               </ul>
-            ) : lane === 'live' ? (
-              <LiveEmpty />
             ) : (
-              <p className="ac-lane-empty sub">{t(columns[lane][1])}</p>
+              <LaneEmpty lane={lane} />
             )}
             {shown !== 'all' && rows.length > 50 && (
               <Pager
@@ -200,7 +110,7 @@ export function Plan({
           })),
         ]}
       />
-      {state && site.canStart && <AgentStateNotice state={state} />}
+      {ai && state && site.canStart && <AgentStateNotice state={state} />}
       {query.isError ? (
         <LoadProblem query={query} />
       ) : query.isPending ? (

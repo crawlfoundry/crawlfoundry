@@ -1,4 +1,4 @@
-import type { ListingStep } from '@crawlfoundry/contracts/agent/local-profiles'
+import { dailyHours, Weekday, type ListingStep } from '@crawlfoundry/contracts/agent/local-profiles'
 import type { ComparedProfile, ProfileBoard } from '@crawlfoundry/contracts/evaluations'
 import type { LocalBusiness } from '@crawlfoundry/contracts/documents'
 import type { SymbolName, ValueTip } from '@crawlfoundry/ui'
@@ -33,15 +33,7 @@ export const enoughPhotos = 10
 export type Tone = 'good' | 'warn' | 'bad' | undefined
 export type Cell = { text: string; tone?: Tone; title?: string; tip?: ValueTip }
 
-export const week = [
-  'monday',
-  'tuesday',
-  'wednesday',
-  'thursday',
-  'friday',
-  'saturday',
-  'sunday',
-] as const satisfies ComparedProfile['openDays']
+export const week = Weekday.options
 // 5 January 2026 was a Monday.
 export const dayName = (
   day: (typeof week)[number],
@@ -77,7 +69,7 @@ export function openingText(
       : new Intl.DateTimeFormat(locale, { timeStyle: 'short', timeZone: 'UTC' }).format(
           Date.parse('2026-01-05T' + (value === '24:00' ? '00:00' : value) + 'Z'),
         )
-  const spans = hours
+  const spans = dailyHours(hours)
     .filter((entry) => entry.day === day)
     .toSorted((a, b) => a.open.localeCompare(b.open))
     .map(({ open, close }) => t('lpOpenFrom', { from: clock(open), to: clock(close) }))
@@ -229,4 +221,18 @@ export function stepText(
           ? ('open' as const)
           : null,
   }
+}
+
+// A long text in pieces that end with a word, so a window shows it page by page. Nothing of
+// it gets lost: put together again the pieces are the text.
+export function textPages(text: string, most: number) {
+  const pages: string[] = []
+  let rest = text
+  while (rest.length > most) {
+    const end = rest.slice(0, most).search(/\s\S*$/)
+    const cut = end > most / 2 ? end + 1 : most
+    pages.push(rest.slice(0, cut))
+    rest = rest.slice(cut)
+  }
+  return [...pages, rest]
 }

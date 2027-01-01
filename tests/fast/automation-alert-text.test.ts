@@ -74,12 +74,26 @@ await test('a notification tells the change in both languages', () => {
   ])
   const domains = [{ domain: 'zeitung.example', authority: 62 }]
   assert.deepEqual(text('threshold_reached', { metric: 'links_lost', count: 1, domains }), [
-    'Eine wichtige Domain verlinkt nicht mehr auf deine Website: zeitung.example (Autorität 62).',
-    'One important domain no longer links to your website: zeitung.example (authority 62).',
+    'Verloren · eine wichtige Domain · zeitung.example (Autorität 62).',
+    'Lost one important domain · zeitung.example (authority 62).',
+  ])
+  assert.deepEqual(
+    text('threshold_reached', { metric: 'links_lost', count: 1, domains, lostLinkCount: 2 }),
+    [
+      'Verloren · 2 wichtige Links · zeitung.example (Autorität 62).',
+      'Lost 2 important links · zeitung.example (authority 62).',
+    ],
+  )
+  const cut = text('threshold_reached', { metric: 'links_lost', count: 1, domains, lostPartial: true })
+  assert.match(cut[0]!, /Die Verlustliste ist nur ein Auszug\./)
+  assert.match(cut[1]!, /The loss list is only an excerpt\./)
+  assert.deepEqual(text('threshold_reached', { metric: 'links_gained', count: 1, domains }), [
+    'Neu · eine wichtige Domain · zeitung.example (Autorität 62).',
+    'Gained one important domain · zeitung.example (authority 62).',
   ])
   assert.deepEqual(text('threshold_reached', { metric: 'links_lost', count: 3, domains }), [
-    '3 wichtige Domains verlinken nicht mehr auf deine Website: zeitung.example (Autorität 62) und 2 weitere.',
-    '3 important domains no longer link to your website: zeitung.example (authority 62) and 2 more.',
+    'Verloren · 3 wichtige Domains · zeitung.example (Autorität 62) und 2 weitere.',
+    'Lost 3 important domains · zeitung.example (authority 62) and 2 more.',
   ])
   assert.deepEqual(text('budget_low', { low: ['balance'] }), [
     de('autoAlertLowBalance'),

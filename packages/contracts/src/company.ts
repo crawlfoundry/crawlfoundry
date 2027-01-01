@@ -1,7 +1,9 @@
+import { GoogleInvoice, payWith, personal, textPayer } from './ai-payer.ts'
 import { TextConsent, TextPreview } from './connect-installation.ts'
 import { z } from 'zod'
 import { PackageId, Revision, WorkspaceId } from './access.ts'
 import { ModelSelection } from './agent-model-catalog.ts'
+import { visibleIssue, visibleText } from './whitespace.ts'
 import { DocumentId, Note, plainText, Profile, shortText } from './documents.ts'
 
 // What agents know about the company. The confirmed state is the profile and
@@ -42,9 +44,15 @@ export type CompanyQuestion = z.infer<typeof CompanyQuestion>
 export const CompanyProposal = z
   .strictObject({
     statements: z.array(CompanyStatement).max(20),
+    wordList: z
+      .strictObject({
+        words: Profile.shape.words.unwrap(),
+        sources: CompanyStatement.shape.sources,
+      })
+      .optional(),
     questions: z.array(CompanyQuestion).max(10),
   })
-  .refine((body) => body.statements.length + body.questions.length > 0)
+  .refine((body) => body.statements.length + body.questions.length > 0 || !!body.wordList)
 export type CompanyProposal = z.infer<typeof CompanyProposal>
 
 const at = z.int().positive()
@@ -197,7 +205,7 @@ export const briefLength = 4000
 export const briefDocument = 12_000
 // The models of the setup, also before they are saved. Null without a model.
 // POST /api/v1/workspaces/{id}/company/brief. Reads only.
-export const CompanyBriefQuery = z.strictObject({ selection: ModelSelection.nullable() })
+export const CompanyBriefQuery = z.strictObject({ payWith, selection: ModelSelection.nullable() })
 export type CompanyBriefQuery = z.infer<typeof CompanyBriefQuery>
 // What the calls for this website cost so far, in EUR cents rounded up. Not exact
 // while one of them has no reliable amount. Null when nothing was paid.
@@ -213,7 +221,9 @@ export const CompanyBrief = z.strictObject({
   // Null without a model, a right or a budget for the call.
   offer: z
     .strictObject({
-      maximumCents: z.int().positive(),
+      ...textPayer,
+      google: GoogleInvoice.optional(),
+      maximumCents: z.int().nonnegative(),
       connect: TextPreview.optional(),
       // The site audit holds enough to read.
       stored: z.boolean(),
@@ -224,17 +234,24 @@ export const CompanyBrief = z.strictObject({
       // The fetch service can read an address the person names.
       address: z.boolean(),
     })
+    .refine(
+      ({ way, planStamp, maximumCents, connect, google }) =>
+        (way === 'gemini_key') === !!google &&
+        (personal(way) ? maximumCents === 0 && !!planStamp && !connect : !planStamp),
+    )
     .nullable(),
 })
 export type CompanyBrief = z.infer<typeof CompanyBrief>
 // POST /api/v1/workspaces/{id}/company/brief/text. One paid call at most.
 export const WriteCompanyBrief = z
   .strictObject({
+    ...textPayer,
+    payWith,
     connect: TextConsent.optional(),
     selection: ModelSelection,
     language: z.enum(['de', 'en']),
     // The price the person saw. A higher one is refused.
-    maximumCents: z.int().positive().max(100),
+    maximumCents: z.int().nonnegative().max(100),
     // Without a click, once per website and site audit.
     automatic: z.boolean(),
     // The same request never pays twice.
@@ -246,18 +263,26 @@ export const WriteCompanyBrief = z
     ]),
   })
   .refine((v) => !v.automatic || v.source.kind === 'stored')
+  .refine((v) =>
+    personal(v.way)
+      ? !v.payWith && !v.automatic && !v.connect && !!v.planStamp && v.maximumCents === 0
+      : !v.planStamp && v.maximumCents > 0,
+  )
 export type WriteCompanyBrief = z.infer<typeof WriteCompanyBrief>
 export const CompanyBriefText = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), text: z.string().max(briefLength), paid: BriefPaid }),
   // little: nothing useful found. unreachable: the address gave no page.
-  z.strictObject({ status: z.enum(['open', 'little', 'unreachable', 'failed']), paid: BriefPaid }),
+  z.strictObject({
+    status: z.enum(['open', 'little', 'unreachable', 'failed', 'model_price']),
+    paid: BriefPaid,
+  }),
 ])
 export type CompanyBriefText = z.infer<typeof CompanyBriefText>
 // POST /api/v1/workspaces/{id}/company/profile. Exactly the text the person saw
 // when they started the team. Refused once a profile or a proposal exists.
 export const ConfirmCompanyBrief = z.strictObject({
   documentId: DocumentId,
-  text: plainText(briefLength),
+  text: plainText(briefLength).refine(visibleText, visibleIssue),
 })
 export type ConfirmCompanyBrief = z.infer<typeof ConfirmCompanyBrief>
 export const CompanyConfirmed = z.strictObject({ profileVersion: Revision })

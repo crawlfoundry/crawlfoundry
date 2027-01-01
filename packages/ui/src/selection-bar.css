@@ -71,17 +71,20 @@
 .floating-selection-measure {
   position: absolute;
   top: 0;
-  left: 0;
+  /* The hidden copies need their natural widths. They reach out to the left, where no window
+     can scroll to. */
+  right: 0;
   display: flex;
   gap: 6px;
+  width: max-content;
   visibility: hidden;
   pointer-events: none;
 }
 @media (min-width: 1031px) {
-  /* Centred over the content next to the sidebar. */
+  /* Centred over the content next to the sidebar, without the bar at the right edge. */
   .floating-selection {
-    left: calc(50% + var(--rail, 0px) / 2);
-    max-width: calc(100vw - var(--rail, 0px) - 48px);
+    left: calc(50% + (var(--rail, 0px) - var(--dock, 0px)) / 2);
+    max-width: calc(100vw - var(--rail, 0px) - var(--dock, 0px) - 48px);
   }
 }
 @media (max-width: 1030px) {

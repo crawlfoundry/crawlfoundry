@@ -1,5 +1,13 @@
 import { useState, type ReactNode } from 'react'
-import { Button, Dialog, Notice, SourcedValue, type SymbolName, type ValueTip } from '@crawlfoundry/ui'
+import {
+  Button,
+  Dialog,
+  HeldText,
+  Notice,
+  SourcedValue,
+  type SymbolName,
+  type ValueTip,
+} from '@crawlfoundry/ui'
 import {
   isAppProvider,
   visibilityRunCents,
@@ -10,6 +18,7 @@ import {
 } from '@crawlfoundry/contracts/visibility'
 import type { VisibilitySchedulePage } from '@crawlfoundry/contracts/visibility-schedule'
 import { RequestError } from './api.ts'
+import { limitOf } from './budget-data.ts'
 import { usePage } from './context.ts'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
 import type { Label, Locale } from './messages.ts'
@@ -24,7 +33,8 @@ export type Order = Pick<Batch, 'prompts' | 'providers'>
 type Issue = NonNullable<VisibilityState['issue']>
 type Stop =
   | { kind: 'raised'; cents: number }
-  | { kind: 'short'; quotes: VisibilityQuote[] }
+  // enough: whoever may raise the limit just did.
+  | { kind: 'short'; quotes: VisibilityQuote[]; enough?: boolean }
   | { kind: 'issue'; issue: Issue }
 
 const issues: Record<Issue, Label> = {
@@ -44,8 +54,20 @@ const room = (quote: VisibilityQuote) => {
   const limit = quote.limitRemainingCents ?? Infinity
   return fromWallet(quote) ? Math.min(quote.availableCents, limit) : limit
 }
-const perAnswer = (micros: number, locale: Locale) =>
-  (micros / 10_000).toLocaleString(locale, { maximumFractionDigits: 2 }) + ' ct'
+// What the answers of these assistants usually cost together. Title and rows name the expected
+// amount, only the button names the limit.
+export function usualPrice(
+  page: VisibilitySchedulePage,
+  providers: readonly VisibilityProvider[],
+  questions: number,
+  t: ReturnType<typeof usePage>['t'],
+  locale: Locale,
+) {
+  const offers = page.offers.filter((one) => providers.includes(one.provider))
+  if (!offers.length) return String(questions)
+  if (offers.every((offer) => !offer.maximumMicros)) return t('vsFree')
+  return t('kvUsually', { amount: euro(visibilityRunCents(offers, questions).estimated, locale) })
+}
 
 class Refused extends Error {
   readonly issue: Issue
@@ -62,10 +84,13 @@ export function useBuy(
   orders: readonly Order[],
   done: () => void,
   enabled = true,
+  inWindow = false,
 ) {
   const { client, site, t, locale } = usePage()
   const command = useCommand('visibility-buy')
   const [stop, halt] = useState<Stop>()
+  // The order left, so a missing answer does not mean that nothing was bought.
+  const [sent, mark] = useState(false)
   const [agreed, agree] = useState<{ key: string; cents: number }>()
   const wanted = orders.filter((order) => order.prompts.length && order.providers.length)
   // Only how much is asked decides the price, not what.
@@ -106,6 +131,7 @@ export function useBuy(
   function buy(limit = cents) {
     if (limit === undefined) return
     halt(undefined)
+    mark(false)
     // Kept for a repeated send after a lost answer, so nothing is ever bought twice.
     let fresh: VisibilityQuote[] | undefined
     let next = 0
@@ -121,6 +147,7 @@ export function useBuy(
         if (!next && fresh.some((quote) => !quote.affordable)) return { kind: 'short', quotes: fresh }
         while (next < fresh.length) {
           const quote = fresh[next]!
+          mark(true)
           const reply = await client.visibilityRuns({
             action: 'run-batch',
             ...wanted[next]!,
@@ -162,17 +189,9 @@ export function useBuy(
       ),
     }),
     rows: found.flatMap((quote) =>
-      quote.lines.map((line, at) => ({
+      quote.lines.map((line) => ({
         name: nameOf(line.provider) + (line.webSearch ? '' : ' · ' + t('visWebSearchOff')),
-        value:
-          quote.answerMicros?.[at] === undefined
-            ? String(quote.quantity)
-            : quote.answerMicros[at]
-              ? t('kvPriceLine', {
-                  count: quote.quantity,
-                  price: perAnswer(quote.answerMicros[at], locale),
-                })
-              : t('vsFree'),
+        value: usualPrice(page, [line.provider], quote.quantity, t, locale),
       })),
     ),
     note: [
@@ -192,6 +211,7 @@ export function useBuy(
     command.clear()
     halt(undefined)
   }
+  const raised = () => halt((now) => (now?.kind === 'short' ? { ...now, enough: true } : now))
   return {
     cents,
     tip,
@@ -205,17 +225,20 @@ export function useBuy(
     trouble:
       stop || command.error ? (
         <Trouble
+          inline={inWindow}
           stop={stop}
+          unclear={sent && !stop && command.retryable}
           problem={command.problemIn(close)}
           busy={command.pending}
           again={() => buy()}
+          raised={raised}
           close={close}
         />
       ) : null,
     // For a window that already is one.
     inline: command.error
       ? command.problemIn(close)
-      : stop && <Reason stop={stop} busy={command.pending} again={undefined} />,
+      : stop && <Reason stop={stop} busy={command.pending} again={undefined} raised={raised} />,
   }
 }
 export type Buying = ReturnType<typeof useBuy>
@@ -241,8 +264,30 @@ function paidBy(
     : t('kvFromWallet', { amount: euro(quote.availableCents, locale) })
 }
 
-function Reason({ stop, busy, again }: { stop: Stop; busy: boolean; again: (() => void) | undefined }) {
+function Reason({
+  stop,
+  busy,
+  again,
+  raised,
+}: {
+  stop: Stop
+  busy: boolean
+  again: (() => void) | undefined
+  raised: () => void
+}) {
   const { t, locale } = usePage()
+  const button = (cents: number) =>
+    again && (
+      <Button
+        review={cents}
+        variant="primary"
+        icon={busy ? 'loading' : 'check'}
+        disabled={busy}
+        onClick={again}
+      >
+        {t('kvMeasureFor', { amount: euro(cents, locale) })}
+      </Button>
+    )
   if (stop.kind === 'raised')
     return (
       <Notice
@@ -250,13 +295,7 @@ function Reason({ stop, busy, again }: { stop: Stop; busy: boolean; again: (() =
         icon="warning"
         title={t('kvRaised', { amount: euro(stop.cents, locale) })}
         description={t('kvRaisedNote')}
-        action={
-          again && (
-            <Button variant="primary" icon={busy ? 'loading' : 'check'} disabled={busy} onClick={again}>
-              {t('kvMeasureFor', { amount: euro(stop.cents, locale) })}
-            </Button>
-          )
-        }
+        action={button(stop.cents)}
       />
     )
   if (stop.kind === 'issue')
@@ -268,10 +307,20 @@ function Reason({ stop, busy, again }: { stop: Stop; busy: boolean; again: (() =
   const needed = sum(stop.quotes)
   const available = Math.min(...stop.quotes.map(room))
   const wallet = stop.quotes.some((quote) => fromWallet(quote) && quote.availableCents < needed)
+  const limit = limitOf(stop.quotes.map((quote) => ({ ...quote, maximumCents: maximumOf(quote) })))
   return (
-    <OwnLimit needed={needed} available={available}>
-      {wallet ? <NoBalance /> : <Notice tone="amber" icon="warning" title={t('visRunBudgetLimit')} />}
-    </OwnLimit>
+    <>
+      <OwnLimit
+        needed={needed}
+        available={available}
+        fits={stop.enough ?? false}
+        limit={wallet ? undefined : limit}
+        raised={raised}
+      >
+        {wallet ? <NoBalance /> : <Notice tone="amber" icon="warning" title={t('visRunBudgetLimit')} />}
+      </OwnLimit>
+      {stop.enough && again && <div className="actions end">{button(needed)}</div>}
+    </>
   )
 }
 
@@ -298,30 +347,50 @@ function NoBalance() {
   )
 }
 
-// Only opens when the click could not buy. Nothing was ordered then.
+// Opens when the click could not buy, or when nobody knows because the answer got lost.
 function Trouble({
+  inline,
   stop,
+  unclear,
   problem,
   busy,
   again,
+  raised,
   close,
 }: {
+  inline: boolean
   stop: Stop | undefined
+  unclear: boolean
   problem: ReactNode
   busy: boolean
   again: () => void
+  raised: () => void
   close: () => void
 }) {
   const { t } = usePage()
+  const title = t(unclear ? 'kvMaybeStarted' : 'kvNotStarted')
+  const reason = stop ? <Reason stop={stop} busy={busy} again={again} raised={raised} /> : problem
+  if (inline)
+    return (
+      <div className="stack compact">
+        <strong role="alert">{title}</strong>
+        {reason}
+        <div className="actions end">
+          <Button disabled={busy} onClick={close}>
+            {t('gotIt')}
+          </Button>
+        </div>
+      </div>
+    )
   return (
     <Dialog
-      title={t('kvNotStarted')}
+      title={title}
       closeLabel={t('close')}
       close={() => {
         if (!busy) close()
       }}
     >
-      {stop ? <Reason stop={stop} busy={busy} again={again} /> : problem}
+      {reason}
     </Dialog>
   )
 }
@@ -348,6 +417,8 @@ export function BuyButton({
   variant = 'primary',
   submit = false,
   disabled = false,
+  sentence = false,
+  room,
 }: {
   buying: Buying
   label: string
@@ -356,9 +427,14 @@ export function BuyButton({
   // Part of a form that buys when it is sent.
   submit?: boolean
   disabled?: boolean
+  // The price is part of what the button says, as where rankings are bought.
+  sentence?: boolean
+  // Its longest words, where nothing beside it may move.
+  room?: string[]
 }) {
-  const { t } = usePage()
-  const { tip, pending, ready, price, refusal } = buying
+  const { t, locale } = usePage()
+  const held = (words: ReactNode) => (room ? <HeldText room={room}>{words}</HeldText> : words)
+  const { tip, pending, ready, price, refusal, cents, wanted } = buying
   if (price.isError)
     return (
       <Button
@@ -367,11 +443,12 @@ export function BuyButton({
           price.refetch().catch(() => undefined)
         }}
       >
-        {t('kvPriceAgain')}
+        {held(t('kvPriceAgain'))}
       </Button>
     )
   const button = (
     <Button
+      review={buying.cents}
       type={submit ? 'submit' : 'button'}
       variant={variant}
       icon={pending ? 'loading' : icon}
@@ -380,8 +457,20 @@ export function BuyButton({
       title={refusal}
       onClick={submit ? undefined : buying.buy}
     >
-      {label}
-      <PriceLabel buying={buying} />
+      {held(
+        !sentence || !wanted || refusal ? (
+          <>
+            {label}
+            <PriceLabel buying={buying} />
+          </>
+        ) : cents === undefined ? (
+          t('kvPriceWait')
+        ) : cents ? (
+          t('kvMeasureFor', { amount: euro(cents, locale) })
+        ) : (
+          t('kvMeasureFree')
+        ),
+      )}
     </Button>
   )
   return tip ? (
@@ -433,12 +522,12 @@ export const measureOrder = (
 
 // The answers that are still missing from the newest run, with their own price.
 export function useRetry(
-  { page }: { page: VisibilitySchedulePage },
+  { page, inWindow = false }: { page: VisibilitySchedulePage; inWindow?: boolean },
   only?: Parameters<typeof missingOrders>[1],
 ) {
   const { t } = usePage()
   const orders = page.canBuy ? missingOrders(page, only) : []
-  const buying = useBuy(page, orders, () => undefined)
+  const buying = useBuy(page, orders, () => undefined, true, inWindow)
   const count = orders.reduce((sum, row) => sum + row.prompts.length * row.providers.length, 0)
   return {
     count,

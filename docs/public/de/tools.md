@@ -2,12 +2,12 @@
 
 Unter **Werkzeuge** prüfst du jede Domain, Marke oder Frage, ohne vorher eine Website anzulegen. Eine Organisation bezahlt die Prüfung und behält das Ergebnis.
 
-| Werkzeug            | Antwort                                                            |
-| ------------------- | ------------------------------------------------------------------ |
-| **Backlink-Check**  | Wer auf die Domain verlinkt, mit welchem Text und auf welche Seite |
-| **KI-Checker**      | Welche gespeicherten KI-Antworten zu einem Thema die Domain nennen |
-| **Markencheck**     | Was KI-Systeme über eine Marke sagen und ob deine Angaben stimmen  |
-| **Prompt Explorer** | Wie mehrere KI-Systeme eine Frage beantworten und wen sie nennen   |
+| Werkzeug            | Antwort                                                                     |
+| ------------------- | --------------------------------------------------------------------------- |
+| **Backlink-Check**  | Wer auf die Domain verlinkt, mit welchem Text und auf welche Seite          |
+| **KI-Checker**      | Welche gespeicherten KI-Antworten zu einem Thema die Domain nennen          |
+| **Markencheck**     | Was KI-Systeme über eine Marke sagen und ob deine Angaben stimmen           |
+| **Prompt Explorer** | Wie KI-Systeme oder deine Modelle eine Frage beantworten und wen sie nennen |
 
 ## Eine Prüfung starten
 
@@ -29,7 +29,21 @@ Läuft dieselbe Prüfung schon, kannst du sie kostenlos öffnen. Startet sie ers
 
 Im Prompt-Explorer legt die gewählte Website die Domain fest. Du kannst einen anderen Markennamen eingeben. Für eine andere Domain wähle **Ohne Website**. Fehlen Antworten, sind für eine eigene Prüfung nur die fehlenden Systeme ausgewählt. Beim Markencheck fragst du alle gewählten Systeme erneut. Die Stimmung im Web bleibt 30 Tage aktuell. Für die direkten Antworten gelten weiterhin sieben Tage.
 
-Der KI-Checker zeigt für Google und ChatGPT getrennt, wie oft Antworten mit Quellen deine Website nennen. Kommt eine Frage bei beiden vor, zählt das höchste bekannte Suchvolumen einmal. Du siehst auch, wie viele Antworten keine Quelle nennen und wie viele nicht übernommen wurden.
+Der KI-Checker zeigt für Google und ChatGPT getrennt, wie oft Antworten mit Quellen deine Website nennen. Für die Reichweite zählen nur Google-Suchen. Du siehst auch, wie viele Antworten keine Quelle nennen und wie viele nicht übernommen wurden.
+
+### Gefundene Fragen
+
+Im **Prompt Explorer** wählst du unter **Gefundene Fragen** eine frühere Themenprüfung aus. Mit Website siehst du deren Prüfungen, ohne Website die der Organisation. Die gleiche Liste steht im KI-Checker. Das Lesen und Filtern kostet nichts.
+
+Für jede Antwort siehst du, ob deine Marke mit Link, ohne Link oder gar nicht genannt wird. Es zählen die aktuellen Schreibweisen und Ausnahmen der Website. Ohne eigene Schreibweisen gilt die häufigste Marke deiner gespeicherten Fragen. Bei einer unabhängigen Prüfung muss die Domain genau einer zugänglichen Website der Organisation und gegebenenfalls des Kunden entsprechen.
+
+Ein Link allein zählt nicht als Nennung. Fehlt der Text oder könnte der Name im gekürzten Teil stehen, siehst du **Noch unbekannt** mit Grund. Fehlen Quellen, kann die Marke genannt sein und der Link offenbleiben. Bei Wettbewerbern siehst du die Domains der beobachteten Marken, deren Namen im gespeicherten Text stehen. Ein abgeschnittenes Wort am Ende zählt nicht als Nennung.
+
+Filtere nach Nennung und Wettbewerber und exportiere die Auswahl. In REST (`GET /ai-checks/{check}/questions` und `/export`) und MCP (`ai_checks_get`, `questions` und `export`) verwendest du dafür `brandStatus` (`with_link`, `without_link`, `not_mentioned`, `unknown`) und `competitor` (Domain). `mentioned` beschreibt den Text, `cited` die Quellen und `brandReason` den Grund für einen offenen Befund.
+
+Die Balken vergleichen die Fragen je Plattform. Bei Google siehst du monatliche Suchen, bei ChatGPT geschätzte Anfragen. Ein fehlender Wert bleibt unbekannt.
+
+Wähle die Fragen aus, die du beobachten willst. Das geht auch bei Antworten ohne Quellen. Wähle eine Website, die du in derselben Organisation bearbeiten darfst, und bestätige die Anzahl, etwa mit **3 Fragen beobachten**. Markt und Sprache der Prüfung bleiben erhalten. Eine Frage von beiden Plattformen steht nur einmal im Dialog. **Nur speichern** startet keine Messung. Ein laufender Zeitplan kann die Fragen beim nächsten Mal mitmessen.
 
 ## Backlink-Check lesen und erweitern
 
@@ -55,4 +69,39 @@ Zum Kaufen brauchst du Bearbeitungsrechte. Eine Website braucht die Organisation
 
 Eine geprüfte Domain kannst du in eine Website der Organisation übernehmen. Die Linklisten kommen kostenlos mit und bleiben dort lesbar, auch wenn du die Prüfung später löschst. Rufst du dort später neue Daten ab, kosten sie wieder, und du siehst vorher den Preis. Eine lange Liste zeigt die ersten 10.000 Zeilen. Der Export enthält alle. Verlorene Links bleiben in der Prüfung. Lässt sich ein Teil nicht übernehmen, siehst du, welcher und warum.
 
-Kauft deine Installation über Connect ein, sind Prüfungen noch nicht verfügbar.
+Die Prüfungen laufen auch über Connect. Du siehst vorher den Höchstpreis.
+
+## Prüfungen über REST und MCP
+
+Wähle zuerst eine freigegebene Website. Ihre Rechte, Grenzen und ihr Mandat gelten auch dann, wenn du eine andere Domain prüfst. Die REST-Pfade in der Tabelle beginnen mit `/api/v1/sites/{siteId}`.
+
+| Aufgabe                                | REST                                  | MCP                                        |
+| -------------------------------------- | ------------------------------------- | ------------------------------------------ |
+| Preise und Zahler für KI-Antworten     | `GET /ai/tools/terms?checkKind=brand` | `ai_visibility_get` mit `view=check_terms` |
+| Preise und Zahler für Links            | `GET /domain-checks/rates/current`    | `backlinks_get` mit `view=check_terms`     |
+| Marke, Thema oder Frage prüfen         | `POST /ai/tools/preview`              | `ai_preview` mit `action=tool`             |
+| Links prüfen oder weitere Zeilen laden | `POST /domain-checks/previews`        | `backlinks_preview` mit `action=check`     |
+
+Für den KI-Checker wählst du `mentions` mit Domain, Thema und bis zu 100 Zeilen. Der Marken-Check `brand` nimmt vier Fragen, bis zu zwölf Fakten, die gewünschten Assistenten und auf Wunsch die Stimmung im Netz entgegen. Mit `prompt` vergleichst du Antworten auf eine Frage. Für einen Marken-Check oder eine Frage darf die Domain leer bleiben. Setze sie dazu auf `null`.
+
+So sieht die Vorschau für eine Frage aus. Für MCP ergänzt du `action` mit dem Wert `tool`.
+
+```json
+{
+  "market": "DE",
+  "language": "de",
+  "target": {
+    "kind": "prompt",
+    "domain": null,
+    "brand": "Garten",
+    "question": "Welche Gärtnerei liefert Rosen?",
+    "engines": ["chatgpt"]
+  }
+}
+```
+
+Für die Linkprüfung kannst du mit `modules` je Liste eine eigene Zeilenzahl angeben. Lass dann `parts` und `rows` auf der obersten Ebene weg. Für die Wörter vor und nach einem Link wählst du bei `backlinks_list` die Ansicht `checked` und das Feld `detail`.
+
+Eine Vorschau kauft nichts. Nur mit Kaufrecht und passendem Mandat kann `purchases_confirm` die gespeicherte Vorschau einlösen. Außerhalb des Mandats entscheidet eine Person. Frühere KI-Prüfungen findest du kostenlos mit `ai_checks_get`. Gib für Prüfungen einer Website ihre `websiteId` an. Mit `view=page`, `check`, `module` und `page` liest du vollständige Antworten ab Seite 1. Für einzelne Fragen heißt der Teil `promptAnswers`. Über REST nutzt du `GET /api/v1/organizations/{organizationId}/ai-checks/{check}/pages/{module}/{page}`.
+
+Für bereits gespeicherte Antworten genügen `ai_visibility_get` mit `view=brand_report` und `ai_answers` mit `view=cited_domains`. Beide sind kostenlos.

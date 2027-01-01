@@ -1,3 +1,5 @@
+import { amountOf } from './order-money-data.ts'
+import { useState } from 'react'
 import { useStages } from './keyword-library-stages.ts'
 import { Button, Check, Field, Segments, Select } from '@crawlfoundry/ui'
 import {
@@ -11,6 +13,7 @@ import {
 import { usePage } from './context.ts'
 import { originLabel } from './keyword-library-data.ts'
 import type { Translate } from './messages.ts'
+import { Paged } from './paged.tsx'
 
 export function parseTargetPageInput(
   raw: string,
@@ -38,8 +41,9 @@ export type DraftRules = { match: ListRules['match']; conditions: DraftCondition
 // (missing, present, stale, fresh) need no input.
 const numeric = new Set<RuleField>(['volume', 'difficulty', 'position', 'cpc'])
 const choices = new Set<RuleField>(['intent', 'origin', 'status', 'tag'])
-const bare = new Set(['missing', 'present', 'stale', 'fresh'])
+const bare = new Set(['yes', 'no', 'missing', 'present', 'stale', 'fresh'])
 const start: Record<RuleField, [string, string, string[]]> = {
+  question: ['yes', '', []],
   phrase: ['contains', '', []],
   volume: ['gte', '100', []],
   difficulty: ['lte', '40', []],
@@ -78,12 +82,11 @@ export function compileDraftRules(draft: DraftRules): ListRules | null {
     if (choices.has(field)) return { field, operator, values: row.values }
     const text = row.text.trim()
     if (field === 'cpc') {
-      const amount = Number(text.replace(',', '.'))
       return {
         field,
         operator,
         ...(row.currency && { currency: row.currency }),
-        value: Number.isFinite(amount) && text ? Math.round(amount * 100) : -1,
+        value: amountOf(text) ?? -1,
       }
     }
     if (numeric.has(field)) return { field, operator, value: /^\d+$/.test(text) ? Number(text) : -1 }
@@ -103,6 +106,11 @@ function operatorsFor(field: RuleField, t: Translate): { value: string; label: s
     { value: 'missing', label: t('klOpMissing') },
   ]
   switch (field) {
+    case 'question':
+      return [
+        { value: 'yes', label: t('klQuestionYes') },
+        { value: 'no', label: t('klQuestionNo') },
+      ]
     case 'phrase':
       return [
         { value: 'contains', label: t('klOpContains') },
@@ -168,7 +176,9 @@ export function RuleBuilder({
 }) {
   const { t } = usePage()
   const stages = useStages()
+  const [added, add] = useState<number>()
   const fieldOptions: { value: RuleField; label: string }[] = [
+    { value: 'question', label: t('klQuestion') },
     { value: 'phrase', label: t('keyword') },
     { value: 'volume', label: t('klVolume') },
     { value: 'difficulty', label: t('kwDifficulty') },
@@ -201,86 +211,97 @@ export function RuleBuilder({
           { value: 'any', label: t('klRuleMatchAny') },
         ]}
       />
-      {value.conditions.map((row) => {
-        const valueless = bare.has(row.operator)
-        const picks = !valueless && choices.has(row.field)
-        return (
-          <div key={row.key} className="kl-rule">
-            <Select
-              label={t('klRuleField')}
-              value={row.field}
-              options={fieldOptions}
-              change={(field) => patchRow(row.key, { ...newDraftCondition(field), key: row.key })}
-            />
-            <Select
-              label={t('klRuleOperator')}
-              value={row.operator}
-              options={operatorsFor(row.field, t)}
-              change={(operator) => patchRow(row.key, { ...row, operator })}
-            />
-            {!valueless && row.field === 'cpc' && (
-              <Select
-                label={t('kwCurrency')}
-                value={row.currency ?? ''}
-                options={[
-                  { value: '', label: t('klQuickAll') },
-                  ...ClickCurrency.options.map((value) => ({ value, label: value })),
-                ]}
-                change={(currency) =>
-                  patchRow(row.key, { ...row, currency: ClickCurrency.safeParse(currency).data })
-                }
-              />
-            )}
-            {!valueless && !picks && (
-              <Field
-                type="text"
-                label={t('klRuleValue')}
-                value={row.text}
-                disabled={disabled}
-                maxLength={row.field === 'phrase' || row.field === 'topic' ? 180 : 12}
-                change={(text) => patchRow(row.key, { ...row, text })}
-              />
-            )}
-            {picks && (
-              <div className="kl-rule-picks" role="group" aria-label={t('klRuleValue')}>
-                {options(row.field).map((option) => (
-                  <Check
-                    key={option.value}
-                    label={option.label}
-                    checked={row.values.includes(option.value)}
-                    disabled={disabled}
-                    change={(checked) =>
-                      patchRow(row.key, {
-                        ...row,
-                        values: checked
-                          ? [...new Set([...row.values, option.value])]
-                          : row.values.filter((item) => item !== option.value),
-                      })
+      <Paged items={value.conditions} most={6} at={added}>
+        {(shown) => (
+          <div className="kl-rule-list">
+            {shown.map((row) => {
+              const valueless = bare.has(row.operator)
+              const picks = !valueless && choices.has(row.field)
+              return (
+                <div key={row.key} className="kl-rule">
+                  <Select
+                    label={t('klRuleField')}
+                    value={row.field}
+                    options={fieldOptions}
+                    change={(field) => patchRow(row.key, { ...newDraftCondition(field), key: row.key })}
+                  />
+                  <Select
+                    label={t('klRuleOperator')}
+                    value={row.operator}
+                    options={operatorsFor(row.field, t)}
+                    change={(operator) => patchRow(row.key, { ...row, operator })}
+                  />
+                  {!valueless && row.field === 'cpc' && (
+                    <Select
+                      label={t('kwCurrency')}
+                      value={row.currency ?? ''}
+                      options={[
+                        { value: '', label: t('klQuickAll') },
+                        ...ClickCurrency.options.map((value) => ({ value, label: value })),
+                      ]}
+                      change={(currency) =>
+                        patchRow(row.key, { ...row, currency: ClickCurrency.safeParse(currency).data })
+                      }
+                    />
+                  )}
+                  {!valueless && !picks && (
+                    <Field
+                      type="text"
+                      label={t('klRuleValue')}
+                      value={row.text}
+                      disabled={disabled}
+                      maxLength={row.field === 'phrase' || row.field === 'topic' ? 180 : 12}
+                      change={(text) => patchRow(row.key, { ...row, text })}
+                    />
+                  )}
+                  {picks && (
+                    <div className="kl-rule-picks" role="group" aria-label={t('klRuleValue')}>
+                      <Paged items={options(row.field)} most={6}>
+                        {(shown) =>
+                          shown.map((option) => (
+                            <Check
+                              key={option.value}
+                              label={option.label}
+                              checked={row.values.includes(option.value)}
+                              disabled={disabled}
+                              change={(checked) =>
+                                patchRow(row.key, {
+                                  ...row,
+                                  values: checked
+                                    ? [...new Set([...row.values, option.value])]
+                                    : row.values.filter((item) => item !== option.value),
+                                })
+                              }
+                            />
+                          ))
+                        }
+                      </Paged>
+                      {options(row.field).length === 0 && <span className="sub">{t('klNoTags')}</span>}
+                    </div>
+                  )}
+                  <Button
+                    icon="close"
+                    variant="ghost"
+                    aria-label={t('klRuleRemove')}
+                    disabled={disabled || value.conditions.length <= 1}
+                    onClick={() =>
+                      change({ ...value, conditions: value.conditions.filter((c) => c.key !== row.key) })
                     }
                   />
-                ))}
-                {options(row.field).length === 0 && <span className="sub">{t('klNoTags')}</span>}
-              </div>
-            )}
-            <Button
-              icon="close"
-              variant="ghost"
-              aria-label={t('klRuleRemove')}
-              disabled={disabled || value.conditions.length <= 1}
-              onClick={() =>
-                change({ ...value, conditions: value.conditions.filter((c) => c.key !== row.key) })
-              }
-            />
+                </div>
+              )
+            })}
           </div>
-        )
-      })}
+        )}
+      </Paged>
       <Button
         icon="plus"
         variant="ghost"
         disabled={disabled || value.conditions.length >= 20}
-        onClick={() =>
+        onClick={() => {
           change({ ...value, conditions: [...value.conditions, newDraftCondition('phrase')] })
-        }
+          add(value.conditions.length)
+        }}
       >
         {t('klRuleAdd')}
       </Button>

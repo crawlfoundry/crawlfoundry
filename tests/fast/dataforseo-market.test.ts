@@ -1,13 +1,20 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { test } from 'node:test'
+import { afterEach, beforeEach, mock, test } from 'node:test'
 import { nativeMarket } from '@crawlfoundry/core/dataforseo'
 import { productionSupplier } from '@crawlfoundry/core/market-supplier-secret'
 import type { Transport } from '@crawlfoundry/core/providers'
 import { priceReply } from '../dataforseo-rates.ts'
 
-const sentAt = Date.now() - 15000
+const sentAt = Date.UTC(2026, 11, 30, 12)
 const day = new Date(sentAt).toISOString().slice(0, 10)
+// Separate the cases because id_list allows ten reads per API per minute.
+let nextStart = sentAt + 15_000
+beforeEach(() => {
+  mock.timers.enable({ apis: ['Date'], now: nextStart })
+  nextStart += 120_000
+})
+afterEach(() => mock.timers.reset())
 const tag = randomUUID()
 const taskId = randomUUID()
 const target = 'shop.example'
@@ -18,7 +25,7 @@ const config = productionSupplier.parse({
   customerId: randomUUID(),
   grantId: randomUUID(),
   keepCopy: true,
-  validUntil: Date.now() + 3600000,
+  validUntil: sentAt + 3600000,
   priceVersion: 1,
   dailyBudgetCents: 500,
   eurPerUsd: '0.95',
@@ -112,22 +119,19 @@ await test('a valid result cannot override a conflicting live task echo', async 
     assert.deepEqual(await live(change), { state: 'pending' })
 })
 
-await test('a purchase leaves only while its lease can still take the answer', async (t) => {
-  const now = Date.parse(new Date().toISOString().slice(0, 10) + 'T12:00:00Z')
-  t.mock.timers.enable({ apis: ['Date'], now })
+await test('a purchase leaves only while its lease can still take the answer', async () => {
   const attempt = async (checkMs: number) => {
     let bought = 0
     const transport: Transport = ({ method }) => {
       if (method === 'GET') {
-        t.mock.timers.tick(checkMs)
+        mock.timers.tick(checkMs)
         return Promise.resolve(priceReply())
       }
       bought++
       return Promise.reject(new Error('lost response'))
     }
-    const current = { ...config, validUntil: now + 3600000 }
     const order = plan('domainSnapshot')
-    const outcome = await nativeMarket(current, tag, order, null, false, allow, transport)
+    const outcome = await nativeMarket(config, tag, order, null, false, allow, transport)
     return { bought, outcome }
   }
   // 50 seconds to send and 35 to wait stay below the lease of 90.
@@ -202,6 +206,30 @@ await test('receipt lookup follows the sort of the order and never the one of to
   assert.equal(await state(byPosition, traffic), 'pending')
   assert.equal(await state(byTraffic), 'pending')
 })
+await test('lost receipts allow supplier defaults but bind rank filter, sort and history', async () => {
+  const order: Plan = { ...plan('domainSnapshot'), report: { type: 'lostKeywords' } }
+  const receipt = (change = {}) =>
+    lookup('domainSnapshot', '20000', 0.012, { historical_serp_mode: 'lost', ...change }, order)
+  const expected = { state: 'failed', reason: 'late', taskId, externalUsd: '0.012', chargedCents: 2 }
+  assert.deepEqual(await receipt(), expected)
+  assert.deepEqual(
+    await receipt({
+      offset: 0,
+      include_clickstream_data: false,
+      ignore_synonyms: false,
+      load_rank_absolute: false,
+    }),
+    expected,
+  )
+  for (const change of [
+    { order_by: null },
+    { filters: null },
+    { historical_serp_mode: 'live' },
+    { load_rank_absolute: true },
+  ])
+    assert.deepEqual(await receipt(change), { state: 'pending' })
+})
+
 await test('receipt lookup binds both products to the original search and coverage', async () => {
   for (const change of [
     { location_code: 2040 },

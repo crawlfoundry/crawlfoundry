@@ -32,7 +32,6 @@ export const workspaceMessages = {
   docCreate: ['Neu anlegen', 'Create'],
   docDelete: ['Löschen', 'Delete'],
   docEdit: ['Bearbeiten', 'Edit'],
-  docClose: ['Zur Übersicht', 'Back to overview'],
   docChoose: ['Gespeicherten Stand auswählen', 'Select a saved snapshot'],
   docDate: ['Datum', 'Date'],
   docStored: ['Gespeichert', 'Saved'],

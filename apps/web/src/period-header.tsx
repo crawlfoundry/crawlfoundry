@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { HeadRoom, PeriodPicker } from '@crawlfoundry/ui'
+import { HeadRoom, PeriodPicker, type Compare } from '@crawlfoundry/ui'
 import { usePage, type Search } from './context.ts'
 import type { Label, Translate } from './messages.ts'
 import { defaultStep, periodStep, periodSteps, type PeriodStep } from './period.ts'
@@ -12,11 +12,14 @@ export function SpanPicker({
   value,
   change,
   label = 'prLabel',
+  compare,
 }: {
   t: Translate
   value: Search['zeit']
   change: (span: PeriodStep) => void
   label?: Label
+  // Only where the figures of the page know earlier ones.
+  compare?: Compare
 }) {
   const options = rangeOptions(t).map((option, index) => ({
     ...option,
@@ -28,6 +31,7 @@ export function SpanPicker({
       value={periodStep(value) ?? defaultStep}
       options={options}
       shortFold
+      compare={compare}
       change={(next) => {
         const span = periodSteps.find((step) => step === next)
         if (span) change(span)
@@ -44,6 +48,8 @@ export function useSitePeriod(): ReactNode {
   // Checked domains, business profiles and one local measurement are the same in every period.
   if (path === '/domain' && search.doTab === 'checks') return null
   if (path === '/gebiet' && (search.arSurface === 'profiles' || search.areaDoc)) return null
+  // The deep analysis shows the day of its run.
+  if (path === '/domains' && search.cpView === 'studies') return null
   if (path === '/content') {
     // Only the queries of one page follow a period. The other tabs keep its place free.
     if (!search.url || !google) return null

@@ -10,6 +10,7 @@ import {
   titleRange,
 } from './evidence.ts'
 import { contentWordMinimum, thinContentWords } from './page-relations.ts'
+import { assetRequestLimit } from './fetch.ts'
 import { ruleReasons } from './audit-rule-reasons.ts'
 import { ruleTitles } from './audit-rule-titles.ts'
 export * from './audit-page.ts'
@@ -38,6 +39,7 @@ export const ruleMessages = { ...ruleTitles, ...ruleReasons }
 
 // The thresholds the rule texts name.
 export const ruleLimits = {
+  assetRequestLimit,
   count: thinContentWords,
   minimum: contentWordMinimum,
   titleMin: titleRange.min,

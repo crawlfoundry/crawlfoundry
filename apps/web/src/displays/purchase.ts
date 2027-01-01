@@ -1,3 +1,5 @@
+import type { PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
+import type { Compact } from '../display/compact.ts'
 import { analysisCard, analysisWords } from '../display/analysis.ts'
 import { isPlan, planCard, planExtra, planReceipt, planWords } from '../display/plan.ts'
 import { plainName } from '../display/names.ts'
@@ -10,14 +12,24 @@ import { itemLabel, itemLabels, kindLabel, kindLabels } from '../sold-names.ts'
 export const understands = (data: object) => isPlan(data) || isPreview(data) || isPurchase(data)
 
 // What a purchase costs, what is already there and what became of it.
-export default display({
+export default /* @__PURE__ */ display({
   shows: ['previews', 'purchases_confirm', 'approvals_request'],
   calls: ['purchases_confirm'],
-  words: { ...purchaseWords, ...planWords, ...analysisWords },
+  words: {
+    ...purchaseWords,
+    ...planWords,
+    ...analysisWords,
+    pcCheckRunning: ['Die Prüfung läuft schon.', 'The check is already running.'],
+    pcCheckPrivate: ['Das Ergebnis ist nicht freigegeben.', 'The result is not shared.'],
+    pcNew: ['Neue Keywords beim Kauf: {count}', 'New keywords saved on purchase: {count}'],
+  },
   catalog: [...itemLabels, ...kindLabels],
   show(first, view) {
     const { t } = view
     const options = {
+      check: ({ existingCheck }: PurchasePreview) =>
+        t(existingCheck?.reason === 'running' ? 'pcCheckRunning' : 'pcCheckPrivate'),
+      added: (count: number) => t('pcNew', { count }),
       named(item: string) {
         const label = itemLabel(item)
         return label ? t(label) : plainName(item)
@@ -59,3 +71,26 @@ export default display({
     return () => paint()
   },
 })
+
+export const compact: Compact = ({ data }, { t }) => {
+  const value = isPlan(data) ? data.purchase : data
+  const title = t('purchase')
+  const label = t('group')
+  const metric = t('count')
+  if (value && isPreview(value))
+    return {
+      title,
+      label,
+      metric,
+      rows: [
+        [t('ordered'), value.items.reduce((sum, item) => sum + item.quantity, 0)],
+        [t('reused'), value.reused.count],
+      ],
+    }
+  return {
+    title,
+    label,
+    metric,
+    rows: value && isPurchase(value) ? [[t('runs'), value.runs.length]] : [],
+  }
+}

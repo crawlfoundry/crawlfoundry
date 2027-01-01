@@ -1,6 +1,11 @@
+import { groupQuestions, broaderSeed } from '../../packages/core/src/keyword-discovery-groups.ts'
+import { relatedComparison, relatedPurchase } from '../../packages/core/src/keyword-discovery-related.ts'
+import { Candidate } from '@crawlfoundry/contracts/keyword-discovery'
+import { ResearchPreview } from '@crawlfoundry/contracts/agent/research-data'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { metricInput } from '../../packages/core/src/keyword-discovery-enrich.ts'
 import { QuoteDiscovery } from '@crawlfoundry/contracts/keyword-discovery'
 import {
   clean,
@@ -25,6 +30,7 @@ import {
 } from '../../packages/core/src/keyword-discovery-fanout.ts'
 import {
   cacheKey,
+  collectedSources,
   lookupSuggestions,
   matchesQuery,
   searchProvenance,
@@ -84,6 +90,10 @@ await test('expansion groups cover base, question words per language, prepositio
     assert.ok(expansions('coffee', language, ['questions']).length >= 5, language)
   assert.equal(questionOf('Wie entkalke ich eine Kaffeemaschine', 'de'), 'wie')
   assert.equal(questionOf('comment choisir', 'fr'), 'comment')
+  assert.equal(questionOf('Womit putzt man Glas', 'de'), 'womit')
+  assert.equal(questionOf('Lohnt sich Solar', 'de'), 'lohnt')
+  assert.equal(questionOf('WHO tour', 'en'), null)
+  assert.equal(questionOf('Solar？', 'de'), '?')
   assert.equal(questionOf('kaffeemaschine test', 'de'), null)
 })
 
@@ -714,4 +724,185 @@ await test('purchase requests reject hostile competitor addresses before any quo
   for (const domain of ['127.0.0.1', 'localhost', 'http://rival.de', 'rival.de/path', '[::1]', 'intern'])
     assert.equal(QuoteDiscovery.safeParse({ kind: 'competitor', domain }).success, false, domain)
   assert.equal(QuoteDiscovery.safeParse({ kind: 'competitor', domain: 'rival.de' }).success, true)
+})
+
+await test('real questions keep 30 words and 180 characters, unsafe text still stays out', () => {
+  const full = 'Womit ' + 'ä'.repeat(174)
+  assert.ok('phrase' in clean(full, 'de'))
+  assert.deepEqual(clean(full + '?', 'de'), { rejected: 'length' })
+  const thirty = 'Lohnt sich ' + 'das '.repeat(28).trim()
+  assert.ok('phrase' in clean(thirty, 'de'))
+  assert.deepEqual(clean(thirty + ' heute', 'de'), { rejected: 'words' })
+  assert.deepEqual(clean('Wie geht https://example.com?', 'de'), { rejected: 'url' })
+  assert.equal(questionOf('Kaffee ohne Milch？', 'de'), '?')
+  assert.equal(questionOf('Who won', 'en'), null)
+  assert.equal(questionOf('Who won yesterday', 'en'), 'who')
+  assert.equal(questionOf('Ab wann lohnt es sich', 'de'), 'ab wann')
+})
+
+await test('a resumed lookup continues after the committed suggestions and their exclusions', () => {
+  const items = expansions('Kran', 'de', ['base', 'questions'])
+  const state = collectedSources(undefined, items)
+  for (const item of items.slice(0, 2)) {
+    const source = item.group === 'questions' ? 'questions' : 'autocomplete'
+    state[source].done++
+  }
+  const saved = collectedSources(JSON.parse(JSON.stringify(state)), items)
+  assert.equal(saved.autocomplete.total + saved.questions.total, items.length)
+  assert.deepEqual(items.slice(saved.autocomplete.done + saved.questions.done), items.slice(2))
+})
+
+await test('question families keep every value, each spelling and a stable best rank', () => {
+  const question = (phrase: string, volume?: number) => {
+    // Candidate knows no opportunity. The list adds it.
+    const { opportunity, ...plain } = row(
+      phrase,
+      volume === undefined
+        ? {}
+        : {
+            metrics: {
+              volume,
+              measuredAt: 1,
+              trend: [],
+              competition: null,
+              difficulty: null,
+              intent: null,
+              cpc: null,
+            },
+          },
+    )
+    return { ...Candidate.parse(plain), opportunity }
+  }
+  const rows = [
+    question('Was kostet der Kran 2025?', 20),
+    question('Was kostet ein Kran 2026', 50),
+    question('Wo steht der Kran?'),
+    question('Wie hoch ist der Kran?', 0),
+    question('Wo ist das Krankenhaus?', 500),
+    {
+      ...question('Wie breit ist der Kran?'),
+      citations: [{ engine: 'google' as const, place: 1, observedAt: 1 }],
+    },
+  ]
+  const run = { language: 'de', seeds: ['Kran'] } as const
+  const chat = {
+    ...question('Was kostet ein Kran?'),
+    sources: ['ai_answers' as const],
+    aiRequests: { engine: 'chatgpt' as const, estimate: 600, observedAt: 1 },
+  }
+  const together = groupQuestions([question('Was kostet der Kran?', 50), chat], {
+    language: 'de',
+    seeds: ['Kran'],
+  })
+  assert.equal(together.rows.length, 1)
+  assert.equal(together.rows[0]?.metrics?.volume, 50)
+  assert.equal(together.rows[0]?.variants[0]?.aiRequests?.estimate, 600)
+  assert.match(csv([chat]), /600,1970-01/)
+  const grouped = groupQuestions(rows, { ...run, seeds: [...run.seeds] })
+  assert.deepEqual(grouped.groups, { demand: 2, unknown: 1, low: 1, unrelated: 1 })
+  assert.equal(grouped.rows[0]?.metrics?.volume, 50)
+  assert.equal(grouped.rows[0]?.variants[0]?.metrics?.volume, 20)
+  assert.deepEqual(groupQuestions(rows.reverse(), { language: 'de', seeds: ['Kran'] }), grouped)
+  assert.equal(broaderSeed(['Kran mieten'], { language: 'de', seeds: ['Kran mieten'] }), 'Kran')
+  assert.equal(
+    groupQuestions([question('What is a bike?'), question('What is the bikes?')], {
+      language: 'en',
+      seeds: ['bike'],
+    }).rows.length,
+    1,
+  )
+})
+
+await test('one selection shares 100 terms and all remaining slots across the two previews', () => {
+  const choice = QuoteDiscovery.parse({ kind: 'related', modes: ['questions'] })
+  assert.ok(choice.kind === 'related')
+  const terms = Array.from({ length: 110 }, (_, i) => 'Kran ' + i)
+  const both = relatedComparison(choice, terms, [], 5000, 1, 'dataforseo')
+  assert.deepEqual([both.seeds?.length, both.skipped, both.rowCap], [100, 10, 25])
+  const tight = relatedComparison(choice, terms, [], 5000 - 4990, 1, 'seranking')
+  assert.equal(tight.rowCap, null)
+  const one = relatedComparison(choice, terms, [], 27, 1, 'seranking')
+  assert.deepEqual([one.seeds, one.rowCap], [['Kran 0'], 13])
+  const prior = {
+    state: 'completed',
+    accepted_at: 20,
+    kind: 'supplier_ideas',
+    progress: {},
+    plan: { requests: [{ product: 'keywordIdeas', keyword: 'Kran 0', limit: 100 }] },
+  } as const
+  assert.equal(relatedComparison(choice, terms, [prior], 10, 1, 'dataforseo').rowCap, 10)
+  const queued = relatedPurchase(
+    { ...choice, supplier: 'seranking', rowCap: 100 },
+    ['Kran 0'],
+    [{ ...prior, state: 'queued' }],
+    100,
+    1,
+    true,
+  )
+  assert.deepEqual([queued.inProgress, queued.requests.length], [1, 0])
+  for (const data of ['related', 'questions']) {
+    for (const supplier of ['dataforseo', 'seranking'])
+      assert.equal(ResearchPreview.parse({ run: 1, data, supplier }).supplier, supplier)
+    assert.equal(ResearchPreview.safeParse({ run: 1, data, supplier: 'both' }).success, false)
+  }
+  assert.equal(
+    relatedPurchase({ ...choice, modes: ['ideas', 'ideas'] }, ['Kran', 'kran'], [], 100, 1, true)
+      .requests.length,
+    1,
+  )
+})
+
+await test('questions use the existing limits and a distinct suggestion request, including old relays', () => {
+  const wish = QuoteDiscovery.parse({ kind: 'related', modes: ['questions'] })
+  assert.ok(wish.kind === 'related')
+  assert.equal(ResearchPreview.parse({ run: 1, data: 'questions' }).data, 'questions')
+  assert.equal(ResearchPreview.safeParse({ run: 1, data: 'questions', phrases: [] }).success, false)
+  assert.equal(QuoteDiscovery.safeParse({ ...wish, modes: ['questions', 'ideas'] }).success, false)
+  const old = relatedPurchase(wish, ['Kran'], [], 100, 1, false, false).requests[0]!
+  const current = relatedPurchase(wish, ['Kran'], [], 100, 1).requests[0]!
+  assert.equal(maximumUsd(current), '0.024')
+  for (const language of ['de', 'fr', 'es', 'en']) {
+    const flat = discoveryOrder(old, market, language, randomUUID()).sent
+    const modern = discoveryOrder(current, market, language, randomUUID()).sent
+    assert.deepEqual(flat.order_by, ['keyword_info.search_volume,desc'])
+    assert.ok(
+      Array.isArray(flat.filters) &&
+        flat.filters[0] === 'keyword' &&
+        String(flat.filters[2]).length <= 255,
+    )
+    assert.deepEqual(modern.filters, [flat.filters, 'and', ['keyword_info.search_volume', '>', 0]])
+  }
+  assert.deepEqual(relatedPurchase(wish, ['Kran'], [], 100, 1, true).requests, [
+    { product: 'keywordIdeas', keywords: ['Kran'], limit: 100 },
+  ])
+  const prior = {
+    state: 'completed',
+    accepted_at: 20,
+    progress: {},
+    kind: 'related',
+    plan: { requests: [old] },
+  } as const
+  assert.equal(relatedPurchase(wish, ['Kran'], [prior], 100, 1).reused, 1)
+  assert.equal(relatedPurchase({ ...wish, modes: ['suggestions'] }, ['Kran'], [prior], 100, 1).reused, 0)
+  assert.throws(() => relatedPurchase({ ...wish, limit: 101 }, ['Kran'], [], 500, 1))
+})
+
+await test('long words are research terms but key patterns are still rejected', () => {
+  const word = 'kraftfahrzeughaftpflichtversicherung'
+  assert.deepEqual(clean(word), { phrase: word, key: word })
+  for (const token of [
+    'sk-' + 'a'.repeat(14),
+    word + '3',
+    word + '.3',
+    'a'.repeat(31) + '_',
+    'pk_' + word,
+  ])
+    assert.deepEqual(clean('test ' + token), { rejected: 'secret' })
+})
+
+await test('old invisible keywords with current metrics leave other readings usable', () => {
+  const stats = { volume: 500, difficulty: null, competition: null, cpc: null, intent: null, trend: [] }
+  const read = (phrase: string) => metricInput(fold(phrase), phrase, stats, Date.now())
+  assert.equal(read('\u200b\u200d'), null)
+  assert.equal(read('Kette ölen')?.volume, 500)
 })

@@ -87,7 +87,7 @@ await test('a window in steps', async () => {
       assert.equal(await name.inputValue(), 'Rosen')
       await page.mouse.click(2, 2)
       await page.keyboard.press('Escape')
-      const question = page.getByRole('dialog', { name: 'Eingaben verwerfen?' })
+      const question = page.getByRole('group', { name: 'Eingaben verwerfen?' })
       await question.getByRole('button', { name: 'Weiter bearbeiten' }).click()
       await press('Weiter')
       assert.equal(await text.inputValue(), 'rosen rot')

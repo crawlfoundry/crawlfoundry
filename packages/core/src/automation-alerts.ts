@@ -4,7 +4,7 @@ import {
   type NotificationThreshold,
   thresholdMetrics,
 } from '@crawlfoundry/contracts/automation'
-import { levelCounts, ruleComparable, runHealth } from '@crawlfoundry/contracts/audit-stats'
+import { healthBreak, levelCounts, measuredRule, runHealth } from '@crawlfoundry/contracts/audit-stats'
 import { weightedByVolume } from '@crawlfoundry/contracts/rankings'
 import type { ActionEvent } from '@crawlfoundry/contracts/task-work'
 import type { automation } from '@crawlfoundry/database'
@@ -34,6 +34,8 @@ export type AlertDetail = {
     target?: string
     page?: string
   }[]
+  lostPartial?: boolean
+  lostLinkCount?: number
   domains?: { domain: string; authority: number }[]
   pages?: { path: string; reason?: number }[]
   // The last day of a comparison of days, which begins at.
@@ -46,14 +48,47 @@ type Hit = Omit<AlertDetail, 'metric' | 'threshold'>
 
 const round = (value: number) => Math.round(value * 10) / 10
 
-// Findings of one kind both runs checked alike. Notices are advice and never count.
-function problems(rules: Record<string, number>, before: number, now: number) {
-  const { error, warning } = levelCounts(rules, (rule) => ruleComparable(before, now, rule))
-  return error + warning
-}
-
 const click = (position: number | null) =>
   position !== null && position <= clickRates.length ? clickRates[position - 1]! : 0
+
+type LinkRow = NonNullable<Facts['links']>['lost'][number]
+
+function importantDomains(rows: LinkRow[]) {
+  const values = new Map<string, number>()
+  let count = 0
+  for (const { domain, rank, links, nofollow, spam } of rows) {
+    const authority = authorityOf(rank ?? undefined) ?? 0
+    if (
+      authority < thresholds.lostStrong ||
+      (nofollow !== null && nofollow >= links) ||
+      (spam ?? 0) >= thresholds.spam
+    )
+      continue
+    count++
+    const host = domain.toLowerCase()
+    values.set(host, Math.max(authority, values.get(host) ?? 0))
+  }
+  return { values, count }
+}
+
+function strongLinks(links: Facts['links'], side: 'lost' | 'gained', limit: number) {
+  if (!links) return null
+  const { values, count } = importantDomains(links[side] ?? [])
+  if (side === 'lost' && links.reported)
+    for (const host of importantDomains(links.reported).values.keys()) values.delete(host)
+  if (!values.size || values.size < limit) return null
+  const domains = Array.from(values, ([domain, authority]) => ({ domain, authority }))
+    .sort((a, b) => b.authority - a.authority || a.domain.localeCompare(b.domain))
+    .slice(0, 3)
+  // Only the supplementary list has one row per link. The threshold stays per source.
+  return {
+    at: links.at,
+    count: values.size,
+    domains,
+    ...(side === 'lost' && links.partial !== undefined && { lostLinkCount: count }),
+    ...(links.partial && { lostPartial: true }),
+  }
+}
 
 // Every measure answers one question: did this run cross the limit against the earlier
 // comparable run? Without such a run it stays silent. A different scope never reaches
@@ -61,14 +96,18 @@ const click = (position: number | null) =>
 const measures: Partial<Record<Metric, (facts: Facts, limit: number) => Hit | null>> = {
   errors_min({ audit }, limit) {
     if (!audit?.before) return null
-    const versions = [audit.before.ruleVersion, audit.ruleVersion] as const
-    const before = problems(audit.before.stats.rules, ...versions)
-    const now = problems(audit.stats.rules, ...versions)
+    const prior = audit.before
+    const problems = (rules: Record<string, number>) => {
+      const { error, warning } = levelCounts(rules, (rule) => measuredRule(prior, audit, rule))
+      return error + warning
+    }
+    const before = problems(prior.stats.rules)
+    const now = problems(audit.stats.rules)
     return before < limit && now >= limit && now > before ? { at: audit.before.at, before, now } : null
   },
   // Two rule sets rate the same pages differently, so only equal ones compare.
   score_drop({ audit }, limit) {
-    if (!audit?.before || audit.before.ruleVersion !== audit.ruleVersion) return null
+    if (!audit?.before || healthBreak(audit.before, audit) !== undefined) return null
     const before = runHealth(audit.before.stats)
     const now = runHealth(audit.stats)
     if (before === null || now === null || now >= before) return null
@@ -119,21 +158,11 @@ const measures: Partial<Record<Metric, (facts: Facts, limit: number) => Hit | nu
       count: pairs.length,
     }
   },
-  // Referring domains gone from a complete list, against the last complete one. Only strong
-  // domains without a spam warning and with a followed link count, as on the Backlinks page.
   links_lost({ links }, limit) {
-    const lost = (links?.lost ?? [])
-      .flatMap(({ domain, rank, links: total, nofollow, spam }) => {
-        const authority = authorityOf(rank ?? undefined) ?? 0
-        const important =
-          authority >= thresholds.lostStrong &&
-          (nofollow === null || nofollow < total) &&
-          (spam ?? 0) < thresholds.spam
-        return important ? [{ domain, authority }] : []
-      })
-      .sort((a, b) => b.authority - a.authority || a.domain.localeCompare(b.domain))
-    if (!links || !lost.length || lost.length < limit) return null
-    return { at: links.at, count: lost.length, domains: lost.slice(0, 3) }
+    return strongLinks(links, 'lost', limit)
+  },
+  links_gained({ links }, limit) {
+    return strongLinks(links, 'gained', limit)
   },
   // Only losses a second check on another day confirmed. Without a check there are no facts.
   index_dropped({ index }, limit) {

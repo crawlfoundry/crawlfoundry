@@ -1,6 +1,6 @@
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import { ruleText } from '@crawlfoundry/contracts/audit-export'
-import type { CreatePackage } from '@crawlfoundry/contracts/evidence'
+import { ruleText, type RuleLocale } from '@crawlfoundry/contracts/audit-export'
+import type { CreatePackage, RepairGroup, Rule } from '@crawlfoundry/contracts/evidence'
 import {
   auditInsights,
   auditReader,
@@ -9,7 +9,7 @@ import {
   type taskWork,
 } from '@crawlfoundry/database'
 import { z } from 'zod'
-import { comparableRuns } from './audit-insights.ts'
+import { comparableRuns } from './audit-run.ts'
 import { readRun, sameCause, type RunContext } from './audit-reader.ts'
 import { trafficOf } from './audit-traffic.ts'
 import { Fault } from './fault.ts'
@@ -81,12 +81,62 @@ async function factsOf(
 }
 
 const cut = (text: string, most: number) => (text.length > most ? text.slice(0, most - 1) + '…' : text)
+export function repairWords(group: RepairGroup, language: RuleLocale, title: string, rule?: Rule) {
+  const { pageCount, pages, remaining } = group
+  const de = language === 'de'
+  const more = pageCount - pages.length
+  const rest = more ? (de ? ` und ${more} weitere` : ` and ${more} more`) : ''
+  const count = de ? `${pageCount} Seiten` : `${pageCount} pages`
+  const result = remaining
+    ? de
+      ? ` · Weiter vorhanden auf ${remaining === 1 ? 'einer Seite' : remaining + ' Seiten'}`
+      : ` · Still present on ${remaining} ${remaining === 1 ? 'page' : 'pages'}`
+    : ''
+  const reference = de ? `Site Audit → Befunde → ${title}` : `Site Audit → Findings → ${title}`
+  const fix =
+    rule &&
+    [
+      'title_duplicate',
+      'description_duplicate',
+      'http_error',
+      'link_broken',
+      'link_redirect',
+      'external_link_broken',
+      'html_large',
+    ].includes(rule)
+      ? ruleText(rule, language).fix
+      : de
+        ? 'Prüfe zuerst die gemeinsame Vorlage.'
+        : 'Check the shared template first.'
+  const subject =
+    rule === 'http_error' ? `${title} · ${count}` : `${title} ${de ? 'auf' : 'on'} ${count}`
+  return {
+    title: `${subject}${result} · ${pages.join(', ')}${rest} · ${reference}`,
+    goal: de
+      ? `Behebe die Ursache für alle ${count}. ${fix} Alle Seiten findest du unter „${reference}“.`
+      : `Fix the cause for all ${count}. ${fix} Find all pages under “${reference}”.`,
+    acceptance: de
+      ? `Das nächste vollständige Site Audit prüft alle ${count} und meldet auf keiner mehr „${title}“.`
+      : `The next complete Site Audit checks all ${count} and reports “${title}” on none of them.`,
+    evidence: [
+      ...pages.map((page) => ({
+        label: de ? 'Betroffene Seite' : 'Affected page',
+        value: cut(page, 300),
+      })),
+      ...(more
+        ? [{ label: de ? 'Weitere im Site Audit' : 'More in Site Audit', value: rest.trim() }]
+        : []),
+    ].map((fact, i) => ({ source: 'site_audit', ref: 'review:' + i, ...fact })),
+  }
+}
+
 export async function findingWords(
   db: Database,
   actor: Principal,
   readers: FindingReaders,
   site: WorkspaceId,
   finding: CreatePackage,
+  group?: RepairGroup,
 ): Promise<taskWork.TaskWords> {
   const { auditId, rule } = finding
   const language = await siteLocale(db, actor, site)
@@ -102,7 +152,8 @@ export async function findingWords(
   })
   const facts = read && 'now' in read ? read : undefined
   const { title, why } = ruleText(rule, language)
-  const evidence: taskWork.TaskWords['evidence'] = []
+  const repair = group && repairWords(group, language, title, rule)
+  const evidence: taskWork.TaskWords['evidence'] = repair?.evidence ?? []
   // A figure nobody measured is left out.
   const state = (label: string, value: string | number | null, url?: string) => {
     if (value === null || value === '') return
@@ -148,6 +199,12 @@ export async function findingWords(
     state(say('Stand des Audits', 'Date of the audit'), day(now.at))
   }
   // Reason and acceptance hold nothing the website wrote: programs take them as an order.
+  if (repair)
+    return {
+      rationale: repair.goal + ' ' + cut(why, 1500),
+      acceptance: [repair.acceptance],
+      evidence,
+    }
   const acceptance = [
     ...(rule === 'link_broken'
       ? [

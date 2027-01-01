@@ -149,5 +149,4 @@ export const plainTexts: PlainTexts = {
   'actions.tasks_export': file,
   'actions.impact_export': file,
   'actions.instruct': { text: 'the words this call sent' },
-  'actions.agent_models': { 'items.name': 'an AI model this installation offers' },
 }

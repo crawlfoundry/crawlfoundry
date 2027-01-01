@@ -610,7 +610,7 @@ th.rk-vs-pos.own {
   color: var(--sub);
 }
 
-@media (max-width: 1180px) {
+@container page (max-width: 1165px) {
   .rk-cards {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
@@ -621,7 +621,6 @@ th.rk-vs-pos.own {
 }
 @media (max-width: 720px) {
   .rk-cards,
-  .rk-detail-head,
   .rk-add-columns {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -761,9 +760,46 @@ th.rk-vs-pos.own {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+}
+.rk-pair-key :is(a, bdi) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 dialog:has(.rk-conflict-list) {
   width: min(56rem, calc(100vw - 32px));
+}
+/* The addresses stand in full above the table, here they only name their column. */
+.rk-conflict-list table {
+  table-layout: fixed;
+}
+.rk-table.rk-conflict-list :is(th, td):nth-child(n) {
+  width: auto;
+  min-width: 0;
+  padding-inline: 8px;
+}
+.rk-table.rk-conflict-list :is(th, td):first-child {
+  width: 34%;
+}
+.rk-table.rk-conflict-list thead th:nth-child(n),
+.rk-conflict-list .rk-truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rk-conflict-list .rk-truncate {
+  display: block;
+  max-width: 100%;
+}
+@media (max-width: 700px) {
+  .rk-table.rk-conflict-list :is(th, td):first-child {
+    width: 50%;
+  }
+  .rk-conflict-list .rk-truncate {
+    white-space: normal;
+  }
 }
 .rk-conflict-list .rk-cband {
   min-width: 9rem;

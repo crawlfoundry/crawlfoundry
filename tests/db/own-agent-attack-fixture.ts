@@ -17,6 +17,7 @@ import {
   indexPingService,
   offerMeasurement,
   offerWebmasters,
+  purchaseService,
   websiteSources,
 } from '@crawlfoundry/core'
 import { allowedFor, capabilities } from '@crawlfoundry/core/capabilities'
@@ -215,10 +216,13 @@ function judged(mine: Answer, theirs: Answer): string[] {
 }
 
 export async function catalog(t: World, share: Share, found: Findings) {
+  // The rate only turns stored dollars into euros. Everything else of the purchases stays closed.
+  const service = purchaseService(t.app, { keywordRates: undefined }, origin)
   const purchases = new Proxy(
     {},
     {
       get(_, name) {
+        if (name === 'displayRate') return service.displayRate.bind(service)
         found.add('catalog', 'touched purchases.' + String(name))
         return undefined
       },

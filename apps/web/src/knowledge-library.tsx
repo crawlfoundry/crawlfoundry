@@ -5,7 +5,6 @@ import { useLocked } from './empty-state-owner.tsx'
 import { usePage } from './context.ts'
 import { Pages } from './documents.tsx'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
-import type { Editing } from './knowledge-editor.tsx'
 import { EntriesTable, SourcesTable, useToday } from './knowledge-entries.tsx'
 import {
   filterTypes,
@@ -23,8 +22,9 @@ import { KnowledgeUsage } from './knowledge-usage.tsx'
 export const libraryViews = ['note', 'sources', 'usage'] as const
 type View = (typeof libraryViews)[number]
 type Props = {
-  head: ReactNode
-  edit: (target: Editing) => void
+  // The head keeps the place of its button while the empty library offers the same action.
+  head: (add: (() => void) | undefined) => ReactNode
+  add: () => void
   profile: DocumentInfo | undefined
 }
 
@@ -77,7 +77,7 @@ function FiltersBar({
   )
 }
 
-export function KnowledgeLibrary({ head, edit, profile }: Props) {
+export function KnowledgeLibrary({ head, add, profile }: Props) {
   const { t, site, search, go, filterText, setFilterText, client } = usePage()
   const day = useToday()
   const [meta, setMeta] = useState('')
@@ -149,13 +149,13 @@ export function KnowledgeLibrary({ head, edit, profile }: Props) {
   if (empty)
     return (
       <div className="stack">
-        {head}
-        <KnowledgeEmpty add={site.canStart ? () => edit({}) : undefined} />
+        {head(undefined)}
+        <KnowledgeEmpty add={site.canStart ? add : undefined} />
       </div>
     )
   return (
     <div className="stack">
-      {head}
+      {head(add)}
       <Panel className="kn-library">
         <div className="feature-toolbar">
           <Segments<View>
@@ -284,7 +284,7 @@ function KnowledgeEmpty({ add }: { add: (() => void) | undefined }) {
       action={
         add && (
           <Button variant="primary" icon="plus" onClick={add}>
-            {t('knNewNote')}
+            {t('kxAdd')}
           </Button>
         )
       }

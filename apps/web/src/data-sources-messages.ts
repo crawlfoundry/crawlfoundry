@@ -94,6 +94,7 @@ export const dataSourceMessages = {
   dsoMore: ['Alle geholten Zeilen laden', 'Load every fetched row'],
   dsoLinks: ['Neue und verlorene Links', 'Gained and lost links'],
   dsoLinksIn: ['Links · {days} Tage', 'Links · {days} days'],
+  dsoCovered: ['Links · {covered} von {days} Tagen', 'Links · {covered} of {days} days'],
   dsoIdeas: [
     '{seeds, plural, one {Bis zu {count, number} ähnliche Keywords und Fragen zu einem Suchbegriff} other {Bis zu {count, number} ähnliche Keywords und Fragen zu # Suchbegriffen}}',
     '{seeds, plural, one {Up to {count, number} similar keywords and questions for one search term} other {Up to {count, number} similar keywords and questions for # search terms}}',

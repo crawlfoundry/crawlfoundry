@@ -297,7 +297,8 @@ await test('an address without its path keeps its row and is not the start page'
     assert.deepEqual(rows[0]?.value.cut, true)
   })
   await suite.test('no work package sends anybody to the start page', async () => {
-    const { packages } = await createDataWork(t.app, owner, a, {})
+    const { packages, suggestions } = await createDataWork(t.app, owner, a, {})
+    assert.doesNotMatch(JSON.stringify(suggestions), /"url":"https:\/\/garten\.example\/"/)
     assert.doesNotMatch(JSON.stringify(packages), /"url":"https:\/\/garten\.example\/"/)
   })
 })

@@ -1,3 +1,4 @@
+import { MetricMoney } from './order-money.tsx'
 import { useEffect, useRef } from 'react'
 import { Button, Icon, Segments, type Column } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
@@ -150,24 +151,40 @@ function Moves({ shared, span }: { shared: Shared; span: 3 | 4 }) {
   const { t } = usePage()
   const { open } = useWindow()
   const m = movements(shared.docs, shared.ranked)
-  if (!m) return <Missing shared={shared} block="rankings" title={t('dvMoves')} span={span} />
-  const items = [
-    { key: 'new', label: t('dvNew'), value: m.new, color: 'var(--viz-new)' },
-    { key: 'up', label: t('dvUp'), value: m.up, color: 'var(--viz-up)' },
-    { key: 'same', label: t('dvSame'), value: m.same, color: 'var(--viz-flat)' },
-    { key: 'down', label: t('dvDown'), value: m.down, color: 'var(--viz-down)' },
-    // Lost keywords have no position any more, so there is no list of them.
-    { key: undefined, label: t('dvKwLost'), value: m.lost, color: 'var(--viz-lost)' },
-    // A list that does not tell a figure leaves its column out.
-  ].flatMap(({ value, ...item }) => (value === null ? [] : [{ ...item, value }]))
+  const losses = !shared.target && !shared.foreign && shared.groups.includes('keywords')
+  const lost = () => open({ kind: 'keywords', axis: 'change', value: 'lost' })
+  const foot = losses && (
+    <>
+      <Button variant="link" onClick={lost}>
+        {t('mrLostKeywords')}
+      </Button>
+      <Renew shared={shared} block="losses" />
+    </>
+  )
+  if (!m && !losses) return <Missing shared={shared} block="rankings" title={t('dvMoves')} span={span} />
+  const items = !m
+    ? []
+    : [
+        { key: 'new', label: t('dvNew'), value: m.new, color: 'var(--viz-new)' },
+        { key: 'up', label: t('dvUp'), value: m.up, color: 'var(--viz-up)' },
+        { key: 'same', label: t('dvSame'), value: m.same, color: 'var(--viz-flat)' },
+        { key: 'down', label: t('dvDown'), value: m.down, color: 'var(--viz-down)' },
+        { key: 'lost', label: t('dvKwLost'), value: m.lost, color: 'var(--viz-lost)' },
+        // A list that does not tell a figure leaves its column out.
+      ].flatMap(({ value, ...item }) => (value === null ? [] : [{ ...item, value }]))
   if (!items.length)
     return (
-      <Card title={t('dvMoves')} span={span}>
+      <Card title={t('dvMoves')} span={span} foot={foot}>
         <span className="dv-state-text">{t('dvNoData')}</span>
       </Card>
     )
   return (
-    <Card title={t('dvMoves')} info={t(shared.target ? 'tgMovesInfo' : 'dvMovesInfo')} span={span}>
+    <Card
+      title={t('dvMoves')}
+      info={t(shared.target ? 'tgMovesInfo' : 'dvMovesInfo')}
+      span={span}
+      foot={foot}
+    >
       <Columns
         label={t('dvMoves')}
         height={200}
@@ -176,9 +193,13 @@ function Moves({ shared, span }: { shared: Shared; span: 3 | 4 }) {
           ...i,
           tip: t('dvKeywords'),
           open:
-            key && i.value && shared.ranked.length
-              ? () => open({ kind: 'keywords', axis: 'change', value: key })
-              : undefined,
+            key === 'lost'
+              ? losses
+                ? lost
+                : undefined
+              : i.value && shared.ranked.length
+                ? () => open({ kind: 'keywords', axis: 'change', value: key })
+                : undefined,
         }))}
       />
     </Card>
@@ -229,13 +250,14 @@ function Paid({ shared, span }: { shared: Shared; span: 3 | 4 }) {
   const paid = totalsRow(shared.docs)?.paid
   const { open } = useWindow()
   const rows = paidKeywords(shared.docs, shared.domain)
-  if (!paid && !rows.length)
-    return <Missing shared={shared} block="figures" title={t('dvPaid')} span={span} />
+  if (!paid && !shared.docs.paid)
+    return <Missing shared={shared} block="ads" title={t('dvPaid')} span={span} />
   const top = rows.slice(0, 5)
   return (
     <Card
       title={t('dvPaid')}
       info={t('dvPaidInfo')}
+      tools={<Renew shared={shared} block="ads" />}
       span={span}
       foot={
         rows.length > 0 && (
@@ -249,7 +271,13 @@ function Paid({ shared, span }: { shared: Shared; span: 3 | 4 }) {
       <dl className="dv-facts row">
         <div>
           <dt>{t('dvKeywords')}</dt>
-          <dd>{shared.fmt.big(paid?.keywords ?? (rows.length || null))}</dd>
+          <dd>
+            {shared.fmt.big(
+              paid?.keywords ??
+                shared.docs.paid?.total ??
+                (shared.docs.paid && !shared.docs.paid.partial ? rows.length : null),
+            )}
+          </dd>
         </div>
         <div>
           <dt>{t('dvTraffic')}</dt>
@@ -257,7 +285,9 @@ function Paid({ shared, span }: { shared: Shared; span: 3 | 4 }) {
         </div>
         <div>
           <dt>{t('dvAdCost')}</dt>
-          <dd>{shared.fmt.money(paid?.trafficValueUsd)}</dd>
+          <dd>
+            <MetricMoney value={paid?.trafficValueUsd} rate={shared.fmt.eurPerUsd} />
+          </dd>
         </div>
       </dl>
       {top.length ? (
@@ -295,7 +325,7 @@ function Paid({ shared, span }: { shared: Shared; span: 3 | 4 }) {
           height={120}
         />
       ) : (
-        <p className="dv-quiet">{t('dvNoAds')}</p>
+        <p className="dv-quiet">{t(shared.docs.paid ? 'dvNoAds' : 'dvAdsMissing')}</p>
       )}
     </Card>
   )

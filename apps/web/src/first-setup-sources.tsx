@@ -2,7 +2,11 @@ import { useEffect, type ReactNode } from 'react'
 import { Button, Notice, Segments, type SymbolName } from '@crawlfoundry/ui'
 import {
   ConnectCard,
+  LetterPicture,
+  OwnLine,
+  QuietWay,
   SourceCard,
+  SourceRow,
   SourcesPicture,
   type ConnectTile,
   type PictureFeed,
@@ -14,6 +18,7 @@ import { limitText } from './connect-parts.tsx'
 import { useSessionPage, type Shell } from './context.ts'
 import { Stage, Unread, useFlow, usePictureApp } from './first-setup-stage.tsx'
 import { useWindows } from './first-setup-windows.tsx'
+import { useMailSettings } from './mail-store.ts'
 import type { Label } from './messages.ts'
 import { providerNames } from './provider-store.ts'
 import { setupReturn } from './setup-return.ts'
@@ -21,6 +26,7 @@ import type { SetupData } from './setup-state.ts'
 import {
   configured,
   liveOf,
+  offersPart,
   sourceIcons,
   sourceNames,
   supplyOf,
@@ -52,6 +58,9 @@ const ownText = {
   mail: 'fsMailBest',
 } as const
 const areas = { seo: 'data', ai: 'answers' } as const
+// What Connect is made for. Before the link nobody knows what of it is available, and agents are
+// not released yet, so these tiles promise nothing.
+const preview = ['seo', 'answers', 'texts', 'mail'] as const satisfies readonly ConnectPart[]
 const tiles = {
   seo: { icon: 'trend', label: 'fsSeo', text: 'fsSeoWhat' },
   // Its text names the models the server reports.
@@ -101,8 +110,7 @@ export function SourcesPage() {
     )
   const { parts, ready, open, offer, linked } = supply
   const next = parts.find((part) => !ready[part])
-  const some = parts.some((part) => ready[part])
-  const mail = parts.includes('mail')
+  const some = (!open && linked) || parts.some((part) => ready[part])
   const pick = (part: SourcePart, way: Way) => {
     // A link that stands is changed in its own window, which says what follows.
     if (linked && part !== 'mail') return show(areas[part])
@@ -110,15 +118,21 @@ export function SourcesPage() {
   }
   const allConnect = () => {
     choose({ own: false })
-    const own = (['seo', 'ai'] as const).find((part) => supply.ways[part] === 'own')
+    const own = (['seo', 'ai'] as const).find(
+      (part) => offersPart(offer, part) && supply.ways[part] === 'own',
+    )
     if (linked && own) show(areas[own])
   }
   return (
     <Stage
-      title={t(mail ? 'fsSourcesTitle' : 'fsSourcesFewTitle')}
-      why={t(!next ? 'fsSourcesReady' : mail ? 'fsSourcesWhy' : 'fsSourcesFewWhy')}
+      title={t('fsSourcesTitle')}
+      why={t(whyOf(supply, next))}
       picture={
-        <SourcesPicture app={app} feeds={feedsOf(t, supply)} panels={panelsOf(t, setup, supply)} />
+        open ? (
+          <SourcesPicture app={app} feeds={feedsOf(t, supply)} panels={panelsOf(t, setup, supply)} />
+        ) : (
+          <Letter supply={supply} />
+        )
       }
       set={some}
       blue={!!next}
@@ -136,20 +150,77 @@ export function SourcesPage() {
           />
         ))
       ) : (
-        <Connect supply={supply} sources={sources} />
+        <>
+          <Connect supply={supply} sources={sources} />
+          <OwnLine>
+            <OwnServer supply={supply} enter={() => show('mail')} />
+            <QuietWay icon="settings" label={t('fsOwnInstead')} open={() => choose({ own: true })} />
+          </OwnLine>
+        </>
       )}
-      {connect.issue && <Notice alert tone="amber" title={t(connect.issue)} />}
-      {offer.length > 0 && (
-        <Button
-          variant="ghost"
-          className="su-more"
-          icon={open ? 'left' : 'next'}
-          onClick={open ? allConnect : () => choose({ own: true })}
-        >
-          {t(open ? 'fsAllConnect' : 'fsOwnInstead')}
+      {open && connect.issue && <Notice alert tone="amber" title={t(connect.issue)} />}
+      {open && sources.available && (
+        <Button variant="ghost" className="su-more" icon="left" onClick={allConnect}>
+          {t(offer.length ? 'fsAllConnect' : 'fsPairBack')}
         </Button>
       )}
     </Stage>
+  )
+}
+function whyOf({ open, linked, offer }: Supply, next: SourcePart | undefined): Label {
+  if (!next) return 'fsSourcesReady'
+  if (next === 'mail') return 'fsSourcesMail'
+  if (open || linked) return 'fsSourcesWhy'
+  return offer.includes('mail') ? 'fsSourcesClick' : 'fsSourcesOne'
+}
+
+// The address the own mail server sends from, once it is known.
+const useSender = () => useMailSettings().settings.data?.sender ?? undefined
+function Letter({ supply: { offer, linked, ready, ways } }: { supply: Supply }) {
+  const { t } = useSessionPage()
+  const sender = useSender()
+  const on = ways.mail === 'own' && ready.mail
+  // Where Connect sends nothing, the letter shows what the own server would bring.
+  const own = on || (linked && !offer.includes('mail'))
+  return (
+    <LetterPicture
+      sender={on ? (sender ?? t('fsMailOwn')) : own ? t('fsLetterFrom') : undefined}
+      words={{
+        via: t(own ? 'fsMailOwn' : 'fsLetterVia'),
+        title: t('fsLetterTitle'),
+        text: t('fsLetterText'),
+        asked: t('fsLetterAsked'),
+        block: own ? undefined : t('fsLetterBlock'),
+        ignore: t('fsLetterIgnore'),
+      }}
+    />
+  )
+}
+// Below the card and of little weight, unless Connect sends no emails or the own server sends them.
+function OwnServer({ supply, enter }: { supply: Supply; enter: () => void }) {
+  const { t } = useSessionPage()
+  const sender = useSender()
+  const { offer, linked, ready, ways } = supply
+  const on = ways.mail === 'own' && ready.mail
+  const label = t('fsMailOwn')
+  if (!on && (!linked || offer.includes('mail')))
+    return <QuietWay icon="mail" label={label} text={t('fsMailOwnFor')} open={enter} />
+  const word = t(on ? 'gdChange' : 'fsMailEnter')
+  return (
+    <SourceRow
+      next={!on}
+      entry={{
+        icon: 'mail',
+        label,
+        text: !on ? t('fsMailNotNow') : sender ? t('fsMailOwnAll', { sender }) : t('fsMailOwnSends'),
+        on,
+        action: (
+          <Button aria-label={label + ': ' + word} onClick={enter}>
+            {word}
+          </Button>
+        ),
+      }}
+    />
   )
 }
 
@@ -166,6 +237,7 @@ function useConnectAction(supply: Supply, primary: boolean): ReactNode {
     )
   const attempt = connect.view?.attempt
   const variant = primary ? 'primary' : 'plain'
+  const word = t(connect.issue ? 'fsConnectAgain' : 'fsConnect')
   if (attempt)
     return (
       <Button
@@ -185,24 +257,32 @@ function useConnectAction(supply: Supply, primary: boolean): ReactNode {
     <Button
       variant={variant}
       disabled={connect.busy}
-      aria-label={name + t('fsConnect')}
+      aria-label={name + word}
       onClick={() => {
         setupReturn.set('connect', search.from)
         connect.start()
       }}
     >
-      {t('fsConnect')}
+      {word}
     </Button>
   )
 }
 
 function Connect({ supply, sources }: { supply: Supply; sources: Sources }) {
   const { t, locale } = useSessionPage()
-  const { view } = useFlow().setup.connect
-  const { offer, connected } = supply
+  const { view, issue } = useFlow().setup.connect
+  const { connected, linked, ready, ways } = supply
+  // The own mail server stands below and sends everything, so Connect does not claim emails.
+  const server = ways.mail === 'own' && ready.mail
+  const offer = server ? supply.offer.filter((part) => part !== 'mail') : supply.offer
   const link = liveOf(view)
+  const pairing = !offer.length && !linked
+  const through = t(offer.includes('mail') ? 'fsThrough' : 'fsThroughFew')
   // Local rankings follow in a later version of the relay. The link says once they are there.
-  const lacks = !sources.offersModels.includes('gemini') && !link?.products.includes('area')
+  const lacks =
+    offer.includes('answers') &&
+    !sources.offersModels.includes('gemini') &&
+    !link?.products.includes('area')
   const note = link
     ? link.state === 'paused'
       ? t('cnPaused')
@@ -211,25 +291,42 @@ function Connect({ supply, sources }: { supply: Supply; sources: Sources }) {
         : link.stopped
           ? t(linkStops[link.stopped][0])
           : t('fsConnectPays', { name: link.payer, limit: limitText(link.monthlyLimit, locale) })
-    : t(view?.attempt ? 'fsConnectOpen' : 'fsConnectNote')
+    : view?.attempt
+      ? t('fsConnectOpen')
+      : through + ' ' + t('fsPays')
+  const text: Label = offer.length
+    ? offer.includes('mail')
+      ? 'fsConnectAll'
+      : 'fsConnectText'
+    : linked
+      ? 'cnConnected'
+      : 'fsPairText'
   return (
     <ConnectCard
       title={t('cnName')}
-      text={t('fsConnectText')}
-      tip={lacks ? t('fsConnectLacks') : undefined}
+      text={t(text)}
+      introduction={
+        pairing || offer.length
+          ? undefined
+          : t(connected && view?.reachable === false ? 'cnSilent' : 'fsPairWaiting')
+      }
+      tip={linked ? through + (lacks ? ' ' + t('fsConnectLacks') : '') : undefined}
       connected={connected}
-      tiles={offer.map((id): ConnectTile => ({
+      preview={pairing}
+      tiles={(pairing ? preview : offer).map((id): ConnectTile => ({
         id,
         icon: tiles[id].icon,
         label: t(tiles[id].label),
-        text: id === 'answers' ? modelsOf(t, sources) : t(tiles[id].text),
+        text: t(id === 'answers' ? 'fsAnswersWhat' : tiles[id].text),
+        ...(id === 'answers' && !pairing && { text: modelsOf(t, sources) }),
         ...(id === 'seo' && {
           suppliers: suppliersOf(sources).map(({ name, text }) => ({ name, text: t(text) })),
         }),
-        ...(id === 'mail' && { tip: t('fsMailTip') }),
+        ...(id === 'mail' && !pairing && { tip: t('fsMailTip') }),
       }))}
-      mails={[t('fsAuditDone'), t('fsReportDone')]}
-      note={note}
+      mails={[t('fsLetterShort'), t('fsAuditDone')]}
+      note={issue ? t(issue) : note}
+      refused={!!issue}
       action={useConnectAction(supply, !connected)}
     />
   )
@@ -285,13 +382,13 @@ function Source({
     }
   }
   // Without an offer there is nothing to choose, so the line says what the source is for.
-  const free = offer.length > 0 && (part !== 'mail' || offer.includes('mail'))
+  const free = offersPart(offer, part)
   return (
     <SourceCard
       id={part}
       icon={sourceIcons[part]}
       label={t(sourceNames[part])}
-      text={offer.length ? undefined : t(ready[part] ? 'fsReady' : without[part])}
+      text={sources.data?.available ? undefined : t(ready[part] ? 'fsReady' : without[part])}
       ready={ready[part]}
       next={next}
       pick={
@@ -324,16 +421,7 @@ function Source({
   )
 }
 
-function feedsOf(t: Shell['t'], supply: Supply): PictureFeed[] {
-  const { all, offer, connected, parts, ways, ready } = supply
-  if (all)
-    return [
-      {
-        label: t('cnName'),
-        text: t(offer.includes('mail') ? 'fsConnectAll' : 'fsConnectText'),
-        on: connected,
-      },
-    ]
+function feedsOf(t: Shell['t'], { parts, ways, ready }: Supply): PictureFeed[] {
   return parts.map((part) => ({
     label: t(sourceNames[part]),
     text: t(ways[part] === 'connect' ? 'fsConnectShort' : ready[part] ? 'fsOwn' : 'fsOpen'),
@@ -343,7 +431,7 @@ function feedsOf(t: Shell['t'], supply: Supply): PictureFeed[] {
 }
 // What this page promises also stands on the right.
 function panelsOf(t: Shell['t'], setup: SetupData, supply: Supply): PicturePanel[] {
-  const { ready, offer, ways, parts } = supply
+  const { ready, offer, ways } = supply
   const sources = setup.sources.data
   const state = (on: boolean) => (on ? ('ready' as const) : ('missing' as const))
   const models = offer.includes('agents') || ways.ai === 'own'
@@ -359,16 +447,12 @@ function panelsOf(t: Shell['t'], setup: SetupData, supply: Supply): PicturePanel
     models && setup.modules.data?.enabled.includes('agents')
       ? { label: t('fsAgents'), icon: 'jobs', art: 'agents', state: state(agents) }
       : { label: t('audit'), icon: 'audit', art: 'audit', state: 'ready' },
-    ...(parts.includes('mail')
-      ? [
-          {
-            label: t('fsMails'),
-            icon: 'mail',
-            art: 'mails',
-            state: state(ready.mail),
-            mails: [t('fsAuditDone'), t('fsReportDone')],
-          } as const,
-        ]
-      : []),
+    {
+      label: t('fsMails'),
+      icon: 'mail',
+      art: 'mails',
+      state: state(ready.mail),
+      mails: [t('fsAuditDone'), t('fsReportDone')],
+    },
   ]
 }

@@ -22,13 +22,14 @@ export async function pages(
   query: {
     newest: boolean
     after?: { key: number; ordinal: number } | undefined
+    size?: number | undefined
     // First digit of the answer: 4 for 400 to 499.
     answered?: number | undefined
   },
 ) {
   const result = await tx.execute(
     sql`SELECT data.crawl_log(${s.site},${id},${query.newest},${query.after?.key ?? null}::bigint,
-      ${query.after?.ordinal ?? null}::int,${crawlLogPageSize}::int,
+      ${query.after?.ordinal ?? null}::int,${query.size ?? crawlLogPageSize}::int,
       ${(query.answered ?? 1) * 100}::int,${(query.answered ?? 5) * 100 + 99}::int) AS value`,
   )
   const value = result.rows[0]?.value

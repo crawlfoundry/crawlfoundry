@@ -9,7 +9,7 @@ import {
 } from '@crawlfoundry/contracts/agent/connections'
 import type { Payer } from '@crawlfoundry/contracts/agent/purchases'
 import type { AgentRight } from '@crawlfoundry/contracts/agent/common'
-import type { WorkspaceId } from '@crawlfoundry/contracts/access'
+import type { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import { agentConnections, Fault } from '@crawlfoundry/core'
 import type { Principal } from '@crawlfoundry/database'
 import { createApp, type ServerOptions } from '@crawlfoundry/server/app'
@@ -81,6 +81,13 @@ export async function agentServer(
           : Promise.reject(new Fault('unauthorized')),
     },
     ...options,
+    discovery: {
+      ...options.discovery,
+      send: {
+        dataforseo: () => assert.fail('Unexpected supplier request from the program server'),
+        ...options.discovery?.send,
+      },
+    },
   })
   const request = async (path: string, init: RequestInit & { headers?: Record<string, string> } = {}) =>
     server.app.request(
@@ -100,26 +107,29 @@ export async function agentServer(
     channel: Channel,
     {
       rights = all,
+      whole = false,
       sites = [a],
       customer = customerA,
       person = owner,
+      organization = org,
     }: {
+      whole?: boolean
       rights?: ConnectionRights
       sites?: WorkspaceId[]
       customer?: string
       person?: Principal
+      organization?: OrganizationId
     } = {},
   ): Promise<Program> {
     const { connection, token, resource } = await agentConnections.createConnection(
       t.app,
       person,
-      org,
+      organization,
       address,
       {
         kind: channel,
         label: 'Test ' + randomUUID().slice(0, 8),
-        customerId: customer,
-        sites,
+        ...(whole ? { selection: 'allCurrent' as const } : { customerId: customer, sites }),
         rights,
         lifetimeDays: null,
         requestId: randomUUID(),

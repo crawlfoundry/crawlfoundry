@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import { Badge, Button, Icon, Panel, SiteMark, Table } from '@crawlfoundry/ui'
 import { displayDate, jobCount, statusTone, underway } from './context.ts'
@@ -20,7 +20,7 @@ function openReport(page: OrganizationPage, site: WorkspaceOverview, source: Exc
 function openJobs(page: OrganizationPage, site: WorkspaceOverview) {
   page.go('/dashboard', { ansicht: 'jobs', org: site.organizationId, filter: site.workspaceId })
 }
-function SiteButton({ page, site }: { page: OrganizationPage; site: WorkspaceOverview }) {
+export function SiteButton({ page, site }: { page: OrganizationPage; site: WorkspaceOverview }) {
   return (
     <Button variant="link" className="site-link cu-name" onClick={() => page.openSite(site)}>
       <SiteMark domain={site.domain} />
@@ -312,11 +312,14 @@ export function SiteOverview({
   rows,
   cards,
   select,
+  budgets,
 }: {
   board: Board
   rows: SiteRow[]
   cards: boolean
   select: (source: Source) => void
+  // Replaces the figures of the websites while the tile of the budget is chosen.
+  budgets?: ((rows: SiteRow[]) => ReactNode) | undefined
 }) {
   const { page } = board
   const current = Math.min(page.search.page ?? 1, Math.ceil(rows.length / pageSize))
@@ -331,7 +334,9 @@ export function SiteOverview({
   return (
     <>
       <MetricTabs board={board} rows={rows} select={select} />
-      {cards ? (
+      {budgets ? (
+        budgets(ordered.slice(start, start + pageSize))
+      ) : cards ? (
         <div className="cu-grid">
           {ordered.slice(start, start + pageSize).map((row) => (
             <Panel key={row.id} className="cu-card">

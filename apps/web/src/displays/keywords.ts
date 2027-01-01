@@ -1,3 +1,4 @@
+import type { Compact } from '../display/compact.ts'
 import type {
   Chances,
   Compared,
@@ -34,7 +35,7 @@ import {
   type Tone,
 } from '../display/parts.ts'
 import { purchaseCard, purchaseWords } from '../display/purchase.ts'
-import { listing } from '../display/walk.ts'
+import { detailedListing, listing, sorter } from '../display/walk.ts'
 import { placeText, rankWords, type Place } from '../display/ranks.ts'
 import { display, typed, type Answer, type Paint, type View } from '../display/spec.ts'
 import type { Words } from '../display/words.ts'
@@ -60,7 +61,6 @@ const words = {
   ],
   setStatus: ['Status setzen', 'Set status'],
   toList: ['In Liste legen', 'Add to list'],
-  getFigures: ['Kennzahlen holen', 'Get figures'],
   remove: ['Löschen', 'Delete'],
   clear: ['Auswahl aufheben', 'Clear selection'],
   listName: ['Name einer neuen Liste', 'Name of a new list'],
@@ -116,6 +116,7 @@ const words = {
   ],
   compare: ['Vergleich der Positionen', 'Comparison of positions'],
   fieldCompetition: ['Wettbewerb', 'Competition'],
+  fieldAiRequests: ['KI-Anfragen', 'AI requests'],
   fieldMomentum: ['Trend', 'Trend'],
   fieldLocal: ['Lokales Suchvolumen', 'Local searches'],
   worth: ['Lohnende Keywords', 'Keywords worth work'],
@@ -207,6 +208,7 @@ const fieldNames: Record<z.infer<typeof Spread>['field'], Word> = {
   potential: 'potential',
   momentum: 'fieldMomentum',
   competition: 'fieldCompetition',
+  aiRequests: 'fieldAiRequests',
   local: 'fieldLocal',
 }
 // The same steps as in the app: from 25 medium, from 50 hard.
@@ -228,12 +230,23 @@ const chanceFields = [
 ]
 // The same steps as in the research: from 70 high, from 40 medium.
 const scoreTone = (value: number): Tone => (value >= 70 ? 'good' : value >= 40 ? 'warn' : 'plain')
+const box = (state: 'all' | 'some' | 'none', label: string, key: string, press: () => void) => {
+  const input = h('input', {
+    type: 'checkbox',
+    'aria-label': label,
+    'data-key': key,
+    on: { change: press },
+  })
+  input.checked = state === 'all'
+  input.indeterminate = state === 'some'
+  return h('label', { class: 'box' }, input)
+}
 function rowsView(view: V, first: Answer<Rows>): Paint {
   const { t, f, can, call, draw, tell } = view
   const { reasons: worth } = first.data
   const list = worth
-    ? listing(view, first, '-score', chanceFields)
-    : listing(view, first, '-volume', rowFields)
+    ? detailedListing(view, first, '-score', chanceFields)
+    : detailedListing(view, first, '-volume', rowFields)
   let busy = false
   let panel: 'status' | 'list' | 'delete' | 'buy' | undefined
   let message: Child
@@ -392,7 +405,7 @@ function rowsView(view: V, first: Answer<Rows>): Paint {
               button(name, () => addTo(name), { disabled: busy, key: 'list-' + id }),
             ),
         ),
-      h('div', { class: 'entry' }, field, button(t('create'), add, { disabled: busy })),
+      h('div', { class: 'list-name' }, field, button(t('create'), add, { disabled: busy })),
     ]
   }
   const deletePanel = () => [
@@ -420,7 +433,7 @@ function rowsView(view: V, first: Answer<Rows>): Paint {
         save && button(t('setStatus'), () => openPanel('status'), { pressed: panel === 'status' }),
         save && button(t('toList'), () => openPanel('list'), { pressed: panel === 'list' }),
         can('keyword_data_preview') &&
-          button(t('getFigures'), () => price(), { pressed: panel === 'buy' }),
+          button(t('load_metrics'), () => price(), { pressed: panel === 'buy' }),
         can('items_delete') &&
           button(
             t('remove'),
@@ -448,7 +461,7 @@ function rowsView(view: V, first: Answer<Rows>): Paint {
   }
   const acting = () => ['keywords_save', 'keyword_data_preview', 'items_delete'].some(can)
   const has = (field: keyof Row) => list.rows.some((row) => row[field] !== undefined)
-  const { sorting } = list
+  const sorting = sorter(view, list)
   function tableColumns(): Column<Row>[] {
     const all: (Column<Row> | false)[] = [
       {
@@ -556,24 +569,32 @@ function rowsView(view: V, first: Answer<Rows>): Paint {
       rows.length
         ? table(tableColumns(), rows, {
             label: t('found', { count: rows.length }),
-            id: ({ id }) => id,
             ...(acting() && {
-              chosen: {
-                has: (id: string) => chosen.has(id),
-                toggle: (id: string) => {
-                  if (!chosen.delete(id)) chosen.add(id)
-                  reselected()
-                },
-                label: ({ id, phrase }: Row) => t('select', { phrase: phrase ?? id }),
-              },
-              onAll: {
-                state,
-                label: t('all'),
-                press: () => {
-                  if (state === 'all') chosen.clear()
-                  else for (const { id } of rows) chosen.add(id)
-                  reselected()
-                },
+              pick: {
+                head: h(
+                  'th',
+                  { class: 'pick' },
+                  box(state, t('all'), 'all', () => {
+                    if (state === 'all') chosen.clear()
+                    else for (const { id } of rows) chosen.add(id)
+                    reselected()
+                  }),
+                ),
+                selected: ({ id }) => chosen.has(id),
+                cell: ({ id, phrase }) =>
+                  h(
+                    'td',
+                    { class: 'pick' },
+                    box(
+                      chosen.has(id) ? 'all' : 'none',
+                      t('select', { phrase: phrase ?? id }),
+                      'row-' + id,
+                      () => {
+                        if (!chosen.delete(id)) chosen.add(id)
+                        reselected()
+                      },
+                    ),
+                  ),
               },
             }),
           })
@@ -729,7 +750,7 @@ function matrixView(view: V, answer: Answer<z.infer<typeof Matrix>>): Paint {
               },
             ],
             shown,
-            { label: t('topics'), id: ({ topic }) => topic ?? '' },
+            { label: t('topics') },
           )
         : notice(t('nothing')),
     )
@@ -789,7 +810,7 @@ function compareView(view: V, answer: Answer<z.infer<typeof Compared>>): Paint {
                 })),
               ],
               items,
-              { label: t('compare'), id: ({ id }) => id },
+              { label: t('compare') },
             ),
           )
         : notice(t('nothing')),
@@ -838,7 +859,7 @@ function overlapsView(view: V, first: Answer<z.infer<typeof Overlaps>>): Paint {
               },
             ],
             list.rows,
-            { label: t('overlaps'), id: ({ keyword, other }) => keyword.id + (other?.id ?? '') },
+            { label: t('overlaps') },
           )
         : notice(t('noOverlap'), 'good'),
     )
@@ -847,7 +868,7 @@ function overlapsView(view: V, first: Answer<z.infer<typeof Overlaps>>): Paint {
 function groupsView(view: V, first: Answer<z.infer<typeof Groups>>): Paint {
   const { t, f } = view
   const list = listing(view, first, '-count')
-  const { sorting } = list
+  const sorting = sorter(view, list)
   type Item = z.infer<typeof Groups>['items'][number]
   return () =>
     card(
@@ -913,14 +934,14 @@ function groupsView(view: V, first: Answer<z.infer<typeof Groups>>): Paint {
               },
             ],
             list.rows,
-            { label: t('groups'), id: ({ name }) => name ?? '' },
+            { label: t('groups') },
           )
         : notice(t('nothing')),
     )
 }
 
 // The stored keywords: rows to choose from and work with, or a selection summed up.
-export default display({
+export default /* @__PURE__ */ display({
   shows: ['keywords_list'],
   calls: [
     'keywords_list',
@@ -946,3 +967,25 @@ export default display({
     return first && 'ranks' in first ? compareView(view, typed(answer)) : rowsView(view, typed(answer))
   },
 })
+
+export const compact: Compact = (answer, { t }) => {
+  const data = typed<Rows | z.infer<typeof KeywordSummary>>(answer).data
+  const title = t('keywords')
+  if ('statuses' in data)
+    return {
+      title,
+      label: t('changes'),
+      metric: t('keywords'),
+      rows: [
+        [t('up'), data.up],
+        [t('down'), data.down],
+        [t('new'), data.new],
+      ],
+    }
+  return {
+    title,
+    label: t('keyword'),
+    metric: t('volume'),
+    rows: (data.items ?? []).map((row) => [row.phrase ?? t('unknown'), row.volume]),
+  }
+}

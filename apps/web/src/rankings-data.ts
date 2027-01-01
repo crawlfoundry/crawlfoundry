@@ -9,10 +9,12 @@ import type {
   RankStatus,
   SavedViews,
 } from '@crawlfoundry/contracts/rankings'
+import { previousYear } from '@crawlfoundry/contracts/monitoring'
 import type { Tone } from '@crawlfoundry/ui'
 import { searchSchema, usePage, type Search } from './context.ts'
 import { readRange } from './keyword-discovery-view.ts'
 import { rankingsApi } from './rankings-api.ts'
+import { againstOf } from './comparison.ts'
 import { defaultRange, periodOf, previousOf, type RankingRange } from './period-range.ts'
 import type { Label } from './messages.ts'
 import { useBinned } from './trash-api.ts'
@@ -27,7 +29,11 @@ export function useRankings() {
   const range: RankingRange = search.range ?? defaultRange
   const today = new Date().toISOString().slice(0, 10)
   const period = useMemo(() => periodOf(range), [range, today])
-  const previous = useMemo(() => previousOf(period), [period])
+  const against = againstOf(search, 'none')
+  const previous = useMemo(
+    () => (against === 'year' ? previousYear(period) : previousOf(period)),
+    [period, against],
+  )
   const device = search.device === 'mobile' ? 'mobile' : 'desktop'
   const filter: RankingFilter = { device, tracked: true }
   // Seven days compare with the previous measurement, longer periods with the first one.
@@ -42,7 +48,7 @@ export function useRankings() {
     device,
     filter,
     baseline,
-    compare: search.compare === '1',
+    against,
   } as const
 }
 export type Rankings = ReturnType<typeof useRankings>
@@ -63,12 +69,12 @@ export function useSummary(r: Rankings, device = r.device, enabled = true) {
     },
   })
 }
-export function useTimeline(r: Rankings, previous = false) {
+export function useTimeline(r: Rankings, previous = false, enabled = !previous || r.against !== 'none') {
   const period = previous ? r.previous : r.period
   return useQuery({
     queryKey: [...r.scope, 'timeline', period, r.filter, r.period.to],
     queryFn: ({ signal }) => r.api.timeline({ period, filter: r.filter, weightAt: r.period.to }, signal),
-    enabled: !previous || r.compare,
+    enabled,
     ...read,
   })
 }
@@ -111,15 +117,20 @@ export const sizeAddress = (next: { pageSize: number; auto?: boolean }) =>
 // Several values of one column in the address: "|" between them, "~" for
 // national (location) or no topic.
 export function readMany(value: string | undefined): (string | null)[] {
-  return [...new Set((value ?? '').split('|'))]
-    .filter((v) => v !== '')
-    .map((v) => (v === '~' ? null : v.replace(/%(?:25|7C)/g, (code) => decodeURIComponent(code))))
+  return [...new Set((value ?? '').split('|'))].filter(Boolean).map((v) => {
+    if (v === '~') return null
+    if (v === '%7E') return '~'
+    return v.replace(/%(?:25|7C)/g, (code) => decodeURIComponent(code))
+  })
 }
+// Choice values use the same escaping as individual address parts.
+export function manyValue(value: string | null) {
+  if (value === '~') return '%7E'
+  return value?.replace(/[%|]/g, (sign) => encodeURIComponent(sign)) ?? '~'
+}
+export const joinMany = (parts: string[]) => parts.join('|') || undefined
 export function manyAddress(values: (string | null)[]) {
-  // A "|" inside a name would split it in two.
-  return values.length
-    ? values.map((v) => v?.replace(/[%|]/g, (sign) => encodeURIComponent(sign)) ?? '~').join('|')
-    : undefined
+  return joinMany(values.map(manyValue))
 }
 const clamp = (v: number | undefined, low: number, high: number) =>
   v === undefined || !Number.isFinite(v) ? undefined : Math.min(high, Math.max(low, Math.round(v)))
@@ -153,7 +164,7 @@ export function tableQuery(r: Rankings, search: Search, rows?: number): KeywordT
   const show = search.rkShow
   const status: RankStatus | undefined =
     show === 'up' || show === 'down' || show === 'new' || show === 'lost' ? show : undefined
-  const band = show === 'top10' ? 'top10' : show === 'notFound' ? 'notFound' : undefined
+  const band = show === 'top10' ? 'top10' : show === 'notFound' ? 'unranked' : undefined
   const flag = search.rkFlag ?? (show === 'flagged' ? 'any' : undefined)
   const position = bounds(readRange(search.rkPos), 1, 100)
   const volume = bounds(readRange(search.kwVolume), 0, 2_000_000_000)

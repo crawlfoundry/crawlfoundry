@@ -167,7 +167,7 @@ export function ResultPages() {
     )
   const row = (
     subject: Subject,
-    state: Pick<ResultRow, 'position' | 'depth' | 'unknown'> | 'running' | 'new',
+    state: Pick<ResultRow, 'position' | 'depth' | 'unknown' | 'expired'> | 'running' | 'new',
   ) => (
     <PhraseRow
       key={subjectKey(subject)}
@@ -360,7 +360,7 @@ function PhraseRow({
   pick,
 }: {
   subject: Subject
-  state: Pick<ResultRow, 'position' | 'depth' | 'unknown'> | 'running' | 'new'
+  state: Pick<ResultRow, 'position' | 'depth' | 'unknown' | 'expired'> | 'running' | 'new'
   active: boolean
   search: { site: string; kwText?: string | undefined; page?: number | undefined }
   pick: { on: boolean; change: (on: boolean) => void } | undefined

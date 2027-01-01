@@ -69,7 +69,12 @@ export function visibilityOffers(db: Database, registry: Registry) {
   ) {
     const chosen = offers.filter((o) => providers.includes(o.provider))
     const closed = await visibilityRuns.closedSuppliers(tx, s, account, purchase)
-    if (onSale(chosen, closed).length < chosen.length)
+    if (
+      onSale(chosen, closed).length < chosen.length ||
+      (db.serviceMode === 'selfhost' &&
+        providers.some(isAppProvider) &&
+        closed.includes('visibility_app'))
+    )
       throw new Fault('conflict', { reason: 'sale_closed' })
   }
 

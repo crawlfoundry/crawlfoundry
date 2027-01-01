@@ -285,6 +285,54 @@ await test('the impact of a free period compares, splits and names the agents', 
   ])
 })
 
+await test('overlapping measurements only compete within the selected period', () => {
+  const end = Date.UTC(2026, 11, 10)
+  const prior = measured('done', end - day, 100, 40, 10)
+  const change = measured('done', end, 100, 120, 10)
+  const next = measured('done', end + day, 100, 130, 10)
+  const query = ImpactQuery.parse({
+    period: { from: iso(change.liveAt), to: iso(next.liveAt) },
+    compare: { from: iso(prior.liveAt - day), to: iso(prior.liveAt) },
+    interval: 'day',
+  })
+  const report = impactReport([prior, change, next], query)
+  assert.equal(report.current.clicksAfter, 120)
+  assert.equal(report.compare?.clicksAfter, 40)
+  assert.equal(report.agents[0]?.sum.clicksAfter, 120)
+  assert.deepEqual(
+    report.series?.map((row) => row.sum.clicksAfter),
+    [120, null],
+  )
+})
+
+await test('impact costs stay hidden in exported rows, empty days and comparison periods', () => {
+  const row = measured('done', Date.UTC(2026, 11, 10), 100, 120, 30)
+  const query = ImpactQuery.parse({
+    period: { from: '2026-11-12', to: '2026-11-13' },
+    compare: { from: '2026-11-10', to: '2026-11-11' },
+    interval: 'day',
+  })
+  const hidden = impactReport([row], query, false)
+  assert.equal(hidden.current.cents, null)
+  assert.equal(hidden.current.centsPerChange, null)
+  assert.equal(hidden.agents[0]?.sum.cents, null)
+  assert.equal(hidden.items[0]?.chargedCents, null)
+  assert.equal(hidden.compare?.cents, null)
+  assert.deepEqual(
+    hidden.series?.map(({ sum }) => sum.cents),
+    [null, null],
+  )
+  assert.equal(impactReport([], query, false).current.cents, null)
+  assert.equal(impactReport([], query, true).current.cents, 0)
+  assert.equal(impactReport([{ ...row, chargedCents: null }], query).compare?.cents, null)
+  const visible = impactReport([row], query, true)
+  assert.deepEqual(
+    visible.series?.map(({ sum }) => sum.cents),
+    [30, 0],
+  )
+  assert.deepEqual(visible.items, [row])
+})
+
 await test('the customer role sees no costs in the impact', () => {
   const records = [measured('done', Date.UTC(2026, 11, 10), 100, 120, null)]
   const view = impactView(site, records, [], 'missing', null, now, false)

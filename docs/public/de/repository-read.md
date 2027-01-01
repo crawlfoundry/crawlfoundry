@@ -10,11 +10,11 @@ Das ist ab Werk ausgeschaltet, alles andere läuft ohne GitHub wie bisher. Ein B
 node dist/cf.mjs github --home "$HOME/crawl/instance"
 ```
 
-Der GitHub-Dienst läuft in einem eigenen Container, der als einziger die Schlüssel besitzt. Sie gehen von GitHub direkt in diesen Dienst. Du gibst sie nie ein und kopierst sie nie, und kein Protokoll und kein Befehl zeigt sie. Der Dienst braucht ausgehenden Zugriff auf GitHub und auf die Vorschauen und Live-Seiten deiner Websites. GitHub muss deine Installation nie erreichen, einen Webhook gibt es nicht. Links für Kunden brauchen eine öffentliche HTTPS-Adresse.
+Der GitHub-Dienst läuft in einem eigenen Container, der als einziger die Schlüssel besitzt. Sie gehen von GitHub direkt in diesen Dienst. Du gibst sie nie ein und kopierst sie nie, und kein Protokoll und kein Befehl zeigt sie. Der Dienst braucht ausgehenden Zugriff auf GitHub und auf die Vorschauen und Live-Seiten deiner Websites. Links für Kunden und der optionale sofortige Widerruf brauchen eine öffentliche HTTPS-Adresse. Die regelmäßige Prüfung läuft auch ohne Webhook weiter.
 
 GitHub schickt bei jeder Anmeldung einen Einmalcode in der Adresse zurück. Weder die Anwendung noch der mitgelieferte Caddy protokolliert diese Adressen. Für einen eigenen Nginx steht die passende Regel bei neuen Installationen schon in `nginx-location.conf`. Bei einer älteren Installation schreibt der Befehl zuerst diese Regel, lässt GitHub aus und nennt den Schritt: Übernimm die Datei in deinen HTTPS-Server, führe `nginx -t` aus, lade Nginx neu und wiederhole den Befehl. Eine von dir geänderte Datei wird nie ersetzt. Steht noch ein anderer Proxy oder ein CDN davor, schalte das Protokoll für `/api/v1/github/` auch dort aus.
 
-1. Der Betreiber wählt unter **Einstellungen → Betreiber → Anbieter** bei GitHub **Einrichten** oder startet im Action Center unter **Agenten** **GitHub einmalig einrichten**. Das Fenster prüft zuerst, ob der Dienst läuft, und zeigt sonst den Befehl von oben. GitHub fragt dann, ob eine eigene App für diese Installation angelegt werden soll. Sie darf Metadaten, Prüfungen, Status und Deployments lesen sowie Inhalte und Pull Requests schreiben. Bei den Anbietern kommst du danach ins Fenster zurück, vom Action Center geht es direkt weiter zur Auswahl der Projekte.
+1. Der Betreiber wählt unter **Einstellungen → Betreiber → Anbieter** bei GitHub **Einrichten** oder öffnet **Action Center → Agenten** und wählt unter **Website-Änderungen** den Knopf **Verbinden**. Das Fenster prüft zuerst, ob der Dienst läuft, und zeigt sonst den Befehl von oben. Wähle **Bei GitHub anlegen**, um eine App für diese Installation zu erstellen. Sie darf Metadaten, Prüfungen, Status und Deployments lesen sowie Inhalte und Pull Requests schreiben. Bei den Anbietern kommst du danach ins Fenster zurück, vom Action Center geht es direkt weiter zur Auswahl der Projekte.
 2. Wähle **Mit GitHub verbinden** und gib bei GitHub einzelne oder alle Projekte frei. Wähle für die Website ein Projekt aus, das du laut GitHub verwaltest. Nur für dieses Projekt kann Crawl Foundry Dateien lesen, Änderungen vorschlagen und zusammenführen. Ein passender Name oder eine passende Website bringt das Projekt nach oben. Sonst siehst du die zuletzt geänderten Projekte zuerst oder die Liste nach Namen.
 3. Zeigt das Fenster noch kein Projekt, wähle **Projekte laden**. Fehlt eines in der Liste, wähle **Projekt fehlt**. Beides führt kurz zu GitHub, lädt die Liste neu und bestätigt deine Rechte. Danach geht es im selben Fenster weiter.
 4. Crawl Foundry darf jetzt die Dateien dieser Website lesen und Änderungen vorbereiten. Was nach deiner Freigabe passiert, hängt von der Stufe der Verbindung ab.
@@ -30,6 +30,18 @@ Ein Update behält die Schlüssel und alle Verbindungen. Fällt der Dienst aus, 
 
 Der Schlüssel der App liegt im Volume `github-store` und ist nicht Teil einer Sicherung. Nach einer Wiederherstellung in ein neues Verzeichnis gelten die bisherigen Verbindungen nicht mehr, auch nicht nach dem neuen Einrichten. Gelöscht wird nichts: Konten, Projekte und Verlauf bleiben sichtbar, und Crawl Foundry nennt den Grund und den nächsten Schritt. Der Betreiber führt den Befehl dort aus und richtet die App neu ein. Danach meldest du dich je GitHub-Konto einmal an und bestätigst das Projekt jeder Website. Das bisherige Projekt ist schon ausgewählt. Bis dahin liefern Agenten nur Anleitungen, und bei einer Freigabe nennt der Dialog den Grund. Zu GitHub geht über eine alte Verbindung nichts mehr. Kunden bekommen einen neuen Link. Das gilt auch, wenn sich die öffentliche Adresse ändert. **Trennen** beendet offene Freigaben sofort. Deine Website bleibt, wie sie ist.
 
+### Bauart des Projekts
+
+Beim Verbinden sucht Crawl Foundry im gewählten Ordner nach Hinweisen auf das verwendete System oder eine statische Startseite. Es liest höchstens eine `package.json` mit bis zu 16 KiB und führt nichts aus. In der Verbindung siehst du den Vorschlag und die Datei als Beleg. Fehlen klare Hinweise oder widersprechen sie sich, bleibt die Bauart unklar. Agenten bekommen dadurch keine weiteren Leserechte.
+
+### Sofortiger Widerruf (optional)
+
+1. Speichere unter **Einstellungen → Betreiber → Anbieter → GitHub** einen eigenen zufälligen Schlüssel mit 32 bis 256 druckbaren ASCII-Zeichen ohne Leerzeichen. Verwende ihn nur für diese GitHub-App. Crawl Foundry speichert ihn verschlüsselt.
+2. Öffne bei GitHub **Developer settings → GitHub Apps → Edit → Webhook**. Schalte **Active** ein. Trage deine öffentliche HTTPS-Adresse mit `/api/v1/github/webhook` am Ende ein und denselben Schlüssel unter **Secret**. Lass die Zertifikatsprüfung an und speichere die Einstellungen. Verwende JSON. GitHub sendet Änderungen an der Installation und am Projektzugriff automatisch. Weitere Rechte brauchst du dafür nicht.
+3. Prüfe unter **Recent deliveries**, ob die erste Meldung angekommen ist. Der Empfang nimmt signierte Meldungen bis 64 KiB an. Prüfe fehlgeschlagene Zustellungen und sende sie nach der Korrektur erneut. Die üblichen Zugriffsprüfungen laufen weiter.
+
+Wenn du eine Installation löschst, sperrst oder entsperrst, trennt Crawl Foundry die zugehörigen Websites. Entfernst du einzelne Projekte, betrifft das nur deren Verbindungen. Offene Freigaben enden. Weitere Änderungen gehen nicht mehr hinaus. Prüfe bereits abgeschickte Änderungen bei GitHub. Melde dich nach einer Entsperrung erneut an und verbinde das Projekt wieder selbst. Keine Meldung kann Zugriff erteilen.
+
 ### Mehrere GitHub-Konten
 
 Eine Organisation kann mit mehreren GitHub-Konten arbeiten, eigenen und denen von Kunden. In den Einstellungen der Organisation zeigt **GitHub** alle Konten und das Projekt jeder Website. Ein GitHub-Konto arbeitet immer nur mit einer Organisation dieser Installation.
@@ -42,7 +54,15 @@ Administratoren wählen aus allen freigegebenen Projekten. Gibt jemand sein ganz
 
 Schütze den Hauptzweig bei GitHub. Verlange aktuelle Prüfungen und einen aktuellen Stand und erlaube weder Ausnahmen noch direkte Pushes. Ein Projekt ohne jede Prüfung wird nie automatisch zusammengeführt.
 
+Vor deiner Freigabe zur automatischen Veröffentlichung prüft Crawl Foundry die Regeln für Projekt und Zweig. Es nutzt die erste erlaubte Art der Übernahme in der Reihenfolge Merge, Squash, Rebase. Ändert sich die Auswahl, gib die Änderung erneut frei. Nach der Übernahme vergleicht Crawl Foundry den Ausgangsstand und alle Dateien mit der freigegebenen Fassung, auch wenn GitHub eine neue Kennung vergibt. Als automatisch gilt die Übernahme nur, wenn GitHub die verbundene App als ausführendes Konto bestätigt.
+
+Sind die Regeln nicht lesbar (`merge_unreadable`), bitte die Projektleitung, den Lesezugriff der App zu prüfen. Ist die Übernahme gesperrt (`merge_restricted`), prüfe auf GitHub die erlaubten Arten und fehlende Freigaben. Ist eine Warteschlange vorgeschrieben, nutze sie dort. Lass den Zweigschutz eingeschaltet.
+
 ## Eine Änderung freigeben
+
+Bei der Veröffentlichung prüfen wir neue und geänderte Absätze, auch Bildbeschreibungen, Titel und Seitenbeschreibungen. Bei einem Widerspruch siehst du die Stelle und die bestätigte Quelle. Zahlen ohne Quellenlink sind nur Hinweise. Ohne passende GitHub-Verbindung kannst du das Ergebnis weiterhin freigeben. Dann prüfen wir nur die angegebenen Seitentexte.
+
+Bei einem Widerspruch schickst du die Änderung mit **Zurück an den Agenten** zurück. Die Anweisung nennt die Stellen schon, du kannst sie noch ändern. Gibst du trotzdem frei, steht im Verlauf der Aufgabe, wer das wann getan hat. Hat sich der Text oder eine dazu passende Angabe geändert, klickst du auf **Erneut prüfen**. Das kostet nichts und startet keinen Agenten. Alle weiteren Prüfungen bleiben bestehen.
 
 Eine Aufgabe mit fertiger Änderung zeigt jede betroffene Seite vorher und nachher und listet alles auf, was sich sonst in den Dateien ändert. Eine Freigabe gilt genau für diesen Stand. Sie ist höchstens 24 Stunden gültig und nur für eine angemeldete Person mit Zugriff auf die Aufgabe möglich. API-Schlüssel, MCP-Verbindungen und Agenten können nichts freigeben.
 
@@ -63,6 +83,8 @@ Alle Aufrufe gehören zu einer angemeldeten Sitzung mit den Headern `X-Crawl-Ses
 
 Sind Vorschauen bei Vercel geschützt, lass den Schutz an. Lege im Projekt unter **Protection Bypass for Automation** ein Geheimnis an. In den Einstellungen der Organisation fragt **GitHub** neben der Website danach, sobald eine Vorschau geschützt ist. Dort lässt es sich später auch ersetzen oder entfernen. Über die API sendest du es mit `POST /repository`, `action` `protect`, `revision` und `secret`. `secret: null` entfernt es. Nur der GitHub-Dienst speichert es, keine Antwort gibt es zurück, und es geht nur an die Vorschauadresse, die Vercel selbst bei GitHub gemeldet hat. Die Stufe `pull_request` braucht es nicht. Beide `GET`-Aufrufe oben zeigen in `preview`, was der Dienst zuletzt gesehen hat: `state` ist `open`, `protected`, `accepted` oder `refused`, ohne lesbare Vorschau `null`, und `saved` sagt, ob ein Geheimnis gespeichert ist.
 
+Unter `review.content` stehen Stand, Grund, Prüfsumme und Befunde. Nur beim Stand `review` muss die Person, die die Befunde gesehen hat, zusätzlich `override: true` setzen. Haben sich Inhalt oder Wissen geändert, ruf die Prüfung erneut auf.
+
 | `action`    | Wirkung                                                                                                                                                                 |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `status`    | Liest den gespeicherten Stand, ohne GitHub zu fragen.                                                                                                                   |
@@ -76,6 +98,8 @@ Sind Vorschauen bei Vercel geschützt, lass den Schutz an. Lege im Projekt unter
 Ein Agent mit einer [MCP-Verbindung](mcp.md) liest Dateien mit `task_source` und reicht vollständige neue Inhalte mit `task_propose` ein. Er darf bis zu 16 vorhandene Dateien mit je 16 KB und insgesamt 64 KB ändern. Eine JSON-Datei darf 48 KB haben, muss gültig bleiben und wird nur in einem Ordner unterhalb von `content` angenommen, zum Beispiel `content/pages/home.json`. Pfade außerhalb des verbundenen Ordners, Workflows, Konfiguration und Dateien, die nach Geheimnissen aussehen, werden abgelehnt.
 
 Um einen Link zu korrigieren, nennt der Agent die alte Adresse als `before` und die neue als `after`. Die Änderung gilt als live, sobald die Seite auf die neue Adresse verlinkt und nicht mehr auf die alte.
+
+Der ausführende Agent deiner Aufgabe kann dieselben erlaubten Dateien lesen und je Lauf eine ungetestete Änderung vorschlagen. Er kann den Inhalt vorhandener Dateien ersetzen. Er kann keine Dateien anlegen oder löschen. Nur ein Mensch kann den Pull Request öffnen, freigeben und zusammenführen. Der Dateizugriff kostet nichts extra. Die Modellaufrufe zählen zum Höchstbetrag des Laufs. Mit älterem Connect arbeitet der Agent ohne diese Werkzeuge weiter.
 
 ## Einen Agenten ausgewählte Dateien lesen lassen
 

@@ -12,7 +12,7 @@ export async function openCaller(
   origin: string,
   wanted?: string,
 ): Promise<ConnectionCaller | undefined> {
-  if (actor.kind === 'own_agent') throw new Fault('forbidden')
+  if (actor.kind === 'own_agent' || actor.kind === 'chat') throw new Fault('forbidden')
   if (actor.kind === 'session') return undefined
   const open = await agentConnections.openConnection(db, actor, wanted)
   return open && { ...open, db, purchases, actor, knowledge, codeFor, channel: actor.kind, origin }

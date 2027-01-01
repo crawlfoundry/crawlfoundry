@@ -31,9 +31,6 @@
   .db-row {
     font-size: 13px;
   }
-  .db-matrix .db-row {
-    grid-template-columns: minmax(0, 1.6fr) repeat(6, minmax(0, 1fr)) 14px;
-  }
 }
 @container (max-width: 1190px) {
   .db-metric-head {
@@ -47,8 +44,7 @@
     grid-column: 1/-1;
     margin: 0;
   }
-  .db-row.db-labels svg,
-  .db-matrix .db-tag svg {
+  .db-row.db-labels svg {
     display: none;
   }
   .db-row {
@@ -59,13 +55,6 @@
   }
   .db-values b {
     font-size: 21px;
-  }
-  .db-matrix .db-row {
-    font-size: 11px;
-  }
-  .db-matrix .db-tag {
-    font-size: 10px;
-    padding-inline: 4px;
   }
 }
 @container (max-width: 970px) {
@@ -102,15 +91,8 @@
   .db-board .db-state {
     font-size: 12px;
   }
-  .db-job-name .db-icon,
-  .db-service svg {
+  .db-job-name .db-icon {
     display: none;
-  }
-  .db-matrix .db-row {
-    grid-template-columns: minmax(0, 1.6fr) repeat(6, minmax(0, 1fr)) 12px;
-  }
-  .db-matrix .db-labels {
-    font-size: 10px;
   }
   .db-mode {
     gap: 6px;
@@ -336,8 +318,7 @@
   .db-cell .btn.db-job-count {
     padding: 1px 7px;
   }
-  .db-cell .btn.db-audit,
-  .db-cell .btn.db-service {
+  .db-cell .btn.db-audit {
     min-height: 0;
     font-size: 11px;
   }

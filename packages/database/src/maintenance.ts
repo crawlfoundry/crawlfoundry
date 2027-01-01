@@ -66,6 +66,10 @@ export async function maintain(url: string, epoch: string, input: Command, prici
     return administer(url, (db) => invoiceEvidence(db, cmd, epoch), 'read-only')
   if (cmd.action === 'rankings-short-lists') return administer(url, shortLists, 'read-only')
   return administer(url, async (db) => {
+    if (cmd.action === 'restart' || cmd.action === 'resume') {
+      const idle = await db.query("SELECT WHERE pg_try_advisory_xact_lock(hashtext('cf.schema'))")
+      if (!idle.rowCount) throw new Error('Migration already running')
+    }
     const checked = await db.query<{ paused: boolean; enabled: boolean }>(
       "SELECT paused,enabled, set_config('cf.epoch',epoch::text,true),set_config('cf.policy',policy,true) FROM app.installation WHERE epoch=$1 FOR UPDATE",
       [epoch],
@@ -239,6 +243,7 @@ async function executeMaintenance(
 
 const salesActions = [
   'probe-seranking',
+  'model-account',
   'record-agreement',
   'end-agreement',
   'open-sales',
@@ -305,6 +310,12 @@ async function manageSales(db: Client, epoch: string, cmd: Extract<Command, { ac
         consumed: cmd.consumed,
         priceVersion: result.rows[0]!.price_version,
       }
+    }
+    case 'model-account': {
+      const { rows } = await db.query<{ accountHash: string | null }>(
+        'SELECT billing.model_account() AS "accountHash"',
+      )
+      return { accountHash: rows[0]?.accountHash ?? null }
     }
     case 'record-agreement': {
       if (cmd.agreement.epoch !== epoch) throw new Error('Supplier agreement epoch mismatch')
@@ -425,6 +436,12 @@ async function workspaceEvidence(
   >,
   pricing?: AgentPricing,
 ) {
+  if (cmd.action === 'reconcile-agent')
+    await db.query(
+      `SELECT billing.lock_agent_sale(id) FROM jobs.agent_run
+       WHERE id=$1 AND organization_id=$2 AND workspace_id=$3 AND failure='acceptance_unknown'`,
+      [cmd.receipt.runId, cmd.organization, cmd.workspace],
+    )
   const { org, actor } = await workspaceOperator(db, cmd.workspace, cmd.email)
   if (org !== cmd.organization) throw new Error('Organization mismatch')
   if (cmd.action === 'check-redelivery') {

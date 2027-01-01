@@ -29,13 +29,48 @@ export function runJob<T>(queue: string, job: Job<T>, handle: (job: Job<T>) => P
   })
 }
 
-// db.queue.work with the frame around each job of a batch.
+// fetch() skips the timers and signal installed by pg-boss work().
+async function selectedJob<T>(
+  boss: Database['queue'],
+  queue: string,
+  job: Job<T>,
+  handle: (job: Job<T>) => Promise<unknown>,
+) {
+  const claim = new AbortController()
+  const lost = Promise.withResolvers<void>()
+  claim.signal.addEventListener('abort', () => lost.resolve(), { once: true })
+  const refresh = async () => {
+    const { settled } = await boss.touch(queue, job)
+    if (settled && !settled.includes(job.id)) claim.abort()
+  }
+  const heartbeat = job.heartbeatSeconds
+    ? setInterval(() => {
+        if (!claim.signal.aborted) refresh().catch((error: unknown) => logError('job_failed', error))
+      }, job.heartbeatSeconds * 500)
+    : undefined
+  const timeout = setTimeout(() => claim.abort(), job.expireInSeconds * 1000)
+  const work = runJob(queue, { ...job, signal: claim.signal }, handle).catch(() => claim.abort())
+  try {
+    await Promise.race([work, lost.promise])
+    if (claim.signal.aborted) await boss.fail(queue, job)
+    else await boss.complete(queue, job)
+  } finally {
+    clearTimeout(timeout)
+    clearInterval(heartbeat)
+    // Keep the slot occupied until the old handler stops.
+    await work
+  }
+  return job.id
+}
+
+// The same frame for a batch or a single transactionally selected delivery.
 export async function workJobs<T>(
   db: Pick<Database, 'queue'>,
   queue: string,
-  options: WorkOptions,
+  options: WorkOptions | { delivery: Job<T> },
   handle: (job: Job<T>) => Promise<unknown>,
 ) {
+  if ('delivery' in options) return selectedJob(db.queue, queue, options.delivery, handle)
   return db.queue.work<T>(queue, options, async (jobs) => {
     for (const job of jobs) await runJob(queue, job, handle)
   })

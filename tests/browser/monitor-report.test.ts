@@ -3,9 +3,11 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { SourceState } from '@crawlfoundry/contracts/sources'
 import { accessibility, verifyLayout } from './checks.ts'
+import { tools } from './export-pages.ts'
 import { product } from './product.ts'
 import { withComponent } from './component-page.ts'
 import { connectedSources } from './connected-source.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 await test('monitoring compares dated measurements, keeps empty days and sorts before paging', async () => {
   await using p = await product()
@@ -63,20 +65,25 @@ await test('monitoring compares dated measurements, keeps empty days and sorts b
   assert.equal((await shares.first().locator('.mv-stack i').count()) > 1, true)
   await click('Kanäle')
   await visible('Google, organisch')
+  await page.locator('.mv-table').getByRole('button', { name: 'Exportieren' }).click()
+  const csv = await tools(page).csv()
+  assert.match(csv.name, /-visitors-channel-/)
+  assert.ok(csv.lines.length > 1)
+  assert.match(csv.lines[0] ?? '', /share_pct/)
   const origins = page.getByRole('table', { name: 'Kanäle', exact: true })
   assert.equal((await origins.locator('.mv-bar').count()) > 1, true)
   assert.equal(await page.getByRole('main').locator('details').count(), 0)
   await page.setViewportSize({ width: 375, height: 900 })
   await verifyLayout(page, 'Visitor cards mobile')
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   // Row names come from the source as measured, only the interface changes language.
   await visible('Daily Visits')
   await visible('Google, organisch')
   await verifyLayout(page, 'English visitor comparison')
   await accessibility(page)
-  await click('Light theme')
-  await click('Change language · DE')
+  await switchTheme(page, 'light')
+  await switchLanguage(page, 'DE')
   await page.setViewportSize({ width: 1440, height: 940 })
 
   const date = Date.UTC(2026, 1, 1)
@@ -138,7 +145,7 @@ await test('monitoring compares dated measurements, keeps empty days and sorts b
   await page.goto(website)
   await visible('Letzter Abruf fehlgeschlagen')
   await visible('phrase 11')
-  assert.equal(await page.getByText('Beispieldaten · alpenrad.de', { exact: true }).count(), 0)
+  assert.equal(await page.getByText(/Beispieldaten · alpenrad\./, { exact: true }).count(), 0)
   assert.equal(await page.locator('.measure-grid').getByText('Vorher 0').count(), 2)
   assert.equal(await plot.locator('svg .current circle').count(), 2)
   await cursor.focus()

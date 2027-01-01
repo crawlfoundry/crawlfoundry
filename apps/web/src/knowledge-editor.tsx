@@ -1,3 +1,4 @@
+import { useTexts } from './use-text-draft.ts'
 import { useEffect, useRef, useState } from 'react'
 import { useBlocker } from '@tanstack/react-router'
 import { DocumentTitle, Note } from '@crawlfoundry/contracts/documents'
@@ -15,12 +16,11 @@ import {
 } from '@crawlfoundry/ui'
 import { categories, chambers, options } from './knowledge-index.ts'
 import { usePage } from './context.ts'
+import { focusTitle, useCrumb } from './page-path.ts'
 import { useDocument, useSave } from './documents.tsx'
 import { LoadProblem } from './evidence.tsx'
-import { type NoteEntry, noteTags, readKnowledgeFile } from './knowledge-data.ts'
-
-// Without a previous one it is a new note.
-export type Editing = { previous?: NoteEntry }
+import { type NoteEntry, noteTags } from './knowledge-data.ts'
+import { sourceTypes, useKnowledgeFile } from './knowledge-source.ts'
 
 type DocumentDraft = { name: string; body: Note; tags: string }
 
@@ -35,36 +35,17 @@ function invalidDates({ validFrom, validUntil }: Note) {
 function DocumentFields({
   draft,
   change,
-  loading,
-  setLoading,
+  file,
 }: {
   draft: DocumentDraft
   change: (draft: DocumentDraft) => void
-  loading: boolean
-  setLoading: (state: boolean) => void
+  file: ReturnType<typeof useKnowledgeFile>
 }) {
   const { t } = usePage()
-  const [failed, fail] = useState(false)
   const { name, body, tags } = draft
   function amend(values: Partial<Note>, fields?: Partial<Pick<DocumentDraft, 'name' | 'tags'>>) {
     // Review applies to the whole entry, including its title and tags in the brief.
     change({ ...draft, ...fields, body: { ...body, reviewed: false, ...values } })
-  }
-  async function load(file: File) {
-    fail(false)
-    setLoading(true)
-    try {
-      const data = await readKnowledgeFile(file)
-      if (!data) fail(true)
-      else
-        change({
-          ...draft,
-          name: name || data.title,
-          body: { ...body, reviewed: false, content: data.content, origin: body.origin || data.origin },
-        })
-    } finally {
-      setLoading(false)
-    }
   }
   return (
     <>
@@ -74,14 +55,17 @@ function DocumentFields({
           <div>
             <FileField
               label={t('knFile')}
-              accept=".txt,.md"
-              disabled={loading}
-              change={([file]) => {
-                if (file) load(file).catch(() => fail(true))
+              accept={sourceTypes}
+              disabled={file.busy}
+              change={([chosen]) => {
+                if (chosen)
+                  file.load(chosen, (data) =>
+                    amend({ content: data.content, origin: data.origin }, { name: name || data.title }),
+                  )
               }}
             />
           </div>
-          {failed && <Notice alert title={t('knFileError')} tone="red" />}
+          {file.problem && <Notice alert title={t(file.problem)} tone="red" />}
         </div>
       )}
       <Field
@@ -158,28 +142,24 @@ function DocumentFields({
   )
 }
 
-export function KnowledgeEditor({ target, close }: { target: Editing; close: () => void }) {
-  const { t, site, go, search } = usePage()
-  const { previous } = target
-  const original = previous?.body
-  const current = useDocument('note', previous?.id)
-  const stale = previous && current.data && current.data.version !== previous.version
+// Changes a note with everything it has. New ones start beside the company page (knowledge-add.tsx).
+export function KnowledgeEditor({ previous, close }: { previous: NoteEntry; close: () => void }) {
+  const { t, site } = usePage()
+  const crumb = useCrumb()
+  const original = previous.body
+  const field = useTexts().field('note', previous.id + ':' + previous.version)
+  const restored = field.read()
+  const current = useDocument('note', previous.id)
+  const stale = current.data && current.data.version !== previous.version
   const [note, write] = useState<DocumentDraft>({
-    name: previous?.title ?? '',
-    body: original ?? {
-      kind: 'note',
-      category: 'fact',
-      chamber: 'client',
-      content: '',
-      origin: null,
-      tags: [],
-      reviewed: false,
-    },
-    tags: original?.tags.join('\n') ?? '',
+    name: previous.title,
+    body: { ...original, content: restored ?? original.content },
+    tags: original.tags.join('\n'),
   })
-  const [dirty, touch] = useState(false)
+  const [dirty, touch] = useState(restored !== undefined)
   const [confirm, ask] = useState(false)
-  const [loading, setLoading] = useState(false)
+  const file = useKnowledgeFile()
+  const loading = file.busy
   const [invalid, warn] = useState(false)
   const { save, pending, problem, retryable } = useSave()
   const committed = useRef(false)
@@ -189,7 +169,7 @@ export function KnowledgeEditor({ target, close }: { target: Editing; close: () 
     withResolver: true,
   })
   useEffect(() => {
-    document.querySelector<HTMLElement>('main h1')?.focus()
+    focusTitle()
   }, [])
   const tags = noteTags(note.tags)
   const disabled = pending || loading || retryable
@@ -215,31 +195,30 @@ export function KnowledgeEditor({ target, close }: { target: Editing; close: () 
         save(
           note.name,
           value.data,
-          (saved) => {
+          () => {
+            field.clear()
             committed.current = true
             close()
-            if (!previous)
-              go('/wissen', {
-                site: site.workspaceId,
-                entry: saved.id,
-                page: search.page,
-                status: search.status ?? 'note',
-                filter: search.filter,
-              })
           },
           previous,
         )
       }}
     >
-      <PageHeader title={t(previous ? 'knEditNote' : 'knNewNote')} />
+      <PageHeader
+        title={t('knEditNote')}
+        trail={[
+          crumb(t('knTitle'), '/wissen', { site: site.workspaceId }),
+          { label: previous.title, open: () => (dirty ? ask(true) : close()) },
+        ]}
+      />
       <Panel>
         <fieldset className="stack" disabled={disabled}>
           <DocumentFields
             draft={note}
-            loading={loading}
-            setLoading={setLoading}
+            file={file}
             change={(next) => {
               change()
+              if (next.body.content !== note.body.content) field.write(next.body.content)
               write(next)
             }}
           />
@@ -282,6 +261,7 @@ export function KnowledgeEditor({ target, close }: { target: Editing; close: () 
               className="danger"
               disabled={pending}
               onClick={() => {
+                field.clear()
                 if (blocker.status === 'blocked') blocker.proceed()
                 else close()
               }}

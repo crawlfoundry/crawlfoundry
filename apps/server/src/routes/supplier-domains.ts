@@ -12,11 +12,19 @@ import {
   DomainDataQuote,
   DomainDataQuoteRequest,
 } from '@crawlfoundry/contracts/data-suppliers'
+import { DomainKeywordQuery, DomainKeywords } from '@crawlfoundry/contracts/domain-insights'
 import { Fault } from '@crawlfoundry/core'
 import { domainInsightService } from '@crawlfoundry/core/domain-insights'
 import { supplierDomainService } from '@crawlfoundry/core/domain-profile'
 import type { Services } from '../services.ts'
 import { input, respond, sessionOnly, type FailureStatus } from '../transport.ts'
+
+const LostQuery = z.strictObject({
+  domain: DomainKeywordQuery.shape.domain,
+  market: DomainKeywordQuery.shape.market,
+  limit: DomainKeywordQuery.shape.limit,
+  cursor: DomainKeywordQuery.shape.cursor,
+})
 
 export function supplierDomainRoutes({ actor, db }: Services) {
   const orders = supplierDomainService(db)
@@ -26,6 +34,20 @@ export function supplierDomainRoutes({ actor, db }: Services) {
   return (
     new Hono()
       .basePath('/api/v1/workspaces/:workspaceId/domains')
+      .post(
+        '/lost-keywords',
+        validator('json', (raw) => input(LostQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            DomainKeywords,
+            await insights.keywords(await session(c.req.raw), site(c.req.param('workspaceId')), {
+              ...c.req.valid('json'),
+              state: 'lost',
+            }),
+            200,
+          ),
+      )
       .post(
         '/quotes/data',
         validator('json', (raw) => input(DomainDataQuoteRequest, raw)),

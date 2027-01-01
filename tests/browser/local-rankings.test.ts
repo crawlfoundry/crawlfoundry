@@ -9,6 +9,7 @@ import { day, localRecords } from '../local-fixture.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { daySteps, periodPicker } from './period.ts'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 const keyword = (page: Page, phrase: string) =>
   page.locator('.lr-keywords').getByRole('button', { name: phrase, exact: true })
@@ -180,8 +181,8 @@ await test('an imported measurement shows its keywords, every point and only wha
   await middle.waitFor()
   assert.deepEqual(await values(), ['4,5', '6', '3'])
 
-  await click('Dunkle Darstellung')
-  await click('Sprache wechseln · EN')
+  await switchTheme(page, 'dark')
+  await switchLanguage(page, 'EN')
   await visible('Next step')
   await screens('local-detail-dark')
   await page.route(

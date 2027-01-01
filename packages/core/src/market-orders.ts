@@ -20,6 +20,7 @@ import {
   modules,
   marketOrders as orders,
   settings,
+  spendLimits,
   type Database,
   type Principal,
   type Scope,
@@ -183,6 +184,9 @@ export function marketOffer(s: Scope, plan: MarketPlan, offer: MarketQuote, prev
     throw new Fault('conflict')
   return MarketQuote.parse({
     ...offer,
+    ...(!plan.simulated && {
+      payer: plan.wallet?.channel === 'connect' ? 'connect' : plan.wallet ? 'wallet' : 'supplier',
+    }),
     // Paid from the balance, the buyer sees the price and never our purchase.
     ...(plan.pricing && !plan.wallet && { pricing: plan.pricing }),
     ...(preview && { matchesPreview: preview === previewId(s, plan) }),
@@ -197,7 +201,12 @@ async function earlierOffer(tx: Tx, s: Scope, request: QuoteMarket, config: Mark
   const offer = await orders.reuse(tx, s, plan)
   return offer && { ...offer, domain: selection.domain }
 }
-export function quoteMarket(
+export function quoteMarket(...input: Parameters<typeof quoteMarketList>) {
+  return quoteMarketList(...input).then(({ quote }) => quote)
+}
+
+// Only the bundle calculation needs the unredacted coverage of each list.
+export function quoteMarketList(
   db: Database,
   actor: Principal,
   site: WorkspaceId,
@@ -215,13 +224,30 @@ export function quoteMarket(
     const stored = await storedMonths(tx, s, request, supplier)
     const plan = freshTerms(request, config, undefined, stored)
     const saved = await earlierOffer(tx, s, request, config)
-    if (saved) return saved
+    if (saved) return { quote: saved, coverageCents: saved.availableCents }
     const offer = await orders.offer(tx, s, plan)
     if (offer === 'quotes_open') throw new Fault('quotes_open')
     // Its sale is switched off or no agreement covers it.
     if (offer === 'closed') throw new Fault('not_configured')
     if (!offer) throw new Fault(await limitCode(tx, plan.maximumCents))
-    return marketOffer(s, plan, offer, request.previewId)
+    const quote = marketOffer(s, plan, offer, request.previewId)
+    const { limit, blocked } = await spendLimits.purchase(
+      tx,
+      s,
+      quote.maximumCents,
+      ownerOf[request.selection.kind],
+    )
+    // Keep the numeric coverage field for older callers without disclosing a private remainder.
+    const availableCents =
+      limit?.remainingCents === null
+        ? quote.availableCents >= quote.maximumCents
+          ? quote.maximumCents
+          : 0
+        : quote.availableCents
+    return {
+      quote: MarketQuote.parse({ ...quote, availableCents, limit, blocked: blocked ? 'limit' : null }),
+      coverageCents: quote.availableCents,
+    }
   })
 }
 export async function buyMarket(

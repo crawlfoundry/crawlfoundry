@@ -87,7 +87,12 @@ export async function processVisibilityApps(
         call = await intent(true)
       }
       if (!call || call === 'account') return
-      const result = await appSupplier(account, send).submit(provider, queue, call.tasks)
+      const result = await appSupplier(account, send, call.relay).submit(
+        provider,
+        queue,
+        call.tasks,
+        async () => !signal.aborted && call.step('authorize'),
+      )
       try {
         if (result.state === 'receipt') await call.step('receipt', { tasks: result.tasks })
         else if (result.state === 'refused')
@@ -107,7 +112,15 @@ export async function processVisibilityApps(
     const account = known.find((row) => row.hash === call?.account)
     if (!call || !account) return
     const { provider, queue, tasks, lost } = call
-    const supplier = appSupplier(account, send)
+    const supplier = appSupplier(account, send, call.relay)
+    if (lost.length && call.relay && call.original) {
+      const result = await supplier.collect(provider, queue, call.original)
+      if (result.state === 'receipt') await call.step('receipt', { tasks: result.tasks })
+      else if (result.state === 'refused')
+        await call.step('refused', { http: result.http, code: result.code })
+      else await call.step('wait')
+      return
+    }
     if (lost.length) {
       const found = await supplier.find(provider, lost, active)
       // Their answers are fetched right away with the next pass.

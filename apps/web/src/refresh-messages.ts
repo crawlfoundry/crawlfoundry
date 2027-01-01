@@ -5,7 +5,6 @@ export const refreshMessages = {
   drTime: ['Täglich · {time}', 'Daily · {time}'],
   drNeeds: ['Tagesabruf prüfen', 'Review daily report'],
   drConnection: ['Verbindung', 'Connection'],
-  drDue: ['Uhrzeit', 'Time'],
   drNext: ['Nächster Termin', 'Next run'],
   drRecent: ['Letzter Tagesabruf', 'Last daily report'],
   drNever: ['Noch kein Tagesabruf', 'No daily reports yet'],
@@ -22,10 +21,6 @@ export const refreshMessages = {
   drConsent: [
     'Die Installation ruft den Bericht täglich ab, auch wenn dein Browser geschlossen ist. Server und Hintergrunddienst müssen laufen.',
     'This installation fetches the latest report through the selected connection each day, even with the browser closed. Both the server and worker must be running.',
-  ],
-  drPolicy: [
-    'War der Server aus, wird nur der neueste fällige Bericht nachgeholt. Bei einem Fehler bleiben die letzten gültigen Werte erhalten.',
-    'After downtime, the installation fetches only the most recent report due. A failed request keeps the last successful measurement.',
   ],
   drAccess: [
     'Für diese Verbindung fehlt dir die Freigabe. Du kannst einen laufenden Tagesabruf weiterhin anhalten.',
@@ -68,5 +63,4 @@ export const refreshMessages = {
     'The selection has changed. Reopen the list.',
   ],
   scGscEvery: ['Bei sichtbarem Reiter stündlich', 'Hourly while this tab is visible'],
-  scAttempt: ['Letzter Versuch · {time}', 'Last attempt · {time}'],
 } as const

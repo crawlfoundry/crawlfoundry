@@ -7,6 +7,7 @@ import {
   tagText,
   TextField,
   type FilterField,
+  type FilterPages,
   type FilterValue,
   type FilterValues,
   type TableFilterText,
@@ -36,8 +37,10 @@ export function TableFilters({
   text,
   compact = false,
   inlineTags = 0,
+  tags = true,
   wide = false,
   panes,
+  pages,
 }: {
   lead?: ReactNode
   end?: ReactNode
@@ -60,16 +63,23 @@ export function TableFilters({
   // This many active conditions stand as removable tags inside the one tool
   // row, the rest behind a "+n" button that opens the dialog. No second row.
   inlineTags?: number
+  // False: the button names the active conditions, so the row and what follows never move.
+  tags?: boolean
   // The dialog lays its conditions out in two columns.
   wide?: boolean
   // The dialog lists its conditions and shows one at a time, ranges with their
   // distribution. Counts and bars follow the unsaved choice.
   panes?: PanePreview
+  pages: FilterPages
 }) {
   const [open, setOpen] = useState<'filter' | 'views'>()
   const shown = fields.filter((f) => active(values[f.id]))
   const without = (id: string) =>
     Object.fromEntries(Object.entries(values).filter(([key]) => key !== id))
+  const named =
+    !tags && shown.length > 0
+      ? shown.map((field) => tagText(field, values[field.id]!, text)).join(', ')
+      : undefined
   function apply(next: FilterValues) {
     setOpen(undefined)
     change(next)
@@ -93,7 +103,7 @@ export function TableFilters({
             </Button>
           ))}
         </span>
-        {inlineTags > 0 && shown.length > 0 && (
+        {tags && inlineTags > 0 && shown.length > 0 && (
           <span className="table-tags inline" role="group" aria-label={text.filter}>
             {shown.slice(0, inlineTags).map((field) => {
               const label = tagText(field, values[field.id]!, text)
@@ -129,7 +139,7 @@ export function TableFilters({
             <Button
               icon="filter"
               aria-haspopup="dialog"
-              title={compact ? text.filter : undefined}
+              title={named ?? (compact ? text.filter : undefined)}
               onClick={() => setOpen('filter')}
             >
               {compact ? <span className="table-filter-label">{text.filter}</span> : text.filter}
@@ -151,7 +161,7 @@ export function TableFilters({
           {end}
         </span>
       </div>
-      {inlineTags === 0 && shown.length > 0 && (
+      {tags && inlineTags === 0 && shown.length > 0 && (
         <div className="table-tags" role="group" aria-label={text.filter}>
           {shown.map((field) => {
             const label = tagText(field, values[field.id]!, text)
@@ -181,6 +191,7 @@ export function TableFilters({
             values={values}
             text={text}
             preview={panes}
+            pages={pages}
             close={() => setOpen(undefined)}
             apply={apply}
           />
@@ -190,12 +201,13 @@ export function TableFilters({
             values={values}
             text={text}
             wide={wide}
+            pages={pages}
             close={() => setOpen(undefined)}
             apply={apply}
           />
         ))}
       {open === 'views' && views && (
-        <ViewsDialog views={views} text={text} close={() => setOpen(undefined)} />
+        <ViewsDialog views={views} text={text} pages={pages} close={() => setOpen(undefined)} />
       )}
     </div>
   )
@@ -206,6 +218,7 @@ function FilterDialog({
   values,
   text,
   wide,
+  pages,
   close,
   apply,
 }: {
@@ -213,6 +226,7 @@ function FilterDialog({
   values: FilterValues
   text: TableFilterText
   wide: boolean
+  pages: FilterPages
   close: () => void
   apply: (values: FilterValues) => void
 }) {
@@ -220,21 +234,26 @@ function FilterDialog({
   return (
     <Dialog title={text.filter} close={close} closeLabel={text.close} dismissible>
       <form
-        className={'table-filter-form' + (wide ? ' wide' : '')}
+        className={'table-filter-form' + (wide ? ' wide' : fields.length > 5 ? ' columns' : '')}
         onSubmit={(e) => {
           e.preventDefault()
           apply(Object.fromEntries(Object.entries(draft).filter(([, v]) => active(v))))
         }}
       >
-        {fields.map((field) => {
-          const part = {
-            value: draft[field.id],
-            text,
-            set: (value: FilterValue) => setDraft({ ...draft, [field.id]: value }),
-          }
-          if (field.kind === 'text') return <TextField key={field.id} field={field} {...part} />
-          if (field.kind === 'range') return <RangeField key={field.id} field={field} {...part} />
-          return <ChoiceField key={field.id} field={field} {...part} />
+        {pages({
+          items: fields,
+          most: fields.length,
+          show: (shown) =>
+            shown.map((field) => {
+              const part = {
+                value: draft[field.id],
+                text,
+                set: (value: FilterValue) => setDraft({ ...draft, [field.id]: value }),
+              }
+              if (field.kind === 'text') return <TextField key={field.id} field={field} {...part} />
+              if (field.kind === 'range') return <RangeField key={field.id} field={field} {...part} />
+              return <ChoiceField key={field.id} field={field} pages={pages} steady {...part} />
+            }),
         })}
         <div className="actions end">
           <Button onClick={() => setDraft({})}>{text.reset}</Button>
@@ -250,10 +269,12 @@ function FilterDialog({
 function ViewsDialog({
   views,
   text,
+  pages,
   close,
 }: {
   views: NonNullable<Parameters<typeof TableFilters>[0]['views']>
   text: TableFilterText
+  pages: FilterPages
   close: () => void
 }) {
   const [name, setName] = useState('')
@@ -261,29 +282,35 @@ function ViewsDialog({
     <Dialog title={text.views} close={close} closeLabel={text.close} dismissible settled={!name.trim()}>
       <div className="stack">
         {views.items.length ? (
-          <ul className="table-views">
-            {views.items.map((view) => (
-              <li key={view.id}>
-                <Button
-                  variant="link"
-                  onClick={() => {
-                    views.apply(view.id)
-                    close()
-                  }}
-                >
-                  <bdi>{view.name}</bdi>
-                </Button>
-                <Button
-                  variant="ghost"
-                  icon="trash"
-                  className="icon-only"
-                  aria-label={text.deleteView(view.name)}
-                  title={text.deleteView(view.name)}
-                  onClick={() => views.remove(view.id)}
-                />
-              </li>
-            ))}
-          </ul>
+          pages({
+            items: views.items,
+            most: 8,
+            show: (shown) => (
+              <ul className="table-views">
+                {shown.map((view) => (
+                  <li key={view.id}>
+                    <Button
+                      variant="link"
+                      onClick={() => {
+                        views.apply(view.id)
+                        close()
+                      }}
+                    >
+                      <bdi>{view.name}</bdi>
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      icon="trash"
+                      className="icon-only"
+                      aria-label={text.deleteView(view.name)}
+                      title={text.deleteView(view.name)}
+                      onClick={() => views.remove(view.id)}
+                    />
+                  </li>
+                ))}
+              </ul>
+            ),
+          })
         ) : (
           <p className="sub">{text.noViews}</p>
         )}

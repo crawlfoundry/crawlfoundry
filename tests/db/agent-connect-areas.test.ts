@@ -6,6 +6,8 @@ import { PreviewedSchedule } from '@crawlfoundry/contracts/agent/automation'
 import { Purchase, PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
 import { base, closed, connectShop, refused } from '../connect-shop.ts'
 import { clock } from '../keyword-supplier.ts'
+import { buying } from '../purchases.ts'
+import { linkedInstallation } from './connect-linked-fixture.ts'
 
 const cents = ({ items }: PurchasePreview) =>
   100 *
@@ -76,7 +78,7 @@ await test('a program buys figures for a research through Connect', async (suite
   })
 })
 
-await test('what Crawl Foundry sells has its price, the rest is not offered', async () => {
+await test('every search and check Crawl Foundry sells has its price in euros', async () => {
   await using stack = new AsyncDisposableStack()
   const t = await connectShop(stack, ['api', 'mcp'])
   const program = await t.program('api')
@@ -86,16 +88,52 @@ await test('what Crawl Foundry sells has its price, the rest is not offered', as
     ['/serp-history/preview', wish],
     ['/search-trends/preview', wish],
     ['/bulk-checks/preview', { targets: ['blumen.example'], market: 'DE', language: 'de' }],
-  ] as const)
-    assert.deepEqual(refused(await t.send(program, path, body)), [409, 'not_configured'], path)
-  const { rows } = await t.admin.query("SELECT FROM data.discovery_task WHERE kind<>'collect'")
+    ['/domain-checks/previews', { domain: 'blumen.example' }],
+  ] as const) {
+    const offer = t.data(PurchasePreview, await t.send(program, path, body))
+    assert.partialDeepStrictEqual(offer, { state: 'ready', payer: 'connect', supplierUsd: null }, path)
+    // Shown unit prices are rounded up to a millionth of a euro.
+    assert.ok(offer.maximumCents > 0 && cents(offer) <= offer.maximumCents + 0.001, path)
+  }
+  const { rows } = await t.admin.query(
+    "SELECT FROM data.discovery_task WHERE kind<>'collect' AND state<>'quoted'",
+  )
   assert.equal(rows.length, 0)
-  const check = await t.send(program, '/domain-checks/previews', { domain: 'blumen.example' })
-  assert.ok(check.status >= 400, check.text)
   const rivals = await t.send(program, '/competitors/previews', { domains: ['blumen.example'] })
   const offer = t.data(PurchasePreview, rivals)
   assert.partialDeepStrictEqual(offer, { state: 'ready', payer: 'connect', supplierUsd: null })
   assert.ok(Math.abs(cents(offer) - offer.maximumCents) <= offer.items.length + 1)
+})
+
+await test('REST and MCP show the same shortfall for a Connect check', async () => {
+  await using stack = new AsyncDisposableStack()
+  const { own, worker, connectionKey } = await linkedInstallation(
+    stack,
+    ['keywordMetrics', 'organic', 'marketLinks', 'visibility'],
+    () => assert.fail('A preview must not send a question'),
+    [...base, 'api', 'mcp'],
+  )
+  const { app, admin, fixture } = own
+  const t = await buying(stack, {
+    ...{ app, worker, admin, fixture, options: { connectionKey } },
+    source: () => assert.fail('No keyword order here'),
+  })
+  const wish = { question: 'Welche Blumen blühen?', assistants: ['chatgpt'], brand: 'Garten' }
+  await admin.query("UPDATE billing.connect_local SET status=jsonb_set(status,'{availableCents}','0')")
+  for (const channel of ['api', 'mcp'] as const) {
+    const program = await t.server.connect(channel)
+    await t.agree(program)
+    const reply =
+      channel === 'api'
+        ? await t.send(program, '/ai/checks/preview', wish)
+        : await t.server.call(program, 'ai_preview', { action: 'check', ...wish })
+    const offer = t.data(PurchasePreview, reply)
+    assert.ok(offer.maximumCents > 0)
+    assert.partialDeepStrictEqual(offer, {
+      ...{ state: 'insufficient_funds', payer: 'connect', supplierUsd: null },
+      ...{ availableCents: 0, missingCents: offer.maximumCents, previewId: null },
+    })
+  }
 })
 
 await test('a program plans rankings that are bought through Connect', async () => {

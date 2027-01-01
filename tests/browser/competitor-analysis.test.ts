@@ -2,7 +2,7 @@
 // overview of the pool, topics, keywords, the duel and the paid market modules.
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { competitorPoolService } from '@crawlfoundry/core/competitors'
@@ -18,6 +18,7 @@ import { Answer } from '@crawlfoundry/contracts/documents'
 import { featureClient, ok } from '../features.ts'
 import { gap, save } from '../db/market-lists-fixture.ts'
 import { accessibility, verifyLayout } from './checks.ts'
+import { switchTheme } from './language.ts'
 import { product } from './product.ts'
 
 const shots = process.env.CF_SHOTS
@@ -388,6 +389,16 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
   await page.unroute('**/competitors/duel')
   await page.unroute('**/competitors/analysis')
   await shot('duell-light')
+  await page.getByRole('button', { name: 'Beobachtete Keywords exportieren' }).click()
+  const file = page.getByRole('dialog', { name: 'Keyword-Vergleich exportieren' })
+  await file.getByRole('button', { name: 'CSV' }).click()
+  const download = page.waitForEvent('download')
+  await file.getByRole('button', { name: 'CSV laden' }).click()
+  const csv = await readFile(await (await download).path(), 'utf8')
+  const [header, ...records] = csv.trim().split('\n')
+  assert.ok(header?.includes(rivals[0]!) && header.includes(rivals[1]!))
+  assert.ok(records.length > 0)
+  await file.waitFor({ state: 'detached' })
   // Every volume names where it came from in the tip.
   const origin = page.getByRole('tooltip')
   const typed = async (place: string) => {
@@ -448,7 +459,10 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
     .or(page.getByRole('link', { name: 'Keywords' }))
     .first()
     .click()
-  await page.locator('.ca-keywords table tbody tr').first().waitFor()
+  // Bought lists come first, the tracked keywords are one choice away.
+  await page.getByRole('combobox', { name: 'Welche Keywords' }).selectOption('tracked')
+  await page.locator('.cg-list tbody tr').first().waitFor()
+  await typed('.cg-list')
   await shot('keywords-light')
 
   // Market modules for the rivals without data: from ten cents a confirmation lists them.
@@ -462,7 +476,7 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
   await page.getByRole('button', { name: 'Abbrechen' }).click()
 
   // Dark: overview and duel.
-  await page.evaluate(() => localStorage.setItem('cf.theme', 'dark'))
+  await switchTheme(page, 'dark')
   await page.goto(base + '&zeit=90')
   await page.locator('html[data-theme=dark]').waitFor()
   await table.waitFor()
@@ -482,10 +496,10 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
   await page.locator('.ca-pairs').waitFor()
   assert.match((await page.locator('.ca-pair').textContent()) ?? '', /^garten\.example/)
   await page.getByText('gartenblog.example').waitFor()
-  await page.evaluate(() => localStorage.setItem('cf.theme', 'light'))
+  await switchTheme(page, 'light')
   await page.reload()
 
-  // Without competitors in the pool the page offers organic competitors and the pool.
+  // Ranking suggestions remain available even without a market report.
   const reset = new Client({ connectionString: site.urls.migrate })
   await reset.connect()
   try {
@@ -493,12 +507,26 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
       "UPDATE data.competitor SET state='suggested',confirmed_at=NULL WHERE workspace_id=$1",
       [site.fixture.a],
     )
+    await page.goto(base + '&zeit=30')
+    await page
+      .getByRole('list', { name: 'Vorschläge' })
+      .getByRole('button', { name: / aufnehmen$/ })
+      .first()
+      .waitFor()
+    // Only a pool without visible suggestions gets the empty start.
+    await reset.query("UPDATE data.competitor SET state='hidden' WHERE workspace_id=$1", [
+      site.fixture.a,
+    ])
   } finally {
     await reset.end()
   }
   await page.goto(base + '&zeit=30')
-  await page.locator('.ca-empty').getByRole('heading', { name: 'Organische Wettbewerber' }).waitFor()
+  const start = page.locator('.empty-state.es-start')
+  await start.getByRole('heading', { name: 'Mit wem willst du dich vergleichen?' }).waitFor()
   await shot('leer-light')
+  await start.getByRole('button', { name: 'Wettbewerber hinzufügen' }).click()
+  await page.getByRole('dialog').waitFor()
+  await shot('leer-fenster-light')
 })
 
 // The analysis is its own product: without any rankings measurement market data
@@ -553,22 +581,26 @@ await test('competitor analysis without rankings: market data, full analysis, du
     await complete.waitFor()
     await shot('ohne-messung-light')
 
-    // Without room in the budget the page says why instead of doing nothing.
+    // Without room in the budget the window stays open and says why instead of doing nothing.
+    const dialog = page.getByRole('dialog', { name: 'Marktdaten kaufen' })
     const wallet = await admin.query<{ balance: number }>(
       'SELECT balance FROM billing.wallet WHERE organization_id=$1',
       [site.fixture.org],
     )
     await admin.query('UPDATE billing.wallet SET balance=0 WHERE organization_id=$1', [site.fixture.org])
     await complete.click()
-    await page
-      .getByRole('dialog', { name: 'Marktdaten kaufen' })
-      .getByRole('button', { name: /^Für .* kaufen$/ })
-      .click()
-    await page.getByText('Gerade nicht bestellbar', { exact: false }).waitFor()
+    const purchase = dialog.getByRole('button', { name: /^Für .* kaufen$/ })
+    await purchase.click()
+    await dialog.getByText('Gerade nicht bestellbar', { exact: false }).waitFor()
     await admin.query('UPDATE billing.wallet SET balance=$2 WHERE organization_id=$1', [
       site.fixture.org,
       wallet.rows[0]!.balance,
     ])
+    // With a balance again the same window could buy. Closed, it leaves no hint on the page.
+    await purchase.and(page.locator(':enabled')).waitFor()
+    await dialog.getByRole('button', { name: 'Abbrechen' }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    assert.equal(await page.getByText('Gerade nicht bestellbar', { exact: false }).count(), 0)
     // The matrix: one row per domain, one column per module. Opening it twice
     // makes no price quote, quotes only arise while buying the checked cells.
     const quoted = async () =>
@@ -581,7 +613,6 @@ await test('competitor analysis without rankings: market data, full analysis, du
         ).rows[0]!.n,
       )
     const before = await quoted()
-    const dialog = page.getByRole('dialog', { name: 'Marktdaten kaufen' })
     for (let round = 0; round < 2; round++) {
       await complete.click()
       await dialog.waitFor()
@@ -631,13 +662,13 @@ await test('competitor analysis without rankings: market data, full analysis, du
     )
     assert.equal(Number(opened.rows[0]!.n), 1)
 
-    // Keywords without measurement: the keyword gap of the market.
+    // Keywords without measurement: the comparison of the bought lists.
     await page
       .getByRole('tab', { name: 'Keywords' })
       .or(page.getByRole('link', { name: 'Keywords' }))
       .first()
       .click()
-    const lists = page.locator('.ca-keyword-gap')
+    const lists = page.locator('.cg')
     await lists.waitFor()
     // A bought list names its supplier and its day only in the tip. The simulation sells no volumes.
     assert.equal(await lists.locator('.src-v').count(), 0)
@@ -670,13 +701,14 @@ await test('competitor analysis without rankings: market data, full analysis, du
       })
     await save({ admin }, site.fixture.a, 'domainReport', 0, known)
     await page.reload()
-    await lists.getByText('1 bis 10 von').waitFor()
+    await lists.getByText(/^1 bis 10 von /).waitFor()
     await lists.getByRole('button', { name: 'hochbeet idee 3', exact: true }).click()
     await page.waitForURL(/chosen=hochbeet/)
-    const pane = lists.getByRole('region', { name: 'hochbeet idee 3' })
-    await pane.getByText('Will kaufen oder beauftragen').waitFor()
-    await pane.getByText('Gesucht im Jahr').waitFor()
-    await pane.getByRole('link', { name: '/hochbeet-idee-3' }).waitFor()
+    const pane = lists.getByRole('region', { name: 'Einzelheiten' })
+    await pane.getByRole('heading', { name: 'hochbeet idee 3' }).waitFor()
+    await pane.getByText('Kauf', { exact: true }).waitFor()
+    await pane.getByText('/hochbeet-idee-3', { exact: true }).waitFor()
+    await pane.getByRole('link', { name: 'Seite von ' + pool[1]! + ' öffnen' }).waitFor()
     const looks = [
       ['light', [1440, 1024, 768, 375]],
       ['dark', [1440, 375]],
@@ -692,14 +724,15 @@ await test('competitor analysis without rankings: market data, full analysis, du
     }
     await page.evaluate(() => (document.documentElement.dataset.theme = 'light'))
     // On a phone the pane takes the place of the list and leads back to it.
-    await pane.getByRole('button', { name: 'Zurück zur Liste' }).click()
+    await pane.getByRole('button', { name: 'Zurück', exact: true }).click()
     await pane.waitFor({ state: 'detached' })
     await page.setViewportSize({ width: 1440, height: 940 })
     await lists.getByRole('button', { name: 'hochbeet idee 1', exact: true }).focus()
     await page.keyboard.press('Enter')
-    await lists.getByRole('button', { name: 'Merken' }).click()
-    await lists.getByRole('button', { name: 'Gemerkt' }).waitFor()
-    await lists.locator('.ln-side').getByRole('button', { name: 'Schließen' }).click()
+    await pane.getByRole('button', { name: 'Weitere Aktionen' }).click()
+    await page.getByRole('menuitem', { name: 'Merken' }).click()
+    await page.getByText('1 Keyword in der Keyword-Datenbank gespeichert').waitFor()
+    await pane.getByRole('button', { name: 'Einzelheiten schließen' }).click()
     await page.waitForURL((url) => !url.href.includes('chosen='))
 
     // The duel with market data only.
@@ -711,7 +744,7 @@ await test('competitor analysis without rankings: market data, full analysis, du
     await page.getByRole('heading', { name: 'Keyword-Lücke' }).waitFor()
     assert.equal(await page.getByRole('img', { name: 'Positionsfeld' }).count(), 0)
     await shot('duell-markt-light')
-    await page.evaluate(() => localStorage.setItem('cf.theme', 'dark'))
+    await switchTheme(page, 'dark')
     await page.reload()
     await page.locator('html[data-theme=dark]').waitFor()
     await page.locator('.ca-pairs').waitFor()
@@ -719,7 +752,7 @@ await test('competitor analysis without rankings: market data, full analysis, du
     await page.goto(base + '&zeit=30')
     await table.waitFor()
     await shot('nach-sammelkauf-dark')
-    await page.evaluate(() => localStorage.setItem('cf.theme', 'light'))
+    await switchTheme(page, 'light')
     await page.reload()
 
     // History from the monthly market data: one chart, metric tabs and a log axis.
@@ -776,7 +809,7 @@ await test('competitor analysis without rankings: market data, full analysis, du
     const empty = page.locator('.ca-empty')
     await empty.getByRole('heading', { name: 'Organische Wettbewerber' }).waitFor()
     await shot('leerer-pool-light')
-    const add = empty.getByRole('button', { name: /in den Pool aufnehmen$/ }).first()
+    const add = empty.getByRole('button', { name: /als Wettbewerber hinzufügen$/ }).first()
     if (await add.count()) {
       await add.click()
       await table.waitFor()
@@ -813,7 +846,7 @@ await test('hidden hosts on later pages stay hidden and a refused addition is ex
     assert.ok(second.items.some(({ host }) => host === 'hidden.example'))
     await page.goto(site.origin + '/#/domains?site=' + site.fixture.a)
     const panel = page.locator('.ca-suggest')
-    const add = panel.getByRole('button', { name: 'new.example in den Pool aufnehmen' })
+    const add = panel.getByRole('button', { name: 'new.example als Wettbewerber hinzufügen' })
     await add.waitFor()
     assert.equal(await panel.getByText('hidden.example').count(), 0)
     await page.route('**/competitors/pool', (route) => route.abort(), { times: 1 })

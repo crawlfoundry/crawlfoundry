@@ -302,6 +302,11 @@ await test('Google authorization is single-use, scoped and separate from the web
       assert.equal(source.failure, null)
       assert.ok(source.snapshot?.kind === 'search')
       assert.equal(source.snapshot.current.values.clicks, 19)
+      const ai = source.snapshot.searchAi
+      assert.ok(ai?.status === 'ready')
+      assert.equal(ai.pages[0]?.name, url)
+      assert.ok(ai.current.values.clicks > 0 && ai.current.values.clicks < 19)
+      await expectProblem(await other.call('sources/googleSearch', undefined, a), 404)
       assert.equal(source.snapshot.sitemaps?.[0]?.path, map)
       assert.equal(source.snapshot.groups.query?.[0]?.name, 'rosen pflegen')
       assert.equal(source.snapshot.queryPages?.length, 1)
@@ -311,6 +316,8 @@ await test('Google authorization is single-use, scoped and separate from the web
       assert.equal((await all()).accounts[0]?.inUse, true)
       const shared = SourceState.parse(await ok(await reader.call('sources/googleSearch')))
       assert.equal(shared.canRefresh, false)
+      assert.ok(shared.source?.snapshot?.kind === 'search')
+      assert.deepEqual(shared.source.snapshot.searchAi, ai)
       const management = async (client: typeof owner) =>
         (await client.dashboard()).sites.find((row) => row.workspaceId === a)?.indicators?.search
           ?.management
@@ -856,8 +863,12 @@ await test('Google authorization is single-use, scoped and separate from the web
     assert.equal(calls.length, before)
     const stored = SourceState.parse(await ok(await owner.call('sources/googleSearch')))
     assert.equal(stored.source?.snapshot?.kind, 'search')
+    assert.ok(stored.source?.snapshot?.kind === 'search')
+    assert.equal(stored.source.snapshot.searchAi?.status, 'ready')
     assert.equal(stored.canRefresh, false)
     await ok(await owner.call('sources/disconnect', { id: selected, feature: 'googleSearch' }))
+    const removed = SourceState.parse(await ok(await owner.call('sources/googleSearch')))
+    assert.equal(removed.source, null)
   })
   await suite.test('a later consent replaces an exchange still in flight', async () => {
     const hold = Promise.withResolvers<void>(),

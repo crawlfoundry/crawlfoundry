@@ -9,6 +9,7 @@ import {
   HttpsBinding,
   ProofPath,
   PublicHttpsBinding,
+  assetEncoding,
   assetRequestLimit,
   type PublicHttpsProfile,
 } from '@crawlfoundry/contracts/fetch'
@@ -41,6 +42,7 @@ const network = {
 const job = { run: randomUUID(), origin, path: '/static/logo.png', binding, resource: 'asset' } as const
 const allow = () => Promise.resolve(true)
 const isolated = () => undefined
+const skipped = { ok: false, reason: 'unsupported' }
 const denied = { ok: false, reason: 'denied' }
 
 await test('asset requests accept only stored safe static image, script and stylesheet paths', () => {
@@ -125,12 +127,13 @@ await test('asset jobs need the public approval and stay within include and excl
   assert.equal(FetchJob.safeParse({ ...page, path: '/blog/a' }).success, true)
 })
 
-await test('fetched assets carry a status only and page results stay unchanged', () => {
+await test('asset redirects carry only a status and page results stay unchanged', () => {
   const reply = { ok: true, path: job.path, status: 301, redirects: 0, html: '', asset: true }
   assert.equal(Fetched.safeParse(reply).success, true)
   for (const change of [
     { asset: undefined },
     { asset: false },
+    { delivery: { cache: false } },
     { html: 'x' },
     { redirects: 1 },
     { csp: ["default-src 'none'"] },
@@ -153,8 +156,45 @@ await test('stored asset proof keeps earlier runs and bounds the optional status
 })
 
 await test('asset responses close after the headers and never expose a body or Location', async () => {
+  for (const path of ['/app.js', '/module.mjs', '/style.css'])
+    assert.equal(assetEncoding(path), 'gzip, deflate, br')
+  for (const path of ['/logo.svg', '/image.png', '/font.woff2'])
+    assert.equal(assetEncoding(path), 'identity')
+  const compressed = message('text/javascript', '', {
+    'content-length': ['300000'],
+    'content-encoding': ['br'],
+  })
+  assert.deepEqual(await readResponse(compressed, false, 'asset'), {
+    status: 200,
+    body: '',
+    assetBytes: 300000,
+    delivery: { type: 'script', cache: false },
+  })
+  const limited = message('text/plain', '', { 'retry-after': ['9'] }, 429)
+  assert.deepEqual(await readResponse(limited, false, 'asset'), {
+    status: 429,
+    body: '',
+    retryAfter: 9000,
+  })
+  const large = message('image/png', '', { 'content-length': ['1000001'] })
+  const response = await readResponse(large, false, 'asset')
+  assert.deepEqual(response, {
+    status: 200,
+    body: '',
+    assetBytes: 1000001,
+    delivery: { type: 'image', cache: false },
+  })
+  assert.equal(large.destroyed, true)
+  const reply = { ok: true, path: job.path, redirects: 0, status: 200, html: '', assetBytes: 1000001 }
+  assert.equal(Fetched.safeParse({ ...reply, asset: true }).success, true)
+  assert.equal(Fetched.safeParse(reply).success, false)
+  assert.equal(Fetched.safeParse({ ...reply, asset: true, status: 302 }).success, false)
   const image = message('image/png', Buffer.alloc(1024), {}, 200)
-  assert.deepEqual(await readResponse(image, false, 'asset'), { status: 200, body: '' })
+  assert.deepEqual(await readResponse(image, false, 'asset'), {
+    status: 200,
+    body: '',
+    delivery: { type: 'image', cache: false },
+  })
   assert.equal(image.destroyed, true)
   const moved = message('text/html', '', { location: ['https://elsewhere.example/'] }, 302)
   assert.deepEqual(await readResponse(moved, false, 'asset'), { status: 302, body: '' })
@@ -167,6 +207,32 @@ await test('asset responses close after the headers and never expose a body or L
   // For pages a redirect without a single Location is a broken redirect of that
   // page (rule set 7), stored as a failed page instead of ending the run.
   await assert.rejects(readResponse(message('text/html', '', {}, 301), false), { message: 'redirect' })
+})
+
+await test('file measurements use only unambiguous types, cache presence and time to headers', async () => {
+  const css = message('Text/CSS; charset=utf-8', 'ignored', {
+    'content-length': ['0'],
+    'cache-control': ['no-store'],
+    'x-private': ['ignored'],
+  })
+  const { delivery, ...rest } = await readResponse(css, false, 'asset', false, performance.now() - 801)
+  assert.ok(css.destroyed && delivery?.ttfb !== undefined && delivery.ttfb > 800)
+  assert.deepEqual(rest, { status: 200, body: '', assetBytes: 0 })
+  assert.deepEqual(delivery, { type: 'style', cache: true, ttfb: delivery.ttfb })
+  const html = message('text/html', '', { expires: ['0'] })
+  assert.deepEqual((await readResponse(html, false, 'asset')).delivery, { type: 'html', cache: true })
+  for (const fields of [[], ['application/octet-stream'], ['text/html', 'text/css']]) {
+    const reply = message(undefined, '', { 'content-type': fields })
+    assert.deepEqual((await readResponse(reply, false, 'asset')).delivery, { cache: false })
+  }
+  const base = { ok: true, path: job.path, redirects: 0, status: 200, html: '', delivery }
+  assert.equal(Fetched.safeParse(base).success, false)
+  assert.equal(Fetched.safeParse({ ...base, asset: true }).success, true)
+  for (const extra of [{ type: 'unknown' }, { private: 'ignored' }, { ttfb: -1 }, { cache: null }])
+    assert.equal(
+      Fetched.safeParse({ ...base, asset: true, delivery: { ...delivery, ...extra } }).success,
+      false,
+    )
 })
 
 await test('asset jobs are denied before any contact without a valid approval or permit', async () => {
@@ -220,7 +286,7 @@ await test('the gateway reports one status per file, never follows a redirect or
     html: '',
     asset: true,
   })
-  assert.deepEqual(await at('/static/logo.png'), denied)
+  assert.deepEqual(await at('/static/logo.png'), skipped)
   assert.deepEqual(await at('/closed/a.png'), { ok: false, reason: 'robots' })
   assert.deepEqual(Fetched.parse(await at('/static/site.css')), {
     ok: true,
@@ -245,7 +311,7 @@ await test('the gateway reports one status per file, never follows a redirect or
   ])
 })
 
-await test('each run admits at most eight distinct asset files', async () => {
+await test('each run admits at most 500 distinct asset files', async () => {
   const calls: string[] = []
   const { fetchPage } = publicHttpsGateway(profile, network, {
     isolated,
@@ -261,7 +327,7 @@ await test('each run admits at most eight distinct asset files', async () => {
   const at = (path: string, scope?: { include: string[] }) =>
     fetchPage({ ...job, run, path, ...(scope && { scope }) }, signal, allow)
   const robotsRefusal = { ok: false, reason: 'robots' }
-  // Parallel files share the host pool and each uses one of the eight. An invalid
+  // Parallel files share the host pool and each uses one of the 500. An invalid
   // or out-of-scope job is denied without using one.
   assert.deepEqual(await Promise.all([at('/closed/0.png'), at('/closed/1.png')]), [
     robotsRefusal,
@@ -272,8 +338,8 @@ await test('each run admits at most eight distinct asset files', async () => {
   // Disallowed files still count, so no request reaches the site after robots.txt.
   for (let index = 2; index < assetRequestLimit; index++)
     assert.deepEqual(await at(`/closed/${index}.png`), robotsRefusal)
-  assert.deepEqual(await at('/static/next.png'), denied)
-  assert.deepEqual(await at('/closed/1.png'), denied)
+  assert.deepEqual(await at('/static/next.png'), skipped)
+  assert.deepEqual(await at('/closed/1.png'), skipped)
   assert.deepEqual(calls, ['/robots.txt'])
 })
 
@@ -294,16 +360,29 @@ await test('a fallback address after a refused connect never adds a file or repe
           return Promise.reject(
             Object.assign(new Error('connect'), { syscall: 'connect', code: 'ECONNREFUSED' }),
           )
-        return readResponse(message('image/png', Buffer.alloc(16)), policy, resource)
+        return readResponse(
+          message('image/png', Buffer.alloc(16), { 'content-length': ['16'] }),
+          policy,
+          resource,
+        )
       },
     },
   )
   const signal = AbortSignal.timeout(15000)
   const run = randomUUID()
   const at = (path: string) => fetchPage({ ...job, run, path }, signal, allow)
-  const reply = { ok: true, path: '/static/logo.png', status: 200, redirects: 0, html: '', asset: true }
+  const reply = {
+    ok: true,
+    path: '/static/logo.png',
+    status: 200,
+    redirects: 0,
+    html: '',
+    asset: true,
+    assetBytes: 16,
+    delivery: { type: 'image', cache: false },
+  }
   assert.deepEqual(await at('/static/logo.png'), reply)
-  assert.deepEqual(await at('/static/logo.png'), denied)
+  assert.deepEqual(await at('/static/logo.png'), skipped)
   assert.deepEqual(await at('/static/site.css'), { ...reply, path: '/static/site.css' })
   assert.deepEqual(calls, [
     `${ip} /robots.txt`,

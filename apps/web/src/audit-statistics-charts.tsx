@@ -6,6 +6,8 @@ import { useSessionPage as usePage } from './context.ts'
 export type Tone = 'teal' | 'blue' | 'amber' | 'red' | 'neutral' | 'purple'
 // The parts of a whole that are no rating take steps of the audit colour.
 export type PartTone = Tone | 'part1' | 'part2' | 'part3' | 'part4'
+// Pages two and three clicks from the homepage, both near like those one click away.
+export type DepthTone = Tone | 'near2' | 'near3'
 export type Point = { time: number; value: number; note?: string | undefined }
 
 const shortDate = (time: number, locale: string) =>
@@ -21,7 +23,7 @@ function ticks(max: number) {
 
 // One hover card for every chart: title, then a colour mark, name and value per
 // series. It follows the pointer or the focused element and stays inside its host.
-export type TipRow = { label: string; value: string; tone?: PartTone | undefined }
+export type TipRow = { label: string; value: string; tone?: PartTone | DepthTone | undefined }
 export type TipContent = { title: string; rows: TipRow[] }
 type TipState = TipContent & { x: number; y: number }
 export type Tip = ReturnType<typeof useTip>
@@ -284,10 +286,13 @@ export function Breakdown({
   total,
   bars = true,
   links = false,
+  unmeasured,
 }: {
   rows: Slice[]
   total: number
   bars?: boolean
+  // Why none of the rows has a value.
+  unmeasured?: string | undefined
   // Counts of link occurrences instead of pages.
   links?: boolean
 }) {
@@ -295,15 +300,17 @@ export function Breakdown({
   return (
     <ul className={'as-breakdown' + (bars ? ' bars' : '')}>
       {rows.map((row) => (
-        <li key={row.key}>
+        <li key={row.key} title={unmeasured}>
           <span className={'as-dot ' + row.tone} aria-hidden="true" />
           <span className="as-label" title={row.label}>
             {row.label}
           </span>
           {bars && <Meter value={row.value} total={total} tone={row.tone} />}
-          <span className="as-share">{percent(row.value, total, locale)}</span>
+          <span className="as-share">{unmeasured ? '' : percent(row.value, total, locale)}</span>
           <span className="as-count">
-            {row.open && row.value > 0 ? (
+            {unmeasured ? (
+              '–'
+            ) : row.open && row.value > 0 ? (
               <Button
                 variant="link"
                 aria-label={t(links ? 'asOpenLinks' : 'asOpenPages', {
@@ -475,7 +482,13 @@ export type StackedRow = {
   key: string
   label: string
   open?: (() => void) | undefined
-  parts: { key: string; label: string; value: number; tone: Tone; open?: (() => void) | undefined }[]
+  parts: {
+    key: string
+    label: string
+    value: number
+    tone: DepthTone
+    open?: (() => void) | undefined
+  }[]
 }
 export function StackedBars({ rows, label }: { rows: StackedRow[]; label: string }) {
   const { locale } = usePage()

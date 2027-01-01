@@ -628,6 +628,10 @@
 }
 .fd-facts dt {
   color: var(--sub);
+  overflow-wrap: anywhere;
+}
+.fd-facts dt .sub {
+  display: block;
 }
 .fd-facts dd {
   margin: 0;
@@ -700,21 +704,6 @@
 }
 .fd-right [data-full='full'] {
   color: var(--viz-bad-text);
-}
-.fd-meter {
-  grid-column: 1 / -1;
-  display: flex;
-  gap: 2px;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--viz-neutral-soft);
-  overflow: hidden;
-}
-.fd-meter > span {
-  background: var(--viz-info);
-}
-.fd-meter > span + span {
-  opacity: 0.45;
 }
 /* Without client billing the limits stand side by side over the whole width. */
 .fd-limits:only-child .fd-rows {

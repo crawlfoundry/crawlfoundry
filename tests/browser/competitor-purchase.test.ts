@@ -28,6 +28,40 @@ async function comparison({ site }: Awaited<ReturnType<typeof simulation>>) {
   return { rival, rate, url: site.origin + '/#/domains?site=' + site.fixture.a + '&zeit=30' }
 }
 
+await test('retrying either competitor price check never buys the selection', async () => {
+  await using p = await simulation()
+  const { page } = p
+  const { url } = await comparison(p)
+  let orders = 0
+  page.on('request', (request) => {
+    if (request.url().endsWith('/documents/buy-market')) orders++
+  })
+  await page.route('**/competitors/prices', (route) => route.abort(), { times: 1 })
+  await page.goto(url)
+  const retry = page.getByRole('button', { name: 'Preis kostenlos erneut prüfen' })
+  await retry.waitFor()
+  assert.ok(await page.getByRole('button', { name: 'Marktdaten abrufen', exact: true }).isDisabled())
+  await retry.click()
+  await page
+    .getByRole('button', { name: /^Marktdaten abrufen · / })
+    .first()
+    .click()
+  const dialog = page.getByRole('dialog')
+  const buy = dialog.getByRole('button', { name: /^Für .* kaufen$/ })
+  await page.route('**/documents/quote-market', (route) => route.abort(), { times: 1 })
+  await buy.click()
+  await retry.waitFor()
+  await dialog.getByRole('alert').first().waitFor()
+  assert.ok(await buy.isDisabled())
+  await retry.click()
+  await dialog
+    .locator('.ca-buy-foot button:enabled')
+    .filter({ hasText: /kaufen/ })
+    .waitFor()
+  assert.equal(orders, 0)
+  p.clean()
+})
+
 await test('competitor matrix checks every selected price before reserving the first cent', async () => {
   await using p = await simulation()
   const { page } = p
@@ -374,8 +408,9 @@ await test('only an outdated report can be renewed and the preview never buys it
       .or(page.getByRole('link', { name: 'Keywords' }))
       .first()
       .click()
-    const gaps = page.locator('.ca-keyword-gap')
-    await gaps.getByText(/1 von 4\.300 nach Suchvolumen/).waitFor()
+    const gaps = page.locator('.cg')
+    await gaps.getByText(`Von ${rival} sind 1 von 4.300 Keywords gespeichert.`).waitFor()
+    await gaps.getByRole('button', { name: 'gartenbank' }).waitFor()
     assert.doesNotMatch(await gaps.innerText(), /removed.example|9\.000/)
     await gaps.getByRole('button', { name: /Marktdaten/ }).click()
     const matrix = page.getByRole('dialog', { name: 'Marktdaten kaufen' })

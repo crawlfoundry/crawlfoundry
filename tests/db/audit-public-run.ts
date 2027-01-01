@@ -10,7 +10,7 @@ const domain = 'garten.auditfixture'
 const origin = 'https://' + domain
 // Seed an approved HTTP run for the synthetic fetcher without contacting a remote site.
 export async function publicRun(
-  t: TestSystem,
+  t: Pick<TestSystem, 'app' | 'admin' | 'fixture' | 'urls'> & { epoch: string },
   worker: Database,
   pageLimit: number,
   heartbeat?: AsyncDisposableStack,

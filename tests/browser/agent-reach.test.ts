@@ -6,6 +6,7 @@ import type { CreatedConnection } from '@crawlfoundry/contracts/agent/connection
 import { accessibility } from './checks.ts'
 import { connections, fits, looks, manySites, still } from './agents.ts'
 import { product } from './product.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 const keys = '/o/studio-nord/settings/agents/keys'
 
@@ -30,8 +31,8 @@ await test('a switch turns a place on and off, for everything below it and for l
   const reaches = async ({ token, resource }: CreatedConnection) => {
     const answer = await fetch(resource + '/sites', { headers: { authorization: 'Bearer ' + token } })
     assert.equal(answer.status, 200)
-    const text = await answer.text()
-    return [...new Set(text.match(/[a-z-]+\.example(?=")/g))].sort()
+    const { data } = (await answer.json()) as { data: { items: { domain: string }[] } }
+    return data.items.map(({ domain }) => domain).sort()
   }
 
   await page.goto(site.origin + keys)
@@ -70,7 +71,7 @@ await test('a switch turns a place on and off, for everything below it and for l
   const places = await still(page, ['.tb-grid', '.tb-list', '.ru >> nth=0', '.ru >> nth=2'])
 
   // One client: what comes from above is only outlined.
-  await go('Gartenbau Lindner')
+  await go('gartenbau.example')
   await week.shows('true', 'Gilt überall, also auch hier')
   assert.equal(await week.control.getAttribute('data-inherited'), 'true')
   await shop.shows('mixed', 'Auf 2 von 4 Websites')
@@ -97,7 +98,7 @@ await test('a switch turns a place on and off, for everything below it and for l
   await week.shows('true', 'Überall außer teichbau.example')
   assert.equal((await reaches(all)).length, 8)
   // The whole client brings its later websites along.
-  await go('Gartenbau Lindner')
+  await go('gartenbau.example')
   await turn(shop.control)
   await shop.shows('true', 'Ganzer Kunde, auch künftige Websites')
   await many.add(garden, 'neue-beete.example')
@@ -126,7 +127,7 @@ await test('a switch turns a place on and off, for everything below it and for l
   await fits(page, 'a connection of one client')
   await dialog.getByRole('button', { name: 'Abbrechen' }).click()
   // Without its last website it would be over, so that is a question.
-  await go('Gartenbau Lindner')
+  await go('gartenbau.example')
   await go('garten\\.example')
   await old.control.click()
   await dialog.getByText(/^Das ist die letzte Website von Altes Skript\./).waitFor()
@@ -147,7 +148,7 @@ await test('a switch turns a place on and off, for everything below it and for l
 
 await test('a phone reaches every place in one window, and the tree finds and explains', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
-  const { site, page, dialog, click } = p
+  const { site, page, dialog } = p
   await using many = await manySites(p)
   const api = await connections(p)
   await api.create({ label: 'Wochenbericht', selection: 'allIncludingFuture' })
@@ -198,8 +199,8 @@ await test('a phone reaches every place in one window, and the tree finds and ex
   await page.getByText('Ganzer Kunde, auch künftige Websites').waitFor()
 
   await page.goto(site.origin + '/o/studio-nord/settings/agents/keys')
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await page.getByText('On 3 of 9 websites').waitFor()
   await looks(page, 'tree-en-dark')
   p.clean()

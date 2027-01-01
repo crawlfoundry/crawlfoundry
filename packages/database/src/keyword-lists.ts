@@ -74,6 +74,7 @@ async function figuresOf(tx: Tx, s: Scope, conditions: SQL[]) {
   return out
 }
 async function projectLists(tx: Tx, s: Scope, items: z.infer<typeof listRow>[]) {
+  await roomy(tx)
   const figures = await figuresOf(
     tx,
     s,
@@ -117,7 +118,6 @@ export async function previewList(tx: Tx, s: Scope, rules: ListRules) {
   }
 }
 export async function lists(tx: Tx, s: Scope) {
-  await roomy(tx)
   const res = await tx.execute(
     sql`SELECT id,name,mode,rules,color,icon,created_at AS "createdAt",updated_at AS "updatedAt" FROM data.keyword_list WHERE workspace_id=${s.site} ORDER BY lower(name),name LIMIT ${listLimit}`,
   )

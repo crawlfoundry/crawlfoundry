@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
+import { sql } from 'drizzle-orm'
+import { keywords } from '@crawlfoundry/database'
+import { moduleCommand } from '../../packages/core/src/modules.ts'
 import { importKeywords, library, modifyKeywords } from '@crawlfoundry/core'
 import { Priority } from '@crawlfoundry/contracts/keywords'
 import { setup } from '../setup.ts'
@@ -138,4 +141,37 @@ await test('list, saved view, and keyword planning constraints + RLS enforce ten
   assert.deepEqual(afterDelete.lists, [])
   assert.ok(Priority.safeParse('high').success)
   assert.ok(randomUUID())
+})
+
+await test('creating and renaming lists use the whole-library plan even with stale statistics', async () => {
+  await using t = await setup()
+  const { a, editor } = t.fixture
+  await moduleCommand('keywords', t.app, editor, a, async (tx, s) => {
+    const plan = async () => {
+      const row = await tx.execute(sql`SELECT current_setting('enable_nestloop') AS loops,
+        current_setting('work_mem') AS memory`)
+      assert.equal(row.rows[0]?.loops, 'off')
+      assert.equal(row.rows[0]?.memory, '64MB')
+    }
+    await tx.execute(sql`SET LOCAL enable_nestloop=on`)
+    const made = await keywords.createList(tx, s, { name: 'Rad', mode: 'manual' }, Date.now())
+    assert.equal(made.status, 'ok')
+    await plan()
+    await tx.execute(sql`SET LOCAL enable_nestloop=on`)
+    const renamed = await keywords.updateList(tx, s, made.list.id, { name: 'Räder' }, Date.now())
+    assert.equal(renamed.status, 'ok')
+    assert.equal(renamed.list.name, 'Räder')
+    await plan()
+  })
+})
+
+await test('invalid text reaching PostgreSQL still yields an input error', async () => {
+  await using t = await setup()
+  const read = (text: string) =>
+    t.app.read(
+      t.fixture.editor,
+      async (tx) => (await tx.execute(sql`SELECT ${text}::text AS word`)).rows[0],
+    )
+  await assert.rejects(read('a\0b'), { code: 'invalid_request' })
+  assert.equal((await read('a b'))?.word, 'a b')
 })

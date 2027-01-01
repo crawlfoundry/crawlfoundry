@@ -85,6 +85,20 @@ await test('an agent reads on where it stopped and sees what waits for a person'
     assert.deepEqual([ended.run.id, ended.run.state, ended.workspaceId], [operationId, 'cancelled', a])
     assert.deepEqual([step.taskId, step.step, step.summary], [taskId, 'waitingForUser', question])
     assert.deepEqual((await next()).items, [])
+
+    // Two earlier notices used to fill the SQL page and hide the only task forever.
+    await t.admin.query(
+      `INSERT INTO app.automation_notification(workspace_id,organization_id,schedule_id,recipient_user_id,event,title,message,created_at)
+       SELECT $1,$2,$3,$4,'finished','Crawl','Fertig',$5::bigint-n FROM generate_series(1,2) n`,
+      [a, org, plan.id, owner.subject, step.at],
+    )
+    const filter = { sites: [a], kinds: ['task' as const], limit: 1 }
+    const before = await service.events(owner, org, filter, step.at)
+    assert.deepEqual(before.items, [])
+    const only = await service.events(owner, org, { ...filter, cursor: `${step.at - 2}.` })
+    assert.deepEqual(only.items, [step])
+    assert.equal(only.more, false)
+    assert.deepEqual((await service.events(owner, org, { ...filter, cursor: only.cursor })).items, [])
   })
 
   await suite.test(

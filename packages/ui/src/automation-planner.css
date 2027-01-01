@@ -395,7 +395,7 @@
   background: var(--surface);
   white-space: nowrap;
 }
-@media (max-width: 1100px) {
+@container page (max-width: 1085px) {
   .auto-heat-wrap {
     grid-template-columns: 1fr;
   }
@@ -693,6 +693,12 @@
   font-size: 13px;
   font-weight: 420;
   font-variant-numeric: tabular-nums;
+}
+/* As high as the choice beside it. A phone has no room to spare in these windows. */
+@media (min-width: 691px) {
+  .auto-form-row .field input {
+    min-height: var(--control-height);
+  }
 }
 .auto-field-tiny {
   display: block;

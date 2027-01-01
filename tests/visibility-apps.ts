@@ -44,7 +44,13 @@ export function appPrices(standard = 0.0012, priority = 0.0024, balance = 10, ch
 }
 
 // The supplier of the app answers. Tests change single fields of its replies.
-export function appService() {
+export function appService(relay = false) {
+  const submitted = relay
+    ? z
+        .array(Sent.element.extend({ tag: z.string().regex(/^[a-f0-9]{64}$/) }))
+        .min(1)
+        .max(100)
+    : Sent
   const orders = new Map<string, Sent & { engine: string; id: string }>()
   const sent: Sent[][] = []
   const reads: string[] = []
@@ -73,7 +79,7 @@ export function appService() {
     if (pathname.endsWith('/appendix/user_data')) return Promise.resolve(state.prices())
     const engine = pathname.includes('/chat_gpt/') ? 'chat_gpt' : 'gemini'
     if (pathname.endsWith('/llm_scraper/task_post')) {
-      const tasks = Sent.parse(JSON.parse(request.body ?? ''))
+      const tasks = submitted.parse(JSON.parse(request.body ?? ''))
       sent.push(tasks)
       if (state.refused) return Promise.resolve(envelope([], 0, state.refused))
       const rows = tasks.map((task, i): Row => {

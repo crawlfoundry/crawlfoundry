@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { Feature, ModuleEffects, OverviewArea } from '../modules.ts'
-import { WebsiteDomain } from '../settings.ts'
+import { Preferences, TrackingDefaults, WebsiteDomain } from '../settings.ts'
 import {
   AgentArea,
   AgentRight,
@@ -89,12 +89,31 @@ export const SiteOverviewInput = z.strictObject({
     .optional()
     .describe('Only these areas. Left out: every area.'),
 })
+export const SiteFigures = z.strictObject({
+  items: z.array(
+    z.strictObject({
+      workspaceId: Id,
+      domain: Word.nullable(),
+      missing: z.enum(['no_right', 'unavailable']).optional(),
+      areas: z.array(
+        AreaOverview.pick({ area: true, figures: true, asOf: true, period: true }).extend({
+          missing: MissingReason.or(z.literal('unavailable')).optional(),
+        }),
+      ),
+    }),
+  ),
+})
 export const SiteOverview = z.strictObject({ areas: z.array(AreaOverview) })
 
 // One website and one client ------------------------------------------------------------
 
+const defaults = {
+  revision: Preferences.shape.revision,
+  tracking: TrackingDefaults,
+}
 export const SiteCardInput = z.strictObject({})
 export const SiteCard = SiteItem.omit({ archived: true }).extend({
+  ...defaults,
   customer: Client,
   organization: SiteList.shape.organization,
   // Areas of the product that are switched on for the organization.
@@ -144,6 +163,12 @@ export const NewSite = z.strictObject({
   connected: z.boolean(),
 })
 const changes = {
+  market: Preferences.shape.market.optional(),
+  language: Preferences.shape.language.optional(),
+  revision: defaults.revision
+    .optional()
+    .describe('From the website card. Required for market or language.'),
+  tracking: TrackingDefaults.optional(),
   name: siteName.optional(),
   hidden: z
     .array(OverviewArea)
@@ -157,6 +182,9 @@ export const NamedSiteChangeInput = z.strictObject({
   ...changes,
 })
 export const ChangedSite = z.strictObject({
+  ...defaults,
+  market: Preferences.shape.market,
+  language: Preferences.shape.language,
   id: Id,
   domain: Word,
   name: text.nullable(),

@@ -101,6 +101,7 @@ await test('link strength weighs measured parts and names one next step', () => 
     { authority: null, domains: 0, links: 0, nofollow: null, spam: null, broken: null, ips: null },
     { strongShare: null, topAnchorShare: null, growth: null },
   )
+  assert.ok(none)
   assert.equal(none.total, 0)
   assert.equal(none.action, 'earnFirstLinks')
   const healthy = linkScore(
@@ -111,6 +112,7 @@ await test('link strength weighs measured parts and names one next step', () => 
     { authority: 60, domains: 400, links: 2400, nofollow: 300, spam: 80, broken: 0, ips: 380 },
     { strongShare: 0.4, topAnchorShare: 0.1, growth: 0.05 },
   )
+  assert.ok(healthy && spammy)
   assert.ok(healthy.total > spammy.total)
   assert.ok(healthy.total >= 0 && healthy.total <= 100)
   assert.equal(anchorKind('Shop Example', target), 'brand')

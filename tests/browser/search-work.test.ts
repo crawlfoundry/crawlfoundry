@@ -52,10 +52,10 @@ await test('a Search Console loss enters the plan without an audit, requires app
   await page.goto(root)
   const card = page.locator('.task-card')
   await card.getByText('Klickverlust prüfen').waitFor()
-  await card.getByText(url).waitFor()
+  // On its own website a page needs no domain.
+  await card.getByText(new URL(url).pathname, { exact: true }).waitFor()
   assert.equal(await page.getByText('Behoben', { exact: true }).count(), 0)
   await card.locator('.ac-open').click()
-  await click('Aufgabe öffnen')
   await visible('Nachprüfung steht aus')
   // The measurement is approved once on the task page, with its target and price.
   const commands: string[] = []

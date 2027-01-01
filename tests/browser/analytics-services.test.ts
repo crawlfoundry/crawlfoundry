@@ -180,7 +180,10 @@ await test('visitors connect Matomo, Plausible and Cloudflare and distinguish mi
     await guide.title(`${own} ist verbunden`)
     await guide.looks('laeuft')
     await guide.press('Trennen')
-    await dialog.last().getByRole('button', { name: 'Verbindung trennen', exact: true }).click()
+    await dialog
+      .locator('.dialog-page')
+      .getByRole('button', { name: 'Verbindung trennen', exact: true })
+      .click()
     await visible(unconnected)
   }
   assert.deepEqual(consoleErrors, [])

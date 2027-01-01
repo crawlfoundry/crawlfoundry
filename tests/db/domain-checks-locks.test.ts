@@ -6,9 +6,9 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { sql } from 'drizzle-orm'
-import { organizations } from '@crawlfoundry/database'
+import { domainChecks, organizations } from '@crawlfoundry/database'
 import { Client } from 'pg'
-import { shop } from './domain-checks-shop.ts'
+import { connectShop, shop } from './domain-checks-shop.ts'
 
 await test('a purchase stops other purchases and removals, never a row that refers to its payer', async (suite) => {
   await using resources = new AsyncDisposableStack()
@@ -244,4 +244,30 @@ await test('a purchase stops other purchases and removals, never a row that refe
     }
     assert.deepEqual(await wallet(), { balance: 1000 - 4 * 9 - 2, reserved: 0 })
   })
+})
+
+await test('a foreign team cannot take a Connect quote and concurrent clicks share a reservation', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await connectShop(resources)
+  const { other, foreignOrg } = t.own.fixture
+  const price = await t.quoteCheck()
+  const result = await t.own.app.write(other, (tx) =>
+    domainChecks.accept(
+      tx,
+      foreignOrg,
+      price.id,
+      price.maximumCents,
+      price.priceVersion,
+      t.hub.checkAccount()?.scope ?? null,
+    ),
+  )
+  assert.equal(result.state, 'conflict')
+  const [a, b] = await Promise.all([t.buyCheck(price), t.buyCheck(price)])
+  assert.equal(a.number, b.number)
+  const { rows } = await t.own.admin.query<{ team: string; maximum: number }>(
+    'SELECT organization_id AS team,maximum FROM billing.connect_order WHERE id=$1',
+    [price.id],
+  )
+  assert.deepEqual(rows, [{ team: t.team, maximum: price.maximumCents }])
+  assert.equal(t.paths.length, 0)
 })

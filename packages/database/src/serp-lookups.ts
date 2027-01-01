@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { newest as readingOrder } from './keyword-library.ts'
+import { newest as readingOrder, resultReadings } from './keyword-library.ts'
 import { KeywordId } from '@crawlfoundry/contracts/keywords'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
@@ -62,8 +62,8 @@ export async function current(
       WHERE l.workspace_id=${s.site} AND l.kind=${q.kind} AND l.normalized=ANY(${sql.param(q.keys)}::text[])
         AND ${samePlace(q.place, 'l')} AND l.measured_at>=${q.since} AND l.asked>=${q.depth}
       UNION ALL
-      SELECT k.normalized,r.observed_at FROM data.keyword k JOIN data.keyword_reading r
-        ON r.workspace_id=k.workspace_id AND r.keyword_id=k.id AND r.kind='serp' AND r.source='provider'
+      SELECT k.normalized,r.observed_at FROM data.keyword k JOIN ${resultReadings(s)} r
+        ON r.keyword_id=k.id AND r.source='provider'
       WHERE ${q.kind}='page' AND k.workspace_id=${s.site} AND k.normalized=ANY(${sql.param(q.keys)}::text[])
         AND ${samePlace(q.place, 'k')} AND k.engine='google' AND r.observed_at>=${q.since}
         -- A page can hold fewer results than places. It is whole all the same.
@@ -96,12 +96,14 @@ const Row = z.object({
   position: z.int().nullable(),
   url: z.string().nullable(),
   types: z.array(z.string()),
+  unreadable: z.array(z.int()).nullish(),
 })
 export type LookupRow = z.infer<typeof Row>
 const columns = (s: Scope) => sql`l.id,(SELECT k.id FROM data.keyword k WHERE k.workspace_id=${s.site}
     AND k.normalized=l.normalized AND k.market=l.market AND k.language=l.language AND k.device=l.device
     AND k.location=l.location AND k.engine='google') AS keyword,
-  l.phrase,l.market,l.language,l.device,l.location,l.measured_at AS at,l.asked,l.depth,l.position,l.url,l.types`
+  l.phrase,l.market,l.language,l.device,l.location,l.measured_at AS at,l.asked,l.depth,l.position,l.url,l.types,
+  l.value->'unknown' AS unreadable`
 export type LookupFilter = Partial<Record<keyof LookupPlace, string | undefined>> & {
   // Exactly this phrase, or phrases that contain these words.
   normalized?: string | undefined
@@ -140,10 +142,10 @@ export async function list(
   // Compare before pagination, so a newer saved reading also determines the order.
   const source = saved
     ? sql`SELECT p.*,r.observed_at AS saved_at,r.value
-        FROM (SELECT ${columns(s)},l.value->'unknown' AS unreadable
+        FROM (SELECT ${columns(s)},l.compacted_at IS NOT NULL AS expired
           FROM data.serp_lookup l WHERE ${where}) p
-        LEFT JOIN LATERAL (SELECT observed_at,value FROM data.keyword_reading
-          WHERE workspace_id=${s.site} AND keyword_id=p.keyword AND kind='serp' AND observed_at>p.at
+        LEFT JOIN LATERAL (SELECT observed_at,value FROM ${resultReadings(s)} reading
+          WHERE keyword_id=p.keyword AND observed_at>p.at
           ORDER BY ${readingOrder} LIMIT 1) r ON true`
     : sql`SELECT ${columns(s)}${values ? sql`,l.value` : sql``} FROM data.serp_lookup l WHERE ${where}`
   const order = saved ? sql`coalesce(saved_at,at)` : sql`at`
@@ -154,7 +156,7 @@ export async function list(
       Row.extend({
         value: z.unknown().optional(),
         saved_at: at.nullish(),
-        unreadable: z.array(z.int()).nullish(),
+        expired: z.boolean().optional(),
       }),
     )
     .parse(rows)

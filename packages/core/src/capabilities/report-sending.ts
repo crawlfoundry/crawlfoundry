@@ -18,7 +18,7 @@ import {
   Shared,
   ShareInput,
 } from '@crawlfoundry/contracts/agent/reports'
-import { publicLinkDays } from '@crawlfoundry/contracts/shared-reports'
+import { publicLinkDays, type ReportDeliveries } from '@crawlfoundry/contracts/shared-reports'
 import { addresses, Fault, reportDelivery, reportLinks, sharedReports } from '../index.ts'
 import { wrong } from './execute.ts'
 import { capability, type Call } from './registry.ts'
@@ -118,16 +118,32 @@ const deliveryOf = (code: string) => {
     id.slice(20, 32),
   ].join('-')
 }
+function checkConfirmation(confirm: string, items: ReportDeliveries['items']) {
+  const delivery = deliveryOf(confirm)
+  const previous = items.find((entry) => entry.id === delivery)
+  if (!previous) return
+  if (previous.state === 'sent' || previous.state === 'planned') throw wrong('confirm', 'already_sent')
+  if (previous.failure === 'not_shared') throw new Fault('not_shared', { reason: 'report_private' })
+  if (previous.failure === 'unavailable' || previous.failure === 'limit_reached')
+    throw new Fault(previous.failure)
+  throw wrong('confirm', previous.failure ?? previous.state)
+}
 // An address nobody named before waits like one that already waits.
 async function statesOf({ db, site, ...call }: Call, list: readonly string[]) {
   const { items } = await reportDelivery.recipients(db, by(call, 'read'), site.id)
   return list.map((address) => {
     const known = items.find((entry) => entry.address.toLowerCase() === address.toLowerCase())
-    return { address, state: known?.state ?? ('waiting' as const), known: known !== undefined }
+    return {
+      address,
+      state: known?.state ?? ('waiting' as const),
+      known: known !== undefined,
+      connect: known?.connect,
+    }
   })
 }
 type Named = Awaited<ReturnType<typeof statesOf>>
-const shown = (list: Named) => list.map(({ address, state }) => ({ address, state }))
+const shown = (list: Named) =>
+  list.map(({ address, state, connect }) => ({ address, state, ...(connect && { connect }) }))
 // Tells the people of the agency about new addresses, so nobody has to ask them separately.
 async function announce({ db, actor, site }: Call, list: Named) {
   const fresh = list.filter(({ known }) => !known).map(({ address }) => address)
@@ -152,17 +168,17 @@ export const send = capability({
     const { db, actor, site, origin } = call
     const reader = by(call, 'read')
     const { id, title, version, body, link: path } = await openFinished(call, reportId)
+    const { way, subject } = await reportDelivery.mailPreview(
+      db,
+      reader,
+      site.id,
+      body.language === 'en' ? 'en' : 'de',
+    )
+    if (way === 'connect' && (input.pdf || note))
+      throw wrong(input.pdf ? 'pdf' : 'note', 'own_mail_server_required')
+    const pdf = reportDelivery.requestPdf(input.pdf)
     const { items } = await reportDelivery.deliveries(db, reader, site.id, id)
-    if (confirm) {
-      const delivery = deliveryOf(confirm)
-      const previous = items.find((entry) => entry.id === delivery)
-      if (previous?.state === 'sent' || previous?.state === 'planned')
-        throw wrong('confirm', 'already_sent')
-      if (previous?.failure === 'not_shared') throw new Fault('not_shared', { reason: 'report_private' })
-      if (previous?.failure === 'unavailable' || previous?.failure === 'limit_reached')
-        throw new Fault(previous.failure)
-      if (previous) throw wrong('confirm', previous.failure ?? previous.state)
-    }
+    if (confirm) checkConfirmation(confirm, items)
     const addressees = input.recipients ?? (await usual(call))
     if (!addressees.length) throw wrong('recipients', 'required')
     const at = later === undefined ? null : Date.parse(later)
@@ -170,8 +186,10 @@ export const send = capability({
     const list = await statesOf(call, addressees)
     const recipients = shown(list)
     const answer = {
+      ...(way && { way }),
       recipients,
-      subject: reportDelivery.mailSubject(body.brand?.agency ?? null, title),
+      pdf: pdf ?? false,
+      subject: subject ?? reportDelivery.mailSubject(body.brand?.agency ?? null, title),
       title,
       period: body.period,
       note,
@@ -186,10 +204,11 @@ export const send = capability({
       return { data: { ...answer, state: 'waiting' as const }, link }
     }
     if (list.some(({ state }) => state !== 'allowed')) return waits()
-    if (!(await reportDelivery.canMail(db, reader, site.id))) throw new Fault('unavailable')
+    if (!way) throw new Fault('unavailable')
     const code = codeOf(call, [
       ...[id, version, addressees.map((address) => address.toLowerCase()).sort()],
-      ...[note, expiry, at, items.length],
+      ...[note, expiry, at, items.length, pdf ?? false],
+      ...(way === 'connect' ? [way, subject] : []),
     ])
     if (!confirm) return { data: { ...answer, state: 'confirm' as const, confirm: code }, link: path }
     if (confirm !== code) throw wrong('confirm', 'changed_since_ask_the_user_again')
@@ -197,7 +216,7 @@ export const send = capability({
     const { state } = await reportDelivery.deliver(
       ...([db, actor, origin, site.id, id] as const),
       {
-        ...{ recipients: addressees, expiry, confirmed: true },
+        ...{ recipients: addressees, expiry, confirmed: true, pdf },
         ...(note !== null && { note }),
         ...(at !== null && { at }),
       },
@@ -221,21 +240,38 @@ export const editions = capability({
   untrusted: ['note'],
   rest: { method: 'PUT', path: '/reports/{reportId}/editions' },
   example: { reportId: sample.report, recipients: [sample.recipient] },
-  run: async (call, { reportId, recipients: addressees, note = null, confirm }) => {
+  run: async (call, { reportId, recipients: addressees, note = null, confirm, pdf: requested }) => {
     const { db, actor, site, origin } = call
     const reader = by(call, 'read')
     const { id, link: path } = await openFinished(call, reportId)
-    const { version } = await reportDelivery.plan(db, reader, site.id, id)
+    const { version, pdf: current } = await reportDelivery.plan(db, reader, site.id, id)
     const { schedule } = await sharedReports.schedule(db, reader, site.id, id)
     const list = await statesOf(call, addressees)
-    const answer = { recipients: shown(list), note, repeats: schedule?.state === 'active' }
+    const way = await reportDelivery.mailWay(db, reader, site.id)
+    if (way === 'connect' && (requested || note))
+      throw wrong(requested ? 'pdf' : 'note', 'own_mail_server_required')
+    const pdf = reportDelivery.requestPdf(requested)
+    const answer = {
+      ...(way && { way }),
+      pdf: pdf ?? current ?? false,
+      recipients: shown(list),
+      note,
+      repeats: schedule?.state === 'active',
+    }
     const waits = list.some(({ state }) => state !== 'allowed')
-    const code = codeOf(call, [id, version, addressees.map((a) => a.toLowerCase()).sort(), note])
+    const code = codeOf(call, [
+      id,
+      version,
+      addressees.map((a) => a.toLowerCase()).sort(),
+      note,
+      answer.pdf,
+      ...(way === 'connect' ? [way] : []),
+    ])
     if (!confirm)
       return { data: { ...answer, state: 'confirm' as const, confirm: code }, link: waits ? link : path }
     if (confirm !== code) throw wrong('confirm', 'changed_since_ask_the_user_again')
     await reportDelivery.savePlan(db, actor, origin, site.id, id, {
-      ...{ version, recipients: addressees, note },
+      ...{ version, recipients: addressees, note, pdf },
     })
     return { data: { ...answer, state: 'saved' as const, confirm: null }, link: waits ? link : path }
   },
@@ -277,10 +313,11 @@ export const propose = capability({
   rest: { method: 'POST', path: '/report-recipients' },
   example: { recipients: ['neu@kunde.example'] },
   run: async ({ db, actor, site }, { recipients }) => {
-    const { items } = await reportDelivery.addRecipients(db, actor, site.id, recipients)
+    const { way, items } = await reportDelivery.addRecipients(db, actor, site.id, recipients)
     const names = new Set(recipients.map((address) => address.toLowerCase()))
     return {
       data: {
+        way,
         items: items.filter(({ address }) => names.has(address.toLowerCase())).map(recipientRow),
       },
       source: 'entered',
@@ -313,6 +350,10 @@ export const removeRecipient = capability({
       address,
       decision: 'remove',
     })
-    return { data: { items: after.items.slice(0, 50).map(recipientRow) }, source: 'entered', link }
+    return {
+      data: { way: after.way, items: after.items.slice(0, 50).map(recipientRow) },
+      source: 'entered',
+      link,
+    }
   },
 })

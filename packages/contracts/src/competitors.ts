@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { visibleIssue, visibleText } from './whitespace.ts'
 import { WorkspaceId } from './access.ts'
 import { Day } from './analytics.ts'
 import { Market, Phrase, PublicPage } from './keywords.ts'
@@ -78,12 +79,15 @@ const Label = z
   .trim()
   .min(1)
   .max(80)
+  .refine(visibleText, visibleIssue)
   .regex(/^[^\p{Cc}\p{Cs}]+$/u)
   .nullable()
 
 // Puts a host into a state. Confirming a new host creates it, the source is
 // added to its sources. Leaving out the label keeps the current one.
 export const PoolChange = z.strictObject({
+  // null requires a new host. Older callers omit the precondition.
+  expectedUpdatedAt: time.nullable().optional(),
   domain: WebsiteDomain,
   state: PoolState,
   source: PoolSource.default('manual'),
@@ -93,7 +97,7 @@ export type PoolChange = z.input<typeof PoolChange>
 
 // Takes a host out of the pool. A host still found in tracked result lists
 // stays as a suggestion, any other host leaves.
-export const PoolRemoval = z.strictObject({ domain: WebsiteDomain })
+export const PoolRemoval = z.strictObject({ domain: WebsiteDomain, expectedUpdatedAt: time.optional() })
 export type PoolRemoval = z.infer<typeof PoolRemoval>
 
 export const PoolResult = z.strictObject({ workspaceId: WorkspaceId, entry: PoolEntry.nullable() })
@@ -139,7 +143,7 @@ export const TopicStanding = z.strictObject({
   // Keywords of the topic with the host in the first ten, same order as hosts.
   top10: perHost,
   // Search volume of the topic where a pool host is in the first ten and the own website is not.
-  gapVolume: count,
+  gapVolume: count.nullable(),
 })
 export type TopicStanding = z.infer<typeof TopicStanding>
 export const CompetitorAnalysis = z.strictObject({
@@ -213,7 +217,7 @@ export const CompetitorDuel = z.strictObject({
         keywords: count,
         top10: count,
         best: rank,
-        volume: count,
+        volume: count.nullable(),
         shared: count,
       }),
     )

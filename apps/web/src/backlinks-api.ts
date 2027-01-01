@@ -132,7 +132,11 @@ export function backlinkApi(
       return value
     },
     importSearch: async (json: SearchLinkImport) => {
-      const value = await read(route['search-import'].$post({ param, json }), SearchLinkReceipt)
+      const value = await read(
+        route['search-import'].$post({ param, json }),
+        SearchLinkReceipt,
+        !json.preview,
+      )
       if (value.workspaceId !== workspaceId || value.date !== json.date) throw new RequestError('proxy')
       return value
     },

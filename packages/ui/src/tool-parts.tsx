@@ -20,6 +20,17 @@ export function Bar({ value, max, tone = 'ai' }: { value: number; max: number; t
   )
 }
 
+// A long name in its short form. Screen readers say the full one, which is the tooltip too.
+export function ShortName({ name, short = name }: { name: string; short?: string | undefined }) {
+  if (short === name) return <bdi>{name}</bdi>
+  return (
+    <bdi title={name}>
+      <span aria-hidden="true">{short}</span>
+      <span className="sr">{name}</span>
+    </bdi>
+  )
+}
+
 // A cell, row or heading that selects something. It brings no look of its own.
 export function Tap({
   on,

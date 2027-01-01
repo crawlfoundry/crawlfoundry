@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
+import { json } from 'node:stream/consumers'
 import { test } from 'node:test'
 import { sql } from 'drizzle-orm'
 import { LinkDataQuoteRequest, LinkPart } from '@crawlfoundry/contracts/data-suppliers'
-import { digest, discoveryRunner } from '@crawlfoundry/core'
+import { LinkData } from '@crawlfoundry/contracts/link-report'
+import { digest, discoveryRunner, exportService, exportSources } from '@crawlfoundry/core'
 import { backlinkService } from '@crawlfoundry/core/backlinks'
 import { linkDataService } from '@crawlfoundry/core/link-insights'
 import {
@@ -11,7 +13,7 @@ import {
   providerHub,
   providerSettingsService,
 } from '@crawlfoundry/core/provider-settings'
-import type { Principal } from '@crawlfoundry/database'
+import type { Database, Principal } from '@crawlfoundry/database'
 import { links } from '../contracts/market-snapshot.ts'
 import { seRankingKey, seRankingStub } from '../seranking.ts'
 import { setup, type TestSystem } from '../setup.ts'
@@ -142,6 +144,27 @@ await test('backlinks keep the first list intact and mark exact matches once in 
     ...{ title: 'Garden links', nofollow: true, firstSeen: '2021-11-05', lastVisited: '2023-06-01' },
   })
   assert.equal(result.links.skipped, 0)
+  const files = exportService(t.app, exportSources(t.app))
+  const filter = { domain, part: 'links', listId: result.links.listId, search: 'REF.EXAMPLE/99' }
+  const input = { kind: 'backlinks.second_source', filter }
+  const saved = await files.create(reader, a, input)
+  assert.equal(saved.rows, 1)
+  const chunks: Uint8Array[] = []
+  for await (const chunk of (await files.open(reader, a, saved.id)).body) chunks.push(chunk)
+  const csv = Buffer.concat(chunks).toString('utf8')
+  assert.ok(csv.includes('https://ref.example/99'))
+  assert.ok(!csv.includes('https://ref.example/98'))
+  assert.ok(!csv.includes('alsoFirst'))
+  assert.equal(await code(() => files.create(t.fixture.other, a, input)), 'not_found')
+  assert.equal(await code(() => files.open(t.fixture.other, a, saved.id)), 'not_found')
+  assert.equal(await code(() => files.create(owner, t.fixture.b, input)), 'conflict')
+  assert.equal(
+    await code(() =>
+      files.create(reader, a, { ...input, filter: { ...filter, listId: result.domains?.listId } }),
+    ),
+    'conflict',
+  )
+  assert.equal(stub.paid().length, 5)
   assert.deepEqual(result.domains?.rows, [
     { refdomain: 'ref.example', backlinks: 12, firstSeen: '2019-02-22' },
   ])
@@ -187,7 +210,66 @@ await test('the fixed row limit caps both the price and the stored pages', async
   assert.equal(result.links?.rows.at(-1)?.from, 'https://ref.example/9999')
   assert.equal(result.links?.skipped, 0)
   assert.equal(result.links?.nextCursor, null)
+  assert.ok(result.links)
+  const { listId } = result.links
+  const filter = { domain, part: 'links', listId, search: 'ref.example/9999' }
+  const files = exportService(t.app, exportSources(t.app))
+  const input = { kind: 'backlinks.second_source', filter }
+  assert.equal((await files.create(t.fixture.reader, a, input)).rows, 1)
+  // Same time and size, another purchase.
+  await t.admin.query('UPDATE data.supplier_links SET purchase=$1 WHERE purchase=$2', [
+    randomUUID(),
+    q.id,
+  ])
+  assert.equal(await code(() => files.create(t.fixture.reader, a, input)), 'conflict')
   assert.equal((await service.list(owner, a)).items[0]?.chargedCents, 180)
+})
+
+await test('a second-source file cannot mix two purchases across a cursor', async () => {
+  await using t = await setup()
+  await using w = await world(t)
+  await w.connect()
+  const { owner, reader, a } = t.fixture
+  const q = await w.service.quote(owner, a, { domain, parts: ['links'], limit: 1000 })
+  await w.service.confirm(owner, a, randomUUID(), consent(q))
+  assert.ok(await w.runner.step(q.id))
+  const pages: NonNullable<LinkData['links']>[] = []
+  const db: Database = {
+    ...t.app,
+    read: async (actor, run) => {
+      const value = await t.app.read(actor, run)
+      const page = LinkData.safeParse(value).data?.links
+      if (page) pages.push(page)
+      if (page && pages.length === 1) {
+        // Same observation time and size, different purchase and contents.
+        await t.admin.query(
+          `UPDATE data.supplier_links SET purchase=$1,
+             items=replace(items::text,'ref.example','new.example')::jsonb
+           WHERE workspace_id=$2 AND purchase=$3`,
+          [randomUUID(), a, q.id],
+        )
+      }
+      return value
+    },
+  }
+  const files = exportService(t.app, exportSources(db))
+  const create = () =>
+    files.create(reader, a, {
+      kind: 'backlinks.second_source',
+      format: 'json',
+      filter: { domain, part: 'links' },
+    })
+  await assert.rejects(create(), { code: 'conflict' })
+  assert.equal(pages[0]?.rows.at(-1)?.from, 'https://ref.example/499')
+  assert.equal(pages[1]?.rows[0]?.from, 'https://new.example/500')
+  assert.equal(pages[0]?.observedAt, pages[1]?.observedAt)
+  const file = await create()
+  const rows = (await json((await files.open(reader, a, file.id)).body)) as { from: string }[]
+  assert.deepEqual(
+    rows.map(({ from }) => from),
+    Array.from({ length: 1000 }, (_, i) => 'https://new.example/' + i),
+  )
+  assert.equal(w.stub.paid().length, 1)
 })
 
 await test('lost second answer keeps the first part, never repeats or sends the third', async () => {

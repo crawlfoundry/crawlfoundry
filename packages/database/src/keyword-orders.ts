@@ -100,7 +100,7 @@ export function withProfile(
     ...(authorize ? { prepareRead } : {}),
     read: async (actor, run) => (await prepareRead())(actor, run),
     write: async (actor, run) => {
-      if (actor.kind === 'own_agent') throw new StorageError('forbidden')
+      if (actor.kind === 'own_agent' || actor.kind === 'chat') throw new StorageError('forbidden')
       const execute = await prepare()
       return db.write(actor, (tx, queue) => execute(tx, () => run(tx, queue)))
     },

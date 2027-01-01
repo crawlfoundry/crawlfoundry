@@ -1,3 +1,4 @@
+import { operatorBoardService } from '@crawlfoundry/core/operator-board'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
@@ -134,6 +135,27 @@ await test('after expiry only the installation meter is corrected, never the cus
   )
   assert.deepEqual(meter.rows, [{ cost_cents: 1, operator_only: true, usd: '0.01' }])
   assert.equal(daily(await w.discovery.budget(t.fixture.owner, t.fixture.a))?.usedCents, 0)
+  await t.admin.query('UPDATE app.installation SET operator_id=$1', [t.fixture.owner.subject])
+  const report = await operatorBoardService(t.app).figures(t.fixture.owner, {
+    from: Date.now() - 86400000,
+    until: Date.now() + 86400000,
+  })
+  assert.partialDeepStrictEqual(report.total, { supplierCents: 1, lostCents: 1, marginCents: -1 })
+  // A delivered free result has no operator-only receipt.
+  await t.admin.query(
+    `WITH saved AS (
+      INSERT INTO billing.discovery_archive(id,organization_id,workspace_id,customer_id,kind,
+        accepted_at,finished_at,state,maximum_cents,charged_cents,confirmed)
+      SELECT gen_random_uuid(),organization_id,id,customer_id,'fanout',1000,1010,'completed',5,0,0.02
+      FROM app.workspace WHERE id=$1 RETURNING id
+    )
+    INSERT INTO billing.discovery_archive_line(task_id,step,part,cost_eur,operator_only,provider,rate,receipt)
+    SELECT id,0,0,0.02,false,'openrouter','1',
+      jsonb_build_object('provider','openrouter','hash',repeat('a',64),'usd','0.02') FROM saved`,
+    [t.fixture.a],
+  )
+  const free = await operatorBoardService(t.app).figures(t.fixture.owner, { from: 1000, until: 1020 })
+  assert.partialDeepStrictEqual(free.total, { supplierCents: 2, lostCents: 0, marginCents: -2 })
   assert.equal(await w.review(), null)
   assert.equal(w.reads.length, 1)
 })

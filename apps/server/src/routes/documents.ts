@@ -1,3 +1,4 @@
+import { SourceInput, SourceText } from '@crawlfoundry/contracts/agent/knowledge'
 import { ConfirmMarket, MarketQuote, MarketOrder } from '@crawlfoundry/contracts/market-orders'
 import { TaskCreated } from '@crawlfoundry/contracts/task-work'
 import { QuietPurchaseCents, quietPurchaseHeader } from '@crawlfoundry/contracts/account'
@@ -159,6 +160,7 @@ import {
   undoTopics,
   browseDocuments,
   readBriefing,
+  readSource,
   readDocument,
   storeDocument,
   deleteDocument,
@@ -166,6 +168,8 @@ import {
 import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
 import { measuredRoutes } from './visibility-measured.ts'
+import { contentComparison, type ComparisonCall } from '@crawlfoundry/core/content-comparison'
+import { comparisonRoutes } from './content-comparison.ts'
 
 const SeriesPage = z.strictObject({ page: z.int().min(1).max(9999) })
 
@@ -177,6 +181,7 @@ export function documentRoutes(
   rates?: RateCard | ((s: SupplierScope) => RateCard | undefined),
   // The Cloud card. Every customer pays its checks from the balance.
   hosted?: RateCard,
+  comparisons: ComparisonCall = contentComparison(db),
 ) {
   if (supplier) runs.attachSupplier?.(supplier)
   const series = marketSeriesService(db, supplier)
@@ -196,6 +201,17 @@ export function documentRoutes(
           throw new Fault('forbidden')
         await next()
       })
+      .post(
+        '/read-source',
+        validator('json', (raw) => input(SourceInput, raw)),
+        async (c) => {
+          const site = input(WorkspaceId, c.req.param('workspaceId'))
+          const from = c.req.valid('json')
+          const source =
+            'url' in from ? from : { name: from.name, bytes: Buffer.from(from.base64, 'base64') }
+          return respond(c, SourceText, await readSource(db, await actor(c.req.raw), site, source), 200)
+        },
+      )
       .post(
         '/visibility-runs',
         validator('json', (raw) => input(VisibilityAction, raw)),
@@ -263,6 +279,7 @@ export function documentRoutes(
           ),
       )
       .route('/', measuredRoutes({ db, actor }))
+      .route('/comparisons', comparisonRoutes(actor, comparisons))
       .post(
         '/visibility-measurements',
         validator('json', (raw) => input(MeasurementQuery, raw)),
@@ -925,18 +942,11 @@ export function documentRoutes(
       .post(
         '/briefing',
         validator('json', (raw) => input(KnowledgeSelection, raw)),
-        async (c) =>
-          respond(
-            c,
-            KnowledgePage,
-            await readBriefing(
-              db,
-              await actor(c.req.raw),
-              input(WorkspaceId, c.req.param('workspaceId')),
-              c.req.valid('json'),
-            ),
-            200,
-          ),
+        async (c) => {
+          const site = input(WorkspaceId, c.req.param('workspaceId'))
+          const page = await readBriefing(db, await actor(c.req.raw), site, c.req.valid('json'))
+          return respond(c, KnowledgePage, page, 200)
+        },
       )
       .get('/:kind/:id', async (c) =>
         respond(

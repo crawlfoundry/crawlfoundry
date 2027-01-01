@@ -82,6 +82,8 @@ export type DataForSeoProfile = {
   // False in processes without the installation key. They price and admit,
   // but never send a request.
   opened: boolean
+  checkApps?: boolean
+  checkAi?: boolean
   grantId: string
   priceVersion: number
   validUntil: number
@@ -155,6 +157,8 @@ export function openProfile(
           settings: DataForSeoSettings.parse(settings),
           password: secret ?? withheld,
           opened: secret !== null,
+          ...(row.checkApps && { checkApps: true }),
+          ...(row.checkAi && { checkAi: true }),
           grantId: row.grantId,
           priceVersion: row.priceVersion,
           validUntil: row.validUntil,

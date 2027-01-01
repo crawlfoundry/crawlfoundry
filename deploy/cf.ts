@@ -19,7 +19,7 @@ import { requireWalIdle } from './wal-session.ts'
 import { stopCapture } from './wal-host.ts'
 import { requireOwnBuild } from './source-build.ts'
 import { ownPackage } from './source-state.ts'
-import { update, updating } from './update.ts'
+import { imageUpdate, update, updating } from './update.ts'
 import { activeController, checkUpdate } from './check-update.ts'
 import {
   commandProtocol,
@@ -65,7 +65,6 @@ import {
   readRoles,
   requireActiveSource,
 } from './recovery-roles.ts'
-import { createInterface } from 'node:readline/promises'
 import { z } from 'zod'
 import {
   HttpsOrigin,
@@ -75,6 +74,7 @@ import {
   PublicCadence,
   verificationPath,
 } from '@crawlfoundry/contracts/fetch'
+import { labNotice, setLab } from './lab-control.ts'
 import { rendererDescription } from './renderer.ts'
 import { localEngine, release } from './docker.ts'
 import { requireKeptTarget } from './kept-path.ts'
@@ -110,6 +110,7 @@ import {
 } from './control.ts'
 import {
   argumentsForCommand,
+  required,
   help,
   localOrigin,
   place,
@@ -117,20 +118,6 @@ import {
   type Options,
 } from './cf-options.ts'
 
-async function required(label: string, value: string | undefined, fallback?: string) {
-  if (value) return value
-  if (!process.stdin.isTTY) {
-    if (fallback) return fallback
-    throw new Error('Provide ' + label)
-  }
-  const prompt = createInterface({ input: process.stdin, output: process.stdout })
-  try {
-    const answer = await prompt.question(label + (fallback ? ' [' + fallback + '] ' : ' '))
-    return answer.trim() || (fallback ?? '')
-  } finally {
-    prompt.close()
-  }
-}
 async function readInput(limit: number) {
   if (process.stdin.isTTY) throw new Error('Supply a private file on standard input')
   process.stdin.setEncoding('utf8')
@@ -274,6 +261,7 @@ function installationFor(action: string, home: string) {
       'autocomplete',
       'tracking',
       'renderer',
+      'lab',
       'crawler',
       'github',
       'maps',
@@ -444,7 +432,15 @@ register(agreementActions, async ({ i, v }, action) => {
     i.epoch,
     action === 'record-agreement' || action === 'import-agreement' ? await readInput(4096) : undefined,
   )
-  console.log(JSON.stringify(control(i, request)))
+  const result = control(i, request)
+  if (action === 'model-account') {
+    const accountHash = z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .nullable()
+      .parse(result.accountHash)
+    console.log(JSON.stringify({ accountHash }))
+  } else console.log(JSON.stringify(result))
 })
 
 register(
@@ -519,8 +515,8 @@ register(['agent-isolate'], ({ i }) => {
   console.log('Isolated key mode saved. Restart the app and re-enter the OpenRouter key.')
 })
 
-register(['agent-start'], ({ i }) => {
-  startAgent(i)
+register(['agent-start'], ({ i, v }) => {
+  startAgent(i, undefined, v.slots === undefined ? undefined : Number(v.slots))
   console.log('Agent service started.')
 })
 
@@ -537,7 +533,8 @@ register(['maps'], async ({ i, v }) => {
   console.log('Street map provider: ' + profile.provider)
 })
 
-register(['renderer'], ({ i, renderer }) => {
+register(['renderer', 'lab'], ({ i, renderer }, action) => {
+  if (action === 'lab') return setLab(i, renderer)
   const active = setRenderer(i, renderer)
   console.log('JavaScript rendering: ' + rendererDescription(active))
 })
@@ -789,6 +786,7 @@ register(['check-update'], ({ i, v }) => {
 })
 
 register(['update'], async ({ i, v }) => {
+  if (process.env.CRAWLFOUNDRY_IMAGE) return imageUpdate(i, v, failed)
   const path = resolve(z.string().min(1).parse(v.archive))
   console.log(
     JSON.stringify(await update(i, path, v.key ? resolve(v.key) : defaultKey(i), Boolean(v.offline))),
@@ -813,6 +811,7 @@ register(['wal-start', 'wal-stop', 'wal-status', 'wal-point'], async ({ i, v }, 
 
 export async function lockedBackup({ i, v }: Context, action: 'verify-backup' | 'snapshot' | 'backup') {
   if (i.version !== release.version) throw new Error('Require the installed backup controller')
+  labNotice(i)
   const path =
     action === 'snapshot'
       ? join(resolve(z.string().min(1).parse(v.directory)), i.id + '-' + Date.now() + '.cfb')
@@ -922,7 +921,7 @@ register(['recover-organization'], async ({ i, v, approved }, action) => {
 })
 
 // Service lifecycle
-register(['start'], async ({ i, recovered, approved, marker }) => {
+register(['start'], async ({ i, v, recovered, approved, marker }) => {
   await requireOwnPort(i)
   if (recovered) {
     const { source, at } = recoveryInfo(i)
@@ -940,7 +939,7 @@ register(['start'], async ({ i, recovered, approved, marker }) => {
     }
   }
   const current = resumeProviders(i)
-  if (!up(current)) process.exitCode = 2
+  if (!up(current, !!v.offline)) process.exitCode = 2
   else if (!current.renderer && (current.rendererLocal || current.rendererState === 'sandbox')) {
     const active = installRenderer(current, true)
     console.log('JavaScript rendering: ' + rendererDescription(active))

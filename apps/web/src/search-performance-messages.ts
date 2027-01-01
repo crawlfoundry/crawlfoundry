@@ -5,6 +5,10 @@ export const searchPerformanceMessages = {
   gpAuditPage: ['Seite im Audit öffnen', 'Open page in audit'],
   gpNotAudited: ['Diese URL fehlt im letzten Audit.', 'The latest audit did not cover this URL.'],
   gpNoAudit: ['Noch kein Audit für diese Website.', 'This site has no audit yet.'],
+  gpGoogleLimit: [
+    'Google liefert höchstens 50.000 Zeilen je Tag und Suchtyp. Diese Liste ist begrenzt.',
+    'Google supplies at most 50,000 rows per day and search type. This list is limited.',
+  ],
   gpLimited: [
     'Die Liste ist begrenzt. Es werden nur die von Google gelieferten und freigegebenen Zeilen angezeigt.',
     'This list is limited to the rows supplied by Google and allowed for this site.',
@@ -33,7 +37,6 @@ export const searchPerformanceMessages = {
     'Messwerte sind erst ab dem {date} verfügbar.',
     'Measurements are available from {date}.',
   ],
-  gpTablesRange: ['Aufschlüsselung · {range}', 'Breakdown · {range}'],
   gpMeasuring: ['Verlauf wird abgerufen …', 'Fetching trend…'],
 
   gpPairs: ['Kombinationen', 'Combinations'],
@@ -55,6 +58,7 @@ export const searchPerformanceMessages = {
     'No matching combination was found in the saved selection.',
   ],
   gpGone: ['Weggefallen', 'Gone'],
+  gpNoEarlier: ['Dafür fehlen frühere Werte.', 'There are no earlier figures for this.'],
   gpLostClicks: ['Verlorene Klicks', 'Lost clicks'],
   gpViewsBefore: ['Impressionen davor', 'Impressions before'],
   gpPlaceBefore: ['Position davor', 'Position before'],
@@ -92,10 +96,6 @@ export const searchPerformanceMessages = {
   gpBeyond: ['Über 20', 'Above 20'],
   gpUnranked: ['Ohne Positionswert', 'No position data'],
   gpReset: ['Filter zurücksetzen', 'Reset filters'],
-  gpTotal: [
-    '{shown, number} von {total, number} gespeicherten Zeilen',
-    '{shown, number} of {total, number} saved rows',
-  ],
   gpSelection: ['Gespeicherter Ausschnitt', 'Saved selection'],
   gpFrom: ['Von', 'From'],
   gpTo: ['Bis', 'To'],

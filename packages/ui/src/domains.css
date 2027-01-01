@@ -315,8 +315,40 @@
   color: var(--teal);
   gap: 5px;
 }
+.dm-brand {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 12px;
+}
+dialog:has(.dm-evidence) {
+  width: min(760px, calc(100vw - 28px));
+}
 .dm-evidence {
   overflow-wrap: anywhere;
+}
+@media (min-width: 621px) {
+  .dm-evidence > .feature-row {
+    flex-wrap: nowrap;
+  }
+}
+/* One line for each domain with its page, on a phone the page below it. */
+.dm-evidence .dm-market-hit {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 0 12px;
+}
+.dm-evidence .dm-pages > li {
+  padding-block: 10px;
+  gap: 2px;
+}
+.dm-evidence .dm-market-hit a {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 620px) {
+  .dm-evidence .dm-market-hit {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .dm-evidence .select,
 .dm-evidence .select select {
@@ -346,8 +378,12 @@
   display: grid;
   gap: 6px;
   padding: 10px 12px;
-  max-height: min(310px, 38vh);
-  overflow: auto;
+}
+.dm-list .check-control > span,
+.dm-pages .truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .dm-band {
   display: flex;
@@ -491,134 +527,11 @@
   }
 }
 
-/* Competitor pool, the same panel in rankings and the competitor analysis. */
-.cp-pool.panel {
-  display: flex;
-  flex-direction: column;
-  padding: 0;
-}
-.cp-pool {
-  container-type: inline-size;
-  min-width: 0;
-}
-dialog:has(.cp-window) {
-  width: min(760px, calc(100vw - 28px));
-}
-.cp-window {
-  --pad: 0px;
-}
-.cp-window .cp-tabs {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-top: 0;
-}
-.cp-window .cp-foot {
-  padding-block: 4px 0;
-}
-.cp-window[data-long='true'] .cp-table {
-  min-height: 410px;
-}
-.cp-pool .panel-title {
-  padding: var(--pad) var(--pad) 0;
-}
-.cp-tabs {
-  padding: 8px var(--pad) 4px;
-}
-.cp-tabs .segment {
-  flex-wrap: wrap;
-}
-.cp-table table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.9rem;
-}
-.cp-table th,
-.cp-table td {
-  padding: 3px 8px;
-  white-space: nowrap;
-  text-align: start;
-}
-.cp-table thead th {
-  font-size: 0.75rem;
-  font-weight: 560;
-  color: var(--sub);
-}
-.cp-table th:first-child,
-.cp-table td:first-child {
-  padding-inline-start: var(--pad);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.cp-table tbody tr {
-  border-top: 1px solid var(--line);
-}
-.cp-table tbody th {
-  font-weight: 560;
-}
-.cp-table tbody :is(th, td) {
-  height: 38px;
-}
-/* The domain takes what the figures leave, so the table never scrolls sideways. */
-.cp-table thead th:first-child {
-  width: auto;
-}
-.cp-table thead .number {
-  width: 84px;
-}
-.cp-table thead .number:nth-child(3) {
-  width: 104px;
-}
-.cp-table thead th:last-child {
-  width: calc(168px + var(--pad));
-}
-.cp-table .number {
-  text-align: end;
-  font-variant-numeric: tabular-nums;
-}
-.cp-table .btn {
-  min-height: 32px;
-  padding-block: 0;
-}
-.cp-table td:last-child {
-  padding-inline-end: var(--pad);
-}
-.cp-actions {
-  display: inline-flex;
-  gap: 4px;
-  justify-content: flex-end;
-  align-items: center;
-}
-.cp-empty {
-  padding: 8px var(--pad) var(--pad);
-  margin: 0;
-}
-.cp-foot {
-  margin-top: auto;
-  padding: 4px var(--pad) 8px;
-}
-@container (max-width: 640px) {
-  .cp-take {
-    display: none;
-  }
-  .cp-table thead th:last-child {
-    width: calc(84px + var(--pad));
-  }
-}
-@container (max-width: 400px) {
-  .cp-tabs .segment .btn {
-    padding-inline: 6px;
-  }
-  .cp-table :is(th, td).number:nth-child(n + 3):not(:last-child) {
-    display: none;
-  }
-}
 /* Rankings competitors: two cards above the full-width pool. */
 .rk-cards.cp-two {
   grid-template-columns: minmax(0, 1.42fr) minmax(0, 1fr);
 }
-@media (max-width: 1180px) {
+@container page (max-width: 1165px) {
   .rk-cards.cp-two > :first-child {
     grid-column: auto;
   }

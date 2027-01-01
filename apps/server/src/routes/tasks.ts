@@ -30,9 +30,20 @@ import {
   TaskCreated,
   TaskPageInput,
   TaskPageMatches,
+  ReviewArchive,
+  ReviewChoice,
+  ReviewCount,
+  ReviewList,
+  ReviewResult,
   UpdateTask,
 } from '@crawlfoundry/contracts/task-work'
-import { Fault } from '@crawlfoundry/core'
+import {
+  Fault,
+  reviewSuggestions,
+  suggestionCount,
+  suggestionArchive,
+  decideSuggestion,
+} from '@crawlfoundry/core'
 import { setSiteCap } from '@crawlfoundry/core/agents'
 import { agentImpact, changeTaskImpact, taskImpact } from '@crawlfoundry/core/agent-impact'
 import {
@@ -86,15 +97,18 @@ export function taskRoutes(
   origin: string,
   repositoryChecks = false,
 ) {
-  async function session(req: Request, allowed: string[] = []) {
+  async function session(req: Request, allowed: string[] = [], reason?: 'start_forbidden') {
     const query = new URL(req.url).searchParams
     if ([...query.keys()].some((key) => !allowed.includes(key) || query.getAll(key).length !== 1))
       throw new Fault('invalid_request')
-    if (req.headers.has('authorization')) throw new Fault('forbidden')
-    if (!req.headers.get('X-Crawl-Session') || !req.headers.get('X-Crawl-Access'))
-      throw new Fault('forbidden')
+    if (
+      req.headers.has('authorization') ||
+      !req.headers.get('X-Crawl-Session') ||
+      !req.headers.get('X-Crawl-Access')
+    )
+      throw new Fault('forbidden', reason ? { reason } : {})
     const principal = await actor(req)
-    if (principal.kind !== 'session') throw new Fault('forbidden')
+    if (principal.kind !== 'session') throw new Fault('forbidden', reason ? { reason } : {})
     return principal
   }
   // A key in the header must match the one in the body.
@@ -108,6 +122,52 @@ export function taskRoutes(
   return (
     new Hono()
       .basePath('/api/v1/workspaces/:workspaceId')
+      .get('/suggestions', async (c) =>
+        respond(
+          c,
+          ReviewList,
+          await reviewSuggestions(db, await session(c.req.raw), site(c.req.param('workspaceId'))),
+          200,
+        ),
+      )
+      .get('/suggestions/count', async (c) =>
+        respond(
+          c,
+          ReviewCount,
+          await suggestionCount(db, await session(c.req.raw), site(c.req.param('workspaceId'))),
+          200,
+        ),
+      )
+      .get('/suggestions/archive', async (c) =>
+        respond(
+          c,
+          ReviewArchive,
+          await suggestionArchive(
+            db,
+            await session(c.req.raw, ['offset', 'limit']),
+            site(c.req.param('workspaceId')),
+            input(z.coerce.number().int().min(0).max(2147483647), c.req.query('offset') ?? '0'),
+            input(z.coerce.number().int().min(1).max(100), c.req.query('limit') ?? '25'),
+          ),
+          200,
+        ),
+      )
+      .post(
+        '/suggestions/decision',
+        validator('json', (raw) => input(ReviewChoice, raw)),
+        async (c) =>
+          respond(
+            c,
+            ReviewResult,
+            await decideSuggestion(
+              db,
+              await session(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
       .get('/tasks', async (c) =>
         respond(
           c,
@@ -250,13 +310,13 @@ export function taskRoutes(
             200,
           ),
       )
-      // {quote: true} returns the cap, {maximumCents, key} wakes the agent.
+      // The session confirms the quoted cap and the proof for its payer.
       .post(
         '/tasks/:packageId/start',
         validator('json', (raw) => input(StartTask, raw)),
         async (c) => {
           const body = c.req.valid('json')
-          const principal = await session(c.req.raw)
+          const principal = await session(c.req.raw, [], 'start_forbidden')
           if (body.repositoryCheck && !repositoryChecks) throw new Fault('conflict')
           return respond(
             c,

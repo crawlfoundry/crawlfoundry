@@ -18,15 +18,14 @@ await test('no program changes a closed website', async (suite) => {
     `INSERT INTO app.workspace(id,organization_id,customer_id,domain) VALUES($1,$2,$3,'laden.example')`,
     [sibling, org, customerA],
   )
-  const changing = capabilities.capabilities.filter(
-    ({ reach, right }) => reach === 'site' && right !== 'read',
-  )
+  const scoped = capabilities.capabilities.filter(({ reach }) => reach === 'site')
   for (const state of ['archived', 'scheduled'])
     await suite.test(state, async () => {
       await t.admin.query('DELETE FROM app.closure')
+      const calls = state === 'scheduled' ? scoped : scoped.filter(({ right }) => right !== 'read')
       // A program may only call 200 times a minute. All connect before the website closes.
       const programs: Awaited<ReturnType<typeof server.connect>>[] = []
-      for (let n = 0; n < changing.length; n += 150)
+      for (let n = 0; n < calls.length; n += 150)
         programs.push(await server.connect('api', { sites: [a, sibling] }))
       await t.admin.query(
         `INSERT INTO app.closure(kind,target,organization_id,state,actor,epoch,at,due_at)
@@ -35,8 +34,9 @@ await test('no program changes a closed website', async (suite) => {
       )
       const before = await storedRows(t.admin, a)
       const inside: string[] = []
-      for (const [index, use] of changing.entries()) {
-        const { status } = await ask(programs[Math.floor(index / 150)]!, use, a)
+      for (const [index, use] of calls.entries()) {
+        const { status, body } = await ask(programs[Math.floor(index / 150)]!, use, a)
+        if (state === 'scheduled') assert.deepEqual([status, body.error], [404, 'not_found'], use.id)
         if (status < 300) inside.push(use.id)
       }
       // In the archive some calls find nothing to do or show a preview. In the trash nothing answers.

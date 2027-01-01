@@ -29,6 +29,7 @@ export const packages = data
       createdAt: millis('created_at').notNull(),
       creator: text().notNull(),
       fingerprint: text().notNull(),
+      findingKey: text('finding_key'),
       assignee: uuid(),
       approvedBy: uuid('approved_by'),
       approvedAt: millis('approved_at'),
@@ -38,6 +39,7 @@ export const packages = data
       priority: text().$type<'high' | 'normal' | 'low'>().notNull().default('normal'),
       // The version of the brief a person confirmed last (task_orders.sql).
       confirmedBrief: integer('confirmed_brief'),
+      assignmentChangedAt: millis('assignment_changed_at'),
     },
     (t) => [
       primaryKey({ columns: [t.workspaceId, t.id] }),
@@ -171,8 +173,39 @@ export const dataEvidence = data
       }).onDelete('cascade'),
       check(
         'data_proof_bound',
-        sql`${t.source} in ('ranking','gap','link','market','spam') and (${t.source}='ranking')=(${t.keywordId} is not null) and (${t.source} in ('ranking','market','spam'))=(${t.documentId} is null) and ${t.baseline}=(${t.outcome}='baseline') and ${t.outcome} in ('baseline','improved','unchanged','worse') and ${t.checkedAt} < ${t.expiresAt} and jsonb_typeof(${t.snapshot})='object' and ${t.snapshot}->>'source'=${t.source} and octet_length(${t.snapshot}::text)<=4096`,
+        sql`${t.source} in ('ranking','gap','link','market','spam','answer_lab','study','comparison') and (${t.source}='ranking')=(${t.keywordId} is not null) and (${t.source} in ('ranking','market','spam','answer_lab','study','comparison'))=(${t.documentId} is null) and ${t.baseline}=(${t.outcome}='baseline') and ${t.outcome} in ('baseline','improved','unchanged','worse') and ${t.checkedAt} < ${t.expiresAt} and jsonb_typeof(${t.snapshot})='object' and ${t.snapshot}->>'source'=${t.source} and octet_length(${t.snapshot}::text)<=4096`,
       ),
+    ],
+  )
+  .enableRLS()
+
+// Proposals have no package until accepted. Never copy a supplier snapshot here.
+export const suggestionReviews = data
+  .table(
+    'suggestion_review',
+    {
+      workspaceId: workspace(),
+      audience: text('audience').notNull(),
+      ref: text('ref').notNull(),
+      id: uuid('id').notNull(),
+      topic: text('topic').notNull(),
+      reading: text('reading').notNull(),
+      source: text('source').notNull(),
+      action: text('action').notNull(),
+      state: text('state').notNull(),
+      at: millis('at').notNull(),
+      actor: text('actor'),
+      packageId: uuid('package_id'),
+      until: millis('until'),
+      pageKey: text('page_key'),
+      rule: text('rule'),
+      context: jsonb('context'),
+    },
+    (t) => [
+      primaryKey({ columns: [t.workspaceId, t.audience, t.ref] }),
+      index('review_topic').on(t.workspaceId, t.topic, t.state),
+      index('review_package').on(t.workspaceId, t.packageId),
+      index('review_archive').on(t.workspaceId, t.state, t.at),
     ],
   )
   .enableRLS()

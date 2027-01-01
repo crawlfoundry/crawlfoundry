@@ -18,6 +18,9 @@ services:
     mem_limit: 384m
     environment:
       CF_TASK: agent
+      CF_COMPUTER_PACKAGE: ${CF_COMPUTER_PACKAGE:-}
+      CF_COMPUTER_SUBSCRIPTION: ${CF_COMPUTER_SUBSCRIPTION:-1}
+      CF_AGENT_SLOTS: ${CF_AGENT_SLOTS:-2}
       CF_AGENT_KEY_MODE: isolated
       CF_EPOCH: ${CF_EPOCH:?}
       CF_SERVICE_MODE: ${CF_SERVICE_MODE:-selfhost}

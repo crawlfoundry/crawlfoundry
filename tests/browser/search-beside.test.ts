@@ -9,6 +9,7 @@ import { accessibility, verifyLayout } from './checks.ts'
 import { googled, guided } from './guide.ts'
 import { product } from './product.ts'
 import { steady } from './steady.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 // Twelve queries, one of them known only to Google and one only to Bing.
 const topics = 12
@@ -189,14 +190,14 @@ await test('Google and Bing stand side by side, and nothing moves whatever is ch
   await page.keyboard.press('Escape')
   await side('Alle').click()
 
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await visible('Index and links at Bing')
   await side('Not reported by Google').waitFor()
   await table.getByText(/Bing reports queries and pages in whole weeks from .+ through .+/).waitFor()
   await sizes('bing-en-dunkel')
-  await click('Change language · DE')
-  await click('Helle Darstellung')
+  await switchLanguage(page, 'DE')
+  await switchTheme(page, 'light')
 
   // The sign-in ends. The stored values stay, and the way out stands beside them.
   await admin.query("UPDATE data.bing_site SET failure='access'")

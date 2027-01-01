@@ -136,7 +136,7 @@ export type InstallationVisibility = {
 } & {
   connect?: LinkedAnswers
   // False when nobody would order answers from the apps with this account (installationVisibility).
-  apps?: false
+  apps?: false | (Omit<AppAccount, 'login' | 'password'> & { binding: VisibilityBinding })
 }
 // Answers from the balance at Crawl Foundry, chosen separately for Google and for the models.
 export type LinkedAnswers = {
@@ -191,7 +191,7 @@ export function createVisibilityRegistry(
 ) {
   let supplier = initialSupplier
   let operator: Omit<InstallationVisibility, 'connect' | 'apps'> = {}
-  let apps = true
+  let apps: InstallationVisibility['apps']
   let linked: (LinkedAnswers & { account: ReturnType<typeof answerAccount> }) | undefined
   let meter: VisibilityMeter | undefined
   const base: VisibilityProviders & {
@@ -217,7 +217,7 @@ export function createVisibilityRegistry(
     // The seller's OpenRouter account serves all customers and is paid from their balance. The makers'
     // own accounts are for one organization and are never resold.
     const { connect, apps: ordered, ...accounts } = next
-    apps = ordered !== false
+    apps = ordered
     operator = channel === 'selfhost' ? accounts : next.openrouter ? { openrouter: next.openrouter } : {}
     linked =
       channel === 'selfhost' && connect
@@ -495,9 +495,11 @@ export function createVisibilityRegistry(
       simulated: source.simulated,
     }
   }
-  // Data bought through Crawl Foundry has no answers from the apps.
-  const appAccount = (scope: Pick<Scope, 'site' | 'org' | 'customer'>, now: number) =>
-    channel === 'connect' || !apps || linked?.google ? undefined : googleAccount(scope, now)
+  function appAccount(scope: Pick<Scope, 'site' | 'org' | 'customer'>, now: number) {
+    if (channel === 'connect' || apps === false) return undefined
+    if (apps) return apps.validUntil && apps.validUntil > now ? apps : undefined
+    return linked?.google ? undefined : googleAccount(scope, now)
+  }
   // Only for runs of many questions. Every other way uses offersForScope, which has no apps.
   function appOffers(
     scope: Pick<Scope, 'site' | 'org' | 'customer'>,
@@ -520,10 +522,20 @@ export function createVisibilityRegistry(
 
   async function available(tx: Tx, lines: VisibilityOffer[], quantity: number) {
     // Both Google search modes draw from one installation account.
-    const totals = new Map<OperatorKind | 'connect', number>()
+    const totals = new Map<OperatorKind | 'connect' | 'visibility_app', number>()
+    let appUsd = 0n
     for (const line of lines) {
-      const kind = line.via ?? meterKind(line.provider)
+      const kind =
+        line.via === 'connect' && isAppProvider(line.provider)
+          ? 'visibility_app'
+          : (line.via ?? meterKind(line.provider))
       if (kind === 'local' || line.payer !== 'operator') continue
+      if (kind === 'visibility_app') {
+        if (!apps || !line.maximumUsd || line.eurPerUsd !== apps.eurPerUsd) return false
+        appUsd += units(line.maximumUsd) * BigInt(quantity)
+        totals.set(kind, usdToMaximumCents(decimal(appUsd), apps.eurPerUsd))
+        continue
+      }
       // One order holds many questions and is rounded once.
       const cents =
         isAppProvider(line.provider) && line.maximumUsd && line.eurPerUsd
@@ -532,7 +544,7 @@ export function createVisibilityRegistry(
       totals.set(kind, (totals.get(kind) ?? 0) + cents)
     }
     for (const [kind, maximum] of totals) {
-      const binding = bindingOf(kind)
+      const binding = kind === 'visibility_app' ? apps && apps.binding : bindingOf(kind)
       if (binding && !(await meter?.available?.(kind, maximum, binding, tx))) return false
     }
     return true
@@ -561,18 +573,21 @@ export function createVisibilityRegistry(
       if (proof && result.receipt) result.receipt.tariff = proof
       return result
     }
-    if (kind === 'local' || offer.payer !== 'operator') {
-      const seller = kind === 'openrouter' ? operator.openrouter?.binding : undefined
-      const authorized = async () =>
-        (await active()) &&
-        (!seller || seller.tariffAt === undefined || (await meter?.priced?.(seller)) === true) &&
-        matches()
-      return send(authorized)
-    }
-    const cap = offer.externalMaximumCents
+    const walletRouter = kind === 'openrouter' && offer.payer !== 'operator' && channel !== 'selfhost'
+    if (kind === 'local' || (!walletRouter && offer.payer !== 'operator')) return send(active)
+    const cap =
+      walletRouter && offer.maximumUsd && offer.eurPerUsd
+        ? usdToMaximumCents(offer.maximumUsd, offer.eurPerUsd)
+        : offer.externalMaximumCents
     const account = meter
     const binding = bindingOf(kind)
-    if (!account || !offer.eurPerUsd || cap === undefined || (binding && !expectedProfile))
+    if (
+      !account ||
+      !offer.eurPerUsd ||
+      cap === undefined ||
+      (binding && !expectedProfile) ||
+      (walletRouter && !binding)
+    )
       return { kind: 'failed', issue: 'unavailable', confirmedUnbilled: true }
     let line: AnswerLine | undefined
     if (kind === 'connect') {
@@ -592,10 +607,13 @@ export function createVisibilityRegistry(
       line = link.account.buy(seller, place)
     } else {
       const decision = await account.reserve(kind, requestId, cap, binding)
+      if (walletRouter && decision === 'limit')
+        return { kind: 'failed', issue: 'provider_limit', confirmedUnbilled: true }
       if (decision !== 'ok') return refusedBy(decision)
     }
     const authorized = async () =>
       (await active()) &&
+      (!walletRouter || binding?.tariffAt === undefined || (await account.priced?.(binding)) === true) &&
       (!binding || (await account.current?.(kind, requestId, cap, binding)) === true) &&
       matches()
     const outcome: ProviderOutcome = matches()

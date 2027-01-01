@@ -292,6 +292,22 @@ export function evaluationRoutes(
           ),
       )
       // A suggested answer to one review: what it costs, and one paid call.
+      .post(
+        '/reviews/:reviewId/answer/quote',
+        validator('json', (raw) => input(z.strictObject({ payWith: z.literal('wallet') }), raw)),
+        async (c) =>
+          respond(
+            c,
+            AnswerOffer,
+            await answers.read(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              input(z.uuid(), c.req.param('reviewId')),
+              c.req.valid('json').payWith,
+            ),
+            200,
+          ),
+      )
       .get('/reviews/:reviewId/answer', async (c) =>
         respond(
           c,

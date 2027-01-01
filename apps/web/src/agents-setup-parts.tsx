@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { AgentsView, ModelPolicy } from '@crawlfoundry/contracts/agents'
 import {
   Button,
@@ -23,7 +23,7 @@ import {
 import { AddAgent, BudgetField, budgetCents, RightsDots } from './agents-dialogs.tsx'
 import type { Pool, SetupDraft, TeamRow } from './agents-draft.ts'
 import { agentName, agentRole, euro, rightLabel, rights } from './agents-labels.ts'
-import { readKnowledgeFile } from './knowledge-data.ts'
+import { sourceTypes, useKnowledgeFile } from './knowledge-source.ts'
 import { useSource } from './overview-sources.ts'
 import { useConnect } from './connect-visit.ts'
 import type { Translate } from './messages.ts'
@@ -399,21 +399,23 @@ export function SearchHint() {
   )
 }
 
-// Text files of the setup. They become notes under "Knowledge".
 export function useBriefFile(draft: SetupDraft, change: Change) {
   const { t } = usePage()
-  const [failed, fail] = useState(false)
-  async function add(file: File, done?: (content: string) => void) {
-    fail(false)
-    const data = await readKnowledgeFile(file)
-    if (!data) return fail(true)
-    const title = data.title || t('agFileTitle')
-    change({ files: [...draft.files, { ...data, id: crypto.randomUUID(), title }] })
-    done?.(data.content)
-  }
+  const file = useKnowledgeFile()
+  // Another file can be removed while this one is read.
+  const files = useRef(draft.files)
+  useEffect(() => {
+    files.current = draft.files
+  })
   return {
-    load: (file: File, done?: (content: string) => void) => void add(file, done).catch(() => fail(true)),
-    problem: failed && <Notice alert tone="red" title={t('knFileError')} />,
+    busy: file.busy,
+    load: (chosen: File, done?: (content: string) => void) =>
+      file.load(chosen, (data) => {
+        const title = data.title || t('agFileTitle')
+        change({ files: [...files.current, { ...data, id: crypto.randomUUID(), title }] })
+        done?.(data.content)
+      }),
+    problem: file.problem && <Notice alert tone="red" title={t(file.problem)} />,
   }
 }
 export function BriefFiles({
@@ -471,12 +473,12 @@ export function TeamBrief({
         change={(text) => change({ goals: { ...draft.goals, text } })}
         placeholder={t('agGoalsHint')}
       />
-      <BriefFiles draft={draft} change={change} disabled={disabled} />
+      <BriefFiles draft={draft} change={change} disabled={disabled || file.busy} />
       <div className="as-upload">
         <FileField
           label={t('agAddFile')}
-          accept=".txt,.md"
-          disabled={disabled}
+          accept={sourceTypes}
+          disabled={disabled || file.busy}
           change={([chosen]) => chosen && file.load(chosen)}
         />
         <span className="sub">{t('agFileHint')}</span>

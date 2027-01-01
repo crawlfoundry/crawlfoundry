@@ -90,6 +90,7 @@ export function readDomainInput(raw: string): DomainInput {
   if (dotted && /^[^\s/]*,[a-z]{2,}(?:[/?#]|$)/i.test(address)) return ask(dotted)
   const [found, ...more] = inText(text)
   if (more.length) return help('several')
+  if (/(?:^|\.)xn--/i.test(address)) return help('unreadable')
   if (found) return ask(found)
   const joined = website(parse(address.replace(/\s*(?:[.…]\s*)+/g, '.'))?.host ?? '')
   if (joined) return ask(joined)

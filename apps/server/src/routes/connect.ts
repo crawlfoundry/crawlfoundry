@@ -1,4 +1,4 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { validator } from 'hono/validator'
 import type { ApplyGlobalResponse } from 'hono/client'
 import { z } from 'zod'
@@ -12,6 +12,8 @@ import {
 import {
   ConnectedInstallations,
   InstallationOrigin,
+  OriginProof,
+  originPath,
   LinkChange,
   LinkOutcome,
   PairDecision,
@@ -27,6 +29,17 @@ import { input, respond, sessionOnly, type FailureStatus } from '../transport.ts
 
 const uuid = (raw: string) => input(z.uuid(), raw)
 const OrdersBefore = z.strictObject({ before: z.int().positive().nullable() })
+
+export function originRoute(
+  service: ConnectService,
+  visitor: (c: Context) => string,
+  limit: (area: 'origin_ip', network: string) => Promise<void>,
+) {
+  return new Hono().get(originPath, async (c) => {
+    await limit('origin_ip', visitor(c))
+    return respond(c, OriginProof, await service.originProof(c.req.header('X-Crawl-Challenge')), 200)
+  })
+}
 
 // The installation: only its operator connects, disconnects and shares the
 // budget. The database checks the operator again. Keys never leave the server.

@@ -1,12 +1,16 @@
-import { parentPort, workerData } from 'node:worker_threads'
+import { json } from 'node:stream/consumers'
 import { randomUUID } from 'node:crypto'
 import { SiteImport } from '@crawlfoundry/contracts/audit'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import { z } from 'zod'
 import { collect } from './crawl.ts'
+import { prepareFileChild } from './file-child.ts'
 
-// Nothing here opens a connection, reads a filesystem path or executes markup.
-const { domain, input } = z.strictObject({ domain: WebsiteDomain, input: SiteImport }).parse(workerData)
+prepareFileChild()
+// Read the supplied pages only.
+const { domain, input } = z
+  .strictObject({ domain: WebsiteDomain, input: SiteImport })
+  .parse(await json(process.stdin))
 const pages = new Map(input.files.map(({ path, html }) => [path, html]))
 // A linked page missing from the folder leaves the report incomplete.
 let missing = false
@@ -33,12 +37,14 @@ const result = await collect(
         ? requested + '/'
         : requested,
 )
-parentPort?.postMessage(
-  result.ok
-    ? {
-        details: result.details,
-        profiles: result.profiles,
-        coverage: input.subset || missing ? 'partial' : result.coverage,
-      }
-    : null,
+process.stdout.write(
+  JSON.stringify(
+    result.ok
+      ? {
+          details: result.details,
+          profiles: result.profiles,
+          coverage: input.subset || missing ? 'partial' : result.coverage,
+        }
+      : null,
+  ),
 )

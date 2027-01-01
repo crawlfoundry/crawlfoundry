@@ -2,12 +2,12 @@
 
 Under **Tools** you check any domain, brand or question without adding a website first. An organization pays for the check and keeps the result.
 
-| Tool                | Answers                                                              |
-| ------------------- | -------------------------------------------------------------------- |
-| **Backlink check**  | Who links to the domain, with which text and to which page           |
-| **AI checker**      | Which stored AI answers on a topic mention or cite the domain        |
-| **Brand check**     | What AI systems say about a brand and whether your facts are correct |
-| **Prompt explorer** | How several AI systems answer one question and whom they name        |
+| Tool                | Answers                                                                |
+| ------------------- | ---------------------------------------------------------------------- |
+| **Backlink check**  | Who links to the domain, with which text and to which page             |
+| **AI checker**      | Which stored AI answers on a topic mention or cite the domain          |
+| **Brand check**     | What AI systems say about a brand and whether your facts are correct   |
+| **Prompt explorer** | How AI systems or your own models answer a question and whom they name |
 
 ## Run a check
 
@@ -27,9 +27,23 @@ You can read answers without sources in the AI checker. When reach is unknown, r
 
 You can open a matching check for free while it runs. If someone starts it after you get a price, confirming your offer opens it for free even if it has already finished. If the running check covers fewer parts or rows, wait for it to finish and then extend it. **Check again anyway** asks for a separate price and confirmation. A closed sale is explained in the offer.
 
-For a website prompt, the website sets the domain. Enter a different brand name if needed. To check a different domain, choose **Without a website**. After a partial delivery the prompt explorer selects only missing systems for a separate check. A new brand check asks all selected systems again. Web sentiment stays current for 30 days, but cannot extend the seven days for live answers.
+For a website prompt, the website sets the domain. Enter a different brand name if needed. To check a different domain, choose **No website**. After a partial delivery the prompt explorer selects only missing systems for a separate check. A new brand check asks all selected systems again. Web sentiment stays current for 30 days, but cannot extend the seven days for live answers.
 
-The AI checker lists Google and ChatGPT citations separately for answers with sources. A question appearing on both contributes its highest known search volume once. The result also reports answers without sources and skipped entries.
+The AI checker lists Google and ChatGPT citations separately for answers with sources. Only Google searches contribute to search reach. The result also reports answers without sources and skipped entries.
+
+### Discovered questions
+
+In **Prompt explorer**, select an earlier topic check under **Discovered questions**. Choose a website for its checks or remove it for organization checks. The AI checker shows the same list. Reading and filtering stored answers is free.
+
+Each answer shows whether it mentions your brand with a link, without a link or not at all. The check uses the website’s current spellings and exclusions. If no spellings are set, it uses the most frequent brand in your saved questions. An independent check needs exactly one accessible website matching the domain in the organization and, if specified, the client.
+
+A link alone does not count as a mention. Missing text or a possible mention beyond a shortened answer gives **Still unknown** with a reason. Without sources, a mention can be confirmed while the link stays unknown. The competitor list shows the domains of watched brands named in the stored text. A word cut off at the end does not count as a mention.
+
+Filter by brand status and competitor and export the selection. REST (`GET /ai-checks/{check}/questions` and `/export`) and MCP (`ai_checks_get`, `questions` and `export`) accept `brandStatus` (`with_link`, `without_link`, `not_mentioned`, `unknown`) and `competitor` (domain). `mentioned` describes the text, `cited` the sources and `brandReason` explains an unknown result.
+
+The bars compare questions within each platform. Google shows monthly searches and ChatGPT shows estimated requests. A missing value stays unknown.
+
+Select the questions you want to track, including any without sources. Choose a website you can edit in the same organization and confirm the count, for example with **Track 3 questions**. The dialog keeps the market and language of the check. A question listed on both platforms appears once. **Only save** adds the questions without starting a measurement. An active schedule may include them in its next run.
 
 ## Read and extend a backlink check
 
@@ -55,4 +69,39 @@ You need edit rights to buy a check. The organization does not need a website. Y
 
 You can take a checked domain over into a website of the organization. The link lists move with it for free and stay readable there, even if you delete the check later. Fetching new data there later costs again, and you see the price first. A long list shows its first 10,000 rows. The export contains all of them. Lost links stay with the check. If a part cannot be taken over, you see which one and why.
 
-If your installation buys through Connect, checks are not available yet.
+Checks also work through Connect. You see the maximum price first.
+
+## Checks over REST and MCP
+
+Choose an authorized website first. Its permissions, limits and spending mandate apply even when checking another domain. The REST paths below start with `/api/v1/sites/{siteId}`.
+
+| Task                             | REST                                  | MCP                                         |
+| -------------------------------- | ------------------------------------- | ------------------------------------------- |
+| AI rates and payer               | `GET /ai/tools/terms?checkKind=brand` | `ai_visibility_get` with `view=check_terms` |
+| Link rates and payer             | `GET /domain-checks/rates/current`    | `backlinks_get` with `view=check_terms`     |
+| Check a brand, topic or question | `POST /ai/tools/preview`              | `ai_preview` with `action=tool`             |
+| Check links or extend a list     | `POST /domain-checks/previews`        | `backlinks_preview` with `action=check`     |
+
+Use `mentions` for the AI checker with a domain, topic and up to 100 rows. The brand check takes four questions, up to twelve facts, the assistants to ask and an optional web sentiment check. Use `prompt` to compare answers to a single question. For `brand` and `prompt` you can set the domain to `null`.
+
+This request previews one question. For MCP add `action` with the value `tool`.
+
+```json
+{
+  "market": "US",
+  "language": "en",
+  "target": {
+    "kind": "prompt",
+    "domain": null,
+    "brand": "Garden",
+    "question": "Which nursery delivers roses?",
+    "engines": ["chatgpt"]
+  }
+}
+```
+
+For link checks, set per-list row counts in `modules` and omit top-level `parts` and `rows`. For the words before and after a link request the `detail` field in `backlinks_list` with `view=checked`.
+
+A preview buys nothing. Only purchase rights and a matching mandate let `purchases_confirm` place the saved order automatically. Outside the mandate a person decides. Read past AI checks for free with `ai_checks_get`. Include `websiteId` for checks belonging to a website. Use `view=page`, `check`, `module` and `page` to read complete answers starting at page 1. For individual prompts use `promptAnswers`. The REST path is `GET /api/v1/organizations/{organizationId}/ai-checks/{check}/pages/{module}/{page}`.
+
+For saved answers use `ai_visibility_get` with `view=brand_report` and `ai_answers` with `view=cited_domains`. Both are free.

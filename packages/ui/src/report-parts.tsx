@@ -1,5 +1,5 @@
-import type { CSSProperties, KeyboardEvent, ReactNode } from 'react'
-import { Icon } from './primitives.tsx'
+import { useId, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { Button, Icon } from './primitives.tsx'
 
 // Customer report building blocks (docs/reports.md). Brand colors arrive as CSS variables,
 // so the report styles stay in reports.css.
@@ -126,6 +126,61 @@ export function ChipInput({
         />
       )}
       {children}
+    </div>
+  )
+}
+
+// One line that adds an address to the list below it. Leaving the field adds it too.
+export function EntryLine({
+  label,
+  placeholder,
+  value,
+  change,
+  add,
+  action,
+  ready,
+  full = false,
+  suggestions,
+}: {
+  label: string
+  placeholder: string
+  value: string
+  change: (value: string) => void
+  add: () => void
+  action: string
+  // The value can join the list.
+  ready: boolean
+  // The list takes no more.
+  full?: boolean
+  suggestions: readonly string[]
+}) {
+  const id = useId()
+  return (
+    <div className="rs-add">
+      <input
+        type="email"
+        autoComplete="off"
+        list={id}
+        aria-label={label}
+        placeholder={placeholder}
+        disabled={full}
+        value={value}
+        onChange={(e) => change(e.currentTarget.value)}
+        onBlur={add}
+        onKeyDown={(e) => {
+          if (!['Enter', ',', ';'].includes(e.key)) return
+          e.preventDefault()
+          add()
+        }}
+      />
+      <datalist id={id}>
+        {suggestions.map((item) => (
+          <option key={item} value={item} />
+        ))}
+      </datalist>
+      <Button icon="plus" disabled={!ready} onClick={add}>
+        {action}
+      </Button>
     </div>
   )
 }

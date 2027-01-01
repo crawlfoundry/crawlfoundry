@@ -1,19 +1,60 @@
 import { z } from 'zod'
 import { AuditId, WorkspaceId } from './access.ts'
 import { AgentArea } from './agent/common.ts'
-import { OrderConnection, OrderKind, OrderOrigin } from './orders.ts'
+import { Measurement } from './keyword-orders.ts'
 
-// Everything that runs or ran, in one shape: crawls, purchases, measurements, AI questions,
-// agents, domain checks and free link checks (runs.sql). `area` is one measurement of a local
-// grid.
-export const RunKind = z.enum([
-  ...OrderKind.options,
-  'area',
-  'discovery',
-  'agent',
-  'domainCheck',
-  'linkCheck',
+export const PurchaseKind = z.enum([
+  'audit',
+  ...Measurement.options,
+  'domainSnapshot',
+  'marketLinks',
+  'visibility',
+  'companyBrief',
+  'reviewAnswer',
+  'websiteAnalysis',
+  'answerLab',
+  'studyWording',
+  'contentComparison',
+  'localVolume',
 ])
+export type PurchaseKind = z.infer<typeof PurchaseKind>
+export const OrderOrigin = z.enum(['manual', 'schedule', 'automatic'])
+export type OrderOrigin = z.infer<typeof OrderOrigin>
+export const OrderConnection = z.strictObject({
+  id: z.uuid(),
+  // The name a person gave the connection, or the program of an older one.
+  client: z.string().regex(/^[^\p{Cc}]{1,80}$/u),
+  kind: z.enum(['mcp', 'api']),
+})
+export type OrderConnection = z.infer<typeof OrderConnection>
+export const work = ['area', 'discovery', 'agent', 'domainCheck', 'linkCheck'] as const
+export const Work = z.strictObject({
+  kind: z.enum(work),
+  detail: z.strictObject({
+    agentId: z.uuid().nullish(),
+    sent: z.int().nonnegative().optional(),
+    awaiting: z.boolean().optional(),
+    subject: z.string().nullable(),
+    // Null: a looked-up result page belongs to no research.
+    number: z.int().positive().nullish(),
+    step: z.string().optional(),
+    documentId: z.uuid().nullable().optional(),
+    taskId: z.uuid().nullable().optional(),
+    scheduleId: z.uuid().optional(),
+    finishedAt: z.int().nullable(),
+    done: z.int().optional(),
+    total: z.int().optional(),
+    maximumCents: z.int().nullable(),
+    chargedCents: z.int().nullable(),
+    heldCents: z.int().nullable(),
+    reason: z.string().nullable(),
+    nextCheckAt: z.int().nullable().optional(),
+    cancellable: z.boolean(),
+    stopping: z.boolean().nullable().optional(),
+  }),
+})
+
+export const RunKind = z.enum([...PurchaseKind.options, ...work])
 export type RunKind = z.infer<typeof RunKind>
 // Only queued and running change again by themselves.
 export const RunState = z.enum([
@@ -48,6 +89,8 @@ const usd = z.string().regex(/^\d+(?:\.\d+)?$/)
 export const Run = z.strictObject({
   id: RunId,
   kind: RunKind,
+  agentId: z.uuid().optional(),
+  sent: count.nullish(),
   // Whose right decides when a program reads or stops it. Null: no program sees it.
   area: AgentArea.nullable(),
   state: RunState,
@@ -78,7 +121,7 @@ export const Run = z.strictObject({
   finishedAt: instant.nullable(),
   // Pages, keywords, answers or points. Null while nobody knows.
   parts: z.strictObject({ done: count, total: count }).nullable(),
-  // EUR cents of the balance. Null without the right to see costs.
+  // Balance charge or budget usage in EUR cents. Null without the right to see costs.
   cost: z.strictObject({
     maximumCents: count.nullable(),
     chargedCents: count.nullable(),
@@ -101,7 +144,23 @@ export const Run = z.strictObject({
 })
 export type Run = z.infer<typeof Run>
 
+export const RunCancellation = Run.extend({
+  // Requests or grid points already sent. Null if the service has no count.
+  sent: count.nullable(),
+  billing: z.enum(['sent_as_agreed', 'answered_only']),
+})
+
+export function cancellationReceipt(run: Run): z.infer<typeof RunCancellation> {
+  return {
+    ...run,
+    sent: run.sent ?? null,
+    billing: run.kind === 'discovery' ? 'answered_only' : 'sent_as_agreed',
+  }
+}
+
 export const RunQuery = z.strictObject({
+  agentId: z.uuid().optional(),
+  ownConnection: z.literal(true).optional(),
   kinds: z.array(RunKind).min(1).max(RunKind.options.length).optional(),
   states: z.array(RunState).min(1).max(RunState.options.length).optional(),
   origin: OrderOrigin.optional(),

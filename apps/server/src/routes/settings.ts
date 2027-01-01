@@ -1,3 +1,4 @@
+import { ChatAvailability } from '@crawlfoundry/contracts/chat'
 import { Connections, RemoveConnection } from '@crawlfoundry/contracts/connections'
 import { Hono } from 'hono'
 import { validator } from 'hono/validator'
@@ -17,6 +18,7 @@ import {
 import {
   Fault,
   getSettings,
+  chatAvailability,
   getConnections,
   removeConnection,
   arrangeOverview,
@@ -83,6 +85,18 @@ export function settingsRoutes({ db, actor, applyTrackingPause }: Services, orig
           ),
           200,
         ),
+    )
+    .get('/chat', async (c) =>
+      respond(
+        c,
+        ChatAvailability,
+        await chatAvailability(
+          db,
+          await actor(c.req.raw),
+          input(WorkspaceId, c.req.param('workspaceId')),
+        ),
+        200,
+      ),
     )
     .get('/connections', async (c) =>
       respond(

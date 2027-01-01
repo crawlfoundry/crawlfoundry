@@ -148,7 +148,7 @@
     color: var(--viz-warn-text);
   }
 }
-dialog:has(.tr-window) {
+dialog:has(> .dialog-content > .tr-window) {
   width: min(860px, calc(100vw - 28px));
 }
 .tr-course {
@@ -163,16 +163,35 @@ dialog:has(.tr-window) {
 .tr-chart {
   display: grid;
   align-items: center;
-  min-height: 236px;
+  min-height: 190px;
 }
+.tr-window .year-bars > span {
+  grid-template-rows: 64px auto;
+}
+@media (max-width: 560px) {
+  .tr-chart {
+    min-height: 140px;
+  }
+}
+/* The state wraps within its own place, so the button stays beside it. */
 .tr-as-of {
-  margin-inline-end: auto;
+  flex: 1 1 0;
+  min-width: 0;
+}
+@media (max-width: 560px) {
+  .tr-as-of {
+    flex-basis: 100%;
+  }
 }
 .tr-chosen {
   margin: 0;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow-wrap: anywhere;
 }
-@media (max-width: 1180px) {
+@container page (max-width: 1165px) {
   .tr-table.tr-table .col-season {
     width: 372px;
   }

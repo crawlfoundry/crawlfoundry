@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { bulkSample } from '@crawlfoundry/contracts/agent/bulk-checks'
 import { sample } from '@crawlfoundry/contracts/agent/domains'
+import { domainProfileService } from '@crawlfoundry/core/domain-profile'
 import { trashService } from '@crawlfoundry/core'
-import { buy, keyword, ranked } from '../db/market-lists-fixture.ts'
+import { buy, date, keyword, ranked } from '../db/market-lists-fixture.ts'
 import type { Prepared } from './prepared.ts'
 
-const months = (first: number) =>
+const months = (first: number, reportDay: string) =>
   Array.from({ length: 6 }, (_, i) => {
-    const day = new Date()
+    const day = new Date(reportDay)
     day.setUTCDate(1)
     day.setUTCMonth(day.getUTCMonth() - 6 + i)
     const organic = { keywords: 40 + i * 5, traffic: first + i * 100, pos1: 2, pos2_3: 3, pos4_10: 9 }
@@ -64,6 +65,7 @@ export async function prepare(prepared: Prepared) {
   await checks(prepared)
   const { admin, app, owner, site } = prepared
   const t = { admin }
+  await domainProfileService(app).open(owner, site, { domain: sample.domain, surface: 'domainOverview' })
   const moebel = { path: '/moebel/' }
   await buy(
     ...([t, site, 'domainSnapshot', 80] as const),
@@ -86,7 +88,8 @@ export async function prepare(prepared: Prepared) {
     ...([t, site, 'domainReport', 2] as const),
     report('totals', [{ organic: { keywords: 65, traffic: 900, trafficValueUsd: 310, pos1: 2 } }]),
   )
-  await buy(t, site, 'domainReport', 2, report('history', months(400)))
+  const age = 2
+  await buy(t, site, 'domainReport', age, report('history', months(400, date(age))))
   await buy(
     ...([t, site, 'domainReport', 2] as const),
     report('pages', [

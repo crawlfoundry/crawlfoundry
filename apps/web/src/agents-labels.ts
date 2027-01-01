@@ -2,6 +2,7 @@ import type {
   AgentRole,
   AgentType,
   ChosenBy,
+  DismissalCode,
   Environment,
   ModelProvider,
   OriginKind,
@@ -15,6 +16,31 @@ import type { TextPreview } from '@crawlfoundry/contracts/connect-installation'
 import type { Label, Locale, Translate } from './messages.ts'
 
 // Plain names of the catalog. The card names the requester, the detail the worker.
+// The words the server writes itself. People and agents write the others.
+export const stepLabels: Partial<Record<string, Label>> = {
+  'Result approved': 'acStepApproved',
+  'Start approved': 'acStepStartApproved',
+  'Task confirmed': 'acStepConfirmed',
+  'Marked as done': 'acStepApplied',
+  'Opened again': 'acStepReopened',
+  'Opened from stored evidence': 'acStepOpened',
+  Stopped: 'acStepStopped',
+  Released: 'acStepReleased',
+  'Gave up': 'acStepReleased',
+  'Claim expired': 'acStepExpired',
+  'Permission revoked': 'acStepRevoked',
+  'Publication approved': 'acStepChangeApproved',
+  'Publication needs review': 'acStepChangeReview',
+  'Draft opened': 'acStepPullOpened',
+  'Merged, awaiting deployment': 'acStepMerged',
+  'Live site rechecked': 'acStepLive',
+}
+export const dismissalLabels = {
+  not_relevant: ['acNotRelevant', 'acNotRelevantHint'],
+  already_done: ['acAlreadyDone', 'acAlreadyDoneHint'],
+  wrong_finding: ['acWrongFinding', 'acWrongFindingHint'],
+  not_now: ['acNotNow', 'acNotNowHint'],
+} as const satisfies Record<DismissalCode, [Label, Label]>
 export const agentName = {
   strategist: 'agStrategist',
   watcher: 'agWatcher',
@@ -113,6 +139,8 @@ export const sourceName = {
   competitors: 'agCompetitorsSource',
   backlinks: 'blTitle',
   market: 'acSourceMarket',
+  answer_lab: 'acSourceLab',
+  comparison: 'odContentComparison',
   user: 'agAddedByYou',
 } as const satisfies Record<OriginKind, Label>
 

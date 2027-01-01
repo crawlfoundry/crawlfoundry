@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { ActivityGroup } from '../activity.ts'
+import { BillingReport } from '../billing-report.ts'
 import { ExportFormat } from '../exports.ts'
 import { SpendResult, SpendTool, SpendingGroup } from '../spending-report.ts'
 import {
@@ -33,22 +34,20 @@ export const Balance = z.strictObject({
   reserved: Amount.nullable(),
 })
 export const LimitsInput = z.strictObject({})
+const Limit = z.strictObject({
+  unit: z.enum(['cents', 'jobs', 'pages']),
+  period: z.enum(['daily', 'monthly', 'lifetime', 'parallel']),
+  maximum: count,
+  used: count,
+})
 export const Limits = z.strictObject({
-  items: z.array(
-    z.strictObject({
-      // Null: for the whole organization.
-      website: Word.nullable(),
-      unit: z.enum(['cents', 'jobs', 'pages']),
-      period: z.enum(['daily', 'monthly', 'lifetime', 'parallel']),
-      maximum: count,
-      used: count,
-    }),
-  ),
+  items: z.array(Limit.extend({ website: Word.nullable() })),
+  customers: z.array(Limit.extend({ customer: Id })),
 })
 const Sum = z.strictObject({
   jobs: count,
   // From the prepaid balance.
-  charged: Amount,
+  charged: Amount.nullable(),
   // Billed by the data provider to the operator's own account, in US dollars. Null: nothing,
   // or the money came from a balance or went through Connect.
   providerUsd: z.number().positive().nullable(),
@@ -58,7 +57,7 @@ export const SpendingInput = z.strictObject({
   ...livePeriodInput,
   ...compareInput,
   ...intervalInput,
-  group: SpendingGroup.optional().describe('What the parts stand for, tool if left out.'),
+  group: SpendingGroup.optional().describe('Group by tool (default), site, current customer or result.'),
   tool: SpendTool.optional(),
   website,
 })
@@ -105,6 +104,15 @@ export const PurchaseList = z.strictObject({
       providerUsd: z.number().min(0).nullable(),
     }),
   ),
+})
+export const CustomerMonth = z.strictObject({
+  customer: BillingReport.shape.customer,
+  month: BillingReport.shape.month,
+  markupBps: BillingReport.shape.markupBps,
+  baseCents: BillingReport.shape.baseCents,
+  totalCents: BillingReport.shape.totalCents,
+  undeliveredCents: BillingReport.shape.undeliveredCents,
+  items: BillingReport.shape.lines,
 })
 export const InvoiceListInput = z.strictObject({})
 export const InvoiceList = z.strictObject({

@@ -1,9 +1,11 @@
 import { createHmac, randomBytes, randomInt } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
+import { cleanResetCode, resetLetters } from '@crawlfoundry/contracts/mail'
 import type { z } from 'zod'
 import type {
   InvitedSignup,
   RegistrationSetting,
+  ResetByCode,
   SignupConfirm,
   SignupInput,
   SignupStarted,
@@ -12,8 +14,9 @@ import type { Language, RegistrationLinks } from '@crawlfoundry/contracts/sessio
 import { signup as records, type Database, type Principal, type Tx } from '@crawlfoundry/database'
 import { digest } from './access.ts'
 import { Fault } from './fault.ts'
-import { enqueueMail } from './mail.ts'
-import { link, personMail } from './person-mail.ts'
+import { logEvent } from './log.ts'
+import { mailLimitAddress } from './mail.ts'
+import { queuePerson } from './person-mail.ts'
 
 // The address of a visitor is only ever stored as a hash that changes daily.
 // IPv6 counts per /64, because one household owns the whole network.
@@ -37,9 +40,26 @@ export const addressKey = (key: Buffer, email: string) =>
     .update('address:' + email.toLowerCase())
     .digest('hex')
 
+export async function limitCode(
+  tx: Tx,
+  key: Buffer,
+  visitor: string,
+  email: string,
+  named: boolean,
+  reset = false,
+) {
+  const subject = addressKey(key, (reset ? 'reset:' : '') + mailLimitAddress(email))
+  const scoped = createHmac('sha256', key)
+    .update('mail-network:' + subject)
+    .digest()
+  const network = named ? visitorKey(scoped, visitor, 0) : null
+  const retryAfter = await records.codeRequest(tx, subject, network)
+  if (retryAfter > 0) throw new Fault('rate_limited', { retryAfter })
+}
+
 // named: our own proxy tells visitors apart. Without it everybody may share the address
 // of one proxy, and a limit on that address would lock out the whole installation.
-export function signupService(db: Database, key: Buffer, origin: string, named = false) {
+export function signupService(db: Database, key: Buffer, _origin: string, named = false) {
   async function limit(area: records.AttemptArea, subject: string) {
     if (area === 'setup_ip' && !named) return
     // Callers pass the plain address of a visitor, the database only ever sees its hash.
@@ -67,27 +87,26 @@ export function signupService(db: Database, key: Buffer, origin: string, named =
     ticket: string,
     language: Language,
   ) {
-    const queued = await enqueueMail(tx, db.queue, {
+    const queued = await queuePerson(tx, db.queue, key, {
       key: 'signup:' + codeHash(ticket, code),
       to: email,
-      ...(await personMail(
-        tx,
-        email,
-        known ? 'known' : 'code',
-        known ? new URL('/', origin).href : code,
-        language,
-      )),
+      language,
+      ...(known ? { template: 'known' as const } : { template: 'code' as const, code }),
     })
     if (!queued) throw new Fault('mail_unavailable')
+    if ('issue' in queued) throw new Fault('limit_reached')
   }
-  async function mailLimits(visitor: string, email: string) {
-    await limit('mail_ip', visitor)
-    const subject = addressKey(key, email)
-    await limit('mail_minute', subject)
-    await limit('mail_day', subject)
+  const resetProof = (email: string, code: string) =>
+    createHmac('sha256', key)
+      .update('reset:' + email.toLowerCase() + ':' + cleanResetCode(code))
+      .digest('hex')
+  async function mailLimits(visitor: string, email: string, reset = false) {
+    await limit(reset ? 'reset_ip' : 'mail_ip', visitor)
+    await db.entry((tx) => limitCode(tx, key, visitor, email, named, reset))
   }
   return {
     limit,
+    named,
     registration: () => db.entry((tx) => records.registration(tx)),
     // The route has verified the ALTCHA proof before.
     start: (
@@ -121,7 +140,7 @@ export function signupService(db: Database, key: Buffer, origin: string, named =
         })
       }),
     links: () => db.entry((tx) => records.links(tx)),
-    mailReady: () => db.entry((tx) => records.mailReady(tx)),
+    resetReady: () => db.entry(records.resetReady),
     invitationWay: () => db.entry((tx) => records.invitationWay(tx)),
     // The invitation stands in for the puzzle. Only its own address gets a code.
     invited: (
@@ -175,22 +194,53 @@ export function signupService(db: Database, key: Buffer, origin: string, named =
     confirm: ({ ticket, code }: z.infer<typeof SignupConfirm>, visitor: string) =>
       even(async () => {
         await limit('code_ip', visitor)
-        return db.entry((tx) => records.confirm(tx, digest(ticket), codeHash(ticket, code)))
+        return db.entry((tx) => records.confirm(tx, db.queue, digest(ticket), codeHash(ticket, code)))
       }),
-    forgot: (email: string, visitor: string, language: Language = 'en') =>
-      even(async () => {
-        await mailLimits(visitor, email)
-        const token = randomBytes(32).toString('base64url')
-        await db.entry(async (tx) => {
-          const to = await records.requestReset(tx, email, digest(token))
+    async forgot(email: string, visitor: string, language: Language = 'en') {
+      await mailLimits(visitor, email, true)
+      const ticket = randomBytes(32).toString('base64url')
+      const code = Array.from({ length: 12 }, () => resetLetters[randomInt(resetLetters.length)]).join(
+        '',
+      )
+      // Only public admission precedes the timer. A slow account lock or queue cannot delay it.
+      const reply = delay(500, { accepted: true as const, ticket })
+      void db
+        .entry(async (tx) => {
+          const to = await records.requestReset(
+            tx,
+            email.toLowerCase(),
+            digest(ticket),
+            resetProof(email, code),
+          )
           if (!to) return
-          await enqueueMail(tx, db.queue, {
-            key: 'password-reset:' + digest(token),
+          const queued = await queuePerson(tx, db.queue, key, {
+            key: 'password-reset:' + digest(ticket),
             to,
-            ...(await personMail(tx, to, 'reset', link(origin, '/reset', token), language)),
+            language,
+            template: 'reset',
+            code,
           })
+          if (!queued || 'issue' in queued) throw new Fault('mail_unavailable')
         })
-        return { accepted: true as const }
+        .catch(() => logEvent('warn', 'mail.reset_failed', { code: 'unavailable' }))
+      return reply
+    },
+    resetState: (ticket: string) => db.entry((tx) => records.resetState(tx, digest(ticket))),
+    reset: (
+      { email, code, password }: z.infer<typeof ResetByCode>,
+      visitor: string,
+      hash: (password: string) => Promise<string>,
+    ) =>
+      even(async () => {
+        await limit('reset_guess_ip', visitor)
+        const network = visitorKey(key, visitor, 0)
+        await limit('reset_guess', digest(addressKey(key, mailLimitAddress(email)) + network))
+        const replacement = await hash(password)
+        const result = await db.entry((tx) =>
+          records.resetByCode(tx, email.toLowerCase(), resetProof(email, code), replacement),
+        )
+        if (result === 'busy') throw new Fault('unavailable')
+        return { result }
       }),
     // Around the password check. Unknown addresses count the same way.
     async guardLogin<T>(email: string, visitor: string, run: () => Promise<T>) {

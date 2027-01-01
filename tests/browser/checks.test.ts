@@ -25,3 +25,21 @@ await test('an open dialog is the view for the primary action count', async () =
     await browser.close()
   }
 })
+
+await test('two windows in one task fail even if the second closes immediately', async () => {
+  const browser = await launch()
+  try {
+    const page = await browser.newPage()
+    await page.setContent('<!doctype html><dialog></dialog><dialog></dialog>')
+    const report = page.waitForEvent('console', (message) => message.text() === 'Overlapping dialogs: 2')
+    const open = page.evaluate(() => {
+      const [first, second] = document.querySelectorAll('dialog')
+      first!.showModal()
+      second!.showModal()
+      second!.close()
+    })
+    await Promise.all([report, open.catch(() => undefined)])
+  } finally {
+    await assert.rejects(browser.close(), /Overlapping dialogs: 2/)
+  }
+})

@@ -26,7 +26,12 @@ import {
 } from '@crawlfoundry/contracts/content-signals'
 import { searchAdvice } from '@crawlfoundry/contracts/measure-advice'
 import { change, inFocus, searchMetrics } from '@crawlfoundry/contracts/measures'
-import type { GoogleReport, SearchResult } from '@crawlfoundry/contracts/monitoring'
+import {
+  searchAiPage,
+  searchAiSummary,
+  type GoogleReport,
+  type SearchResult,
+} from '@crawlfoundry/contracts/monitoring'
 import { searchKind } from '@crawlfoundry/contracts/measured-calendar'
 import {
   bing,
@@ -58,9 +63,16 @@ export function searchPerformance(
   input: PeriodChoice,
 ) {
   const choice = PeriodChoice.parse(input)
-  return moduleQuery(feature, db, actor, site, SearchPerformance, async (tx, s) =>
-    performanceIn(await measuredReports.days(tx, s, feature), searchKind, choice),
-  )
+  return moduleQuery(feature, db, actor, site, SearchPerformance, async (tx, s) => {
+    const found = performanceIn(await measuredReports.days(tx, s, feature), searchKind, choice)
+    if (!('current' in found) || !found.current) return found
+    const stored = await measuredReports.report(tx, s, feature, 30)
+    const report = stored?.report
+    if (stored?.source.id !== found.source.id || report?.kind !== 'search' || !report.searchAi)
+      return found
+    const searchAi = searchAiSummary(report.searchAi, choice.interval ? found.current : undefined)
+    return { ...found, searchAi }
+  })
 }
 
 type Pair = NonNullable<GoogleReport['queryPages']>[number]
@@ -139,8 +151,12 @@ export function searchTable(db: Database, actor: Principal, site: WorkspaceId, i
     if (!(by === 'queryPage' ? report.queryPages : report.groups[by]))
       return { missing: 'not_delivered' as const, source }
     const rows = paginateSnapshot(s.site, report, readAt, wanted)
+    const items = rows.items.map((row) => {
+      const ai = by === 'page' && searchAiPage(report.searchAi, (name) => name === row.page)
+      return { ...item(row), ...(ai && { searchAi: ai }) }
+    })
     return {
-      ...listed(window, rows.total, rows.items.map(item)),
+      ...listed(window, rows.total, items),
       bands: rows.counts,
       ...stored.about(by),
     }
@@ -434,6 +450,7 @@ export async function searchOfPage(tx: Tx, s: Scope, url: string) {
   return {
     source,
     period: about.period,
+    searchAi: searchAiPage(report.searchAi, own),
     ...now,
     before,
     change: before && changes(now, before),

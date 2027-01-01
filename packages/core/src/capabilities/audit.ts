@@ -1,3 +1,4 @@
+import { status as publicStatus, schedule as publicSchedule } from './source-actions.ts'
 import {
   Findings,
   FindingsInput,
@@ -28,6 +29,7 @@ import {
   Websites,
   WebsitesInput,
 } from '@crawlfoundry/contracts/agent/audit-api'
+import { assetRequestLimit } from '@crawlfoundry/contracts/fetch'
 import { OperationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import { instant } from '@crawlfoundry/contracts/agent/common'
 import {
@@ -403,6 +405,7 @@ const list = capability({
       data: {
         run: runOf(first.run),
         before: first.compared && runOf(first.compared),
+        ...(first.run.assets && { assetRequestLimit }),
         items: items.map((row) => ({ ...findingOf(row), excepted: row.excepted })),
       },
       ...page,
@@ -437,6 +440,7 @@ const rulePages = capability({
       data: {
         run: runOf(first.run),
         rule: first.rule,
+        ...(first.run.assets && { assetRequestLimit }),
         items: items.map(({ count, ...row }) => ({ ...pageRef(row), ...findingCount(rule, count) })),
       },
       ...page,
@@ -449,8 +453,8 @@ const findingsTool = tool(
     name: 'audit_findings',
     title: { de: 'Befunde des Site Audits', en: 'Findings of the Site Audit' },
     text: {
-      de: 'Listet technische Befunde nach Wichtigkeit. view rule nennt zu einer Regel die Behebung und alle Seiten, exceptions die angenommenen Befunde. Kostet nichts.',
-      en: 'Lists technical findings by importance. view rule gives the fix and all pages of one rule, exceptions the accepted findings. Costs nothing.',
+      de: 'Zeigt die wichtigsten Fehler, Warnungen und Hinweise des Audits zuerst. view rule nennt zu einer Regel die Behebung und alle Seiten, exceptions die angenommenen Befunde. Kostet nichts.',
+      en: 'Lists the most important audit errors, warnings and notices first. view rule gives the fix and all pages of one rule, exceptions the accepted findings. Costs nothing.',
     },
   },
   { view: { list, rule: rulePages, exceptions: exceptionsView } },
@@ -557,6 +561,16 @@ export const audit = area(
       ...[auditPreviewTool, auditStartTool, auditSettingsTool],
       ...[...speedTools, ...indexNowTools],
     ],
-    rest: [one, ruleCatalog, oneRule, websites, ...pageRest, ...crawlRest, ...comparisonTrash],
+    rest: [
+      one,
+      ruleCatalog,
+      oneRule,
+      websites,
+      ...pageRest,
+      ...crawlRest,
+      ...comparisonTrash,
+      publicStatus,
+      publicSchedule,
+    ],
   },
 )

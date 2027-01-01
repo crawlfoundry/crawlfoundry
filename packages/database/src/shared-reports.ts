@@ -5,6 +5,9 @@ import type { OrganizationId } from '@crawlfoundry/contracts/access'
 import type { DocumentId, Report } from '@crawlfoundry/contracts/documents'
 import {
   ReleaseState,
+  ReplyState,
+  ReportAnswers,
+  type ReportReply,
   ReportPreview,
   ReportSchedule,
   type ReleaseCommand,
@@ -37,6 +40,29 @@ export async function change(tx: Tx, s: Scope, command: ReleaseCommand) {
 export async function forCustomer(tx: Tx, team: OrganizationId, page: number, key: string | null) {
   const result = await tx.execute(sql`SELECT app.customer_reports(${team},${page},${key}) AS value`)
   return result.rows[0]?.value
+}
+
+const AnswerResult = z.union([
+  ReplyState,
+  z.strictObject({ error: z.enum(['not_found', 'invalid_request', 'limit_reached']) }),
+])
+
+export async function reply(tx: Tx, team: OrganizationId, key: string, command: ReportReply) {
+  const text = command.kind === 'question' ? command.text : null
+  const result = await tx.execute(
+    sql`SELECT app.answer_report(${team},${key},${command.kind},${text}) AS value`,
+  )
+  return AnswerResult.parse(result.rows[0]?.value)
+}
+
+export async function answers(tx: Tx, s: Scope, ids: DocumentId[]) {
+  const result = await tx.execute(
+    sql`SELECT app.report_answers(${s.site},ARRAY[${sql.join(
+      ids.map((id) => sql`${id}::uuid`),
+      sql`,`,
+    )}]) AS value`,
+  )
+  return ReportAnswers.parse(result.rows[0]?.value)
 }
 
 // A report schedule issues frozen editions. See migrations/report_schedule.sql.
@@ -110,4 +136,17 @@ export function issueEdition(
     if (state === 'ready' && deliver) await deliver(tx)
     return state
   })
+}
+
+export async function released<S extends z.ZodType>(
+  tx: Tx,
+  s: Scope,
+  page: number,
+  key: string | null,
+  schema: S,
+) {
+  const result = await tx.execute(sql`SELECT app.program_reports(${s.site},${page},${key}) AS value`)
+  const value = result.rows[0]?.value
+  if (value == null) return undefined
+  return schema.parse(value)
 }

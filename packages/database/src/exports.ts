@@ -9,13 +9,19 @@ import { printQueue } from './queue.ts'
 async function value(tx: Tx, statement: SQL): Promise<unknown> {
   return (await tx.execute(statement)).rows[0]?.value
 }
-export const open = async (tx: Tx, o: Owner, file: { kind: string; format: string; name: string }) =>
+export const open = async (
+  tx: Tx,
+  o: Owner,
+  file: { kind: string; format: string; name: string; supplierList?: string | undefined },
+) =>
   z
     .uuid()
     .parse(
       await value(
         tx,
-        sql`SELECT app.export_open(${ownerArguments(o)},${file.kind},${file.format},${file.name}) AS value`,
+        file.supplierList && 'site' in o
+          ? sql`SELECT app.supplier_link_file(${o.site},${file.format},${file.name},${file.supplierList}) AS value`
+          : sql`SELECT app.export_open(${ownerArguments(o)},${file.kind},${file.format},${file.name}) AS value`,
       ),
     )
 export const add = (tx: Tx, id: string, part: number, content: Buffer) =>

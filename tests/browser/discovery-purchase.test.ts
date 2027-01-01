@@ -21,6 +21,7 @@ await test('Discovery charges only the reviewed price after an explicit click', 
         import {translator} from './messages.ts'
         import {useDiscovery,usePrice} from './keyword-discovery-data.ts'
         import {usePurchases} from './keyword-discovery-buy.tsx'
+        import {SharedWordsProvider} from '@crawlfoundry/ui'
         import {ActionBar} from './keyword-discovery-actions.tsx'
         const page={data:{identity:{session:'test'}},site:{workspaceId:'${randomUUID()}',accessRevision:'one',canStart:true},generation:1,locale:'de',path:'/keywords',search:{},t:translator('de'),feed:{getSnapshot:()=>({generation:1})}}
         const run={id:'${randomUUID()}',number:7,state:'ready',candidates:1,measured:0,market:'DE',language:'de',seeds:['Rosen'],name:null,pinned:false}
@@ -44,7 +45,7 @@ await test('Discovery charges only the reviewed price after an explicit click', 
           window.refetch=()=>{void cache.fetchQuery({queryKey:key,queryFn:()=>new Promise(()=>{})})}
           window.preference(detail.quiet)
           root.render(<QueryClientProvider client={cache} key={detail.index}><PageContext.Provider value={page}>
-            <Controls {...detail}/>
+            <SharedWordsProvider value={{steps:{back:'Zurück',next:'Weiter',cancel:'Abbrechen',at:(at,of)=>'Schritt '+at+' von '+of}}}><Controls {...detail}/></SharedWordsProvider>
           </PageContext.Provider></QueryClientProvider>)
         })
   `
@@ -117,7 +118,8 @@ await test('Discovery charges only the reviewed price after an explicit click', 
           }),
         })
       }
-      if (path.endsWith('/competitors')) return route.fulfill({ json: { competitors: [] } })
+      if (path.endsWith('/competitors'))
+        return route.fulfill({ json: { domain: 'rosen.example', competitors: [] } })
       if (path.endsWith('/fanout-models') && req.method() === 'GET')
         return route.fulfill({ json: FanoutModels.parse({ models: [] }) })
       if (path.endsWith('/orders')) {
@@ -207,7 +209,8 @@ await test('Discovery charges only the reviewed price after an explicit click', 
       cents = 4
       await start.click()
       assert.match(await confirm.innerText(), /0,04/)
-      assert.match(await dialog.innerText(), /0,04 USD · 1 USD = 1 EUR/)
+      await dialog.locator('[aria-description*="1 USD = 1 EUR"]').first().waitFor()
+      assert.doesNotMatch(await dialog.innerText(), /USD/)
       assert.equal(orders.length, 0)
       await confirm.click()
       await dialog.waitFor({ state: 'detached' })
@@ -279,6 +282,25 @@ await test('Discovery charges only the reviewed price after an explicit click', 
         .waitFor()
       assert.equal(await dialog.count(), 0)
       assert.equal(orders.length, 0)
+      const refreshed = page.waitForResponse('**/preview')
+      await page.getByRole('button', { name: 'Preis kostenlos erneut prüfen' }).click()
+      await refreshed
+      await start.waitFor()
+      assert.deepEqual([reads, quotes, orders.length], [2, 1, 0])
+
+      await setup('metrics', false)
+      refusal = 'unavailable'
+      await start.click()
+      await confirm.click()
+      const retry = dialog.getByRole('button', { name: 'Preis kostenlos erneut prüfen' })
+      await retry.waitFor()
+      assert.ok(await confirm.isDisabled())
+      const rechecked = page.waitForResponse('**/preview')
+      await retry.click()
+      await rechecked
+      await confirm.and(page.locator(':enabled')).waitFor()
+      assert.deepEqual([reads, quotes, orders.length], [2, 1, 0])
+      await page.keyboard.press('Escape')
     })
     await t.test('invalidated and refreshing account data cannot grant permission', async () => {
       for (const action of ['invalidate', 'refetch'] as const) {
@@ -340,12 +362,29 @@ await test('Discovery charges only the reviewed price after an explicit click', 
           hold.resolve()
           await dialog.waitFor()
           await dialog.locator('.kd-price').waitFor()
-          if (reason === 'budget') assert.equal(await confirm.count(), 0)
+          // The price stays in view, but nothing can be bought before the limit is raised.
+          if (reason === 'budget') assert.ok(await confirm.isDisabled())
           assert.equal(orders.length, 0, reason)
           await page.keyboard.press('Escape')
         }
       },
     )
+    await t.test('an unavailable competitor price can only be checked again', async () => {
+      await setup('competitor')
+      await page.route('**/preview', (route) => route.abort(), { times: 1 })
+      await page.getByRole('button', { name: 'Buy', exact: true }).click()
+      await dialog.getByLabel('Domain des Wettbewerbers').fill('other.example')
+      await dialog.getByRole('button', { name: 'Weiter' }).click()
+      const retry = dialog.getByRole('button', { name: 'Preis kostenlos erneut prüfen' })
+      await retry.waitFor()
+      assert.ok(await dialog.getByRole('button', { name: 'Keywords laden' }).isDisabled())
+      await retry.click()
+      await confirm.waitFor()
+      assert.deepEqual([reads, quotes, orders.length], [1, 0, 0])
+      await confirm.click()
+      await dialog.waitFor({ state: 'detached' })
+      assert.deepEqual([quotes, orders.length], [1, 1])
+    })
     await t.test('newly free results cost nothing and a competitor preview only reads', async () => {
       await setup()
       free = true
@@ -356,6 +395,7 @@ await test('Discovery charges only the reviewed price after an explicit click', 
       free = true
       await page.getByRole('button', { name: 'Buy', exact: true }).click()
       await dialog.getByLabel('Domain des Wettbewerbers').fill('other.example')
+      await dialog.getByRole('button', { name: 'Weiter' }).click()
       const load = dialog.getByRole('button', { name: 'Kostenlos laden' })
       await load.waitFor()
       assert.equal(quotes, 0)

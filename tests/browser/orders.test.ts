@@ -4,13 +4,14 @@ import { MarketQuote } from '@crawlfoundry/contracts/market-orders'
 import { ok } from '../features.ts'
 import { orderFixture } from '../keyword-orders.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 await test('all jobs filter real demo purchases and open the matching receipts and saved result', async () => {
   await using p = await product(undefined, undefined, undefined, {
     marketPurchases: true,
     simulateKeywords: true,
   })
-  const { site, page, dialog, click, accept } = p
+  const { site, page, dialog, accept } = p
   await using t = await orderFixture(undefined, site)
   const metrics = await t.offer(await t.add(['gartenmöbel']))
   assert.equal((await t.order(metrics)).status, 202)
@@ -47,6 +48,15 @@ await test('all jobs filter real demo purchases and open the matching receipts a
   const duration = await keyword.getByText(/^Dauer /).innerText()
   assert.match(duration, /^Dauer [\d.,]+ (?:ms|s|min \d+ s)$/)
   await p.screens('orders-mixed')
+  const source = select('Ausgelöst von')
+  await source.selectOption('connection')
+  await keyword.waitFor({ state: 'hidden' })
+  assert.equal(new URL(page.url()).searchParams.get('orderAgent'), 'connection')
+  await page.reload()
+  await source.waitFor()
+  assert.equal(await source.inputValue(), 'connection')
+  await source.selectOption('')
+  await keyword.waitFor()
 
   const search = main.getByRole('searchbox')
   await search.fill('shop.example')
@@ -72,7 +82,7 @@ await test('all jobs filter real demo purchases and open the matching receipts a
 
   await select('Dienst').selectOption('domainSnapshot')
   await main.getByRole('button', { name: /^Domain-Daten/ }).waitFor()
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await main.getByRole('button', { name: /^Domain data/ }).click()
   await dialog.getByText('Job receipt · Domain data').waitFor()
   await dialog.getByText(id, { exact: true }).waitFor()

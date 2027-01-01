@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { request } from 'node:http'
+import { setTimeout as delay } from 'node:timers/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium, errors, type BrowserContext, type BrowserContextOptions } from 'playwright'
@@ -392,7 +393,10 @@ await test('a crashing tab fails alone while other tabs render, and a full queue
   // Two running pages and one waiting page fill this pool, the fourth is refused.
   const slow = '<script>setInterval(()=>document.title=Date.now(),25)</script>'
   const held = [1, 2, 3].map(() => post(socket, { origin, path: '/', html: slow, scripts: [] }))
-  await new Promise((resolve) => setTimeout(resolve, 300))
+  const deadline = signal()
+  while (value.metrics().active !== 2 || value.metrics().queued !== 1) {
+    await delay(10, undefined, { signal: deadline })
+  }
   const refused = await post(socket, { origin, path: '/', html: slow, scripts: [] })
   assert.equal(refused.status, 429)
   assert.ok(Number(refused.headers['retry-after']) >= 1)

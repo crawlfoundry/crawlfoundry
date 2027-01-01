@@ -8,11 +8,13 @@ import {
 } from '@crawlfoundry/contracts/competitors'
 import type { Market } from '@crawlfoundry/contracts/keywords'
 import { usePage } from './context.ts'
+import { LoadProblem } from './evidence.tsx'
 import { useCommand } from './feature-state.tsx'
 import { usePurchasePreference, type QuietPurchase } from './purchase-preference.ts'
 import { formatDay } from './analytics-labels.ts'
-import { QuoteTerms } from './domain-view-buy.tsx'
-import { euro, shortPrice, usdCeiling } from './order-money.tsx'
+import { BuyTerms, reviewInvoice } from './domain-view-buy.tsx'
+import { euro, invoiceOf, Price } from './order-money.tsx'
+import { Paged } from './paged.tsx'
 import { OwnLimit } from './team-spending-request.tsx'
 import { marketWindow, priceOf, shortHost, type Line, type Side } from './competitors-data.ts'
 import { acceptAnalysis, buyAnalysis, keyOf, type PurchaseBlock } from './competitors-purchase.ts'
@@ -58,7 +60,7 @@ export const moduleNames = {
   linkHistory: 'caModuleLinkHistory',
 } as const satisfies Record<AnalysisModule, string>
 
-const blockedLabels = {
+export const blockedLabels = {
   budget: 'mlOverBudget',
   spending: 'spendingLimit',
   offers: 'caTooManyOffers',
@@ -92,9 +94,9 @@ export function useBuy({
   // Runs once before the first quote, such as marking the analysis opened.
   before?: (() => Promise<unknown>) | undefined
 }) {
-  const { t, locale, client, site, feed, generation, linked } = usePage()
+  const { t, locale, client, site, feed, generation } = usePage()
   const queries = useQueryClient()
-  const { run, pending, problem, clear } = useCommand('competitor-market')
+  const { run, pending, problem, error, clear } = useCommand('competitor-market')
   const preference = usePurchasePreference()
   const [matrix, setMatrix] = useState<{ scope: string; selected: Set<string>; ordered?: Line[] }>()
   const [preview, setPreview] = useState<{
@@ -103,7 +105,10 @@ export function useBuy({
     review: NonNullable<Awaited<ReturnType<typeof buyAnalysis>>['review']>
   }>()
   const [blocked, setBlocked] = useState<PurchaseBlock>()
-  const [short, setShort] = useState<{ needed: number; available: number }>()
+  // fits: whoever may raise the limit just did. Buying stays a click of its own.
+  const [short, setShort] = useState<
+    NonNullable<Awaited<ReturnType<typeof buyAnalysis>>['short']> & { fits?: boolean }
+  >()
   const { from, to } = marketWindow(period)
   // Without the right to edit the page asks for no prices at all.
   const stop = useCutOrder('competitors', site.canStart && prices?.canManage)
@@ -138,6 +143,8 @@ export function useBuy({
     clear()
     setMatrix(undefined)
     setPreview(undefined)
+    setBlocked(undefined)
+    setShort(undefined)
   }
 
   // The cell of a domain and a column: its line, or undefined where it does not apply.
@@ -166,7 +173,7 @@ export function useBuy({
     cells.some((c) => c.column === column && (stored(c.line) || price(c.line) !== undefined)),
   )
 
-  function buy(lines: Line[], quiet?: QuietPurchase) {
+  function buy(lines: Line[], quiet?: QuietPurchase, checkOnly = false) {
     if (pending || !prices?.canBuy || !lines.length) return
     const requestId = ++ticket.current
     const active = () =>
@@ -184,7 +191,7 @@ export function useBuy({
           if (consent) return await acceptAnalysis(consent.lines, consent.review, client, active)
           await before?.()
           const result = await buyAnalysis(
-            { workspaceId: site.workspaceId, prices, lines, market, from, to },
+            { workspaceId: site.workspaceId, prices, lines, market, from, to, checkOnly },
             client,
             active,
             quiet,
@@ -195,6 +202,7 @@ export function useBuy({
           return result
         } catch (error) {
           if (accessLost(error)) stop.note()
+          else if (active() && !open) setMatrix({ scope, selected: new Set(lines.map(keyOf)) })
           throw error
         }
       },
@@ -207,7 +215,8 @@ export function useBuy({
         setPreview(undefined)
         if (result.declined)
           setMatrix({ scope, selected: new Set(lines.map(keyOf)), ordered: result.ordered })
-        else setMatrix(undefined)
+        // What does not fit is raised or reduced in the same dialog.
+        else if (!open || !result.short) setMatrix(undefined)
         setBlocked(result.blocked)
         setShort(result.short)
         if (result.blocked === 'changed')
@@ -238,6 +247,8 @@ export function useBuy({
     // A previous retry action belongs to the old selection only.
     ticket.current++
     clear()
+    setBlocked(undefined)
+    setShort(undefined)
     const selected = new Set(checked)
     for (const line of lines) {
       if (on) selected.add(keyOf(line))
@@ -246,61 +257,86 @@ export function useBuy({
     setMatrix({ ...matrix, scope, selected })
   }
 
+  // A limit is raised above the button, or fewer reports are chosen.
+  const capped = !!short?.limit && !short.fits
+  const obstacle = (shown: typeof short, refused = false) => (
+    <OwnLimit
+      refused={refused}
+      {...shown}
+      raised={() => {
+        setBlocked(undefined)
+        // An offer from before stays too small. The selection asks for a new one.
+        setPreview(undefined)
+        if (shown) setShort({ ...shown, fits: true })
+      }}
+      close={() => setBlocked(undefined)}
+    >
+      {blocked && (
+        <Notice
+          tone="amber"
+          icon="clock"
+          title={t(blockedLabels[blocked])}
+          action={<Button onClick={() => setBlocked(undefined)}>{t('close')}</Button>}
+        />
+      )}
+    </OwnLimit>
+  )
   const renewal = chosen.some(stored)
-  const total =
-    consent &&
-    (consent.review.externalUsd === null || linked
-      ? euro(consent.review.maximumCents, locale)
-      : usdCeiling(consent.review.externalUsd, locale))
+  const total = consent && euro(consent.review.maximumCents, locale)
   const dialog =
     consent && total ? (
       <Dialog title={t('caRefresh')} close={close} closeLabel={t('close')} dismissible={!pending}>
         <div className="ca-buy">
-          <Table caption={t('caRefresh')}>
-            <tbody>
-              {consent.review.offers.map(({ request, quote }, index) => {
-                const line = consent.lines[index]!
-                const rate = linked || !quote.maximumCents ? undefined : quote.pricing
-                return (
-                  <tr key={quote.id}>
-                    <th scope="row">
-                      {line.domain} · {t(moduleNames[line.module])} {line.rival}
-                      {request.refresh && ' · ' + t('caRefresh')}
-                    </th>
-                    <td>
-                      {rate ? (
-                        <>
-                          {t('ppBaseFee')} {shortPrice(rate.baseUsd, locale, 'USD')} + {quote.rows} ×{' '}
-                          {shortPrice(rate.rowUsd, locale, 'USD')} ·{' '}
-                          {usdCeiling(rate.externalUsd, locale)}
-                        </>
-                      ) : (
-                        quote.rows
-                      )}
-                    </td>
-                    <td>
-                      {quote.pending
-                        ? t('caRunning')
-                        : quote.documentId
-                          ? t('ppFree')
-                          : euro(quote.maximumCents, locale)}
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </Table>
-          <QuoteTerms review={consent.review} />
+          <Paged items={consent.review.offers} most={10}>
+            {(shown, first) => (
+              <Table caption={t('caRefresh')}>
+                <tbody>
+                  {shown.map(({ request, quote }, index) => {
+                    const line = consent.lines[first + index]!
+                    const rate = !quote.maximumCents ? undefined : quote.pricing
+                    return (
+                      <tr key={quote.id}>
+                        <th scope="row">
+                          {line.domain} · {t(moduleNames[line.module])} {line.rival}
+                          {request.refresh && ' · ' + t('caRefresh')}
+                        </th>
+                        <td>{t('dvBuyLineRows', { count: quote.rows })}</td>
+                        <td>
+                          {quote.pending ? (
+                            t('caRunning')
+                          ) : quote.documentId ? (
+                            t('ppFree')
+                          ) : (
+                            <Price invoice={rate && invoiceOf(rate, quote.rows)}>
+                              {euro(quote.maximumCents, locale)}
+                            </Price>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </Table>
+            )}
+          </Paged>
+          <BuyTerms review={consent.review} />
           {problem}
+          {consent.review.short &&
+            obstacle({
+              needed: consent.review.maximumCents,
+              available: consent.review.availableCents,
+              limit: consent.review.limit,
+            })}
           <div className="ca-buy-foot">
             <span>
-              {t('caConfirmTotal')} {total}
+              {t('caConfirmTotal')} <Price invoice={reviewInvoice(consent.review)}>{total}</Price>
             </span>
             <Button disabled={pending} onClick={close}>
               {t('cancel')}
             </Button>
             <Button
-              variant="primary"
+              review={consent.review.maximumCents}
+              variant={consent.review.short ? 'plain' : 'primary'}
               disabled={pending || consent.review.short}
               onClick={() => buy(consent.lines)}
             >
@@ -318,90 +354,101 @@ export function useBuy({
         <Dialog title={t('caConfirmTitle')} close={close} closeLabel={t('close')} dismissible={!pending}>
           <div className="ca-buy">
             <p className="sub">{t('caBuyText')}</p>
-            <div className="ca-buy-grid">
-              <Table caption={t('caConfirmTitle')}>
-                <thead>
-                  <tr>
-                    <th scope="col">{t('caDomain')}</th>
-                    {shown.map((column) => {
-                      const lines = buyable.filter((c) => c.column === column).map((c) => c.line)
-                      const all = lines.length > 0 && lines.every((l) => checked.has(keyOf(l)))
-                      return (
-                        <th key={column.module} scope="col">
-                          <span className="ca-buy-head">
-                            {lines.length > 0 && (
-                              <Check
-                                hiddenLabel
-                                label={t('caBuyColumn', { module: t(column.label) })}
-                                checked={all}
-                                disabled={pending}
-                                change={(on) => toggle(lines, on)}
-                              />
-                            )}
-                            <span>{t(column.label)}</span>
-                          </span>
-                        </th>
-                      )
-                    })}
-                  </tr>
-                </thead>
-                <tbody>
-                  {sides.map((side) => (
-                    <tr key={side.host} className={side.own ? 'ca-own' : undefined}>
-                      <th scope="row">
-                        <span className={'ca-domain' + (side.own ? ' own' : '')}>
-                          <Mark side={side} />
-                          <bdi className="ca-truncate" title={side.host}>
-                            {shortHost(side.host)}
-                          </bdi>
-                          {side.own && <span className="ca-you">{t('caYou')}</span>}
-                        </span>
-                      </th>
-                      {shown.map((column) => {
-                        const line = lineOf(side, column)
-                        const date = line && stored(line)
-                        const cents = line && price(line)
-                        return (
-                          <td key={column.module}>
-                            {!line ? (
-                              <span className="ca-buy-none">–</span>
-                            ) : date && (!due(line) || cents === undefined) ? (
-                              <span className="ca-buy-have" title={t('caBuyHaveHint')}>
-                                {t('caBuyHave', { date: formatDay(date, locale, false) })}
+            <Paged items={sides} most={11}>
+              {(listed) => (
+                <div className="ca-buy-grid">
+                  <Table caption={t('caConfirmTitle')}>
+                    <thead>
+                      <tr>
+                        <th scope="col">{t('caDomain')}</th>
+                        {shown.map((column) => {
+                          const lines = buyable.filter((c) => c.column === column).map((c) => c.line)
+                          const all = lines.length > 0 && lines.every((l) => checked.has(keyOf(l)))
+                          return (
+                            <th key={column.module} scope="col">
+                              <span className="ca-buy-head">
+                                {lines.length > 0 && (
+                                  <Check
+                                    hiddenLabel
+                                    label={t('caBuyColumn', { module: t(column.label) })}
+                                    checked={all}
+                                    disabled={pending}
+                                    change={(on) => toggle(lines, on)}
+                                  />
+                                )}
+                                <span>{t(column.label)}</span>
                               </span>
-                            ) : cents === undefined ? (
-                              <span className="ca-buy-none">–</span>
-                            ) : (
-                              <span className="ca-buy-cell">
-                                <Check
-                                  hiddenLabel
-                                  label={t('caBuyCell', {
-                                    domain: side.host,
-                                    module: t(moduleNames[column.module]),
-                                  })}
-                                  checked={checked.has(keyOf(line))}
-                                  disabled={pending}
-                                  change={(on) => toggle([line], on)}
-                                />
-                                {date && (
-                                  <span>
-                                    {t('caRenewAge', {
-                                      days: Math.floor((Date.parse(to) - Date.parse(date)) / 86400000),
-                                    })}
+                            </th>
+                          )
+                        })}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {listed.map((side) => (
+                        <tr key={side.host} className={side.own ? 'ca-own' : undefined}>
+                          <th scope="row">
+                            <span className={'ca-domain' + (side.own ? ' own' : '')}>
+                              <Mark side={side} />
+                              <bdi className="ca-truncate" title={side.host}>
+                                {shortHost(side.host)}
+                              </bdi>
+                              {side.own && <span className="ca-you">{t('caYou')}</span>}
+                            </span>
+                          </th>
+                          {shown.map((column) => {
+                            const line = lineOf(side, column)
+                            const date = line && stored(line)
+                            const cents = line && price(line)
+                            return (
+                              <td key={column.module} data-label={t(column.label)}>
+                                {!line ? (
+                                  <span className="ca-buy-none">–</span>
+                                ) : date && (!due(line) || cents === undefined) ? (
+                                  <span className="ca-buy-have" title={t('caBuyHaveHint')}>
+                                    {t('caBuyHave', { date: formatDay(date, locale, false) })}
+                                  </span>
+                                ) : cents === undefined ? (
+                                  <span className="ca-buy-none">–</span>
+                                ) : (
+                                  <span className="ca-buy-cell">
+                                    <Check
+                                      hiddenLabel
+                                      label={t('caBuyCell', {
+                                        domain: side.host,
+                                        module: t(moduleNames[column.module]),
+                                      })}
+                                      checked={checked.has(keyOf(line))}
+                                      disabled={pending}
+                                      change={(on) => toggle([line], on)}
+                                    />
+                                    {date && (
+                                      <span>
+                                        {t('caRenewAge', {
+                                          days: Math.floor(
+                                            (Date.parse(to) - Date.parse(date)) / 86400000,
+                                          ),
+                                        })}
+                                      </span>
+                                    )}
+                                    <span>{euro(cents, locale)}</span>
                                   </span>
                                 )}
-                                <span>{euro(cents, locale)}</span>
-                              </span>
-                            )}
-                          </td>
-                        )
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
-            </div>
-            {problem}
+                              </td>
+                            )
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </Table>
+                </div>
+              )}
+            </Paged>
+            {error !== undefined && !accessLost(error) ? (
+              <LoadProblem priceCheck error={error} retry={() => buy(chosen, undefined, true)} />
+            ) : (
+              problem
+            )}
+            {(blocked || short) && obstacle(short, blocked === 'spending')}
             <div className="ca-buy-foot">
               <span className="sub">
                 {[
@@ -419,9 +466,10 @@ export function useBuy({
                 {t('cancel')}
               </Button>
               <Button
-                variant="primary"
+                review={renewal ? undefined : sum}
+                variant={capped ? 'plain' : 'primary'}
                 icon={pending ? 'loading' : 'wallet'}
-                disabled={pending || !chosen.length}
+                disabled={pending || error !== undefined || !chosen.length || capped}
                 onClick={() => buy(chosen)}
               >
                 {renewal ? t('caReviewRefresh') : t('caConfirmBuy', { price: euro(sum, locale) })}
@@ -436,16 +484,7 @@ export function useBuy({
     <>
       {!open && problem}
       {!blocked && stop.notice}
-      {blocked && (
-        <OwnLimit refused={blocked === 'spending'} {...short} close={() => setBlocked(undefined)}>
-          <Notice
-            tone="amber"
-            icon="clock"
-            title={t(blockedLabels[blocked])}
-            action={<Button onClick={() => setBlocked(undefined)}>{t('close')}</Button>}
-          />
-        </OwnLimit>
-      )}
+      {!open && (blocked || short) && obstacle(short, blocked === 'spending')}
     </>
   )
   return {

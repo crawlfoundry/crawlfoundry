@@ -1,10 +1,10 @@
 import { z } from 'zod'
+import { PurchaseKind } from './runs.ts'
 import { Cents, OperationId, OrganizationId, WorkspaceId } from './access.ts'
 import { Trigger } from './activity.ts'
 import { Window } from './analytics.ts'
 import { Timezone } from './automation.ts'
 import { DecimalAmount, sumUsd } from './order-money.ts'
-import { OrderKind } from './orders.ts'
 import { PeriodRequest, ReportPeriod } from './periods.ts'
 import { WebsiteDomain } from './settings.ts'
 
@@ -20,7 +20,14 @@ const count = z.int().nonnegative()
 const time = z.int().positive()
 const day = z.iso.date()
 
-export const SpendTool = z.enum([...OrderKind.options, 'discovery', 'area', 'agent', 'connect'])
+export const SpendTool = z.enum([
+  ...PurchaseKind.options,
+  'discovery',
+  'area',
+  'agent',
+  'chat',
+  'connect',
+])
 export type SpendTool = z.infer<typeof SpendTool>
 // running: accepted and not finished. none: finished without any result.
 // unclear: the provider never confirmed whether it charged, so usd is null.
@@ -30,7 +37,12 @@ export type SpendResult = z.infer<typeof SpendResult>
 export const SpendingRequest = z.strictObject({ zone: Timezone })
 export type SpendingRequest = z.infer<typeof SpendingRequest>
 
-const Sum = z.strictObject({ jobs: count, cents: Cents, usd: DecimalAmount })
+const Sum = z.strictObject({
+  jobs: count,
+  cents: Cents,
+  usd: DecimalAmount,
+  hidden: z.literal(true).optional(),
+})
 export type SpendSum = z.infer<typeof Sum>
 export const SpendDay = Sum.extend({ date: day })
 export type SpendDay = z.infer<typeof SpendDay>
@@ -79,6 +91,7 @@ export const SpendingReport = z
     // Which amounts exist here. Neither: the page counts jobs.
     wallet: z.boolean(),
     supplier: z.boolean(),
+    eurPerUsd: DecimalAmount.optional(),
     // Every calendar day in the requested time zone, oldest first, today last.
     days: z.array(SpendDay).length(spendingDays),
     totals: Sum.extend({
@@ -160,7 +173,7 @@ export const SpendingJobs = z.strictObject({
 export type SpendingJobs = z.infer<typeof SpendingJobs>
 
 // The same jobs over a free period, compared with another one and in parts.
-export const SpendingGroup = z.enum(['tool', 'site', 'result'])
+export const SpendingGroup = z.enum(['tool', 'site', 'customer', 'result'])
 export const SpendingQuery = PeriodRequest.extend({
   ...SpendingRequest.shape,
   group: SpendingGroup.default('tool'),
@@ -179,7 +192,7 @@ export const SpendingOverview = z.strictObject({
   // period compared with had stays with zero jobs.
   groups: z.array(
     Sum.extend({
-      key: z.union([SpendTool, SpendResult, WorkspaceId, z.literal('none')]),
+      key: z.union([SpendTool, SpendResult, z.uuid(), z.literal('none')]),
       domain: WebsiteDomain.nullable(),
       previous: Sum.nullable(),
     }),

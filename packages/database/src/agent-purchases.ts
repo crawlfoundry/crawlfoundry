@@ -115,7 +115,15 @@ const Saved = z.union([
   // Nothing to buy: only what the budget has left.
   z.strictObject({ budget: Left.nullable() }),
 ])
-export async function save(tx: Tx, site: WorkspaceId, offer: Offer) {
+// Named, because the inferred union would drop the case with an ID.
+export async function save(tx: Tx, site: WorkspaceId, offer: Offer): Promise<z.infer<typeof Saved>> {
+  if (
+    offer.kind === 'ai_visibility.lab' &&
+    offer.order !== null &&
+    (offer.payer !== 'supplier' || offer.plan !== null || offer.supplierUsd === null)
+  ) {
+    return Refused.parse({ error: 'conflict' })
+  }
   return Saved.parse(await value(tx, sql`SELECT jobs.save_agent_offer(${site},${json(offer)}) AS value`))
 }
 // What the calling connection may still spend here. Null without a budget.
@@ -143,8 +151,8 @@ export async function ownBudget(tx: Tx) {
 }
 // Whether this installation buys its data through Connect. It then has rates like an
 // installation with an account of its own, but the connected organization pays.
-export async function throughConnect(tx: Tx) {
-  return (await value(tx, sql`SELECT app.supply_source('data') AS value`)) === 'connect'
+export async function throughConnect(tx: Tx, area: 'data' | 'answers' = 'data') {
+  return (await value(tx, sql`SELECT app.supply_source(${area}) AS value`)) === 'connect'
 }
 export async function place(tx: Tx, id: string) {
   return Place.nullable().parse(
@@ -284,4 +292,17 @@ export async function mayChange(tx: Tx, site: WorkspaceId, area: AgentArea) {
     sql`SELECT app.channel()='app' OR app.grant_allows(${site},${area},'write') IS TRUE AS ok`,
   )
   return rows[0]?.ok === true
+}
+
+export const OwnBudget = ConnectionBudget.pick({ connectionId: true, daily: true }).extend({
+  budget: ConnectionBudget.shape.budget
+    .unwrap()
+    .omit({ wording: true, confirmedBy: true })
+    .strip()
+    .nullable(),
+})
+export async function ownConnectionBudget(tx: Tx, team: OrganizationId, id: string) {
+  return OwnBudget.nullable().parse(
+    await value(tx, sql`SELECT app.connection_budget(${team},${id}::uuid) AS value`),
+  )
 }

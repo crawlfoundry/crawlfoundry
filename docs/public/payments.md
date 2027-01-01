@@ -1,15 +1,27 @@
 # Top up the balance
 
-**You can try the software without a payment account.** Keep real payments off during the Docker preview. Version 0.0.3 asks Polar to issue a refund at most once per approval. If you enabled payments in 0.0.2, compare each pending refund with the records in Polar. A lost response could make 0.0.2 repeat a partial refund without another approval. Public purchases through Cloud and Connect are not available yet.
+**You can try the software without a payment account.** Keep real payments off during the Docker preview. Version 0.0.3 asks Polar to issue a refund at most once per approval. If you enabled payments in 0.0.2, compare each pending refund with the records in Polar. A lost response could make 0.0.2 repeat a partial refund without another approval.
 
 Organizations can buy balance themselves once the operator has switched on a payment provider. Without a provider nothing changes: there is no button to top up and no contact with Polar or Stripe.
+
+## Which balance can I use today?
+
+Under **Team and balance → Balance**, compare the remaining credit with the amount available today for each source. For example, with €5 purchased and €5 of starting credit, you have €10 in total. If you have not spent any credit or reserved it for jobs, €7 is available today. This includes €5 purchased and €2 of starting credit.
+
+For the second €5 bonus, add at least €10 in net credit in **one payment** by the date shown. Two €5 payments do not qualify. The top-up form shows how much to increase your selection before paying.
 
 ## Buy balance
 
 1. Open **Team and balance** → **Balance** and choose **Top up balance**. Owners, admins and members with access to billing can do this.
 2. When Polar sells the credit, you can buy it for yourself or a business. Choose €5, €10, €20, €50, €100 or €200 or enter a whole euro amount from €5 to €200. Personal purchases need no company details. Other payment methods offer €10, €20, €50, €100 and €200 for businesses.
 3. The amount you select is your net credit. Polar shows the tax and total before you make the one-time payment. For example, at 19% tax, €5 of credit costs €5.95. Pay on the provider’s page.
-4. When you return, you can see whether your balance has been credited. The app checks pending payments daily. If the credit is still missing, contact the operator and do not pay again.
+4. When you return, a window shows whether your balance has been credited. From there you go back to the page you came from, top up more or open the invoice. The app checks pending payments daily. If the credit is still missing, contact the operator and do not pay again.
+
+If you started a top-up while choosing data, return to the original tab and select **Done** once the payment appears. Your selection stays in place and the available balance updates. If the price check fails, you can retry it for free. This does not place an order.
+
+Only the person who started the top-up can check its individual confirmation. The amount paid includes tax. The credit and any bonus appear separately. For new top-ups, the total and immediately available balances refer to the moment the credit was posted. The daily limit on starting credit, reservations and outstanding debt can affect what you can spend. A later bonus, refund or chargeback leaves those historical figures unchanged. Older top-ups may lack both balances.
+
+Returning from the payment page or waiting a long time does not tell you whether money was taken. If the result is unclear, check with the provider before trying again. Returning to the original page never places an order. With Connect, the way back is available only while the link is valid.
 
 Every payment is listed under **Top-ups**. If Polar is the seller, you also find its invoice there.
 
@@ -26,6 +38,8 @@ The **Invoices** tab under **Team and balance** lists all invoices. It appears o
 ## Refunds
 
 You can request a refund of unused purchased balance in the list. The amount is on hold until the operator decides. After approval the money returns the way you paid.
+
+If a refund fails after it was booked, the amount returns to your balance. If the same payment reaches €10 net again, you also get the unused bonus back with its original expiry date.
 
 If someone disputes a payment at the bank, the organization cannot spend anything until the bank has decided.
 
@@ -107,12 +121,12 @@ A test purchase runs through everything, but adds no usable balance. Live can on
 ### Bank transfers and cases to check
 
 - Book a verified transfer with **Book a bank transfer**. This needs your seller details and the invoice details of the organization. The same bank reference never books twice. You do not have to be a member of the organization.
-- Decide on refunds under **Payments**. Every decision is listed with person, time and reason in the activity of the organization.
+- Decide on refunds in the operator **Overview**. The request is listed under **To do**. Give a reason, which the organization can see as well. Every decision is listed with person, time and reason in the activity of the organization.
 - If Polar or Stripe rejects the key or denies access before issuing a refund, the request and account show the reason. Replace the key or grant the missing permission. You can approve the same request again immediately unless an earlier attempt still has an unknown outcome.
 - If the app cannot send an approved refund for about an hour, it returns to you for a decision. The amount stays on hold. If Stripe clearly refuses, it returns at once. If you have already refunded everything at Polar yourself, the next attempt books it. Approving again first looks for a refund that already exists. For your own sales through Stripe you can also transfer the money yourself and book it with the bank reference.
 - Once the provider accepts a refund, the amount stays on hold until the matching receipt arrives. Neither the original payment nor a different partial refund completes the request. The app will not send it again if the provider temporarily stops listing it.
 - If Polar does not answer a refund request, the app keeps the amount on hold and checks for the refund without resending the request. You can decide again after two checks find no refund, at least 24 hours after the request and at least an hour apart. Before approving again, open the order shown in Polar and confirm that it has no refund. The app records who checked and when.
-- If Stripe gives no clear answer, for example after a lost connection or a server error, the refund may already be on its way. You cannot decide then, and the window names the reason and the time from which you can decide without an answer. The request goes on with the same key for up to 23 hours. After that the app only reads and books a refund it finds on its own. If it finds none twice, at least 24 hours after the last order and an hour apart, it is your turn again. Before you approve again or transfer the money yourself, you open the payment at Stripe and confirm that it shows no refund. Person and time are recorded.
+- If Stripe gives no clear answer, for example after a lost connection or a server error, the refund may already be on its way. You cannot decide then, and the request names the reason and the time from which you can decide without an answer. The request goes on with the same key for up to 23 hours. After that the app only reads and books a refund it finds on its own. If it finds none twice, at least 24 hours after the last order and an hour apart, it is your turn again. Before you approve again or transfer the money yourself, you open the payment at Stripe and confirm that it shows no refund. Person and time are recorded.
 - If the bank sends a refund back later, the customer gets the amount back as balance.
 - While a dispute is open, the organization cannot spend anything.
 - If amount and order do not match, nothing is booked and a case to check appears.

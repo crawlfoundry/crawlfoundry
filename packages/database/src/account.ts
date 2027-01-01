@@ -13,11 +13,18 @@ import { StorageError, type Database, type Principal, type Tx } from './connecti
 export async function read(tx: Tx) {
   const result = await tx.execute(
     sql`SELECT app.personal_account() || jsonb_strip_nulls(jsonb_build_object('appearance',app.personal_appearance(),
-      'purchases',app.personal_purchases(),'balanceHidden',app.header_balance_hidden())) || app.personal_email() AS value`,
+      'alertsOff',app.alerts_off(),'purchases',app.personal_purchases(),'balanceHidden',app.header_balance_hidden(),
+      'aiHidden',app.ai_hidden())) || app.personal_email() AS value`,
   )
   const value = AccountState.nullable().parse(result.rows[0]?.value)
   if (!value) throw new StorageError('forbidden')
   return value
+}
+
+// Whether this person turned off everything an AI writes or does for them. Programs never did.
+export async function aiHidden(tx: Tx) {
+  const result = await tx.execute(sql`SELECT app.ai_hidden() AS value`)
+  return result.rows[0]?.value === true
 }
 
 // Serialize preference changes with direct purchases across sessions, even
@@ -52,7 +59,10 @@ export async function credential(tx: Tx) {
 
 // Neither the current nor the proposed plaintext password crosses the database boundary.
 type Change =
-  | Exclude<AccountChange, { action: 'password' | 'email' | 'endSession' | 'cancelEmail' }>
+  | Exclude<
+      AccountChange,
+      { action: 'password' | 'email' | 'endSession' | 'cancelEmail' | 'confirmEmail' }
+    >
   | { action: 'password'; previousHash: string; replacement: string }
 
 export async function update(db: Database, actor: Principal, change: Change) {
@@ -64,9 +74,19 @@ export async function update(db: Database, actor: Principal, change: Change) {
       )
       return z.enum(['saved', 'conflict']).parse(saved.rows[0]?.status) === 'saved' ? read(tx) : null
     })
+  if (change.action === 'alertMail')
+    return db.write(actor, async (tx) => {
+      await tx.execute(sql`SELECT app.choose_alert_mail(${change.enabled})`)
+      return read(tx)
+    })
   if (change.action === 'headerBalance')
     return db.write(actor, async (tx) => {
       await tx.execute(sql`SELECT app.choose_header_balance(${change.visible})`)
+      return read(tx)
+    })
+  if (change.action === 'aiDisplay')
+    return db.write(actor, async (tx) => {
+      await tx.execute(sql`SELECT app.choose_ai_display(${change.visible})`)
       return read(tx)
     })
   if (change.action === 'purchases')
@@ -119,6 +139,10 @@ export async function requestEmail(tx: Tx, email: string, previousHash: string, 
   return z
     .enum(['sent', 'taken', 'same', 'conflict', 'rate_limited', 'mail_unavailable'])
     .parse(result.rows[0]?.status)
+}
+export async function emailRetryAfter(tx: Tx) {
+  const result = await tx.execute(sql`SELECT app.email_retry_after() AS seconds`)
+  return z.int().positive().parse(result.rows[0]?.seconds)
 }
 export const cancelEmail = (db: Database, actor: Principal) =>
   db.write(actor, async (tx) => {

@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { Cents } from '@crawlfoundry/contracts/access'
+import { connectionBudgets } from '@crawlfoundry/core'
 import type { Program } from '../agent.ts'
 import { buying, hosted, sampled } from '../purchases.ts'
 
@@ -17,6 +19,36 @@ await test('a budget is never exceeded', async (suite) => {
   }
   const small = { perPurchaseCents: 2, perPeriodCents: 3, totalCents: 3 }
   const reserved = async () => (await t.wallet())?.reserved ?? assert.fail()
+
+  await suite.test('an owner mandate cannot lift the website budget', async () => {
+    const program = await t.server.connect('mcp')
+    await t.agree(program, small)
+    const { a } = t.fixture
+    const before = await reserved()
+    await t.admin.query(
+      "INSERT INTO billing.budget(id,kind,subject,unit,period,maximum) VALUES(gen_random_uuid(),'workspace',$1,'cents','monthly',0)",
+      [a],
+    )
+    try {
+      assert.partialDeepStrictEqual(await offer(program), {
+        blocked: 'limit',
+        state: 'limit_reached',
+        limit: {
+          scope: 'workspace',
+          period: 'monthly',
+          remainingCents: 0,
+          canRaise: false,
+          raise: null,
+        },
+      })
+      assert.equal(await reserved(), before)
+    } finally {
+      await t.admin.query(
+        "UPDATE billing.budget SET maximum=2147483647 WHERE kind='workspace' AND subject=$1 AND unit='cents'",
+        [a],
+      )
+    }
+  })
 
   await suite.test('two orders at once share what is left', async () => {
     const program = await t.server.connect('mcp')
@@ -118,6 +150,28 @@ await test('a budget is never exceeded', async (suite) => {
     assert.deepEqual(await refused(program, { previewId }), [410, 'detail_expired'])
   })
 })
+
+for (const limit of ['perPurchaseCents', 'perPeriodCents', 'totalCents'] as const) {
+  await test(`lowering ${limit} stops a single client's unsent purchase`, async () => {
+    await using resources = new AsyncDisposableStack()
+    const { installation } = await hosted(resources)
+    const t = await buying(resources, installation)
+    const { owner, org } = t.fixture
+    const program = await t.server.connect('api')
+    const budget = await t.agree(program)
+    const order = await t.buy(program, ['rosen', 'tulpen'])
+    assert.equal(order.state, 'accepted')
+    const before = (await t.wallet()) ?? assert.fail()
+    assert.equal(before.reserved, 2)
+    await connectionBudgets.lowerBudget(t.app, owner, org, program.connection.id, {
+      budgetId: budget.id,
+      [limit]: Cents.parse(1),
+    })
+    await t.deliver(order.runs[0] ?? assert.fail())
+    assert.deepEqual(t.requests, [])
+    assert.deepEqual(await t.wallet(), { balance: before.balance, reserved: 0 })
+  })
+}
 
 await test('too little balance says what is missing', async () => {
   await using resources = new AsyncDisposableStack()

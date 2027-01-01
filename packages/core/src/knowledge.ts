@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   ImportSource,
@@ -8,6 +9,7 @@ import {
   KnowledgeFilter,
   KnowledgeImport,
   KnowledgeItems,
+  knowledgePartChars,
   KnowledgeProfile,
   KnowledgeQuery,
   KnowledgeSave,
@@ -15,9 +17,9 @@ import {
   KnowledgeText,
   ProfileSave,
   ProfileSaved,
-  knowledgePartChars,
+  SourceText,
 } from '@crawlfoundry/contracts/agent/knowledge'
-import type { CompanyProposal, CompanyField } from '@crawlfoundry/contracts/company'
+import type { CompanyField, CompanyProposal } from '@crawlfoundry/contracts/company'
 import {
   DocumentId,
   Note,
@@ -33,9 +35,9 @@ import {
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
-import { z } from 'zod'
 import { Fault } from './access.ts'
-import { fileText, importBytes } from './document-text.ts'
+import { readDocument } from './document-reader.ts'
+import { importBytes } from './document-text.ts'
 import { store } from './documents.ts'
 import { exportSource, siteOf, type ExportSource, type ExportTable } from './exports.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
@@ -197,17 +199,17 @@ export function changeNotes(
   })
 }
 
-// Takes over the text of a page or a file as one unreviewed note. The page is read by the
-// worker, the file only here, and neither is kept.
-export async function importNote(
+export function authorizeSource(db: Database, actor: Principal, site: WorkspaceId) {
+  return moduleCommand('knowledge', db, actor, site, () => Promise.resolve())
+}
+
+export async function readSource(
   db: Database,
   actor: Principal,
   workspace: WorkspaceId,
   from: ImportSource,
-  input: KnowledgeImport = {},
 ) {
   const source = ImportSource.parse(from)
-  const { title, ...meta } = KnowledgeImport.parse(input)
   let read: { text: string; title: string; origin: string }
   if ('url' in source) {
     const page = await readAddress(db, actor, workspace, 'import', source.url)
@@ -215,23 +217,32 @@ export async function importNote(
     read = { text: page.text, title: page.title || page.url, origin: page.url }
   } else {
     // The right to write is checked before a foreign file costs any work.
-    await moduleCommand('knowledge', db, actor, workspace, () => Promise.resolve())
+    const scope = await moduleCommand('knowledge', db, actor, workspace, (_, s) => Promise.resolve(s))
     if (source.bytes.length > importBytes) throw new Fault('too_large')
-    const file = fileText(source.name, source.bytes)
+    const file = await readDocument(source.name, source.bytes, undefined, scope)
     if (!file.ok) throw new Fault('invalid_request', { fields: [{ path: 'file', issue: file.reason }] })
     read = { text: file.text, title: source.name.replace(/\.\w{1,8}$/, ''), origin: source.name }
   }
   const content = Note.shape.content.safeParse(read.text)
   if (!content.success) throw new Fault('too_large')
+  return SourceText.parse({
+    title: (read.title.trim() || read.origin).slice(0, 200).toWellFormed(),
+    content: content.data,
+    origin: read.origin.slice(0, 240).toWellFormed(),
+  })
+}
+
+export async function importNote(
+  db: Database,
+  actor: Principal,
+  workspace: WorkspaceId,
+  from: ImportSource,
+  input: KnowledgeImport = {},
+) {
+  const meta = KnowledgeImport.parse(input)
+  const read = await readSource(db, actor, workspace, from)
   return saveNotes(db, actor, workspace, {
-    documents: [
-      {
-        ...meta,
-        title: title ?? read.title.slice(0, 200),
-        content: content.data,
-        origin: read.origin.slice(0, 240),
-      },
-    ],
+    documents: [{ ...meta, ...read, title: meta.title ?? read.title }],
   })
 }
 
@@ -386,7 +397,10 @@ export function knowledgeProfile(db: Database, actor: Principal, workspace: Work
 // A statement of a proposal is one line of at most 600 characters.
 function statements(field: CompanyField, value: string) {
   const parts: string[] = []
-  for (const line of value.split(/\s*\n\s*/).filter(Boolean)) {
+  for (const line of value
+    .split('\n')
+    .map((part) => part.trim())
+    .filter(Boolean)) {
     let rest = line.replace(/\s+/g, ' ')
     while (rest.length > 600) {
       const stop = Math.max(...['. ', '! ', '? ', '; '].map((sign) => rest.lastIndexOf(sign, 598)))
@@ -398,8 +412,12 @@ function statements(field: CompanyField, value: string) {
   }
   return parts.map((text) => ({ field, text }))
 }
-async function createProfile(tx: Tx, s: Scope, { goal, brand, audience, offer, tone }: ProfileSave) {
-  const fields = { brand, audience, offer }
+async function createProfile(
+  tx: Tx,
+  s: Scope,
+  { goal, brand, audience, offer, tone, words }: ProfileSave,
+) {
+  const fields = { brand, audience, offer, ...(words && { words }) }
   const missing = (['brand', 'audience', 'offer'] as const).filter((name) => !fields[name])
   if (missing.length)
     throw new Fault('invalid_request', { fields: missing.map((path) => ({ path, issue: 'required' })) })
@@ -428,13 +446,15 @@ export function saveProfile(db: Database, actor: Principal, workspace: Workspace
       await createProfile(tx, s, change)
       return ProfileSaved.parse({ ...(await knowledge.profile(tx, s)), result: 'created' })
     }
-    const { sources, goal, ...fields } = change
+    const { sources, goal, words, ...fields } = change
+    const updateWords =
+      words !== undefined && JSON.stringify(words) !== JSON.stringify(profile?.words ?? [])
     // What already stands there is no change, so a repeated call stays without effect.
     const changed = (['brand', 'audience', 'offer', 'tone'] as const).filter(
       (name) => fields[name] !== undefined && fields[name] !== profile?.[name],
     )
     const wish = goals.some(({ content, reviewed }) => reviewed && content === goal) ? undefined : goal
-    if (!changed.length && !wish)
+    if (!changed.length && !wish && !updateWords)
       return ProfileSaved.parse({ ...visibleProfile(actor, known), result: 'same' })
     if (!sources)
       throw new Fault('invalid_request', { fields: [{ path: 'sources', issue: 'required' }] })
@@ -443,8 +463,13 @@ export function saveProfile(db: Database, actor: Principal, workspace: Workspace
       ...statements('goals', wish ?? ''),
     ].map((row) => ({ ...row, sources }))
     if (rows.length > 20) throw new Fault('too_large')
-    const body: CompanyProposal = { statements: rows, questions: [] }
-    if ((await knowledge.propose(tx, s, randomUUID(), body)) === 'conflict') throw new Fault('conflict')
+    const body: CompanyProposal = {
+      statements: rows,
+      questions: [],
+      ...(updateWords && { wordList: { words, sources } }),
+    }
+    const result = await knowledge.propose(tx, s, randomUUID(), body)
+    if (result === 'conflict' || result === 'too_large') throw new Fault(result)
     return ProfileSaved.parse({
       ...visibleProfile(actor, await knowledge.profile(tx, s)),
       result: 'proposed',

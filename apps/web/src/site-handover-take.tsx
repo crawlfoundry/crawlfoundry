@@ -6,7 +6,7 @@ import { errorLabel } from './api.ts'
 import { ClientPick, isChosen, type ClientChoice } from './client-pick.tsx'
 import { announce, placeSearch } from './closure-api.ts'
 import { displayDate, useSessionPage } from './context.ts'
-import { typedCode } from './handover-link.ts'
+import { handoverLink, typedCode } from './handover-link.ts'
 import { madeSoFar } from './new-site-steps.ts'
 import { useSiteView } from './new-site-view.ts'
 import { orgApi } from './organization-api.ts'
@@ -209,7 +209,15 @@ export function TakeSite({ owners, organizationId, client, code, frame, close }:
         const { org: receiving, customerId } = await clientOf(target)
         return {
           org: receiving,
-          change: { action: 'claim', id, expiresAt, scope, customerId, code: found ?? '' },
+          change: {
+            action: 'claim',
+            id,
+            expiresAt,
+            scope,
+            customerId,
+            code: found ?? '',
+            receipt: handoverLink.receipt(found ?? ''),
+          },
         }
       },
       (result) => {

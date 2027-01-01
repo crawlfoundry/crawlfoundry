@@ -24,9 +24,12 @@ import {
 } from '@crawlfoundry/database'
 import { settings as repositorySettings } from '@crawlfoundry/database/repository'
 import { Fault, digest, workspaceQuery } from './access.ts'
+import { requireAi } from './ai-display.ts'
 import { scheduledStart, sourceReason } from './agents.ts'
 import { modelBlock, orderModel } from './agent-model-catalog.ts'
-import { moduleCommand, moduleQuery } from './modules.ts'
+import { cloudOrder } from './agent-starts.ts'
+import { markupPercent } from './wallet-purchase.ts'
+import { moduleCommand, moduleQuery, purchaseCommand } from './modules.ts'
 import { grantOf, platformOrder, readOffer, type RelayOffer } from './platform-catalog.ts'
 import { fallbackConnectModels, resolveModel } from './providers/agent-models.ts'
 
@@ -42,7 +45,7 @@ async function fundingBlock(tx: Tx, s: Scope, agent: Known) {
   const { source, place } = await agents.readiness(tx, s.org)
   const option = source.options.find((item) => item.kind === source.kind)
   const reason = sourceReason(source.kind, option?.blockedBy[0])
-  if (!reason && source.kind === 'connect' && place.kind === 'crawlfoundry') {
+  if (!reason && source.kind !== 'own_key' && place.kind === 'crawlfoundry') {
     if (place.state === 'never') return conflict('service_never')
     if (place.state === 'silent') return conflict('service_silent')
     if (place.keyReady === false) return conflict('service_key')
@@ -83,7 +86,6 @@ async function askRelay(db: Database, actor: Principal, site: WorkspaceId, read:
   }
 }
 
-const markupPercent = 40
 // Rebuild the offer on confirmation. The relay owns the prices and the exchange rate.
 async function connectFunding(
   tx: Tx,
@@ -143,6 +145,50 @@ async function connectFunding(
       outputUsdPer1M: price.price.outputUsdPer1M,
     }
   return { limit: offer.remaining, terms, rates }
+}
+
+async function cloudFunding(
+  tx: Tx,
+  s: Scope,
+  agent: Known,
+  brief: StoredBrief | null,
+  expiresAt: number,
+  confirmed?: (terms: agents.SaleApproval) => boolean,
+) {
+  const offer = await agents.saleOffer(tx, s)
+  if (!offer) return null
+  if (expiresAt <= Date.now() || expiresAt > Date.now() + 300_000) throw changed(expiresAt)
+  const desk = await agentModels.view(tx, s.org)
+  if (!desk) throw conflict('catalog_missing')
+  const { remaining, ...account } = offer
+  const { agentId, role, revision, model: policy } = agent
+  const terms = (price: agents.SaleApproval['price']): agents.SaleApproval => ({
+    ...account,
+    agentId,
+    revision,
+    brief: brief?.version ?? 1,
+    model: price.price.model,
+    price,
+    expiresAt,
+  })
+  const price = cloudOrder(
+    desk,
+    account.eurPerUsd,
+    { agentId, role, policy, assignment: brief?.body.assignment ?? null },
+    confirmed && ((proof) => confirmed(terms(proof))),
+  )
+  if (!price) throw conflict(confirmed ? 'preview_outdated' : 'no_model', { agentId })
+  return {
+    limit: remaining,
+    terms: terms(price),
+    rates: {
+      fetchedAt: desk.catalog.fetchedAt,
+      tariff: price.tariff,
+      eurPerUsd: account.eurPerUsd,
+      inputUsdPer1M: price.price.inputUsdPer1M,
+      outputUsdPer1M: price.price.outputUsdPer1M,
+    },
+  }
 }
 
 // Bind the entire catalog price to the approval.
@@ -243,6 +289,56 @@ function emptyBudget(
   return remote ? 'connect_balance' : direct ? 'key_limit' : 'wallet_balance'
 }
 
+type Confirmation = Exclude<StartTask, { quote: true }>
+function approvalOf(input?: Confirmation) {
+  return input?.wallet ?? input?.connect ?? input?.direct
+}
+
+function checkApproval(input: Confirmation, offer: StartQuote | undefined) {
+  const approval = approvalOf(input)
+  if (!approval) return
+  const payer = input.wallet ? 'wallet' : input.connect ? 'connect' : 'direct'
+  if (!offer || offer[payer]?.proof !== approval.proof || offer.maximumCents !== input.maximumCents)
+    throw changed(approval.expiresAt)
+}
+
+async function platformFunding(
+  tx: Tx,
+  s: Scope,
+  agent: Known,
+  record: agents.TaskRecord,
+  relay?: RelayOffer,
+  accepted?: Confirmation,
+) {
+  const expiresAt = approvalOf(accepted)?.expiresAt ?? Date.now() + 300_000
+  const proof = (
+    terms: agents.DirectApproval | agents.ConnectApproval | agents.SaleApproval,
+    cents: number,
+  ) => digest(JSON.stringify([s.org, s.site, record.packageId, terms, cents]))
+  const matches =
+    accepted &&
+    ((terms: agents.ConnectApproval | agents.SaleApproval) =>
+      proof(terms, accepted.maximumCents) === approvalOf(accepted)?.proof)
+  const remote = await connectFunding(
+    tx,
+    s,
+    agent,
+    record.brief,
+    expiresAt,
+    relay,
+    accepted?.connect && matches,
+  )
+  const wallet = remote
+    ? null
+    : await cloudFunding(tx, s, agent, record.brief, expiresAt, accepted?.wallet && matches)
+  return { expiresAt, proof, remote, wallet, platform: remote ?? wallet }
+}
+
+function startReason(record: agents.TaskRecord, fallback: AgentStartReason | null = null) {
+  if (record.wake?.reason === 'user_start_now') return 'waiting'
+  return record.proposal?.state === 'ready' ? 'review' : fallback
+}
+
 // Spending the user can still allow: remaining agent budget of the month, the
 // website cap, the available balance and the user's own allowance. Admission
 // checks all four again.
@@ -250,50 +346,59 @@ async function quote(
   tx: Tx,
   s: Scope,
   record: agents.TaskRecord,
+  cloudSession: boolean,
   relay?: RelayOffer,
   check?: RepositoryCheck,
   accepted?: Exclude<StartTask, { quote: true }>,
 ) {
   // The customer role never sees money, so it cannot approve spending.
   if (!record.costs) throw new Fault('forbidden', { reason: 'costs_forbidden' })
-  const own = await allowed(tx, 1)
   const overview = await agents.overview(tx, s.org)
-  if (overview.environment.kind !== 'crawlfoundry') throw conflict('own_computer')
+  const computer = cloudSession && overview.environment.kind === 'own_computer' && !check && !accepted
+  if (!computer && overview.environment.kind !== 'crawlfoundry') throw conflict('own_computer')
+  const own = await allowed(tx, computer ? 0 : 1)
   const agent = target(s.site, record, overview.agents)
   if (!agent) throw conflict(overview.agents.length ? 'no_match' : 'no_agent')
   if (agent.state !== 'active')
     throw conflict(agent.pausedBy === 'budget' ? 'agent_budget' : 'paused', { agentId: agent.agentId })
+  if (computer) {
+    const action = startReason(record)
+    const offer = StartQuote.parse({
+      ...(action && { reason: action }),
+      agentId: agent.agentId,
+      plannedAt: null,
+      maximumCents: 0,
+      availableCents: 0,
+    })
+    return { offer }
+  }
   const remaining = Math.max(0, agent.budgetCents - (agent.monthUsedCents ?? 0))
   const room = await agents.startRoom(tx, s, agent.agentId)
   if (!room) throw conflict('no_match')
-  const expiresAt = accepted?.connect?.expiresAt ?? accepted?.direct?.expiresAt ?? Date.now() + 300_000
-  const proof = (approval: agents.DirectApproval | agents.ConnectApproval, cents: number) =>
-    digest(JSON.stringify([s.org, s.site, record.packageId, approval, cents]))
-  const match =
-    accepted?.connect &&
-    ((terms: agents.ConnectApproval) => proof(terms, accepted.maximumCents) === accepted.connect?.proof)
-  const remote = await connectFunding(tx, s, agent, record.brief, expiresAt, relay, match)
-  if (remote && check) throw conflict('repository_changed')
+  const { expiresAt, proof, remote, wallet, platform } = await platformFunding(
+    tx,
+    s,
+    agent,
+    record,
+    relay,
+    accepted,
+  )
+  if (platform && check) throw conflict('repository_changed')
   const open = Math.min(remaining, room.site ?? Infinity, own ?? Infinity, 1_000_000)
   const wanted = Math.min(open, runMaximumCents[agent.role], record.brief?.body.budgetCapCents ?? open)
-  const { limit, terms, eurPerUsd } = remote
-    ? { limit: remote.limit }
+  const { limit, terms, eurPerUsd } = platform
+    ? { limit: platform.limit }
     : await taskFunding(tx, s, agent, record.brief, expiresAt, wanted, check)
   const availableCents = Math.min(open, limit)
   const maximumCents = Math.min(wanted, availableCents)
   const reason = maximumCents ? null : emptyBudget(remaining, room, !!remote, !!terms, wanted)
-  if ((terms || remote) && reason) throw conflict(reason, { agentId: agent.agentId })
-  const action =
-    record.wake?.reason === 'user_start_now'
-      ? 'waiting'
-      : record.proposal?.state === 'ready'
-        ? 'review'
-        : reason
+  if ((terms || platform) && reason) throw conflict(reason, { agentId: agent.agentId })
+  const action = startReason(record, reason)
   const offer = StartQuote.parse({
     ...(action && { reason: action }),
     ...(check && { repositoryCheck: check }),
     agentId: agent.agentId,
-    plannedAt: terms || remote ? null : scheduledStart(overview, agent, Date.now()),
+    plannedAt: terms || platform ? null : scheduledStart(overview, agent, Date.now()),
     maximumCents,
     availableCents,
     ...(terms && {
@@ -306,17 +411,27 @@ async function quote(
         proof: proof(terms, maximumCents),
       },
     }),
+    ...(wallet && {
+      wallet: {
+        payer: 'wallet',
+        model: wallet.terms.model,
+        markupPercent: wallet.terms.markupPercent,
+        expiresAt,
+        proof: proof(wallet.terms, maximumCents),
+        rates: wallet.rates,
+      },
+    }),
     ...(remote && {
       connect: {
         model: remote.terms.model,
-        markupPercent,
+        markupPercent: markupPercent.connect,
         expiresAt,
         proof: proof(remote.terms, maximumCents),
         ...(remote.rates && { rates: remote.rates }),
       },
     }),
   })
-  return { offer, terms, remote: remote?.terms }
+  return { offer, terms, remote: remote?.terms, wallet: wallet?.terms }
 }
 
 export const StartAccepted = z.strictObject({
@@ -356,6 +471,8 @@ export async function startTask(
   const input = StartTask.parse(raw)
   if (input.repositoryCheck && (actor.kind !== 'session' || !actor.expectedAccess))
     throw new Fault('forbidden', { reason: 'start_forbidden' })
+  if (!('quote' in input) && input.wallet && actor.kind !== 'session')
+    throw new Fault('forbidden', { reason: 'start_forbidden' })
   const workspace = WorkspaceId.parse(site)
   if (actor.kind === 'session') {
     const denied = await workspaceQuery(db, actor, workspace, AgentStartReason.nullable(), (tx, scope) =>
@@ -383,64 +500,72 @@ export async function startTask(
   }
   const asks = 'quote' in input || input.connect
   const relay = asks && read ? await askRelay(db, actor, workspace, read) : undefined
-  return moduleCommand('agents', db, actor, workspace, async (tx, s) => {
-    const prior = await replay(tx, s)
-    if (prior) return prior
-    const record = await agents.taskRecord(tx, s, id)
-    checkTask(record, id)
-    if ('quote' in input) return (await quote(tx, s, record, relay, input.repositoryCheck)).offer
-    if (!record.costs) throw new Fault('forbidden', { reason: 'costs_forbidden' })
-    const check = input.repositoryCheck && RepositoryCheck.strip().parse(input.repositoryCheck)
-    const approval = input.direct ?? input.connect
-    if (approval) await allowed(tx, input.maximumCents)
-    const confirmed = approval && (await quote(tx, s, record, relay, check, input))
-    if (
-      approval &&
-      (confirmed?.offer[input.connect ? 'connect' : 'direct']?.proof !== approval.proof ||
-        confirmed.offer.maximumCents !== input.maximumCents)
-    )
-      throw changed(approval.expiresAt)
-    const result = confirmed?.remote
-      ? await agents.startConnect(tx, s, id, input.maximumCents, input.key, confirmed.remote)
-      : await agents.startTask(tx, s, id, input.maximumCents, input.key, confirmed?.terms)
-    if (result.status === 'not_found') throw new Fault('not_found', { reason: 'task_removed' })
-    if (result.status === 'invalid') throw new Fault('invalid_request')
-    // A repeated click changes nothing and stays valid after the reservation.
-    if (!approval && result.status === 'requested') {
-      const current = await quote(tx, s, record)
-      if (current.offer.agentId !== result.agentId || input.maximumCents > current.offer.maximumCents)
-        throw conflict('preview_outdated')
-      await allowed(tx, input.maximumCents)
-    }
-    // Deferred, paused or without an agent: the board must refresh first.
-    if ((result.status !== 'requested' && result.status !== 'same') || !result.agentId)
-      throw conflict(
-        result.status === 'deferred'
-          ? 'deferred'
-          : result.status === 'paused'
-            ? 'paused'
-            : result.status === 'no_agent'
-              ? 'no_match'
-              : record.wake
-                ? 'busy'
-                : 'preview_outdated',
-      )
-    // The wake, pricing approval and read grant commit together. A replay may
-    // acknowledge the same binding, never attach a new one to an existing run.
-    if (check && result.status === 'requested') {
-      if (
-        !result.wakeId ||
-        !(await repositoryRead.grant(tx, s, id, { ...check, wakeId: result.wakeId }))
-      )
-        throw conflict('repository_changed')
-    }
-    return StartAccepted.parse({
-      workspaceId: s.site,
-      packageId: id,
-      status: result.status,
-      ...(result.wakeId && { reason: 'waiting' }),
-      wakeId: result.wakeId ?? null,
-      agentId: result.agentId,
+  const cloudSession = db.serviceMode === 'cloud' && actor.kind === 'session'
+  const command = cloudSession ? purchaseCommand : moduleCommand
+  const start = () =>
+    command('agents', db, actor, workspace, async (tx, s) => {
+      const prior = await replay(tx, s)
+      if (prior) return prior
+      await requireAi(tx)
+      const record = await agents.taskRecord(tx, s, id)
+      checkTask(record, id)
+      if ('quote' in input)
+        return (await quote(tx, s, record, cloudSession, relay, input.repositoryCheck)).offer
+      if (!record.costs) throw new Fault('forbidden', { reason: 'costs_forbidden' })
+      const check = input.repositoryCheck && RepositoryCheck.strip().parse(input.repositoryCheck)
+      const approval = approvalOf(input)
+      if (approval) await allowed(tx, input.maximumCents)
+      if (input.wallet && db.serviceMode !== 'cloud') throw changed(input.wallet.expiresAt)
+      const confirmed = approval && (await quote(tx, s, record, cloudSession, relay, check, input))
+      checkApproval(input, confirmed?.offer)
+      const result = confirmed?.wallet
+        ? await agents.startSale(tx, s, id, input.maximumCents, input.key, confirmed.wallet)
+        : confirmed?.remote
+          ? await agents.startConnect(tx, s, id, input.maximumCents, input.key, confirmed.remote)
+          : await agents.startTask(tx, s, id, input.maximumCents, input.key, confirmed?.terms)
+      if (result.status === 'not_found') throw new Fault('not_found', { reason: 'task_removed' })
+      if (result.status === 'invalid') throw new Fault('invalid_request')
+      // A repeated click changes nothing and stays valid after the reservation.
+      if (!approval && result.status === 'requested') {
+        const current = await quote(tx, s, record, cloudSession)
+        if (
+          current.wallet ||
+          current.offer.agentId !== result.agentId ||
+          input.maximumCents > current.offer.maximumCents
+        )
+          throw conflict('preview_outdated')
+        await allowed(tx, input.maximumCents)
+      }
+      // Deferred, paused or without an agent: the board must refresh first.
+      if ((result.status !== 'requested' && result.status !== 'same') || !result.agentId)
+        throw conflict(
+          result.status === 'deferred'
+            ? 'deferred'
+            : result.status === 'paused'
+              ? 'paused'
+              : result.status === 'no_agent'
+                ? 'no_match'
+                : record.wake
+                  ? 'busy'
+                  : 'preview_outdated',
+        )
+      // The wake, pricing approval and read grant commit together. A replay may
+      // acknowledge the same binding, never attach a new one to an existing run.
+      if (check && result.status === 'requested') {
+        if (
+          !result.wakeId ||
+          !(await repositoryRead.grant(tx, s, id, { ...check, wakeId: result.wakeId }))
+        )
+          throw conflict('repository_changed')
+      }
+      return StartAccepted.parse({
+        workspaceId: s.site,
+        packageId: id,
+        status: result.status,
+        ...(result.wakeId && { reason: 'waiting' }),
+        wakeId: result.wakeId ?? null,
+        agentId: result.agentId,
+      })
     })
-  })
+  return command === purchaseCommand ? agents.manualAgentPurchase(start) : start()
 }

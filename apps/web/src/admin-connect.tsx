@@ -8,7 +8,7 @@ import {
 } from '@crawlfoundry/contracts/connect-installation'
 import { Row, SubHead, Two } from './admin-parts.tsx'
 import { errorLabel } from './api.ts'
-import { allConnectOrders, useConnectOrders, type Connect } from './connect-api.ts'
+import { allConnectOrders, useConnectOrders, useConnectView, type Connect } from './connect-api.ts'
 import {
   Bar,
   Box,
@@ -61,6 +61,12 @@ function TopUp({ link, primary }: { link: Link; primary?: boolean }) {
     </Button>
   )
 }
+
+export function ConnectTopUp() {
+  const link = liveLink(useConnectView().query.data)
+  return link ? <TopUp link={link} primary /> : null
+}
+
 // Exactly one line says whether there is something to do. If all runs, there is none.
 export function ConnectTrouble({ connect }: { connect: Connect }) {
   const { t } = useSessionPage()
@@ -224,12 +230,7 @@ export function AdminConnect({ connect }: { connect: Connect }) {
   const link = liveLink(view)
   return (
     <>
-      <SubHead
-        to={{ s: 'providers' }}
-        back={t('cnToProviders')}
-        title={t('cnName')}
-        sub={t('cnPitch')}
-      />
+      <SubHead to={{ s: 'providers' }} title={t('cnName')} sub={t('cnPitch')} />
       {query.isError && !view ? (
         <Panel>
           <State

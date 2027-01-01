@@ -16,6 +16,37 @@ await test('writing through a connection and correcting tool inputs', async (sui
   const program = await server.connect('mcp')
   const call = (name: string, input: object) => server.call(program, name, input)
 
+  await suite.test('comparison rights precede validation and previews reject a price', async () => {
+    const api = await server.connect('api')
+    const base = '/api/v1/sites/' + t.fixture.a + '/content/comparisons'
+    const id = crypto.randomUUID()
+    const comparison = { action: 'own', id, url: 'https://garten.example/haus' }
+    const priced = { comparison, maximumCents: 0 }
+    for (const reply of [
+      await server.rest(api, 'POST', base + '/preview', priced),
+      await call('content_comparison_preview', priced),
+    ])
+      invalid(reply, 'maximumCents', 'unrecognized_keys')
+    for (const reply of [
+      await server.rest(api, 'GET', base + '/1'),
+      await call('content_comparison', { number: 1 }),
+      await call('content_comparison_preview', { comparison: { ...comparison, maximumCents: 1 } }),
+      await call('content_comparison_preview', { comparison: { ...comparison, sources: [] } }),
+    ])
+      assert.equal(reply.status, 400, reply.text)
+    const read = await server.connect('mcp', { rights: without('content', 'buy') })
+    const denied = await server.call(read, 'content_comparison_preview', priced)
+    assert.equal(denied.status, 403, denied.text)
+    const foreign = '/api/v1/sites/' + t.fixture.c + '/content/comparisons'
+    const restricted = await server.connect('api', { rights: without('content', 'buy') })
+    assert.equal((await server.rest(restricted, 'POST', foreign + '/preview', priced)).status, 403)
+    assert.equal((await server.rest(api, 'POST', foreign + '/preview', priced)).status, 400)
+    assert.equal((await server.rest(api, 'POST', foreign + '/preview', { comparison })).status, 404)
+    const writer = await server.connect('mcp', { rights: without('actions', 'write') })
+    const task = await server.call(writer, 'content_comparison_task', { id, topic: 'price' })
+    assert.equal(task.status, 403, task.text)
+  })
+
   await suite.test('5. domain and gap saves reject tracked on both transports', async () => {
     const api = await server.connect('api')
     const post = (path: string, body: object) =>

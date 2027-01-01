@@ -16,18 +16,20 @@ import { programInput } from './transport.ts'
 import { wrong } from './execute.ts'
 import { periodOf, reach } from './paging.ts'
 import { unlessClosed } from './market.ts'
-import type { Call } from './registry.ts'
+import { isConnection, type Call } from './registry.ts'
 
 // What the capabilities for reports share.
 export const page = addresses.sitePaths.reports
 // The same call for another right on reports. Every right includes reading.
 export const by = ({ actor }: Pick<Call, 'actor'>, right: AgentRight) => {
-  if (actor.kind === 'own_agent') throw new Fault('forbidden')
+  if (!isConnection(actor)) throw new Fault('forbidden')
   return { ...actor, right }
 }
 
 export async function open(call: Call, id: string) {
-  const report = await reports.view(call.db, by(call, 'read'), call.site.id, DocumentId.parse(id))
+  const { kind } = call.actor
+  const reader = kind === 'chat' || kind === 'session' ? call.actor : by(call, 'read')
+  const report = await reports.view(call.db, reader, call.site.id, DocumentId.parse(id))
   return { ...report, link: addresses.sitePaths.report(report.number) }
 }
 export async function openFinished(call: Call, id: string) {

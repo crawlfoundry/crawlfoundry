@@ -1,0 +1,125 @@
+/* The menu of the person in the top bar. */
+.account-menu {
+  width: 316px;
+  overflow: hidden;
+}
+.account-who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.account-face {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--hover);
+  font-size: 0.93rem;
+  font-weight: 600;
+}
+.account-row {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.35;
+  text-align: left;
+}
+.account-row small {
+  min-height: 1.35em;
+  font-size: 0.89rem;
+}
+.account-group {
+  padding: 6px;
+}
+.account-group + .account-group,
+.account-rest + .account-group,
+.account-menu [role='menu'] + .account-group {
+  border-top: 1px solid var(--line);
+}
+.account-menu .btn.row,
+.account-still {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-height: 38px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  font-weight: 400;
+}
+/* The rows touch, so the ring stays inside its own one. */
+.account-menu .btn.row:focus-visible {
+  outline-offset: -2px;
+}
+.account-menu .account-group svg,
+.account-back svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  color: var(--sub);
+}
+.account-menu .account-group [aria-checked='true'] > svg:last-child {
+  color: var(--teal);
+}
+.account-choose {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 4px 4px 4px 10px;
+}
+.account-choose .segment {
+  flex-wrap: nowrap;
+  box-shadow: none;
+}
+.account-choose .segment .btn {
+  min-width: 40px;
+}
+.account-choose .bad {
+  color: var(--red);
+}
+.account-menu .btn.row.account-back {
+  min-height: 46px;
+  padding-inline: 14px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+.account-find {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin: 8px 8px 0;
+}
+.account-find svg {
+  position: absolute;
+  left: 10px;
+  width: 15px;
+  height: 15px;
+  color: var(--sub);
+}
+.account-find input {
+  width: 100%;
+  padding-left: 32px;
+}
+/* Fewer matches leave the menu as high as it was. */
+.account-many {
+  min-height: 247px;
+}
+.account-many .btn.row {
+  height: 47px;
+}
+.account-rest {
+  min-height: 20px;
+  margin: 0 16px 10px;
+  font-size: 0.93rem;
+  line-height: 20px;
+}
+.account-rest.none {
+  min-height: 267px;
+  padding-top: 14px;
+}

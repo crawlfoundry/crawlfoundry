@@ -25,7 +25,7 @@ Ein [verbundenes Programm](mcp.md) prüft bis zu 1.000 Domains und Seiten auf ei
 | `local_businesses` mit `steps`                  | Was an einem Profil als Nächstes zu tun ist, mit dem Vergleich dahinter                                              | `read`  |
 | `local_businesses` mit `reviews`                | Gespeicherte Rezensionen nach Sternen, Zeitraum, Worten und fehlender Antwort                                        | `read`  |
 
-Eine Vorschau kauft nichts. `purchases_confirm` bestellt genau das Gezeigte zum genannten Höchstbetrag. Ohne Budget entscheidet ein Mensch. Ist keine Datenquelle eingerichtet, lautet die Antwort [`not_configured`](errors.md).
+Eine Vorschau kauft nichts. `purchases_confirm` bestellt genau das Gezeigte zum genannten Höchstbetrag. Ohne Budget entscheidet ein Mensch. Ist keine Datenquelle eingerichtet, lautet die Antwort [`not_configured`](errors.md#not_configured).
 
 ## Was kostenlos wiederverwendet wird
 
@@ -43,11 +43,13 @@ Ein Programm sieht gekaufte Daten nur, wenn die Vereinbarung mit dem Datenliefer
 
 Jede Prüfung hat eine Nummer und auf Wunsch einen Namen. Ein Ziel ist eine Domain oder eine Seite mit ihrer ganzen Adresse. Dasselbe Ziel zählt nur einmal. Eine zweite Prüfung bezahlt nur Werte, die noch niemand gekauft hat. Kennt die Quelle ein Ziel nicht, bleiben seine Werte leer und werden nicht noch einmal gekauft. Alle Werte außer den Besuchern brauchen das Modul für Backlinks.
 
-Prüfungen mit demselben Namen bilden eine Liste. `checked` zeigt jedes Ziel aller Prüfungen einmal, mit dem neuesten Wert je Zahl. `measuredAt` ist der Tag des ältesten gezeigten Werts. `list` begrenzt auf eine Liste, eine Prüfung ohne Namen heißt dort `#` und ihre Nummer. `marked` nennt Domains, die für den Linkaufbau gemerkt sind. Das setzt `competitors_save` mit `gap_links` und `flag: important`.
+Prüfungen mit demselben Namen bilden eine Liste. `checked` zeigt jedes Ziel aller Prüfungen einmal, mit dem neuesten Wert je Zahl. `measuredAt` ist der Tag des ältesten gezeigten Werts. Gib jede Adresse einzeln ohne Zeilenumbruch an. Übernimm für `list` den genauen Wert aus `lists[].name`. Ein Name wie `#1` bleibt von der namenlosen Prüfung 1 getrennt. Gibt es beide, wähle einen der zurückgegebenen Werte. `marked` nennt Domains, die für den Linkaufbau gemerkt sind. Das setzt `competitors_save` mit `gap_links` und `flag: important`.
 
 `candidates` liest über `source` Domains, die die Website schon kennt. `count` sagt, wie oft die Quelle sie nennt, `measuredAt`, wann sie zuletzt geprüft wurden. Darf das Programm einen Bereich nicht lesen, steht unter `missing` der Grund `no_right`.
 
 ## Saison
+
+Widersprechen sich die Suchzahlen für denselben Monat, bleibt er im Trend und im Durchschnitt außen vor. Ohne eindeutige Monatswerte ist `average` gleich `null`.
 
 `season` vergleicht jeden Monat mit dem durchschnittlichen Monat, der 100 beträgt. Monate über 120 sind stark. Ab 130 heißt die Saison `mild`, ab 170 `strong`. Es zählt der mittlere Wert aller ganzen Jahre, ein einzelnes Ereignis macht also keine Saison. Bei weniger als zwei ganzen Jahren steht dort `unknown`.
 
@@ -56,6 +58,12 @@ Prüfungen mit demselben Namen bilden eine Liste. `checked` zeigt jedes Ziel all
 Die Liste zählt unter `counts` alle Phrasen, die jetzt oder ab nächstem Monat vorzubereiten sind (`soon`) und die gegenüber dem Vorjahr wachsen (`growing`). Dieselben Namen filtern. `monthIndex` nennt den Wert jedes Kalendermonats, `plan` die Zeiträume der nächsten zwölf Monate zum Vorbereiten und mit Saison. `sort: urgency` stellt laufende Saisons nach oben, dann, was als Nächstes beginnt. Ist die Phrase schon gespeichert, führt `keywordId` zu ihrem Keyword.
 
 ## Rezensionen
+
+Mit `local_site_read`, `view: answer` und `reviewId` liest du den letzten Antwortentwurf zu einer sichtbaren Rezension. Über REST nutzt du `GET /local/reviews/{reviewId}/answer`. Liegt die Messung im Papierkorb, bleibt der Entwurf verborgen.
+
+Den Preis siehst du mit `local_preview` und `action: reply` oder `POST /local/reviews/{reviewId}/answer/preview`. Dafür brauchst du das Kaufrecht. Nur mit passendem Mandat des Inhabers kann das Programm den Entwurf bestellen. Die Antwort bleibt unveröffentlicht.
+
+Diese Entwürfe kannst du noch nicht aus dem Cloud-Guthaben bezahlen.
 
 `steps` nennt, was einem Profil fehlt, das Dringendste zuerst. `own` ist die eigene Zahl, `having` von `compared` sagt, wie viele andere Unternehmen es haben, auch `average` und `examples` stammen von ihnen. `saturday` heißt, dass mindestens die Hälfte der anderen samstags geöffnet hat, `attributes` nennt Angaben, die sie machen und dieses Profil nicht. Ohne `against` wird mit den Unternehmen verglichen, die am häufigsten bewertet sind. In `profiles` kennzeichnet `own` das Unternehmen, dessen Website zu diesem Arbeitsbereich gehört.
 

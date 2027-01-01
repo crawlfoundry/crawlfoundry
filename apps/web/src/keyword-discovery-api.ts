@@ -23,6 +23,7 @@ import {
   RunList,
   RunSummary,
   SavedCandidates,
+  type StartMarket,
   SearchConsoleStarts,
   Topics,
   CandidateQuery,
@@ -37,13 +38,14 @@ import {
   type UpdateRun,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { Cancellation } from '@crawlfoundry/contracts/cancellation'
+import { QuestionSources } from '@crawlfoundry/contracts/connect-link'
 import { quietHeaders } from './api.ts'
-import { bare, read, RequestError } from './api-response.ts'
+import { bare, budgets, read, write, RequestError } from './api-response.ts'
 
 // Typed client of keyword discovery (docs/keyword-discovery.md).
 // Runs are addressed by their number inside the workspace.
 export function keywordDiscoveryApi(session: string, { workspaceId, accessRevision }: Site) {
-  const headers = { 'X-Crawl-Session': session, 'X-Crawl-Access': accessRevision }
+  const headers = { ...budgets, 'X-Crawl-Session': session, 'X-Crawl-Access': accessRevision }
   const route = hc<KeywordDiscoveryApi>('/', { headers }).api.v1.workspaces[':workspaceId'][
     'keyword-discovery'
   ]
@@ -58,16 +60,16 @@ export function keywordDiscoveryApi(session: string, { workspaceId, accessRevisi
         route.runs.list.$post({ param, json: RunListQuery.parse(json) }, { init: { signal } }),
         RunList,
       ),
-    create: (json: CreateRun) => read(route.runs.$post({ param, json }), RunSummary),
+    create: (json: CreateRun) => write(route.runs.$post({ param, json }), RunSummary),
     get: (number: number, signal: AbortSignal) =>
       read(runs.$get({ param: runParam(number) }, { init: { signal } }), RunSummary),
     // Name, pin and note of a run.
     update: (number: number, json: UpdateRun) =>
-      read(runs.$patch({ param: runParam(number), json }), RunSummary),
+      write(runs.$patch({ param: runParam(number), json }), RunSummary),
     // Moves a run to the trash. A run with open orders or an open hold answers 409.
-    remove: (number: number) => read(runs.$delete({ param: runParam(number) }), DeletedRun),
+    remove: (number: number) => write(runs.$delete({ param: runParam(number) }), DeletedRun),
     extend: (number: number, json: ExtendRun) =>
-      read(runs.seeds.$post({ param: runParam(number), json }), RunSummary),
+      write(runs.seeds.$post({ param: runParam(number), json }), RunSummary),
     candidates: (number: number, json: z.input<typeof CandidateQuery>, signal: AbortSignal) =>
       read(
         runs.candidates.$post(
@@ -78,7 +80,7 @@ export function keywordDiscoveryApi(session: string, { workspaceId, accessRevisi
       ),
     // Hides rows or shows them again.
     edit: (number: number, json: EditCandidates) =>
-      read(
+      write(
         runs.candidates.$patch({ param: runParam(number), json: EditCandidates.parse(json) }),
         EditedCandidates,
       ),
@@ -93,7 +95,7 @@ export function keywordDiscoveryApi(session: string, { workspaceId, accessRevisi
     fanout: (number: number, signal: AbortSignal) =>
       read(runs.fanout.$get({ param: runParam(number) }, { init: { signal } }), FanoutMatrix),
     save: (number: number, json: SaveCandidates) =>
-      read(
+      write(
         runs.save.$post({ param: runParam(number), json: SaveCandidates.parse(json) }),
         SavedCandidates,
       ),
@@ -141,11 +143,22 @@ export function keywordDiscoveryApi(session: string, { workspaceId, accessRevisi
     // Stops a running order. Answered requests stay charged, the rest is released.
     cancelOrder: (id: string) =>
       read(route.orders[':id'].cancel.$post({ param: { ...param, id } }, bare), Cancellation),
+    // Which bought sources of questions are open right now, free.
+    questionSources: (signal: AbortSignal) =>
+      read(
+        route['question-sources'].$post({ param, json: { ai: true } }, { init: { signal } }),
+        QuestionSources,
+      ),
     models: (signal: AbortSignal) =>
       read(route['fanout-models'].$get({ param }, { init: { signal } }), FanoutModels),
     // Free starting points and competitor suggestions from stored data.
-    starts: (signal: AbortSignal) =>
-      read(route['search-console'].$get({ param }, { init: { signal } }), SearchConsoleStarts),
+    starts: (signal: AbortSignal, region?: StartMarket) =>
+      region
+        ? read(
+            route['search-console'].$post({ param, json: region }, { init: { signal } }),
+            SearchConsoleStarts,
+          )
+        : read(route['search-console'].$get({ param }, { init: { signal } }), SearchConsoleStarts),
     competitors: (signal: AbortSignal) =>
       read(route.competitors.$get({ param }, { init: { signal } }), CompetitorSuggestions),
     budget: (signal: AbortSignal) =>
@@ -159,8 +172,8 @@ export function keywordDiscoveryApi(session: string, { workspaceId, accessRevisi
         .catch(() => {
           throw new RequestError('network')
         })
-      if (!response.ok) return read(Promise.resolve(response), Problem).then(() => '')
-      return response.text()
+      if (!response.ok) await read(Promise.resolve(response), Problem)
+      return { text: await response.text(), omitted: Number(response.headers.get('X-Omitted-Keywords')) }
     },
   }
 }

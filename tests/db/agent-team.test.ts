@@ -38,13 +38,38 @@ await test('a connection sees money, activity and people of its own client', asy
     )
     assert.ok(!own.text.includes('Geheim'))
     const jobs = await spending({ view: 'purchases' })
-    assert.partialDeepStrictEqual(jobs.body.data, { items: [{ website: 'garten.example' }] })
+    assert.partialDeepStrictEqual(jobs.body.data, {
+      items: [{ website: 'garten.example', charged: { cents: 20 } }],
+    })
+    const noAudit = await server.connect('mcp', { rights: without('audit', 'buy') })
+    const limited = await spending({ view: 'purchases' }, noAudit)
+    assert.partialDeepStrictEqual(limited.body.data, {
+      items: [{ tool: 'audit', charged: null, reserved: null, providerUsd: null }],
+    })
+    const hidden = { jobs: 1, charged: null, providerUsd: null }
+    for (const group of ['tool', 'site', 'customer', 'result']) {
+      const report = await spending({ group, tool: 'audit', interval: 'week' }, noAudit)
+      assert.partialDeepStrictEqual(report.body.data, { total: hidden, parts: [hidden] })
+      const { course } = report.body.data as { course: { jobs: number }[] }
+      assert.partialDeepStrictEqual(
+        course.find((part) => part.jobs === 1),
+        hidden,
+      )
+    }
+    const api = await server.connect('api', { rights: without('audit', 'buy') })
+    const path = `/api/v1/organizations/${org}/spending/export?format=json`
+    const { body } = await server.rest(api, 'GET', path)
+    const file = await server.rest(api, 'GET', new URL((body.data as { url: string }).url).pathname)
+    assert.partialDeepStrictEqual(JSON.parse(file.text), [{ cents: null, heldCents: null }])
     assert.equal((await spending({ website: b })).status, 404)
   })
 
-  await suite.test('balance, limits and invoices only for a connection that may buy', async () => {
+  await suite.test('balance and limits only for a connection that may buy', async () => {
     const poor = await server.connect('mcp', { rights: { team: ['read'], sites: ['read'] } })
-    for (const view of ['balance', 'limits', 'invoices']) {
+    // Invoices belong to the whole organization, so a selection of websites never reads them.
+    for (const connection of [undefined, poor])
+      assert.equal((await spending({ view: 'invoices' }, connection)).status, 404)
+    for (const view of ['balance', 'limits']) {
       assert.equal((await spending({ view })).status, 200, view)
       const refused = await spending({ view }, poor)
       assert.equal(refused.status, 200, view)
@@ -52,6 +77,52 @@ await test('a connection sees money, activity and people of its own client', asy
     }
     const { body } = await spending({ view: 'balance' }, poor)
     assert.deepEqual(body.data, { available: null, reserved: null })
+  })
+
+  await suite.test('customer totals and budgets stay within the connection', async () => {
+    await t.admin.query("UPDATE app.customer SET name='Garden' WHERE id=$1", [customerA])
+    await t.admin.query(
+      `INSERT INTO billing.budget(id,kind,subject,unit,period,maximum)
+       VALUES(gen_random_uuid(),'customer',$1,'cents','monthly',100),
+        (gen_random_uuid(),'customer',$2,'cents','monthly',200),
+        (gen_random_uuid(),'workspace',$3,'cents','monthly',80),
+        (gen_random_uuid(),'workspace',$3,'jobs','parallel',1)`,
+      [customerA, customerB, a],
+    )
+    const limits = await spending({ view: 'limits' })
+    assert.match(limits.text, new RegExp(customerA))
+    assert.partialDeepStrictEqual(limits.body.data, {
+      customers: [{ customer: customerA, maximum: 100 }],
+    })
+    const { items } = limits.body.data as {
+      items: { website: string | null; customer?: string; maximum: number }[]
+    }
+    assert.ok(items.every((item) => !('customer' in item)))
+    assert.ok(items.some((item) => item.website === 'garten.example' && item.maximum === 80))
+    assert.ok(!limits.text.includes(customerB))
+    for (const channel of ['api', 'mcp'] as const) {
+      const read = await server.connect(channel, { rights: { team: ['read'], sites: ['read'] } })
+      const result =
+        channel === 'api'
+          ? await server.rest(read, 'GET', `/api/v1/organizations/${org}/limits`)
+          : await spending({ view: 'limits' }, read)
+      assert.equal(result.status, 200)
+      const data = result.body.data as { items: { unit: string }[]; customers: unknown[] }
+      assert.deepEqual(data.customers, [])
+      assert.ok(
+        data.items.some((item) => item.unit === 'jobs'),
+        result.text,
+      )
+      assert.ok(data.items.every((item) => item.unit !== 'cents'))
+      assert.partialDeepStrictEqual(result.body, {
+        missing: [{ fields: ['items', 'customers'], reason: 'no_right' }],
+      })
+    }
+    const grouped = await spending({ group: 'customer' })
+    assert.partialDeepStrictEqual(grouped.body.data, {
+      parts: [{ key: customerA, charged: { cents: 20 } }],
+    })
+    assert.ok(!grouped.text.includes(customerB))
   })
 
   await suite.test('people without their address and without other websites', async () => {

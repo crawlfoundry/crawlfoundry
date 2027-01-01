@@ -28,7 +28,7 @@ export function provision(
   domain?: string,
   name?: string,
   language: Language = 'en',
-  theme: Theme = 'light',
+  theme: Theme = 'system',
 ) {
   return db.entry(async (tx) => {
     const result = await tx.execute(sql`SELECT app.claim_installation(${hash},${email},${passwordHash},

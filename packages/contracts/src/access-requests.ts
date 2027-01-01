@@ -114,7 +114,19 @@ export const SpendingNotice = z.strictObject({
   read: z.boolean(),
 })
 export type SpendingNotice = z.infer<typeof SpendingNotice>
+export const ReportNotice = z.strictObject({
+  id: Id,
+  workspaceId: WorkspaceId,
+  reportId: Id,
+  title: z.string().min(1).max(200),
+  kind: z.enum(['approve', 'question']),
+  at: Time,
+  read: z.boolean(),
+})
+export type ReportNotice = z.infer<typeof ReportNotice>
 export const AccessNotices = z.strictObject({
+  reports: z.array(ReportNotice).max(50).optional(),
+  reportsUnread: z.int().nonnegative().optional(),
   items: z.array(AccessNotice).max(50),
   unread: z.int().min(0),
   spending: z.array(SpendingNotice).max(50),

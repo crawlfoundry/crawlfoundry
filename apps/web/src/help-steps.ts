@@ -6,16 +6,13 @@ type Topic = { [K in Names]: `${K}Text` extends Names ? K : never }[Names]
 export type Hint = readonly [selector: string, topic: Topic]
 
 const dashboard: Hint[] = [
-  [
-    '.db-board > .page-head .page-actions > :is(.select:first-child, .head-room + .select) select:enabled',
-    'hpScope',
-  ],
+  ['.db-board > .page-head [data-part="values"] > .select select:enabled', 'hpScope'],
   ['.db-board > .page-head .tabs', 'hpDashTabs'],
   ['.db-summaries button.db-metric', 'hpMetrics'],
   ['.db-states button', 'hpStatus'],
   ['.db-tools .search input', 'hpFind'],
-  ['.db-matrix .db-service', 'hpMatrix'],
-  ['.db-board:not(:has(.db-summaries button.db-metric)) .db-grid:not(.db-matrix) .db-site', 'hpSite'],
+  ['.db-services .db-figure .db-value', 'hpMatrix'],
+  ['.db-board:not(:has(.db-summaries button.db-metric)) .db-grid .db-site', 'hpSite'],
 ]
 const overview: Hint[] = [
   ['main .tabs', 'hpOverviewTabs'],
@@ -31,7 +28,7 @@ const settings: Hint[] = [
 const actions: Hint[] = [
   ['.ac-center .tabs', 'hpActions'],
   ['.ac-start button', 'hpActionAudit'],
-  ['.ac-board button.ac-card', 'hpWork'],
+  ['.ac-center .ac-card .ac-open', 'hpWork'],
   ['.ac-center [data-help="jobs"]', 'hpJobs'],
 ]
 const audit: Hint[] = [
@@ -65,7 +62,7 @@ const reports: Hint[] = [
 ]
 const knowledge: Hint[] = [
   ['main .empty-state .btn.primary, .kx-top .kx-two .btn.primary', 'hpKnowledge'],
-  ['.stack:has(> :is(.kx-top, .kn-library)) .page-actions .btn.primary', 'hpKnowledgeRead'],
+  ['.stack:has(> :is(.kx-top, .kn-library)) .page-actions [data-part="main"] .btn', 'hpKnowledgeRead'],
   ['.kx-area .kx-tools .btn', 'hpKnowledgeAdd'],
   ['.kx-area .kx-text', 'hpKnowledgeEvidence'],
   ['.kn-library .segment', 'hpKnowledgeTabs'],
@@ -88,9 +85,9 @@ const views: Partial<Record<Route, Hint[]>> = {
 
 export const sharedHints: Hint[] = [
   ['main .tabs', 'hpTabs'],
-  ['.active-site button[aria-label], .top > button.mobile[title]:not(.site-title)', 'hpWorkspace'],
+  ['.active-site button[aria-label]', 'hpWorkspace'],
   ['.top [data-help="report"]', 'hpReport'],
-  ['main h1', 'hpPage'],
+  ['.trail h1', 'hpPage'],
 ]
 
 export function hints(path: Route, tab?: Search['tab']): Hint[] {

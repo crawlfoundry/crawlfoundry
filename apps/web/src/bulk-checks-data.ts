@@ -1,3 +1,4 @@
+import { checkNumber, checkTag, nameTag } from '@crawlfoundry/contracts/agent/bulk-checks'
 import type { CheckPage, CheckPoints, CheckTarget } from '@crawlfoundry/contracts/evaluations'
 import type { Tone } from './backlinks-state.ts'
 import type { Locale, Translate } from './messages.ts'
@@ -12,17 +13,34 @@ export const authorityTone = (value: number): Tone | undefined =>
   value >= strong.authority ? 'good' : value < weakAuthority ? 'bad' : undefined
 type Placed = Pick<CheckTarget, 'authority' | 'traffic' | 'spamScore'>
 export const worthIt = ({ authority, traffic, spamScore }: Placed) =>
-  (authority ?? 0) >= strong.authority && (traffic ?? 0) >= strong.traffic && (spamScore ?? 0) < badSpam
+  authority !== null &&
+  authority >= strong.authority &&
+  traffic !== null &&
+  traffic >= strong.traffic &&
+  spamScore !== null &&
+  spamScore < badSpam
 
-// A check without a name is stored as # and its number.
-export const listName = (name: string, t: Translate) =>
-  /^#\d+$/.test(name) ? t('dcUnnamed', { number: name.slice(1) }) : name
+export function savedName(key: string) {
+  if (key.startsWith(nameTag)) return key.slice(nameTag.length)
+  return checkNumber.test(key) || key.startsWith(checkTag) ? '' : key
+}
+export function listName(key: string, t: Translate) {
+  const number = key.startsWith(checkTag) ? key.slice(checkTag.length) : key
+  return savedName(key) || t('dcUnnamed', { number: number.slice(1) })
+}
+export function selectedList(lists: CheckList[], chosen: string | undefined) {
+  if (!chosen) return
+  const exact = lists.find(({ name }) => name === chosen)
+  if (exact) return exact
+  const alias = chosen.startsWith(checkTag) ? chosen.slice(checkTag.length) : nameTag + chosen
+  return lists.find(({ name }) => name === alias)
+}
 export type CheckList = CheckPage['lists'][number]
 const quickLists = 4
 // The newest lists as chips. The chosen one is always among them.
 export function shownLists(lists: CheckList[], chosen: string | undefined) {
   const first = lists.slice(0, quickLists)
-  const other = lists.find(({ name }) => name === chosen)
+  const other = selectedList(lists, chosen)
   return other && !first.includes(other) ? [...first.slice(0, -1), other] : first
 }
 
@@ -46,16 +64,26 @@ export function placeText(
     language: new Intl.DisplayNames(locale, { type: 'language' }).of(language) ?? language,
   })
 }
-// The one line below the table: when, and for which country the visitors count.
-export function asOfText(data: Pick<CheckPage, 'measuredAt' | 'lists'>, t: Translate, locale: Locale) {
-  const places = new Map(data.lists.map((list) => [list.market + list.language, list]))
-  const [place] = places.values()
+export function commonMarket(rows: CheckTarget[]) {
+  const measured = rows.filter((row) => row.traffic !== null)
+  const first = measured[0]
+  return first && measured.every((r) => r.market === first.market && r.language === first.language)
+    ? first
+    : undefined
+}
+// The plot has no market information.
+export function asOfText(
+  data: Pick<CheckPage, 'measuredAt'>,
+  place: CheckTarget | undefined,
+  t: Translate,
+  locale: Locale,
+) {
   return [
     data.measuredAt !== null &&
       t('dcAsOf', {
         date: new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(data.measuredAt),
       }),
-    places.size === 1 && place && placeText(place, t, locale),
+    place && placeText(place, t, locale),
   ]
     .filter(Boolean)
     .join(' · ')

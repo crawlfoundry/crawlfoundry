@@ -1,3 +1,4 @@
+import { pageScroller } from '@crawlfoundry/ui'
 import { placement } from './help-layout.ts'
 import { sharedHints, type Hint } from './help-steps.ts'
 
@@ -63,7 +64,7 @@ export function position(dialog: HTMLDialogElement, element: HTMLElement, reveal
     const rect = element.getBoundingClientRect()
     const room = width < 768 ? height - card.height - 30 : bottom - 8
     if (rect.top / zoom < top + 8 || rect.bottom / zoom > room)
-      window.scrollBy({ top: rect.top / zoom - top - 12, behavior: 'instant' })
+      pageScroller().scrollBy({ top: rect.top / zoom - top - 12, behavior: 'instant' })
   }
   const rect = element.getBoundingClientRect()
   const spot = placement(

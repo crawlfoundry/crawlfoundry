@@ -19,7 +19,9 @@ import {
   type InstallationChannel,
 } from '@crawlfoundry/contracts/agents'
 import {
+  bind,
   agentModels,
+  listScopes,
   agents,
   computers,
   organizations,
@@ -27,12 +29,13 @@ import {
   type Principal,
   type Tx,
 } from '@crawlfoundry/database'
+import { aiPayer } from './ai-payer.ts'
 import { Fault } from './access.ts'
 import { lastStart, nextStart } from './agent-schedule.ts'
 import * as starts from './agent-starts.ts'
 import { moduleCommand } from './modules.ts'
 import { organizationReach } from './organizations.ts'
-import { computerBlock, computerState } from './computer-state.ts'
+import { computerBlock, computerState, computerSubscriptions } from './computer-state.ts'
 import { acceptedBy, modelOptions, modelBlock, orderModel } from './agent-model-catalog.ts'
 import type { ReadPlatformCatalog } from '@crawlfoundry/contracts/agent-model-catalog'
 import { grantOf, platformDesk, publishCatalog, readOffer } from './platform-catalog.ts'
@@ -298,6 +301,38 @@ export function sourceReason(
   if (block === 'not_released') return kind === 'cloud' ? 'cloud_unreleased' : 'connect_unreleased'
   return block ?? null
 }
+export async function programReadiness(db: Database, actor: Principal, id: OrganizationId) {
+  return db.read(actor, async (tx) => {
+    const org = await reached(tx, actor, id)
+    const facts = await agents.readiness(tx, org)
+    delete facts.modelRate
+    const { ready: available, reason, checks, place, source } = ready(facts)
+    const payers = { cloud: 'wallet', connect: 'connect', own_key: 'supplier' } as const
+    const payer = place.kind === 'crawlfoundry' ? payers[source.kind] : null
+    const manual = db.serviceMode === 'cloud' && payer === 'wallet'
+    return {
+      payer,
+      ready: available && !manual,
+      reason: manual ? ('start_forbidden' as const) : (reason ?? null),
+      checks: checks ?? [],
+      environment: place.kind,
+      state: place.state,
+    }
+  })
+}
+export async function pauseSchedule(
+  db: Database,
+  actor: Principal,
+  id: OrganizationId,
+  revision: number,
+) {
+  return db.write(actor, async (tx) => {
+    const state = await agents.setSchedule(tx, id, { active: false, revision })
+    if (state === 'conflict') throw new Fault('conflict')
+    if (state === 'spending') throw new Fault('spending_limit')
+    return { active: false as const }
+  })
+}
 function ready(
   facts: agents.Readiness,
   device: AgentReadiness['place']['blockedBy'][number] | null = null,
@@ -337,10 +372,21 @@ export function agentReadiness(
   db: Database,
   actor: Principal,
   id: OrganizationId,
-  subscription = false,
+  subscription = computerSubscriptions(process.env),
 ) {
   session(actor)
-  return db.read(actor, async (tx) => readiness(tx, await team(tx, actor, id), subscription))
+  return db.read(actor, async (tx) => {
+    const view = await readiness(tx, await team(tx, actor, id), subscription)
+    const scope = (await listScopes(tx)).find((site) => site.org === id)
+    if (!scope) return view
+    await bind(tx, scope, 'read')
+    const personalPayer = await aiPayer(tx, scope, 'agent', {
+      ownKey: view.source.options.some((o) => o.kind === 'own_key' && o.ready),
+      connect: view.source.kind === 'connect',
+      cloud: db.serviceMode === 'cloud',
+    })
+    return { ...view, personalPayer }
+  })
 }
 // Only the operator changes it, for the whole installation. Nothing else does.
 export function setAgentSource(
@@ -348,7 +394,7 @@ export function setAgentSource(
   actor: Principal,
   id: OrganizationId,
   raw: SetAgentSource,
-  subscription = false,
+  subscription = computerSubscriptions(process.env),
 ) {
   session(actor)
   const input = SetAgentSource.parse(raw)

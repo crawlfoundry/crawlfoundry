@@ -5,6 +5,7 @@ import type { GoogleReport, SavedPeriod } from '@crawlfoundry/contracts/monitori
 import { Button, Dialog, Icon, Loading } from '@crawlfoundry/ui'
 import { searchMetrics } from './analytics-data.ts'
 import { metrics, range } from './analytics-labels.ts'
+import { earlierName, overviewAgainst } from './comparison.ts'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import { useSiteQuery } from './feature-state.tsx'
@@ -86,7 +87,7 @@ function RelatedRows({
   if (serverMode) {
     if (query.isError) return <LoadProblem query={query} />
     if (!query.data) return <Loading label={t('loading')} />
-    const items = query.data.items.map(toSearchRow)
+    const items = query.data.items.map((item) => toSearchRow(item))
     const total = query.data.total
     const missingPairs = query.data.unavailable || !query.data.availableDimensions.includes('queryPage')
     return (
@@ -186,7 +187,9 @@ export function SearchDetail({
   open: (pin: Pivot) => void
   close: () => void
 }) {
-  const { t, locale, site, openSite, setFilterText } = usePage()
+  const place = usePage()
+  const { t, locale, site, openSite, setFilterText } = place
+  const earlier = earlierName(t, overviewAgainst(place))
   const draft = useInspectionDraft()
   const phrase = site.modules?.includes('keywords') ? Phrase.safeParse(row.query).data : undefined
   const page =
@@ -261,7 +264,7 @@ export function SearchDetail({
           )}
           {!beside && prior && (
             <div className="sub">
-              {t('msPrevious')} · {range(t, locale, deliveredWindow(prior))}
+              {earlier} · {range(t, locale, deliveredWindow(prior))}
             </div>
           )}
         </div>
@@ -277,7 +280,7 @@ export function SearchDetail({
                 <small className="sub">
                   {row.prior?.[metric] == null
                     ? t('msNoComparison')
-                    : t('msPrevious') + ' · ' + searchValue(metric, row.prior[metric], locale)}
+                    : earlier + ' · ' + searchValue(metric, row.prior[metric], locale)}
                 </small>
               </dd>,
             ])}

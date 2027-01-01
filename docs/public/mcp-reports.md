@@ -1,8 +1,12 @@
 # Reports through MCP and API
 
-A [connected program](mcp.md) creates client reports from your stored data, writes the texts, shares them by link and sends them by mail. You decide who gets mail.
+A [connected program](mcp.md) creates reports from stored data. It can write text, share a link and send mail when delivery is configured. You approve new addresses.
 
 Creating, sharing and sending a report is free. A report never buys data.
+
+## Client responses
+
+With report read access, use `reports_get` with `view: answers` and `reportId`, or `GET /api/v1/sites/{siteId}/reports/{reportId}/answers`. The response lists the person, version, time and kind of response. REST includes question text. MCP returns `null` for the text to keep client questions out of models. The same applies to the organization's `reports.list` export. Only clients using their own accounts can [respond to a shared report](account.md).
 
 ## Ask like this
 
@@ -11,6 +15,8 @@ Creating, sharing and sending a report is free. A report never buys data.
 - "Turn this report into a template with rankings and Google search only."
 
 ## Tools
+
+Include `work` in `chapters` for **Completed work**. Set `rows: 24` to read the entire displayed table through REST or MCP. It lists tasks completed in the period and still open steps created by its end. Each row gives the task number, subject, one affected page and available results. Names, internal text and costs stay private. An empty chapter is omitted. You also need access to each task’s evidence. If access lapses, the saved chapter is hidden or sharing stops.
 
 The work chapter compares Google clicks for each task over 28 days before and after the change. It shows a reason if either period is incomplete. Final results belong to the period when they became available. Clicks are never added across tasks because the same page can appear more than once.
 
@@ -23,6 +29,8 @@ The work chapter compares Google clicks for each task over 28 days before and af
 
 Reports go to the trash with `items_delete` and come back with `items_restore`. Files such as PDF come from `exports_create`, regular reports from `schedules_save`.
 
+Use `reports_save` with `action: copy` to copy a report, `suggest_brand` to propose branding or `reset_brand` to reset it. With `reports_share`, choose `action: end_client` to withdraw client access. Only a person can release it again.
+
 ## What a program can write
 
 It chooses chapters, order, layout and theme and writes the introduction, headings, summaries and recommendations. Figures always come from Crawl Foundry and cannot be changed. A finished report only changes as a copy.
@@ -31,9 +39,23 @@ The automatic texts are written for your client. They address nobody directly, s
 
 A chapter that stays empty is named in `missing` with its reason, in `options`, `preview` and after creating: nobody measured it, there is only one measurement to compare, nothing changed, or the chosen depth leaves it out. `search.previous` stands for figures without a comparison and `search.table` for a chapter without its table, because search terms and channels are only stored for periods that were read as a whole.
 
-Clicks and visits compare with the equally long period before, a scheduled monthly report with the calendar month before. The figures are those of `search_performance`, `visitors`, `rankings_get` and `sites_overview` for the same days. `depth: changes` only shows figures that differ from the ones before.
+By default, clicks and visits are compared with the preceding period of equal length. Templates made from reports also keep your choice of a year-over-year comparison or no comparison. Scheduled monthly reports compare with the previous calendar month. A dash in the change column means the query, page or channel has no matching comparison. The figures are those of `search_performance`, `visitors`, `rankings_get` and `sites_overview` for the same days. `depth: changes` only shows figures that differ from the ones before.
 
 Where the installation has no print service, a PDF is refused with `not_configured`. The report is available as HTML, CSV, XLSX and JSON.
+
+### Email delivery
+
+Check `way` in the preview, recipient list or delivery history. With `connect`, [Connect](connect.md#customer-reports) sends the link only after the recipient agrees. Your public installation address must be verified. With `smtp`, your own mail server takes precedence and you can include a note or PDF. In lists, `null` means delivery is unavailable.
+
+When you schedule a single email by either method, the time is local to your browser. If the clocks skip that time, choose another time.
+
+### Attach a PDF with your own mail server
+
+Choose **Attach PDF** when creating the report, sending it later or choosing recipients for new editions. The option appears only when printing is available. You can revoke the link, but you cannot recall a PDF that has already been sent.
+
+Set `pdf: true` on `reports_send` with `send` or `editions`, or in the corresponding REST request. Include it again with `confirm`. Changing this choice requires a new confirmation. Only `pdf: true` requires printing and fails with `not_configured` if printing is unavailable. For `editions`, omit `pdf` to keep the current setting or pass `pdf: false` to turn off attachments.
+
+The link opens the version you shared. If you edit the report before dispatch, only the link goes out. The same applies if printing fails, sharing the file is restricted, the PDF exceeds 7 MB or the mail server rejects the message for its size. Removing one address before dispatch leaves the other approved recipients in place. Delivery history shows the reason for each address in `pdfFailure` (`print_failed`, `not_shared` or `too_large`). Revoking the link before dispatch stops the message. If delivery is uncertain, check with the recipient before sending again.
 
 Without a period the report covers the last full month. Your branding is applied by itself. The default branding of all clients stays with people, a program only changes the one of its website.
 
@@ -57,7 +79,9 @@ If purchased data is restricted for the period, a summary can only repeat figure
 
 ## Links
 
-Active links come first. Older links still show the original tables without row totals. If a link fails to load, retry on the page. After too many password attempts the page shows how long to wait.
+To withdraw a report from the client account, use `reports_share` with `action: end_client` or `DELETE /reports/{reportId}/release`. Only a person can release it again. Revoke a public link separately with `action: revoke`.
+
+Active links come first. If you need to copy a link by hand, a message tells you. Revoking the link removes it from the copy field. Older links still show the original tables without row totals. If a link fails to load, retry on the page. After too many password attempts the page shows how long to wait.
 
 A public link ends after 90 days unless you choose another time. Its address appears once, in the answer that creates it. Crawl Foundry does not store it and cannot show it again. Create a new link if it is lost. Only a person can open the client access of a report.
 
@@ -72,6 +96,8 @@ An edited introduction, an edited chapter or an **Own text** section may contain
 Purchased backlinks only enter a report once the operator of the installation has cleared them for reports to clients, in the app too. Until then the reason is `not_shared`, and buying more changes nothing. After that the chapter shows the referring domains on the newest saved day of the period against the state before, with the biggest loss first.
 
 New chapters also need the read right of the area their data comes from. Otherwise the reason is `no_right`.
+
+Use `reports_site_read` for an export, `reports_site_delete` to delete a report and `reports_site_write` to restore it. For the team, `reports_organization_read` offers `view: team_list`, `team_templates` and `team_template`. With `reports_organization_write`, choose `action: team_create_template`, `team_update_template` or `team_restore_template`. Use `reports_organization_delete` to delete a team template.
 
 ## REST paths
 
@@ -93,3 +119,8 @@ All paths are below `/api/v1/sites/{siteId}`.
 | `GET`, `PATCH` and `DELETE /report-brand`, `POST /report-brand/suggestions`                           | Branding of the website and a proposal      |
 
 `GET /reports` and `/report-templates` also exist below `/api/v1/organizations/{organizationId}`. Deleting and restoring templates works there.
+
+- `reports_site_read` with `view: plan` and `reportId` reads `GET /reports/{reportId}/plan`.
+- `view: schedule` and `reportId` read `GET /reports/{reportId}/schedule` for the schedule and the latest 50 editions with their periods, status and, when permitted, delivery status. Use `documentId` to open a finished edition.
+- `view: shared` lists `GET /reports/shared` starting at `page: 1`. Use `view: shared_report` and the selected `key` for `GET /reports/shared/{key}`.
+- `reports_send` with `action: cancel`, `reportId` and `deliveryId` cancels a planned delivery. It cannot recall mail already sent.

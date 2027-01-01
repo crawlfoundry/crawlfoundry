@@ -4,13 +4,14 @@ import type { BrowserContext, Page, Route } from 'playwright'
 import { ConnectRequest } from '@crawlfoundry/contracts/agent/connections'
 import { fits, looks, manySites, program, still } from './agents.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 const local = 'http://127.0.0.1:43123/return'
 const parts = [
   ...['.va-two', '.va-origin', '.va-pick', '.va-budget', '.va-left .va-rows'],
   ...['.va-words', '.va-right .va-may', '.va-sum', '.va-go'],
 ]
-const long = 'gartenbau-und-landschaftspflege-lindner-soehne-hamburg.example'
+const long = 'gartenbau-und-landschaftspflege-wiesen-betrieb-hamburg.example'
 
 // The request of the server with more websites, clients and organizations around it.
 async function answers(context: BrowserContext, change: (request: ConnectRequest) => ConnectRequest) {
@@ -88,9 +89,9 @@ await test('no choice moves the page that confirms a program', async () => {
     // Where it works, in every length.
     await aim(page, async (window) => {
       await window.getByRole('radio', { name: /^Nur ausgewählte/ }).check()
-      await window.getByRole('switch', { name: 'Gartenbau Lindner' }).click()
+      await window.getByRole('switch', { name: 'gartenbau.example' }).click()
     })
-    await page.getByText('Alle Daten bei Gartenbau Lindner (Ganzer Kunde) lesen').waitFor()
+    await page.getByText('Alle Daten bei gartenbau.example (Ganzer Kunde) lesen').waitFor()
     await at('one client')
     await aim(page, async (window) => {
       await window.getByRole('switch', { name: 'studio-nord.example' }).click()
@@ -99,7 +100,7 @@ await test('no choice moves the page that confirms a program', async () => {
     await aim(page, async (window) => {
       await window.getByRole('radio', { name: /^Überall/ }).check()
       await window
-        .getByRole('button', { name: /^Gartenbau Lindner/ })
+        .getByRole('button', { name: /^gartenbau\.example/ })
         .first()
         .click()
       await window.getByRole('switch', { name: long }).click()
@@ -110,7 +111,7 @@ await test('no choice moves the page that confirms a program', async () => {
     await page.setViewportSize({ width, height: 900 })
     await aim(page, async (window) => {
       await window
-        .getByRole('button', { name: /^Gartenbau Lindner/ })
+        .getByRole('button', { name: /^gartenbau\.example/ })
         .first()
         .click()
       await window.getByRole('switch', { name: long }).click()
@@ -279,8 +280,10 @@ await test('every kind of request is confirmed on a page of the same size', asyn
 await test('the page that confirms reads as well in English and in the dark', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
   const { page } = await program(p.site.origin, 'Codex', local).open(p.context)
-  await page.getByRole('button', { name: 'Sprache wechseln · EN' }).click()
-  await page.getByRole('button', { name: 'Dark theme' }).click()
+  await switchLanguage(page, 'EN')
+  // This page has no account menu, its colours follow the device.
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.locator('html[data-theme=dark]').waitFor()
   await page.getByRole('heading', { name: 'Connect Codex to Crawl Foundry' }).waitFor()
   await looks(page, 'confirm-en-dark')
   await page.getByRole('button', { name: /^Reach/ }).click()

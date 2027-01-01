@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { Id } from './common.ts'
 import { KeywordFilter } from './keywords.ts'
+import { TrackingDefaults } from '../settings.ts'
 import { RankDepth } from '../keyword-orders.ts'
 import { bulkLimit, importLimit, KeywordId, Market, Phrase } from '../keywords.ts'
 import { LocalVolumeSource, QuoteLocalVolume } from '../local-volume.ts'
@@ -16,10 +17,16 @@ const depthFits = (v: {
 }) => (v.data ?? 'metrics') === 'positions' || !v.depth
 const phrases = z.array(Phrase).min(1).max(importLimit)
 export const KeywordDataPreview = z.strictObject({
+  device: TrackingDefaults.shape.device
+    .optional()
+    .describe('Device for new keywords, defaults to the website setting.'),
+  location: TrackingDefaults.shape.place
+    .optional()
+    .describe('Location for new keywords, null for nationwide.'),
   phrases: phrases
     .optional()
     .describe(
-      'Any search terms, instead of keywordIds. Those not saved yet become keywords with the purchase, for desktop and the whole country. The preview saves nothing.',
+      'Any search terms, instead of keywordIds. Those not saved yet become keywords with the purchase, using the selected device and location. The preview saves nothing.',
     ),
   market: Market.shape.market
     .optional()
@@ -36,7 +43,9 @@ export const KeywordDataPreview = z.strictObject({
     'metrics: search volume, difficulty, click price. positions: a current search result page. local_volume: search volume of one town, one price for up to 1,000 keywords of one country and language. metrics if left out.',
   ),
   place: PlaceCode.optional().describe(placeText),
-  depth: RankDepth.optional().describe('Results per search for positions, 10 if left out.'),
+  depth: RankDepth.optional().describe(
+    'Results per search for positions, website default or 10 if left out.',
+  ),
   fresh: z
     .boolean()
     .optional()
@@ -48,6 +57,9 @@ export const NewPhrases = z.strictObject({
   market: Market.shape.market,
   language: Market.shape.language,
   phrases,
+  // Old previews always created national desktop keywords.
+  device: TrackingDefaults.shape.device.optional(),
+  location: TrackingDefaults.shape.place.optional(),
 })
 export type NewPhrases = z.infer<typeof NewPhrases>
 // What is stored with the preview: the chosen keywords themselves, so that a person

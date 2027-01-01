@@ -2,16 +2,21 @@ import './admin.css'
 import { useEffect } from 'react'
 import { Loading, Notice } from '@crawlfoundry/ui'
 import { AdminConnect } from './admin-connect.tsx'
+import { AdminDesk } from './admin-desk.tsx'
+import { AdminFigures } from './admin-figures.tsx'
+import { AdminOrganization } from './admin-organization.tsx'
 import { AdminOrganizations } from './admin-organizations.tsx'
 import { AdminRegistration } from './admin-registration.tsx'
-import { AdminOverview } from './admin-overview.tsx'
 import { AdminPayments } from './admin-payments.tsx'
 import { AdminProviders, ConnectSuppliers } from './admin-providers.tsx'
+import { AdminRuns } from './admin-runs.tsx'
+import { AdminSales } from './admin-sales.tsx'
 import { useAdmin } from './admin-state.ts'
 import { AdminSystem } from './admin-system.tsx'
 import { AdminUser } from './admin-user.tsx'
 import { AdminUsers } from './admin-users.tsx'
 import { useSessionPage } from './context.ts'
+import { focusTitle } from './page-path.ts'
 import { FactorGate, useFactor } from './factor-setup.tsx'
 import { operatorEntry } from './operator-places.ts'
 import { setupReturn } from './setup-return.ts'
@@ -25,6 +30,9 @@ export function AdminArea() {
 }
 
 const sections = [
+  'figures',
+  'runs',
+  'sales',
   'providers',
   'connect',
   'payments',
@@ -37,23 +45,24 @@ const sections = [
 function Area() {
   const { search } = useSessionPage()
   const section = sections.find((item) => item === search.s)
-  const person = section === 'users' ? search.entry : undefined
+  // One person or one organization, on a page of its own.
+  const entry = section === 'users' || section === 'organizations' ? search.entry : undefined
   useEffect(() => {
-    document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
-  }, [section, person])
+    focusTitle()
+  }, [section, entry])
   return (
     <SettingsFrame point={{ path: '/betreiber', section: operatorEntry(section).section }}>
-      <Content section={section} person={person} />
+      <Content section={section} entry={entry} />
     </SettingsFrame>
   )
 }
 
 function Content({
   section,
-  person,
+  entry,
 }: {
   section: (typeof sections)[number] | undefined
-  person: string | undefined
+  entry: string | undefined
 }) {
   const { t, search, go } = useSessionPage()
   const admin = useAdmin()
@@ -70,6 +79,12 @@ function Content({
   if (factor.isLoading || (admin.loading && !gate)) return <Loading label={t('loading')} />
   if (gate) return <FactorGate />
   switch (section) {
+    case 'figures':
+      return <AdminFigures admin={admin} />
+    case 'runs':
+      return <AdminRuns admin={admin} />
+    case 'sales':
+      return <AdminSales admin={admin} factor={factor.data?.enabled === true} />
     case 'providers':
       return <AdminProviders admin={admin} />
     case 'connect':
@@ -83,12 +98,12 @@ function Content({
     case 'system':
       return <AdminSystem admin={admin} />
     case 'users':
-      return person ? <AdminUser key={person} id={person} /> : <AdminUsers admin={admin} />
+      return entry ? <AdminUser key={entry} id={entry} /> : <AdminUsers admin={admin} />
     case 'organizations':
-      return <AdminOrganizations />
+      return entry ? <AdminOrganization key={entry} id={entry} /> : <AdminOrganizations />
     case 'registration':
       return <AdminRegistration />
     case undefined:
-      return <AdminOverview admin={admin} />
+      return <AdminDesk admin={admin} />
   }
 }

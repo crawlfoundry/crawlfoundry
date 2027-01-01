@@ -142,6 +142,7 @@ export function googleFixture() {
       const input = z
         .object({
           dimensions: z.array(z.string()),
+          scope: z.string().optional(),
           startDate: z.string().optional(),
           endDate: z.string(),
           type: z.string(),
@@ -157,6 +158,29 @@ export function googleFixture() {
       if (input.type !== 'web') return '{}'
       const match = input.dimensionFilterGroups[0]?.filters ?? []
       filters.push(match)
+      if (input.scope === 'generativeAi') {
+        const first = Date.parse(input.startDate ?? input.endDate)
+        const length = 1 + (Date.parse(input.endDate) - first) / 86400000
+        const rows = Array.from({ length }, (_, i) => {
+          const day = first / 86400000 + i
+          return {
+            keys: [new Date(day * 86400000).toISOString().slice(0, 10)],
+            clicks: day % 8 === 0 ? 1 : 0,
+            impressions: 1 + ((day * 3) % 4),
+          }
+        })
+        if (input.dimensions[0] === 'date') return JSON.stringify({ rows })
+        const clicks = rows.reduce((sum, row) => sum + row.clicks, 0)
+        const impressions = rows.reduce((sum, row) => sum + row.impressions, 0)
+        const other = Math.floor(impressions * 0.28)
+        const otherClicks = Math.floor(clicks / 3)
+        return JSON.stringify({
+          rows: [
+            { keys: [url], clicks: clicks - otherClicks, impressions: impressions - other },
+            { keys: ['https://garten.example/stauden'], clicks: otherClicks, impressions: other },
+          ],
+        })
+      }
       const clicks = match.length > 1 ? (state.queryClicks ?? 7) : 19
       const labels: Record<string, string> = {
         date: input.endDate,

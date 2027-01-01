@@ -7,11 +7,12 @@ import { product } from './product.ts'
 import { featureClient, ok } from '../features.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { analyticsFixture } from '../tracking.ts'
+import { switchLanguage, switchTheme } from './language.ts'
 
 await test('the organization lists only authorized sites and receives a single live revision for simultaneous first page views', async () => {
   const { providers, calls } = analyticsFixture()
   await using p = await product(providers)
-  const { site, page, click, screens, visible } = p
+  const { site, page, screens, visible } = p
   const owner = await featureClient(site, 'owner')
   const { a, b, c } = site.fixture
   const result = ConnectResult.parse(
@@ -98,8 +99,8 @@ await test('the organization lists only authorized sites and receives a single l
   const report = Behavior.parse(await ok(await owner.call('sources/behavior', { id, page: null })))
   assert.equal(report.summaries?.find((r) => r.path === '/garden')?.views, 3)
   await screens('organization-tracking-received')
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await visible('By website')
   await screens('organization-tracking-en')
   await list.getByRole('button', { name: 'View the connections of ' + host }).click()
@@ -229,8 +230,8 @@ await test('dashboard and connections refresh selected sources only, preserve pa
   await visible('1 aktualisiert · 1 zurückgestellt · 0 fehlgeschlagen')
   assert.equal(sent.length, 1)
   await page.keyboard.press('Escape')
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await click('Fetch measurements')
   await accept('Select all')
   await screens('organization-report-choice-en')

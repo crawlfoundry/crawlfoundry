@@ -9,7 +9,8 @@ import {
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { localVolumeLimit } from '@crawlfoundry/contracts/local-volume'
 import { researchCsv } from '@crawlfoundry/contracts/research'
-import { errorLabel } from './api.ts'
+import { LoadProblem } from './evidence.tsx'
+import { errorLabel, missingSource } from './api.ts'
 import { usePage } from './context.ts'
 import { useMarketExport } from './market-export.tsx'
 import { useModels, usePrice, withoutModels, type Discovery } from './keyword-discovery-data.ts'
@@ -31,6 +32,8 @@ export function ActionBar({
   select,
   purchases,
   town,
+  chosen: named,
+  topic,
   notify,
   changed,
   save,
@@ -44,6 +47,10 @@ export function ActionBar({
   select: (next: Selection) => void
   purchases: Purchases
   town: ResearchTown
+  // Names a choice that is not made of single keywords.
+  chosen?: string
+  // Puts the chosen keywords into a topic of their own.
+  topic: () => void
   notify: (text: string) => void
   // After rows were hidden or shown again.
   changed: () => void
@@ -96,6 +103,7 @@ export function ActionBar({
   const unsent = selection.all ? 0 : Math.max(0, settled.picked.length - runLimits.selection)
   const metricsPrice = usePrice(discovery, run, metrics)
   const relatedPrice = usePrice(discovery, run, related)
+  const failed = [metricsPrice, relatedPrice].find((q) => q.isError && !missingSource(q.error))
   const models = useModels(discovery, write)
   const [busy, setBusy] = useState<'copy' | 'export' | 'hide'>()
   const output = useMarketExport([run.id, selection])
@@ -109,22 +117,24 @@ export function ActionBar({
     })
   }
   // Picked rows were all seen on some page. "All" comes from the filtered export.
-  async function selected(): Promise<Row[] | string> {
-    if (!selection.all) return chosen
+  async function selected() {
+    if (!selection.all) return { rows: chosen, omitted: 0 }
     return discovery.api.exportCsv(run.number, { ...query, page: 1 })
   }
   async function copy() {
     setBusy('copy')
     try {
-      const rows = await selected()
-      const text =
-        typeof rows === 'string'
-          ? csvRows(rows)
-              .map((cells) => cells[0])
-              .join('\n')
-          : rows.map((row) => row.phrase).join('\n')
-      await navigator.clipboard.writeText(text)
-      notify(t('kdCopied', { count: count.toLocaleString(locale) }))
+      const found = await selected()
+      const phrases =
+        'rows' in found
+          ? found.rows.map((row) => row.phrase)
+          : csvRows(found.text).map((cells) => cells[0])
+      await navigator.clipboard.writeText(phrases.join('\n'))
+      notify(
+        found.omitted
+          ? t('kdExportOmitted', { count: found.omitted })
+          : t('kdCopied', { count: count.toLocaleString(locale) }),
+      )
     } catch (error) {
       notify(t(errorLabel(error)))
     } finally {
@@ -134,8 +144,9 @@ export function ActionBar({
   async function download() {
     setBusy('export')
     try {
-      const rows = await selected()
-      const text = typeof rows === 'string' ? rows : researchCsv(rows, town.place?.town)
+      const found = await selected()
+      const text = 'rows' in found ? researchCsv(found.rows, town.place?.town) : found.text
+      if (found.omitted) notify(t('kdExportOmitted', { count: found.omitted }))
       const link = document.createElement('a')
       link.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }))
       link.download = 'keywords-' + run.number + '-auswahl.csv'
@@ -183,7 +194,11 @@ export function ActionBar({
       price: price && !pending ? euro(price.maximumCents, locale) : undefined,
       priority: 1,
       busy: purchases.busy,
-      disabled: !ready || pending,
+      disabled:
+        !ready ||
+        pending ||
+        purchases.failedPrice(price) ||
+        (metricsPrice.isError && !missingSource(metricsPrice.error)),
       run: () => {
         if (ready)
           purchases.start(
@@ -204,7 +219,10 @@ export function ActionBar({
       price: relatedPrice.data && euro(relatedPrice.data.maximumCents, locale),
       priority: 2,
       busy: purchases.busy,
-      disabled: !ready,
+      disabled:
+        !ready ||
+        purchases.failedPrice(relatedPrice.data) ||
+        (relatedPrice.isError && !missingSource(relatedPrice.error)),
       run: () => {
         if (ready) purchases.start(related, relatedPrice.data, unsent)
       },
@@ -258,6 +276,15 @@ export function ActionBar({
     })
     if (selection.all || settled.picked.length <= runLimits.saved)
       actions.push({
+        id: 'topic',
+        label: t('kwtOwn'),
+        short: t('kdTopic'),
+        icon: 'plus',
+        priority: 5,
+        run: topic,
+      })
+    if (selection.all || settled.picked.length <= runLimits.saved)
+      actions.push({
         id: 'hide',
         label: t(shown ? 'kdShowAgain' : 'kdHide'),
         short: t(shown ? 'kdShowAgain' : 'kdHide'),
@@ -297,9 +324,10 @@ export function ActionBar({
   return (
     <>
       {output.problem}
+      {failed && <LoadProblem priceCheck query={failed} />}
       <SelectionBar
         label={t('kdSelection')}
-        count={t('kdSelectedShort', { count: count.toLocaleString(locale) })}
+        count={named ?? t('kdSelectedShort', { count: count.toLocaleString(locale) })}
         extra={
           !selection.all &&
           total > selection.keys.length && (

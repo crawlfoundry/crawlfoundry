@@ -7,6 +7,7 @@ import { featureClient, ok } from '../features.ts'
 import { confirmation, exampleRates } from '../keyword-orders.ts'
 import { product } from './product.ts'
 import { windowEverywhere } from './checks.ts'
+import { switchLanguage } from './language.ts'
 
 await test('the quote excludes running lookups, confirms only the remainder and rejects charges for pending rows', async () => {
   await using p = await product({ keywordRates: exampleRates({ channel: 'selfhost' }) })
@@ -78,9 +79,10 @@ await test('the quote excludes running lookups, confirms only the remainder and 
   assert.equal(checked.simulated, true)
   // Only the new lookup has a price. What runs already is named and costs nothing.
   const fact = (text: string | RegExp) => dialog.locator('.rk-add-facts > div', { hasText: text })
-  await fact(/^Neue Abfragen · 1\s/).waitFor()
+  // One lookup and its price right behind it. A simulated own account knows no rate, so dollars stay.
+  await fact(/^Neue Abfragen · 1unter 0,01 USD$/).waitFor()
   await fact(/^1 in Bearbeitung oder Klärungkostenlos$/).waitFor()
-  await fact(/^Höchstens beim Anbieter0,02 USD$/).waitFor()
+  await dialog.locator('[aria-description*="USD"]').first().waitFor()
   assert.doesNotMatch(await dialog.innerText(), /Bereits vorhanden|Gleichwertig/)
   assert.deepEqual(posts, [])
   // Back in the choice each keyword says what the price covers.
@@ -90,7 +92,7 @@ await test('the quote excludes running lookups, confirms only the remainder and 
   await status('Tulpen').getByText('Neu abrufen', { exact: true }).waitFor()
   await windowEverywhere(page, 'abruf-zustaende')
   const quote = await price()
-  await fact(/^Neue Abfragen · 1\s/).waitFor()
+  await fact(/^Neue Abfragen · 1unter 0,01 USD$/).waitFor()
   await screens('kw-orders-pending')
   const receipt = page.waitForResponse(
     (r) => r.url() === base + 'orders' && r.request().method() === 'POST',
@@ -104,7 +106,7 @@ await test('the quote excludes running lookups, confirms only the remainder and 
 
   await page.goto(site.origin + '/#/keyword?site=' + workspace + '&term=' + roses)
   await page.locator('.kl-price').filter({ visible: true }).first().waitFor()
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await click('Get data')
   await dialog.getByRole('checkbox', { name: /Refresh all/ }).check()
   await accept('Check price')

@@ -11,7 +11,13 @@ import {
 } from '@crawlfoundry/contracts/audit'
 import { work, type Database, type Tx } from '@crawlfoundry/database'
 
-import { AuditProfiles, CrawlData, RenderSummary } from '@crawlfoundry/contracts/evidence'
+import {
+  AuditProfiles,
+  CrawlData,
+  RenderSummary,
+  slowResponseMs,
+} from '@crawlfoundry/contracts/evidence'
+import type { AssetProof } from '@crawlfoundry/contracts/page-relations'
 import { ContentFeatures } from '@crawlfoundry/contracts/agent/content'
 import { DeviceSummary } from '@crawlfoundry/contracts/devices'
 import { ExternalTargets } from '@crawlfoundry/contracts/external-links'
@@ -25,7 +31,7 @@ import {
   withinCrawl,
 } from '@crawlfoundry/contracts/fetch'
 import { check } from './rules.ts'
-import { deriveLinks } from './audit-insights.ts'
+import { deriveLinks } from './audit-network.ts'
 import {
   blockedExamples,
   failedExamples,
@@ -50,9 +56,19 @@ export {
   type JournalEntry,
   type Observation,
 } from './crawl.ts'
-export { analyze, check, inspectHtml, parserNodeLimit, scriptPaths } from './rules.ts'
+export {
+  analyze,
+  comparisonView,
+  check,
+  inspectHtml,
+  PageBudgetExceeded,
+  parserNodeLimit,
+  scriptPaths,
+} from './rules.ts'
+export { alternatePair } from './alternates.ts'
 export { emptyTrash } from './trash.ts'
 export { expireExports, printExport } from './exports.ts'
+export { printReport } from './report-print.ts'
 export {
   compareRender,
   pathPattern,
@@ -70,8 +86,8 @@ const FailedFetch = z.strictObject({ id: z.uuid(), effectId: z.uuid(), failure: 
 const CrawlReport = z.strictObject({
   mode: CrawlMode,
   stop: CrawlStop.optional(),
-  paused: z.int().min(0).max(86_400_000),
-  throttled: z.int().min(0).max(1_000_000),
+  paused: z.int().min(0).max(86_400_000).nullable(),
+  throttled: z.int().min(0).max(1_000_000).nullable(),
   log: z
     .array(
       z
@@ -184,6 +200,17 @@ const resumable = (job: work.LeasedJob) =>
   !job.input.render &&
   !job.input.packageId
 
+function sameMeasurement(a: AssetProof, b: AssetProof) {
+  return (
+    a.httpStatus === b.httpStatus &&
+    a.bytes === b.bytes &&
+    a.unchecked === b.unchecked &&
+    a.delivery?.type === b.delivery?.type &&
+    a.delivery?.cache === b.delivery?.cache &&
+    a.delivery?.ttfb === b.delivery?.ttfb
+  )
+}
+
 type Metrics = z.infer<typeof Receipt>['metrics']
 // Resource statuses exist only for a chosen public HTML audit, on safe file paths within
 // the selection, with one value per path and at most the requested number of files.
@@ -192,19 +219,25 @@ type Metrics = z.infer<typeof Receipt>['metrics']
 // Without the option, scan only for unexpected status fields.
 export function forgedAssets(input: AuditJobInput, details: CrawlData | undefined) {
   const allowed = input.mode === 'http' && input.assets && !input.render && !input.packageId
-  const pages = allowed ? new Map(details?.pages.map((page) => [page.path, page.status])) : null
+  const pages = allowed
+    ? new Map(details?.pages.filter((page) => !page.host).map((page) => [page.path, page.status]))
+    : null
   const claimed = new Set(pages ? [...pages.keys()].map(assetKey) : [])
-  const statuses = new Map<string, number | null>()
+  const results = new Map<string, AssetProof>()
   let requested = 0
   for (const page of details?.pages ?? [])
-    for (const { path, httpStatus } of page.facts?.relations?.assets ?? []) {
+    for (const file of page.facts?.relations?.assets ?? []) {
+      const { path, httpStatus, bytes, unchecked, delivery } = file
+      if (unchecked && httpStatus !== null) return true
+      if ((bytes !== undefined || delivery) && (httpStatus !== 200 || pages?.has(path))) return true
       if (httpStatus === undefined) continue
-      if (!pages) return true
-      if (statuses.has(path)) {
-        if (statuses.get(path) !== httpStatus) return true
+      if (page.host || !pages) return true
+      const prior = results.get(path)
+      if (prior) {
+        if (!sameMeasurement(prior, file)) return true
         continue
       }
-      statuses.set(path, httpStatus)
+      results.set(path, file)
       if (httpStatus === null) continue
       if (!AssetRequestPath.safeParse(path).success || !withinCrawl(input.scope, path)) return true
       const measured = pages.get(path)
@@ -229,6 +262,8 @@ function invalidSelection(
   return (
     (crawl && (input.crawl ? crawl.mode !== input.crawl : crawl.mode === 'list')) ||
     (crawl && details && crawl.log.length !== details.pages.length) ||
+    (crawl && (crawl.paused === null) !== (crawl.throttled === null)) ||
+    (crawl?.paused === null && metrics.coverage !== 'partial') ||
     (input.urls &&
       (metrics.coverage !== 'partial' || (details?.pages.length ?? 0) > input.urls.length)) ||
     forgedAssets(input, details) ||
@@ -246,7 +281,9 @@ function invalidSelection(
           page.facts?.inSitemap ||
           page.facts?.unlisted ||
           page.facts?.listing ||
-          page.facts?.listedRedirects,
+          page.facts?.sitemapTargetsChecked !== undefined ||
+          page.facts?.listedRedirects ||
+          page.facts?.failedRedirects?.listed,
       ))
   )
 }
@@ -290,6 +327,7 @@ function rejected(
         computed.pagesChecked !== metrics.pagesChecked)) ||
     details?.pages.some((page) => {
       if (!page.facts) return false
+      if (page.facts.technical?.previousTtfb !== undefined) return true
       // A queued static export retains the observations and rules from capture time.
       const expected = check(page.facts, details.ruleVersion)
       return (
@@ -301,6 +339,27 @@ function rejected(
     metrics.pagesChecked > input.pageLimit ||
     metrics.warningCount > metrics.findingCount
   )
+}
+
+// Only the worker supplies the earlier measurement, after validating the receipt.
+async function confirmResponses(tx: Tx, lease: work.Lease, details: CrawlData) {
+  if (details.ruleVersion < 15) return
+  const slow = details.pages.filter(
+    (p) =>
+      !p.path.startsWith('//') && (p.facts?.technical?.response?.ttfb ?? 0) > slowResponseMs.warning,
+  )
+  if (!slow.length) return
+  const previous = await work.previousResponse(
+    tx,
+    lease,
+    slow.map((p) => p.path),
+  )
+  for (const page of slow) {
+    const ms = previous.get(page.path)
+    if (ms === undefined || !page.facts?.technical) continue
+    page.facts.technical.previousTtfb = ms
+    page.issues = check(page.facts, details.ruleVersion)
+  }
 }
 
 // Publishes the stored interim report of the current effect as a partial,
@@ -369,9 +428,7 @@ export async function prepare(db: Database, lease: work.Lease, now: number) {
         now - job.started < auditRunBudget(job.input) &&
         (await tx.transaction((inner) => work.resumeCrawl(inner, lease, effectId)).catch(() => false))
       ) {
-        const replay = await tx
-          .transaction((inner) => work.readCrawl(inner, lease, effectId))
-          .catch(() => [])
+        const replay = await work.readCrawlBatch(tx, lease, effectId, 0)
         return {
           action: 'run',
           effectId,
@@ -523,11 +580,14 @@ function finish(db: Database, lease: work.Lease, now: number, value: unknown, st
     // Resource checks additionally need the confirmed public approval of this job.
     if (
       rejected(job.input, metrics, details, crawl, parsed.data.profiles) ||
-      (job.input.assets &&
-        (job.publicApprovalId == null || job.approvalId != null || job.price !== 0 || charge !== 0))
+      (job.input.assets && (job.publicApprovalId == null || job.approvalId != null))
     ) {
       await work.stop(tx, lease, now, 'failed', 'check_failed', id, charge)
       return
+    }
+    if (details && job.input.mode === 'http' && !job.input.render) {
+      await confirmResponses(tx, lease, details)
+      Object.assign(metrics, summarize(details, metrics.coverage))
     }
     await work.publish(
       tx,
@@ -614,6 +674,8 @@ export async function processAudit(
           run.input.pageLimit > journalAbove
             ? {
                 replay: run.replay,
+                read: (seq: number) =>
+                  db.process((tx) => work.readCrawlBatch(tx, lease, run.effectId, seq)),
                 record: (seq: number, entry: JournalEntry) =>
                   work
                     .saveCrawl(db, lease, run.effectId, seq, entry)
@@ -770,6 +832,7 @@ export {
   noticeWebmasters,
   reportOutage,
   warnAgreements,
+  sendOperatorReport,
   warnSupply,
   operatorMail,
   operatorRemedies,

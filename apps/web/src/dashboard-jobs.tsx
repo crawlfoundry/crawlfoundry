@@ -1,13 +1,16 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Button, Check, Icon, Table } from '@crawlfoundry/ui'
+import { Button, Check, Dialog, Icon, Table } from '@crawlfoundry/ui'
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
-import { workspaceApi } from './api.ts'
+import { Paged } from './paged.tsx'
+import { RequestError } from './api.ts'
+import { stopRun } from './dashboard-api.ts'
+import { LoadProblem, useCommand } from './evidence.tsx'
 import { elapsed, usePage } from './context.ts'
 import type { State } from './dashboard-data.ts'
 import type { Service } from './dashboard-services.ts'
 import type { Order } from '@crawlfoundry/contracts/orders'
-import { OrderCost } from './order-details.tsx'
+import { OrderCost, orderTitle } from './order-details.tsx'
 import { JobTag } from './dashboard-metrics.tsx'
 import { icons, serviceViz } from './dashboard-registry.tsx'
 import { JobScheduleCell } from './automation-job-backref.tsx'
@@ -29,19 +32,104 @@ type Job = {
   step?: [number, number] | undefined
   open: () => void
 }
-export function JobRows({ rows }: { rows: Job[] }) {
-  const { t, locale, data } = usePage()
+function sentCount(order: Order) {
+  const d = order.detail
+  if ('sentAt' in d && d.sentAt === null) return 0
+  return 'sent' in d ? d.sent : undefined
+}
+
+export function StopOrders({
+  orders,
+  close,
+  done,
+}: {
+  orders: Order[]
+  close: () => void
+  done: (ids: Set<string>) => void
+}) {
+  const { data, t, feed, generation } = usePage()
   const qc = useQueryClient()
+  const command = useCommand()
+  const stop = async () => {
+    const stopped = new Set<string>()
+    try {
+      for (const order of orders) {
+        if (feed.getSnapshot().generation !== generation) throw new RequestError('conflict')
+        const { operationId, workspaceId, organizationId } = order
+        const place = workspaceId
+          ? data.sites.find((s) => s.workspaceId === workspaceId)
+          : data.directory?.organizations.find((o) => o.organizationId === organizationId)
+        if (!place || place.organizationId !== organizationId) throw new RequestError('forbidden')
+        const receipt = await stopRun(
+          data.identity.session,
+          place.accessRevision,
+          operationId,
+          workspaceId ? { workspaceId } : { organizationId: place.organizationId },
+        )
+        if (
+          receipt.id !== operationId ||
+          receipt.workspaceId !== workspaceId ||
+          receipt.kind !== order.kind
+        )
+          throw new RequestError('proxy')
+        stopped.add(operationId)
+      }
+    } finally {
+      done(stopped)
+      await qc.invalidateQueries({ queryKey: ['orders'] })
+      await qc.invalidateQueries({ queryKey: ['website-states'] })
+    }
+  }
+  return (
+    <Dialog
+      title={t('autoCancelSelected')}
+      close={() => {
+        if (!command.busy) close()
+      }}
+      closeLabel={t('close')}
+      dismissible={!command.busy}
+    >
+      <p>{t('dbCancelHint')}</p>
+      <Paged items={orders} most={10}>
+        {(shown) => (
+          <ul>
+            {shown.map((order) => {
+              const sent = sentCount(order)
+              return (
+                <li key={order.operationId}>
+                  {orderTitle(order, t)} · {order.operationId.slice(0, 8)} ·{' '}
+                  {sent == null ? t('dbSentUnknown') : t('dbSent', { count: sent })}
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </Paged>
+      {!!command.error && <LoadProblem error={command.error} />}
+      <div className="actions end">
+        <Button disabled={command.busy} onClick={close}>
+          {t('close')}
+        </Button>
+        {!command.error && (
+          <Button disabled={command.busy} onClick={() => command.run(stop, close)}>
+            {t('autoCancelSelected')}
+          </Button>
+        )}
+      </div>
+    </Dialog>
+  )
+}
+
+export function JobRows({ rows }: { rows: Job[] }) {
+  const { t, locale } = usePage()
+  const [confirm, setConfirm] = useState<Order[]>()
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set())
   const live = !!rows[0]?.order
   const allChecked = rows.length > 0 && rows.every((r) => checkedIds.has(r.id))
 
   if (live) {
     const selectedRows = rows.filter((r) => checkedIds.has(r.id))
-    const cancelableAudits = selectedRows.filter(
-      (r) =>
-        r.order?.kind === 'audit' && (r.state === 'running' || r.state === 'queued') && r.site?.canStart,
-    )
+    const cancellable = selectedRows.flatMap((r) => (r.order?.cancellable ? [r.order] : []))
     const toggleAll = () => {
       if (allChecked) setCheckedIds(new Set())
       else setCheckedIds(new Set(rows.map((r) => r.id)))
@@ -54,19 +142,23 @@ export function JobRows({ rows }: { rows: Job[] }) {
         return next
       })
     }
-    const cancelSelected = async () => {
-      for (const r of cancelableAudits) {
-        if (!r.order || !r.site) continue
-        await workspaceApi(data.identity.session, r.site)
-          .cancelAudit(r.order.operationId)
-          .catch(() => undefined)
-      }
-      setCheckedIds(new Set())
-      await qc.invalidateQueries({ queryKey: ['orders'] })
-    }
-
     return (
       <>
+        {confirm && (
+          <StopOrders
+            orders={confirm}
+            close={() => setConfirm(undefined)}
+            done={(ids) =>
+              setCheckedIds(
+                new Set(
+                  selectedRows
+                    .filter((row) => row.order && !ids.has(row.order.operationId))
+                    .map((row) => row.id),
+                ),
+              )
+            }
+          />
+        )}
         <div className="auto-table-wrap">
           <Table caption={t('jobs')}>
             <thead>
@@ -165,22 +257,17 @@ export function JobRows({ rows }: { rows: Job[] }) {
               ))}
             </tbody>
           </Table>
-          {checkedIds.size > 0 && (
+          {selectedRows.length > 0 && (
             <div className="auto-bulk-bar">
-              <strong>{t('autoSelectedCount', { count: checkedIds.size })}</strong>
+              <strong>{t('autoSelectedCount', { count: selectedRows.length })}</strong>
               <div className="actions">
                 {selectedRows[0] && (
                   <Button variant="ghost" icon="eye" onClick={selectedRows[0].open}>
                     {t('odReceipt')}
                   </Button>
                 )}
-                {cancelableAudits.length > 0 && (
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      cancelSelected().catch(() => undefined)
-                    }}
-                  >
+                {cancellable.length > 0 && (
+                  <Button variant="ghost" onClick={() => setConfirm(cancellable)}>
                     {t('autoCancelSelected')}
                   </Button>
                 )}

@@ -5,7 +5,12 @@ import { sql } from 'drizzle-orm'
 import { Index } from '@crawlfoundry/contracts/documents'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { Organization } from '@crawlfoundry/contracts/organization'
-import { ReleaseState, SharedReportIndex, SharedReport } from '@crawlfoundry/contracts/shared-reports'
+import {
+  ReleaseState,
+  SharedReportIndex,
+  SharedReport,
+  ReportAnswers,
+} from '@crawlfoundry/contracts/shared-reports'
 import { sharedReports } from '@crawlfoundry/core'
 import type { Database } from '@crawlfoundry/database'
 import { local } from '../../tools/local.ts'
@@ -130,7 +135,7 @@ await test('only an explicitly released report version is available to an assign
           .accessRevision,
     )
   let stamp = await access()
-  const customer = (key?: string, team: string = org, expected = stamp) =>
+  const customer = (key?: string, team: string = org, expected = stamp, reply?: object) =>
     fetch(root + '/organizations/' + team + '/shared-reports/' + (key ?? 'browse'), {
       headers: {
         cookie,
@@ -139,7 +144,7 @@ await test('only an explicitly released report version is available to an assign
         'X-Crawl-Session': dashboard.identity.session,
         'X-Crawl-Access': expected,
       },
-      ...(key ? {} : { method: 'POST', body: JSON.stringify({ page: 1 }) }),
+      ...(key && !reply ? {} : { method: 'POST', body: JSON.stringify(reply ?? { page: 1 }) }),
     })
   const list = async () => SharedReportIndex.parse(await ok(await customer()))
   assert.deepEqual(await list(), { items: [], more: false })
@@ -229,6 +234,48 @@ await test('only an explicitly released report version is available to an assign
   assert.ok(!JSON.stringify(detail).includes(id))
   await expectProblem(await customer('f'.repeat(64)), 404)
 
+  const reply = (value: object, team: string = org) => customer(entry.key + '/reply', team, stamp, value)
+  const approve = { kind: 'approve' }
+  const question = { kind: 'question', text: '<b>Warum?</b>' }
+  await expectProblem(await reply(question, foreignOrg), 403)
+  await expectProblem(await reply({ ...approve, text: 'No' }), 400)
+  await expectProblem(await reply({ ...question, text: 'a'.repeat(1001) }), 400)
+  await assert.rejects(
+    sharedReports.reply(t.db, t.fixture.grant.identity, org, entry.key, { kind: 'approve' }),
+    { code: 'forbidden' },
+  )
+  await Promise.all([approve, approve, question, question].map(async (value) => ok(await reply(value))))
+  assert.deepEqual(SharedReport.parse(await ok(await customer(entry.key))).answer, {
+    approved: true,
+    questions: 1,
+  })
+  const answering: Database = {
+    ...t.db,
+    read: async (actor, run) => {
+      const value = await t.db.read(actor, run)
+      await ok(await reply({ ...question, text: 'Wann?' }))
+      return value
+    },
+  }
+  const concurrent = await sharedReports.detail(
+    answering,
+    { ...reader, expectedAccess: stamp },
+    org,
+    entry.key,
+  )
+  assert.deepEqual(concurrent.answer, { approved: true, questions: 2 })
+  await ok(await reply({ ...question, text: 'Wo?' }))
+  await expectProblem(await reply({ ...question, text: 'Wie?' }), 409)
+  assert.deepEqual(await ok(await reply(question)), { approved: true, questions: 3 })
+  const answers = (workspace: string = a) =>
+    manager.call('report-release/answers', { ids: [id] }, workspace)
+  assert.deepEqual(await ok(await answers(b)), [])
+  await expectProblem(await viewer.call('report-release/answers', { ids: [id] }), 404)
+  await assert.rejects(
+    t.db.read(reader, (tx) => tx.execute(sql`SELECT question FROM app.report_answer`)),
+    { code: 'forbidden' },
+  )
+
   // Remove access after the first repeatable-read snapshot and before the independent confirmation.
   let pending = true
   const race: Database = {
@@ -249,6 +296,11 @@ await test('only an explicitly released report version is available to an assign
   await expectProblem(await manager.call(action, request), 409)
   assert.equal((await list()).items.length, 0)
   await expectProblem(await customer(entry.key), 404)
+  await expectProblem(await reply(approve), 404)
+  const remaining = ReportAnswers.parse(await ok(await answers()))
+  assert.equal(remaining.length, 4)
+  assert.equal(remaining.filter((row) => row.kind === 'approve').length, 1)
+  assert.ok(remaining.some((row) => row.text === question.text))
   await change(await state())
   await ok(await manager.call('documents/save', { ...draft, version: 0, title: 'Unreviewed revision' }))
   assert.equal((await list()).items.length, 0)
@@ -377,11 +429,11 @@ await test('report authors require an active matching membership with access to 
   const report = {
     ...template,
     id: crypto.randomUUID(),
-    title: 'Müller',
+    title: 'Mülvox',
     body: { ...template.body, draft: true },
   }
   await ok(await writer.call('documents/save', report))
-  await ok(await manager.call('documents/save', { ...report, title: 'Müller im März', version: 0 }))
+  await ok(await manager.call('documents/save', { ...report, title: 'Mülvox im März', version: 0 }))
   const browse = async (client: typeof writer = manager) =>
     Index.parse(
       await ok(
@@ -389,7 +441,7 @@ await test('report authors require an active matching membership with access to 
           kind: 'report',
           page: 1,
           reportStatus: 'draft',
-          text: 'MÜLLER',
+          text: 'MÜLVOX',
         }),
       ),
     )

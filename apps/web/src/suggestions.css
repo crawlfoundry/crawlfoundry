@@ -1,0 +1,817 @@
+/* The suggestions of the Action Center (suggestions.tsx): all of them on the left, one on the
+   right with its measurement, its steps and its evidence. */
+.panel.sg-review {
+  position: relative;
+  display: grid;
+  grid-template-columns: 268px minmax(0, 1fr);
+  min-height: 540px;
+  overflow: clip;
+  overflow-wrap: anywhere;
+}
+.sg-review :is(h2, h3, p, ul, ol, figure) {
+  margin: 0;
+}
+.sg-review :is(ul, ol) {
+  padding: 0;
+  list-style: none;
+}
+
+/* As high as the suggestion beside it. A long list scrolls by itself. */
+.sg-list {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-y: auto;
+  border-inline-end: 1px solid var(--line);
+  background: var(--inset);
+  contain: size;
+  scrollbar-width: thin;
+
+  & > .btn {
+    display: grid;
+    flex: none;
+    grid-template-columns: 26px minmax(0, 1fr);
+    align-items: center;
+    justify-content: start;
+    gap: 12px;
+    width: 100%;
+    height: auto;
+    min-height: 68px;
+    padding: 10px 16px;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
+    background: var(--inset);
+    color: var(--sub);
+    text-align: start;
+    white-space: normal;
+  }
+  & > .btn:hover {
+    color: var(--fg);
+  }
+  & > .btn:focus-visible {
+    outline: 2px solid var(--teal);
+    outline-offset: -3px;
+  }
+  & > .btn > i {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border: 1px solid var(--strong);
+    border-radius: 50%;
+    font-size: 13px;
+    font-style: normal;
+    font-weight: 620;
+    font-variant-numeric: tabular-nums;
+  }
+  & > .btn > i svg {
+    width: 14px;
+    height: 14px;
+  }
+  & span {
+    display: grid;
+    gap: 1px;
+    min-width: 0;
+  }
+  & strong {
+    font-size: 14px;
+    font-weight: 580;
+  }
+  & small {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 13px;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  & > .btn[data-state='planned'] :is(i, small) {
+    color: var(--viz-good-text);
+  }
+  & > .btn[aria-selected='true'] {
+    background: var(--surface);
+    box-shadow: inset 3px 0 0 var(--primary);
+    color: var(--fg);
+  }
+  & > .btn[aria-selected='true'] i {
+    border-color: var(--primary);
+    background: var(--primary);
+    color: var(--primary-text);
+  }
+  & > .btn[data-id='archive'] {
+    position: sticky;
+    bottom: 0;
+    margin-top: auto;
+    border-top: 1px solid var(--line);
+    border-bottom: 0;
+  }
+}
+
+/* All panes share one cell, so nothing moves from one to the next. */
+.sg-panes {
+  display: grid;
+  min-width: 0;
+
+  & > .sg-pane {
+    grid-area: 1 / 1;
+  }
+  & > [inert],
+  & > [inert] * {
+    visibility: hidden;
+  }
+}
+.sg-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 22px 28px;
+
+  & > small {
+    min-height: 20px;
+    color: var(--sub);
+    font-size: 13.5px;
+  }
+  & > h2 {
+    max-width: 820px;
+    margin: 4px 0 18px;
+    font-size: 25px;
+    font-weight: 640;
+    line-height: 1.24;
+    letter-spacing: -0.022em;
+    text-wrap: balance;
+  }
+  & > h2:focus {
+    outline: none;
+  }
+  & h3 {
+    font-size: 14px;
+    font-weight: 620;
+  }
+  & > .pager {
+    margin-top: auto;
+  }
+}
+.sg-lead {
+  max-width: 68ch;
+  color: var(--sub);
+}
+.sg-pane > .sg-lead {
+  margin: -8px 0 20px;
+}
+
+.sg-body {
+  display: grid;
+  flex: 1;
+  grid-template-rows: 1fr auto;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+
+  & > section {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+    padding: 18px 20px;
+  }
+  &:not(:has(> .sg-proofs)) {
+    grid-template-rows: 1fr;
+  }
+  & > section + section {
+    border-inline-start: 1px solid var(--line);
+  }
+  /* Beside a picture the evidence is a row of its own. */
+  & > .sg-proofs {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    border-top: 1px solid var(--line);
+  }
+  & > .sg-proofs > li {
+    padding: 13px 20px;
+  }
+  & > .sg-proofs > li + li {
+    border-inline-start: 1px solid var(--line);
+  }
+  /* Without a picture the evidence takes its place. */
+  & > section > .sg-proofs {
+    display: grid;
+    flex: 1;
+    align-content: center;
+  }
+  & > section > .sg-proofs > li {
+    gap: 6px;
+    padding-block: 14px;
+  }
+  & > section > .sg-proofs strong {
+    font-size: 18px;
+    line-height: 1.35;
+  }
+  & > section > .sg-proofs > li + li {
+    border-top: 1px solid var(--line);
+  }
+}
+.sg-proofs > li {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+
+  & > strong {
+    font-weight: 560;
+  }
+  & > span {
+    color: var(--sub);
+    font-size: 13px;
+  }
+}
+.sg-steps {
+  display: grid;
+  gap: 8px;
+  counter-reset: step;
+  font-size: 15px;
+
+  & > li {
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr);
+    gap: 8px;
+    counter-increment: step;
+  }
+  & > li::before {
+    color: var(--teal);
+    font-weight: 650;
+    content: counter(step);
+  }
+  &[data-one] > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  &[data-one] > li::before {
+    display: none;
+  }
+}
+.sg-benefit {
+  display: grid;
+  gap: 4px;
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+
+  & > p {
+    color: var(--sub);
+    font-size: 13.5px;
+  }
+}
+.sg-level {
+  display: inline-flex;
+  align-items: flex-end;
+  justify-self: start;
+  gap: 3px;
+  white-space: nowrap;
+
+  & > i {
+    width: 4px;
+    height: 6px;
+    margin-bottom: 3px;
+    border-radius: 1px;
+    background: var(--viz-unknown);
+  }
+  & > i:nth-of-type(2) {
+    height: 10px;
+  }
+  & > i:nth-of-type(3) {
+    height: 14px;
+  }
+  & > i[data-on] {
+    background: var(--teal);
+  }
+  & > b {
+    margin-inline-start: 5px;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 20px;
+  }
+}
+
+/* The picture takes the free height. */
+.sg-picture {
+  display: grid;
+  flex: 1;
+  grid-template-rows: auto 1fr;
+  gap: 12px;
+  align-items: center;
+
+  & > figcaption {
+    color: var(--sub);
+    font-size: 13px;
+  }
+  & b {
+    font-weight: 620;
+    font-variant-numeric: tabular-nums;
+  }
+}
+.sg-bars > li {
+  display: grid;
+  grid-template-columns: minmax(0, 9.5em) minmax(0, 1fr) minmax(2.4em, auto);
+  align-items: center;
+  gap: 12px;
+  min-height: 46px;
+  font-size: 14px;
+
+  & > svg {
+    width: 100%;
+    height: 26px;
+    border-radius: 4px;
+    fill: var(--viz-muted);
+  }
+  & > b {
+    font-size: 16px;
+    text-align: end;
+  }
+  &[data-own] > svg {
+    fill: var(--viz-bad);
+  }
+  &[data-own] > b {
+    color: var(--viz-bad-text);
+  }
+}
+.sg-weeks {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 8px;
+  height: 100%;
+  min-height: 150px;
+  contain: size;
+
+  & > li {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: 4px;
+    min-height: 0;
+    font-size: 12.5px;
+    text-align: center;
+  }
+  & > li > svg {
+    flex: 1;
+    width: 100%;
+    min-height: 0;
+    fill: var(--viz-muted);
+  }
+  & > li:last-child > svg {
+    fill: var(--viz-info);
+  }
+  & > li > span {
+    color: var(--sub);
+    white-space: nowrap;
+  }
+}
+.sg-places {
+  display: grid;
+  gap: 10px;
+
+  & > div {
+    display: grid;
+    gap: 5px;
+    font-size: 13px;
+  }
+  & ol {
+    display: grid;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    gap: 3px;
+  }
+  & li {
+    display: grid;
+    place-items: center;
+    height: 34px;
+    border-radius: 4px;
+    background: var(--viz-neutral-soft);
+    font-weight: 620;
+    font-variant-numeric: tabular-nums;
+  }
+  & li[data-on] {
+    background: var(--viz-info-soft);
+    color: var(--viz-info-text);
+  }
+  & > div + div li[data-on] {
+    background: var(--viz-warn-soft);
+    color: var(--viz-warn-text);
+  }
+}
+.sg-place {
+  display: grid;
+  grid-template-columns: repeat(20, minmax(0, 1fr));
+  gap: 6px 2px;
+
+  & > i {
+    display: grid;
+    place-items: center;
+    height: 54px;
+    border-radius: 3px;
+    background: var(--viz-neutral-soft);
+    font-size: 13px;
+    font-style: normal;
+    font-weight: 650;
+  }
+  & > i:nth-of-type(10) {
+    margin-inline-end: 4px;
+  }
+  & > i[data-on] {
+    background: var(--viz-warn-soft);
+    box-shadow: inset 0 0 0 1.5px var(--viz-warn);
+    color: var(--viz-warn-text);
+  }
+  & > span {
+    grid-column: span 10;
+    color: var(--sub);
+    font-size: 13px;
+  }
+}
+.sg-sites > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 38px;
+  font-size: 14px;
+
+  & + li {
+    border-top: 1px solid var(--line);
+  }
+  & > b {
+    white-space: nowrap;
+  }
+}
+
+/* The decision. Its three states lie in one cell, so it keeps its height. */
+.sg-foot {
+  display: grid;
+  align-items: center;
+  min-height: 64px;
+  margin-top: 18px;
+
+  & > div {
+    display: flex;
+    grid-area: 1 / 1;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+  }
+  & > [inert],
+  & > [inert] * {
+    visibility: hidden;
+  }
+  & .btn {
+    flex: none;
+    min-width: 128px;
+  }
+  & .btn.link {
+    min-width: 0;
+  }
+  & p {
+    display: grid;
+    gap: 1px;
+    min-width: 0;
+  }
+  & p > strong {
+    color: var(--fg);
+    font-weight: 620;
+  }
+  & small {
+    color: var(--sub);
+    font-size: 13px;
+  }
+  & .sg-asks {
+    gap: 8px;
+  }
+  & .sg-asks > .btn[data-reason] {
+    flex: 1 1 0;
+    align-self: stretch;
+    justify-content: flex-start;
+    min-width: 0;
+    height: auto;
+    min-height: 62px;
+    padding-block: 8px;
+    text-align: start;
+    white-space: normal;
+  }
+  & .sg-asks span {
+    display: grid;
+    gap: 2px;
+    line-height: 1.3;
+  }
+  & .sg-asks strong {
+    font-weight: 600;
+  }
+}
+.sg-problem {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  color: var(--viz-warn-text);
+  font-size: 14px;
+
+  & > svg {
+    flex: none;
+    margin-top: 2px;
+  }
+}
+
+/* Nothing to do: what was looked at and what was held back. */
+.sg-checked {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+
+  & > section {
+    display: grid;
+    align-content: start;
+    gap: 10px;
+    min-width: 0;
+    padding: 18px 20px;
+  }
+}
+.sg-sources > li {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto 6.8em;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+
+  & > svg {
+    width: 17px;
+    height: 17px;
+    color: var(--teal);
+  }
+  & > strong {
+    font-weight: 560;
+  }
+  & > span {
+    color: var(--sub);
+    font-size: 13px;
+    text-align: end;
+  }
+  &[data-off] > svg {
+    color: var(--sub);
+  }
+}
+.sg-held > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 42px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+
+  & > b {
+    font-variant-numeric: tabular-nums;
+  }
+}
+.sg-connect {
+  display: flex;
+  margin-top: 18px;
+}
+.sg-pane.sg-end {
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+
+  & > small svg {
+    width: 44px;
+    height: 44px;
+    color: var(--viz-good-text);
+  }
+}
+
+.sg-archive > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.5fr) 6.8em 124px;
+  align-items: center;
+  gap: 4px 16px;
+  min-height: 62px;
+  padding-block: 6px;
+  border-top: 1px solid var(--line);
+
+  & > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    min-width: 0;
+  }
+  & small[title] {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  & .btn.link {
+    height: auto;
+    min-height: 0;
+    padding: 0;
+    text-align: start;
+    white-space: normal;
+  }
+  & strong {
+    font-weight: 580;
+  }
+  & b {
+    font-weight: 560;
+  }
+  & :is(small, time) {
+    color: var(--sub);
+    font-size: 13px;
+  }
+  & > .btn {
+    width: 100%;
+    padding-inline: 6px;
+  }
+  & > .sg-problem {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Too narrow for two columns: the list becomes a row of numbers. */
+@container action (width < 820px) {
+  .panel.sg-review {
+    grid-template-rows: auto 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+  .sg-list {
+    flex-direction: row;
+    overflow: auto hidden;
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--line);
+    contain: none;
+
+    & > .btn {
+      flex: 1 0 50px;
+      grid-template-columns: auto;
+      place-content: center;
+      min-height: 52px;
+      padding: 6px 2px;
+      border-bottom: 0;
+    }
+    & > .btn > span {
+      display: none;
+    }
+    & > .btn[aria-selected='true'] {
+      box-shadow: inset 0 -3px 0 var(--primary);
+    }
+    & > .btn[data-id='archive'] {
+      position: sticky;
+      inset-inline-end: 0;
+      bottom: auto;
+      margin-top: 0;
+      border-top: 0;
+      border-inline-start: 1px solid var(--line);
+    }
+  }
+}
+@container action (width < 640px) {
+  .sg-panes > .sg-pane[inert],
+  .sg-foot > [inert] {
+    display: none;
+  }
+  .sg-pane {
+    padding: 14px;
+
+    & > h2 {
+      margin-bottom: 14px;
+      font-size: 20px;
+    }
+  }
+  .sg-body {
+    flex: none;
+    grid-template-rows: none;
+    grid-template-columns: minmax(0, 1fr);
+
+    & > section {
+      gap: 10px;
+      padding: 14px;
+    }
+    & > section + section {
+      border-inline-start: 0;
+      border-top: 1px solid var(--line);
+    }
+    & > .sg-proofs {
+      grid-auto-flow: row;
+    }
+    & > .sg-proofs > li {
+      padding: 9px 14px;
+    }
+    & > .sg-proofs > li + li {
+      border-inline-start: 0;
+      border-top: 1px solid var(--line);
+    }
+  }
+  .sg-bars > li {
+    grid-template-columns: minmax(0, 7.5em) minmax(0, 1fr) minmax(2.4em, auto);
+    min-height: 34px;
+
+    & > svg {
+      height: 18px;
+    }
+  }
+  .sg-weeks {
+    gap: 4px;
+    min-height: 110px;
+
+    /* Every second week has room for its date. */
+    & > li:nth-last-child(even) > span {
+      visibility: hidden;
+    }
+  }
+  /* One row for each page of results, its name above. */
+  .sg-place {
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+
+    & > i {
+      height: 30px;
+    }
+    & > i:nth-of-type(n + 11) {
+      order: 2;
+    }
+    & > i:nth-of-type(10) {
+      margin-inline-end: 0;
+    }
+    & > span:first-of-type {
+      order: -1;
+    }
+    & > span:last-of-type {
+      order: 1;
+    }
+  }
+  /* The decision stays in view, right above the bar at the lower edge of the screen. */
+  .sg-scene {
+    padding-bottom: 0;
+
+    & > .sg-foot {
+      position: sticky;
+      z-index: 1;
+      bottom: calc(68px + env(safe-area-inset-bottom));
+      min-height: 0;
+      margin: 14px -14px 0;
+      padding: 12px 14px;
+      border-top: 1px solid var(--line);
+      background: var(--surface);
+    }
+  }
+  .sg-foot {
+    & > div {
+      flex-wrap: wrap;
+    }
+    & .btn {
+      flex: 1;
+    }
+    & p {
+      flex: 1 1 100%;
+    }
+    & .sg-problem {
+      flex: 1 1 100%;
+      order: -1;
+    }
+    & .sg-asks > .btn[data-reason] {
+      flex: 1 1 100%;
+      min-height: 52px;
+    }
+  }
+  .sg-sources > li {
+    grid-template-columns: 20px minmax(0, 1fr) auto;
+    gap: 0 10px;
+    padding-block: 7px;
+
+    & > svg {
+      grid-row: span 2;
+    }
+    & > span:last-child {
+      grid-column: 2;
+      text-align: start;
+    }
+    &[data-off] > span:last-child {
+      display: none;
+    }
+  }
+  .sg-archive > li {
+    grid-template-columns: minmax(0, 1fr) auto;
+
+    & > div:nth-child(2) {
+      grid-column: 1 / -1;
+      grid-row: 2;
+    }
+    & > .btn {
+      grid-column: 1 / -1;
+    }
+  }
+}

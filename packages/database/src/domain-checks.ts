@@ -26,6 +26,7 @@ export type Subject = {
   market: string
   scope: { modules: { module: string }[] } & Record<string, unknown>
   simulated: boolean
+  account?: string
   fresh?: boolean
   extends?: number
   // The website a question belongs to, or the one links are asked for. The server fills it.
@@ -198,6 +199,8 @@ export async function readPage(tx: Tx, team: string, number: number, module: str
     const stored = dated.safeParse(found.body.stored).data
     if (stored) {
       for (const row of stored.rows) {
+        // Keep older questions without text readable. Purchase validation stays strict.
+        row.answer ??= ''
         const first = firstMonth.safeParse(row.monthKeys).data
         if (first) row.monthKeys = row.months.map((_, i) => monthAt(first, i))
       }
@@ -234,6 +237,13 @@ const Order = z.strictObject({
   channel: z.string(),
   simulated: z.boolean(),
   externalUsd: amount,
+  connect: z
+    .strictObject({
+      active: z.boolean(),
+      maximumCents: z.int().positive(),
+      priceVersion: z.int().positive(),
+    })
+    .nullish(),
   acceptedAt: z.int().nullable(),
   stopped: z.boolean(),
   check: z.uuid().nullable(),
@@ -267,7 +277,7 @@ export async function readOrder(tx: Tx, order: string) {
   return Order.nullable().parse(await value(tx, sql`SELECT jobs.read_check_order(${order}) AS value`))
 }
 const Send = z.discriminatedUnion('state', [
-  z.strictObject({ state: z.literal('send'), id: z.uuid() }),
+  z.strictObject({ state: z.literal('send'), id: z.uuid(), part: z.int().positive().optional() }),
   z.strictObject({
     state: z.enum(['closed', 'cancelled', 'expired', 'sent', 'wait', 'access', 'ceiling', 'blocked']),
   }),
@@ -289,6 +299,7 @@ export async function send(
   )
 }
 export type StoredPage = {
+  questions?: { idx: number; key: string; word: string | null; place: number | null }[]
   body: Record<string, unknown>
   rows: number
   total: number | null
@@ -298,7 +309,7 @@ export type StoredPage = {
 export async function receive(
   tx: Tx,
   call: string,
-  usd: string,
+  usd: string | null,
   task: string | null,
   page: StoredPage | null,
 ) {
@@ -337,4 +348,34 @@ export async function notice(tx: Tx, order: string, reason: string) {
 }
 export async function maintain(tx: Tx) {
   return z.int().parse(await value(tx, sql`SELECT data.maintain_checks() AS value`))
+}
+
+export async function questionTarget(
+  tx: Tx,
+  team: string,
+  site: string,
+  domain: string,
+  market: string,
+  research?: number,
+) {
+  return (
+    (await value(
+      tx,
+      sql`SELECT data.question_target(${team},${site},${domain},${market},${research ?? null}) AS value`,
+    )) === true
+  )
+}
+export async function attachQuestions(
+  tx: Tx,
+  team: string,
+  site: string,
+  number: number,
+  research: number,
+) {
+  return (
+    (await value(
+      tx,
+      sql`SELECT data.attach_questions(${team},${site},${number},${research}) AS value`,
+    )) === true
+  )
 }

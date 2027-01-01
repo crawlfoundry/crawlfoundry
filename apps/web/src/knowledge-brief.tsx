@@ -1,16 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type {
   AnalysisRun,
   AnalysisStatus,
   StatementArea,
 } from '@crawlfoundry/contracts/website-knowledge'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
-import { Button, Loading } from '@crawlfoundry/ui'
+import { Button, Loading, pageScroller } from '@crawlfoundry/ui'
 import { RequestError } from './api.ts'
 import { useCompany, type Company } from './company-profile-api.ts'
 import { usePage } from './context.ts'
+import { useBrowse } from './documents.tsx'
 import { useLocked } from './empty-state-owner.tsx'
 import { LoadProblem } from './evidence.tsx'
+import { AddSide } from './knowledge-add.tsx'
 import { EmptyBrief, Reading, useEnding } from './knowledge-analysis.tsx'
 import {
   areas,
@@ -42,6 +44,8 @@ import {
 import { plainKey } from './knowledge-confirm.ts'
 import { useDecisions } from './knowledge-decisions.ts'
 import { ProfileSide, ProposalSide } from './knowledge-profile.tsx'
+import type { Way } from './knowledge-source.ts'
+import { useWords, WordsCard, WordsSide, type Words } from './knowledge-words.tsx'
 import { euro } from './order-money.tsx'
 
 type Listing = { kind: 'list'; area?: StatementArea | undefined; state: State; page: number }
@@ -52,15 +56,17 @@ type Opened =
   | { kind: 'walk'; later: string[] }
   | { kind: 'profile' }
   | { kind: 'proposal' }
+  | { kind: 'words' }
+  | { kind: 'add'; way: Way }
 const proposalKey = 'proposal'
+// The pane for something new sets the height of the frame, every other one follows the list.
+const shapeOf = (opened: Opened | undefined) => opened && (opened.kind === 'add' ? 'add' : 'side')
 
 type Say = (told: Told | undefined) => void
 type Rights = { canManage: boolean; canBuy: boolean }
 type Doors = {
-  // The head without its main button while the page itself offers the same action.
-  head: (state: { empty: boolean; busy: boolean }) => ReactNode
-  analyse: () => void
-  enter: () => void
+  // The head keeps the place of its button while the page itself offers the same action.
+  head: (add: (() => void) | undefined) => ReactNode
 }
 
 // The pane on the right. The row somebody came from keeps its place on the screen when the
@@ -68,7 +74,14 @@ type Doors = {
 function usePane(first: Opened | undefined, valid: (opened: Opened) => boolean) {
   const [asking, set] = useState(first)
   const opened = asking && valid(asking) ? asking : undefined
-  const isOpened = opened !== undefined
+  const current = useRef(opened)
+  useLayoutEffect(() => {
+    current.current = opened
+    return () => {
+      current.current = undefined
+    }
+  }, [opened])
+  const shape = shapeOf(opened)
   const root = useRef<HTMLDivElement>(null)
   const anchor = useRef<{ key: string; top: number }>(undefined)
   const rowAt = (key: string) =>
@@ -78,25 +91,26 @@ function usePane(first: Opened | undefined, valid: (opened: Opened) => boolean) 
     if (key !== undefined && row?.offsetParent)
       anchor.current = { key, top: row.getBoundingClientRect().top }
   }
-  const before = useRef(isOpened)
+  const before = useRef(shape)
   useLayoutEffect(() => {
-    if (before.current === isOpened) return
-    before.current = isOpened
+    if (before.current === shape) return
+    before.current = shape
     const place = anchor.current
     const row = place && rowAt(place.key)
     if (place && row?.offsetParent)
-      window.scrollBy({ top: row.getBoundingClientRect().top - place.top, behavior: 'instant' })
-    else if (isOpened) root.current?.querySelector('.kx-side')?.scrollIntoView({ block: 'nearest' })
-    if (!isOpened) row?.querySelector('button')?.focus({ preventScroll: true })
-  }, [isOpened])
+      pageScroller().scrollBy({ top: row.getBoundingClientRect().top - place.top, behavior: 'instant' })
+    else if (shape === 'add') pageScroller().scrollTo({ top: 0, behavior: 'instant' })
+    else if (shape) root.current?.querySelector('.kx-side')?.scrollIntoView({ block: 'nearest' })
+    if (!shape) row?.querySelector('button')?.focus({ preventScroll: true })
+  }, [shape])
   function open(next: Opened | undefined, key?: string) {
-    if (!opened) {
+    if (!opened || (next && shapeOf(next) !== shape)) {
       anchor.current = undefined
       remember(key)
     } else if (!next) remember(key ?? anchor.current?.key)
     set(next)
   }
-  return { opened, open, set, root }
+  return { opened, open, set, root, isCurrent: () => current.current === opened }
 }
 
 // Says how an analysis ended that somebody watched here.
@@ -121,33 +135,54 @@ export function KnowledgeBrief({
   ...rest
 }: Rights &
   Doors & {
-    // The address asks for the proposal of the agents.
-    asked: boolean
+    // The address asks for the proposal of the agents or for something new.
+    asked: 'proposal' | 'new' | undefined
   }) {
-  const { t } = usePage()
+  const { t, site } = usePage()
   const board = useBoard()
   const analysis = useAnalysis()
   const company = useCompany()
   const [told, say] = useState<Told>()
+  // Nothing is known yet, and somebody starts anyway: with the pane or right in the areas.
+  const [began, begin] = useState<Way | 'areas' | undefined>(asked === 'new' ? 'address' : undefined)
+  const firm = company.data?.company ?? undefined
+  const some = board.data?.counts.some(({ count }) => count > 0) || !!firm?.proposal || !!firm?.profile
+  // A note without an area is known as well, but it stands in no count.
+  const notes = useBrowse({ kind: 'note', page: 1 }, !!board.data && !company.isPending && !some)
   useEnded(analysis.data?.run ?? null, say)
   // A read that fails later never takes the page away from under the hands.
   const failed = [board, analysis, company].find((query) => query.isError && !query.data)
-  if (failed || !board.data || !analysis.data || company.isPending)
+  if (
+    failed ||
+    !board.data ||
+    !analysis.data ||
+    company.isPending ||
+    (!some && !notes.isError && !notes.data)
+  )
     return (
       <div className="stack">
-        {rest.head({ empty: false, busy: false })}
+        {rest.head(undefined)}
         {failed ? <LoadProblem query={failed} /> : <Loading label={t('loading')} />}
       </div>
     )
   const { counts } = board.data
-  const firm = company.data?.company ?? undefined
   const { run, completed } = analysis.data
-  const some = counts.some(({ count }) => count > 0) || !!firm?.proposal || !!firm?.profile
+  const bare = !some && !notes.data?.total
   const first = reading(run) && !completed && !countOf(counts, 'confirmed') && !firm?.proposal
-  const View = !some || first ? Empty : Brief
+  const view = { ...rest, board: board.data, analysis: analysis.data, firm, say }
   return (
     <>
-      <View {...rest} board={board.data} analysis={analysis.data} firm={firm} asked={asked} say={say} />
+      {(bare || first) && !(began && site.canStart) ? (
+        <Empty {...view} begin={begin} />
+      ) : (
+        <Brief
+          {...view}
+          key={site.workspaceId}
+          asked={asked}
+          way={began === 'areas' ? undefined : began}
+          left={() => begin((now) => (now === 'areas' ? now : undefined))}
+        />
+      )}
       {told && <Toast told={told} close={() => say(undefined)} />}
     </>
   )
@@ -158,7 +193,6 @@ type View = Rights &
     board: Board
     analysis: AnalysisStatus
     firm: Company | undefined
-    asked: boolean
     say: Say
   }
 
@@ -185,21 +219,27 @@ function Stop({ run, fail, say }: { run: AnalysisRun; fail: (error: unknown) => 
   )
 }
 
-function Empty({ canBuy, head, analyse, enter, analysis: { run }, say }: View) {
+function Empty({
+  canBuy,
+  head,
+  begin,
+  analysis: { run },
+  say,
+}: View & { begin: (way: Way | 'areas') => void }) {
   const { site } = usePage()
   const { fail } = useDecisions(say)
   const lock = useLocked(!site.canStart)
   const busy = reading(run)
   return (
     <div className="stack">
-      {head({ empty: true, busy })}
-      {run?.state === 'cancelled' && <Strips run={run} stop={null} canBuy={canBuy} analyse={analyse} />}
+      {head(undefined)}
+      {run?.state === 'cancelled' && <Strips run={run} stop={null} />}
       <EmptyBrief
         run={run}
         cancel={busy && run?.canCancel && <Stop run={run} fail={fail} say={say} />}
         canBuy={canBuy}
-        analyse={analyse}
-        enter={site.canStart ? enter : undefined}
+        add={site.canStart ? begin : undefined}
+        enter={() => begin('areas')}
         ask={lock.ask}
       />
     </div>
@@ -211,13 +251,12 @@ const seen = new Set<string>()
 function Strips({
   run,
   stop,
-  canBuy,
-  analyse,
+  again,
 }: {
   run: AnalysisRun | null
   stop: ReactNode
-  canBuy: boolean
-  analyse: () => void
+  // Undefined without the right to buy.
+  again?: (() => void) | undefined
 }) {
   const { t } = usePage()
   const ending = useEnding()
@@ -238,9 +277,9 @@ function Strips({
         {cancelled && t('kxStoppedResult', { pages: run.processed - run.skipped, count: run.proposed })}{' '}
         <span className="sub">{ending(run)}</span>
       </span>
-      {!cancelled && canBuy && (
-        <Button icon="refresh" onClick={analyse}>
-          {t('retry')}
+      {!cancelled && again && (
+        <Button icon="refresh" onClick={again}>
+          {t(run.reason === 'model_price' ? 'aiPricePreview' : 'retry')}
         </Button>
       )}
       <StripClose
@@ -294,10 +333,12 @@ type PaneProps = {
   // Open ones in the order they are gone through, and how many decisions that makes.
   turn: string[]
   openCount: number
+  words: Words
+  canBuy: boolean
   say: Say
 }
-function Pane({ opened, set, close, firm, ...rest }: PaneProps) {
-  const { t } = usePage()
+function Pane({ opened, set, close, firm, words, canBuy, ...rest }: PaneProps) {
+  const { t, site } = usePage()
   const { board, marks, hands, turn, openCount, say } = rest
   const find = (key: string | undefined) => board.items.find((row) => keyOf(row) === key)
   const later = opened.kind === 'walk' ? opened.later : []
@@ -319,6 +360,18 @@ function Pane({ opened, set, close, firm, ...rest }: PaneProps) {
         close={close}
       />
     )
+  if (opened.kind === 'add')
+    return (
+      <AddSide
+        key={site.workspaceId}
+        way={opened.way}
+        choose={(way) => set({ kind: 'add', way })}
+        canBuy={canBuy}
+        close={close}
+      />
+    )
+  if (opened.kind === 'words')
+    return <WordsSide words={words} canManage={hands.canEdit && hands.canManage} close={close} />
   if (opened.kind === 'profile')
     return (
       <ProfileSide
@@ -409,19 +462,42 @@ function useView(board: Board, marks: ReadonlyMap<string, Mark>, firm: Company |
   }
 }
 
-function Brief({ canManage, canBuy, head, analyse, board, analysis, firm, asked, say }: View) {
+function Brief({
+  canManage,
+  canBuy,
+  head,
+  board,
+  analysis,
+  firm,
+  asked,
+  way,
+  left,
+  say,
+}: View & {
+  asked: 'proposal' | 'new' | undefined
+  // The pane somebody opened while nothing was known.
+  way: Way | undefined
+  left: () => void
+}) {
   const { t, site, go } = usePage()
   const { add, refresh, review } = useKnowledgeRoute()
   const { marks, act, fail, restore } = useDecisions(say)
   const { bulk, run: confirmAll, dismiss } = useBulk(canManage)
   // An address can ask for a proposal that is decided by now.
-  const { opened, open, set, root } = usePane(
-    asked ? { kind: 'proposal' } : undefined,
-    ({ kind }) => kind !== 'proposal' || !!firm?.proposal,
+  const start = (): Opened | undefined =>
+    asked === 'proposal'
+      ? { kind: 'proposal' }
+      : asked || way
+        ? { kind: 'add', way: way ?? 'address' }
+        : undefined
+  const { opened, open, set, root, isCurrent } = usePane(start(), ({ kind }) =>
+    kind === 'add' ? site.canStart : kind !== 'proposal' || !!firm?.proposal,
   )
   useEffect(() => {
-    if (asked) set({ kind: 'proposal' })
+    if (asked) set(start())
   }, [asked])
+  const words = useWords(firm?.profile?.id, say)
+  const bring = (way: Way) => open({ kind: 'add', way })
   const [adding, setAdding] = useState<StatementArea>()
   const [saving, setSaving] = useState(false)
   const { view, known, proposed, queue, confirmed, rejected, openCount, changed } = useView(
@@ -439,7 +515,7 @@ function Brief({ canManage, canBuy, head, analyse, board, analysis, firm, asked,
     dismiss()
   }, [finished])
   // A form has its buttons where the message stands.
-  const form = opened?.kind === 'profile' || opened?.kind === 'proposal'
+  const form = opened && ['profile', 'proposal', 'add'].includes(opened.kind)
   useEffect(() => {
     if (form) say(undefined)
   }, [form])
@@ -454,15 +530,18 @@ function Brief({ canManage, canBuy, head, analyse, board, analysis, firm, asked,
     proposal: proposalKey,
     list: undefined,
     profile: undefined,
+    words: undefined,
+    add: undefined,
     none: undefined,
   }[opened?.kind ?? 'none']
   function close() {
     open(undefined, active)
+    left()
     if (asked) go('/wissen', { site: site.workspaceId }, true)
   }
   // After a decision the pane goes back to where the statement was opened from.
   function leave(row: Row) {
-    if (opened?.kind !== 'statement' || keyOf(opened.row) !== keyOf(row)) return
+    if (!isCurrent() || opened?.kind !== 'statement' || keyOf(opened.row) !== keyOf(row)) return
     if (opened.list) set(opened.list)
     else close()
   }
@@ -511,15 +590,15 @@ function Brief({ canManage, canBuy, head, analyse, board, analysis, firm, asked,
     setSaving(true)
     add({ id: DocumentId.parse(crypto.randomUUID()), area, text })
       .then(refresh)
-      .then(() => setAdding(undefined))
+      .then(() => setAdding((now) => (now === area ? undefined : now)))
       .catch(fail)
       .finally(() => setSaving(false))
   }
   const walk = () => open({ kind: 'walk', later: [] })
   const working = bulk?.state === 'running'
   return (
-    <div className="stack kx" ref={root} data-side={opened ? '' : undefined}>
-      {head({ empty: false, busy })}
+    <div className="stack kx" ref={root} data-side={shapeOf(opened)}>
+      {head(() => bring('address'))}
       <Top
         firm={firm}
         known={known}
@@ -538,8 +617,7 @@ function Brief({ canManage, canBuy, head, analyse, board, analysis, firm, asked,
         <Strips
           run={run}
           stop={busy && run?.canCancel && <Stop run={run} fail={fail} say={say} />}
-          canBuy={canBuy}
-          analyse={analyse}
+          again={canBuy && canEdit ? () => bring('website') : undefined}
         />
         {bulk && !finished && (
           <BulkStrip
@@ -559,22 +637,36 @@ function Brief({ canManage, canBuy, head, analyse, board, analysis, firm, asked,
       <div className="kx-body">
         <div className="kx-grid">
           {areas.map((area) => (
-            <AreaPanel
-              key={area}
-              area={area}
-              board={view}
-              suggested={proposed.find((item) => item.id === area)}
-              hands={hands}
-              active={active}
-              adding={adding === area}
-              add={(on) => setAdding(on ? area : undefined)}
-              busy={saving}
-              save={save}
-              open={(row) => open({ kind: 'statement', row }, keyOf(row))}
-              propose={() => open({ kind: 'proposal' }, proposalKey + '-' + area)}
-              list={(state) => open({ kind: 'list', area, state, page: 1 })}
-              confirmAll={canEdit && !working ? confirmAll : undefined}
-            />
+            <Fragment key={area}>
+              <AreaPanel
+                area={area}
+                board={view}
+                suggested={proposed.find((item) => item.id === area)}
+                hands={hands}
+                active={active}
+                adding={adding === area}
+                add={(on) => setAdding(on ? area : undefined)}
+                busy={saving}
+                save={save}
+                open={(row) => open({ kind: 'statement', row }, keyOf(row))}
+                propose={() => open({ kind: 'proposal' }, proposalKey + '-' + area)}
+                list={(state) => open({ kind: 'list', area, state, page: 1 })}
+                confirmAll={canEdit && !working ? confirmAll : undefined}
+              />
+              {/* How the company sounds and which words it uses belong together. */}
+              {area === 'tone' && (
+                <WordsCard
+                  words={words}
+                  firm={firm}
+                  canEdit={canEdit}
+                  canManage={canEdit && canManage}
+                  active={active}
+                  all={() => open({ kind: 'words' })}
+                  profile={() => open({ kind: 'profile' })}
+                  propose={() => open({ kind: 'proposal' }, proposalKey + '-words')}
+                />
+              )}
+            </Fragment>
           ))}
         </div>
         {opened && (
@@ -588,6 +680,8 @@ function Brief({ canManage, canBuy, head, analyse, board, analysis, firm, asked,
             firm={firm}
             turn={turn}
             openCount={openCount}
+            words={words}
+            canBuy={canBuy}
             say={say}
           />
         )}

@@ -1,0 +1,45 @@
+.ma-card.ma-single > .site-setting-head {
+  border-bottom: 0;
+}
+.ma-card .site-setting-head p.ma-bad {
+  color: var(--viz-bad-text);
+}
+.ma-strip {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 13px var(--pad);
+  border-bottom: 1px solid var(--line);
+  background: var(--viz-warn-soft);
+}
+.ma-strip.bad {
+  background: var(--viz-bad-soft);
+}
+.ma-strip > svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  color: var(--viz-warn-text);
+}
+.ma-strip.bad > svg {
+  color: var(--viz-bad-text);
+}
+.ma-strip > span {
+  display: grid;
+  flex: 1;
+  gap: 1px;
+  min-width: 0;
+  font-size: 13px;
+}
+.ma-strip strong {
+  font-size: 14px;
+  font-weight: 580;
+}
+@container (max-width: 40rem) {
+  .ma-strip {
+    flex-wrap: wrap;
+  }
+  .ma-strip > span {
+    flex-basis: 220px;
+  }
+}

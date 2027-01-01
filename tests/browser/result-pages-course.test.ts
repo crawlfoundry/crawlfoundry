@@ -7,6 +7,7 @@ import type { Page } from 'playwright'
 import { product } from './product.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { resultPages } from './result-pages-fixture.ts'
+import { back } from './shell.ts'
 
 const shots = '.agent-work/staging/result-pages/'
 const shot = (page: Page, name: string, fullPage = true) =>
@@ -31,7 +32,7 @@ await test('result pages: the course of a phrase with a line for each website', 
   const main = page.getByRole('main')
   const list = main.locator('.srp-list')
   const panel = main.locator('.srp-course-panel')
-  const title = (phrase: string) => main.getByRole('heading', { name: phrase, level: 1 }).waitFor()
+  const title = (phrase: string) => page.getByRole('heading', { name: phrase, level: 1 }).waitFor()
   const place = '?kwMarket=DE&kwLanguage=de&kwDevice=desktop'
   await page.setViewportSize({ width: 1440, height: 940 })
 
@@ -44,7 +45,7 @@ await test('result pages: the course of a phrase with a line for each website', 
   await panel.locator('.ca-line').first().waitFor()
   const views = main.getByRole('navigation', { name: 'Ansichten der Phrase' })
   assert.equal(await views.getByRole('link', { name: 'Verlauf' }).getAttribute('aria-current'), 'page')
-  await main.getByRole('link', { name: 'Zurück zu den Treffern' }).click()
+  await back(page, 'Ergebnisseiten')
   await main.locator('.srp-page').getByRole('link', { name: 'Verlauf', exact: true }).click()
   await panel.locator('.ca-line').first().waitFor()
 

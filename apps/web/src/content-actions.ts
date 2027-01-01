@@ -28,9 +28,12 @@ export function useContentActions() {
   const api = useContentApi()
   const changed = useContentChanged()
   const command = useCommand('content')
+  const plan = (pageId: UrlId, care?: Opportunity['careAction']) =>
+    care ? api.careTask(pageId) : api.stepTask({ pageId })
   const told = (tasks: TaskCreated[]) => {
     const [first] = tasks
     if (!first) return
+    if (first.status === 'dismissed') return announce({ text: t('coTaskRemoved', { count: 1 }) })
     const alone = tasks.length === 1
     announce({
       text: alone
@@ -68,12 +71,12 @@ export function useContentActions() {
           const tasks: TaskCreated[] = []
           let skipped = 0
           for (const row of rows) {
-            if (!row.pageId || !row.next) {
+            if (!row.pageId || !plannable(row)) {
               skipped++
               continue
             }
             try {
-              tasks.push(await api.stepTask({ pageId: row.pageId }))
+              tasks.push(await plan(row.pageId, row.careAction))
             } catch (error) {
               if (error instanceof RequestError && error.code === 'conflict') skipped++
               else failed.push(row)
@@ -85,24 +88,25 @@ export function useContentActions() {
           done(failed)
           const created = tasks.filter((task) => task.status === 'created').length
           if (created === rows.length) return told(tasks)
+          const removed = tasks.filter((task) => task.status === 'dismissed').length
+          const existing = tasks.length - created - removed
+          const summary = t('coTaskSummary', { created, existing, skipped, failed: failed.length })
           announce({
-            text: t('coTaskSummary', {
-              created,
-              existing: tasks.length - created,
-              skipped,
-              failed: failed.length,
+            text: removed ? summary + ' ' + t('coTaskRemoved', { count: removed }) : summary,
+            ...(created + existing > 0 && {
+              act: { text: t('coShow'), run: () => openSite(site, '/action') },
             }),
-            ...(tasks.length && { act: { text: t('coShow'), run: () => openSite(site, '/action') } }),
           })
         },
       ),
-    plan: (pageId: UrlId) =>
+    plan: (pageId: UrlId, care?: Opportunity['careAction']) =>
       command.run(
-        () => api.stepTask({ pageId }),
+        () => plan(pageId, care),
         (task) => told([task]),
       ),
   }
 }
 export type ContentActions = ReturnType<typeof useContentActions>
 // A page has a task only while there is something to do on it.
-export const plannable = (row: Opportunity) => row.pageId !== null && row.next !== null
+export const plannable = (row: Opportunity) =>
+  row.pageId !== null && !row.left && (row.next !== null || !!row.careAction)

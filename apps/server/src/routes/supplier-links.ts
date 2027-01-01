@@ -10,8 +10,9 @@ import {
   LinkDataQuote,
   LinkDataQuoteRequest,
 } from '@crawlfoundry/contracts/data-suppliers'
-import { LinkData, LinkDataQuery } from '@crawlfoundry/contracts/link-report'
-import { Fault } from '@crawlfoundry/core'
+import { ExportFile } from '@crawlfoundry/contracts/exports'
+import { LinkData, LinkDataQuery, SuppliedFile } from '@crawlfoundry/contracts/link-report'
+import { exportService, exportSources, Fault } from '@crawlfoundry/core'
 import { linkDataService } from '@crawlfoundry/core/link-insights'
 import type { Services } from '../services.ts'
 import { input, respond, sessionOnly, type FailureStatus } from '../transport.ts'
@@ -57,6 +58,20 @@ export function supplierLinkRoutes({ db, actor }: Services) {
         const orders = await service.list(await session(c.req.raw), site(c.req.param('workspaceId')))
         return respond(c, LinkDataOrders, orders, 200)
       })
+      .post(
+        '/export',
+        validator('json', (raw) => input(SuppliedFile.required({ listId: true }), raw)),
+        async (c) => {
+          const user = await session(c.req.raw)
+          const id = site(c.req.param('workspaceId'))
+          const files = exportService(db, exportSources(db))
+          const file = await files.create(user, id, {
+            kind: 'backlinks.second_source',
+            filter: c.req.valid('json'),
+          })
+          return respond(c, ExportFile, file, 200)
+        },
+      )
       // Only names the query for the browser. It is read once the person is known.
       .get(
         '/data',

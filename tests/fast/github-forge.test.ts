@@ -114,6 +114,17 @@ function fixture(override: ResponseOverride = (_, x) => x, quarantine?: GithubQu
   }
   function response(url: URL, pathname: string, payload: unknown) {
     switch (pathname) {
+      case '/repos/demo/site':
+        return {
+          ...repository,
+          allow_merge_commit: true,
+          allow_squash_merge: true,
+          allow_rebase_merge: true,
+        }
+      case '/branches/main':
+        return { name: 'main', commit: { sha: base }, protected: false }
+      case '/rules/branches/main':
+        return []
       case '/user/installations':
         return { installations: [appInstallation] }
       case '/user/installations/23/repositories':
@@ -163,6 +174,9 @@ function fixture(override: ResponseOverride = (_, x) => x, quarantine?: GithubQu
           body,
           user: { id: 99 },
           merged: pullState === 'merged',
+          merged_by: pullState === 'merged' ? { id: 99 } : null,
+          mergeable: pullState === 'ready',
+          mergeable_state: pullState === 'ready' ? 'clean' : 'draft',
           draft: pullState === 'draft',
           state: pullState === 'merged' ? 'closed' : 'open',
           head: { repo: repository, ref: branch, sha: head },
@@ -170,6 +184,13 @@ function fixture(override: ResponseOverride = (_, x) => x, quarantine?: GithubQu
           merge_commit_sha: pullState === 'merged' ? merged : null,
         }
       case '/graphql':
+        if ((payload as { query: string }).query.startsWith('query ')) {
+          const ref = {
+            target: { oid: base },
+            branchProtectionRule: { requiresLinearHistory: true, lockBranch: false },
+          }
+          return { data: { repository: { databaseId: 45, ref } } }
+        }
         pullState = 'ready'
         return {}
       case '/pulls/42/merge':
@@ -194,15 +215,18 @@ function fixture(override: ResponseOverride = (_, x) => x, quarantine?: GithubQu
       calls.push(pathname)
       if (pathname.startsWith('/app/')) jwts.push(request.headers.get('authorization')?.slice(7) ?? '')
       const payload: unknown = request.body ? await request.json() : undefined
-      if (payload && !pathname.startsWith('/app/'))
+      const read = pathname === '/graphql' && (payload as { query: string }).query.startsWith('query ')
+      if (payload && !pathname.startsWith('/app/') && !read)
         writes.push({ path: pathname, method: request.method, body: payload })
       const answer = override(pathname, response(url, pathname, payload))
       return answer instanceof Response ? answer : Response.json(answer)
     },
   })
   async function proposal(): Promise<ApprovedChange> {
-    const { diffDigest } = await forge.inspectResult(connection, runId)
+    const { diffDigest, mergePolicy } = await forge.inspectResult(connection, runId)
+    assert.ok(mergePolicy === 'merge' || mergePolicy === 'squash' || mergePolicy === 'rebase')
     return {
+      mergeMethod: mergePolicy,
       base,
       head,
       runId,
@@ -333,6 +357,46 @@ await test('read-only sandbox source uses a frozen base before and after the rea
   await assert.rejects(moved.forge.readFiles(c, base, [path]))
 })
 
+await test('project hints stay inside the root and never give agents access to tooling', async () => {
+  const hint = async (paths: string[], manifest = '{}', mode = '100644') => {
+    const f = fixture((p, data) => {
+      if (p.endsWith(original))
+        return {
+          sha: original,
+          truncated: false,
+          tree: paths.map((path) => ({ path, mode, type: 'blob', size: manifest.length, sha: oldBlob })),
+        }
+      if (p.endsWith(oldBlob))
+        return {
+          sha: oldBlob,
+          size: manifest.length,
+          encoding: 'base64',
+          content: Buffer.from(manifest).toString('base64'),
+        }
+      return data
+    })
+    const found = await f.forge.detectProject!(connection)
+    assert.deepEqual(f.writes, [])
+    assert.ok(f.calls.filter((p) => p.startsWith('/git/blobs/')).length <= 1)
+    assert.deepEqual(f.grants[0], { repository_ids: [45], permissions: { contents: 'read' } })
+    return found
+  }
+  assert.deepEqual(await hint(['web/package.json'], '{"dependencies":{"next":"15"}}'), {
+    kind: 'Next.js',
+    file: 'web/package.json',
+  })
+  assert.deepEqual(await hint(['web/astro.config.mjs', 'web2/next.config.js']), {
+    kind: 'Astro',
+    file: 'web/astro.config.mjs',
+  })
+  assert.equal((await hint(['web/wp-blog-header.php']))?.kind, 'WordPress')
+  assert.equal((await hint(['web/index.html']))?.kind, 'HTML')
+  assert.equal(await hint(['web/next.config.js', 'web/nuxt.config.ts']), null)
+  assert.equal(await hint(['web/package.json'], 'x'.repeat(16_385)), null)
+  assert.equal(await hint(['web/index.html'], '{}', '120000'), null)
+  await assert.rejects(fixture().forge.readFiles(connection, base, ['web/package.json']))
+})
+
 await test('the complete patch excludes out-of-root, hidden, build, sensitive, binary, executable, symbolic and truncated input', async () => {
   for (const entry of [
     { path: 'web2/x.ts' },
@@ -413,6 +477,110 @@ await test('draft, ready and merge bind the reviewed SHA and mint narrow credent
       permissions: { [key]: 'write' },
     })),
   )
+})
+
+await test('project and branch select one method and a lost reply needs the exact rewritten tree and base', async () => {
+  for (const mode of ['squash', 'rebase', 'classic', 'rules']) {
+    let wrong = ''
+    const f = fixture((p, data) => {
+      if (p === '/repos/demo/site' && (mode === 'squash' || mode === 'rebase'))
+        return {
+          ...repository,
+          allow_merge_commit: false,
+          allow_squash_merge: mode === 'squash',
+          allow_rebase_merge: mode === 'rebase',
+        }
+      if (p === '/branches/main' && (mode === 'classic' || mode === 'rules'))
+        return Object.assign({}, data, { protected: true })
+      if (p === '/rules/branches/main' && mode === 'rules')
+        return [{ type: 'pull_request', parameters: { allowed_merge_methods: ['rebase'] } }]
+      if (p.endsWith('/merge')) throw new Error('lost')
+      if (p === '/pulls/42' && wrong === 'actor')
+        return Object.assign({}, data, { merged_by: { id: 98 } })
+      if (p === '/pulls/42' && wrong === 'open') return Object.assign({}, data, { state: 'open' })
+      if (p.endsWith(merged))
+        return {
+          sha: merged,
+          parents: [{ sha: wrong === 'base' ? other : base }],
+          tree: { sha: wrong === 'tree' ? other : changed },
+        }
+      return data
+    })
+    const approved = await f.draft()
+    const method = mode === 'classic' || mode === 'squash' ? 'squash' : 'rebase'
+    assert.equal(approved.mergeMethod, method)
+    const receipt = { status: 'applied', pullNumber: 42, mergeCommit: merged }
+    assert.deepEqual(await f.forge.applyApproved(connection, approved, allow), receipt)
+    assert.deepEqual(f.writes[2]?.body, { sha: head, merge_method: method })
+    assert.deepEqual(await f.forge.reconcile(connection, approved), receipt)
+    const foreign = { ...approved, runId: randomUUID() }
+    assert.equal((await f.forge.reconcile(connection, foreign)).status, 'acceptance_unknown')
+    for (wrong of ['tree', 'base', 'open', 'actor']) {
+      assert.equal((await f.forge.reconcile(connection, approved)).status, 'acceptance_unknown')
+      const read = () => f.forge.readPull(connection, runId, 42)
+      if (wrong === 'actor') assert.equal((await read())?.mergeCommit, merged)
+      else await assert.rejects(read())
+    }
+    assert.equal(f.writes.length, 3)
+  }
+})
+
+await test('missing rights, no method, merge queues and new protection stop the write', async () => {
+  for (const reason of ['read', 'none', 'queue', 'blocked', 'changed']) {
+    let ready = false
+    const f = fixture((p, data) => {
+      if (p === '/graphql' && !(data as { data?: unknown }).data) ready = true
+      if (p === '/branches/main' && (reason === 'queue' || reason === 'read'))
+        return Object.assign({}, data, { protected: true })
+      if (p === '/rules/branches/main')
+        return reason === 'read' ? new Response('{}', { status: 403 }) : [{ type: 'merge_queue' }]
+      if (p === '/repos/demo/site' && (reason === 'none' || (ready && reason === 'changed')))
+        return {
+          ...repository,
+          allow_merge_commit: false,
+          allow_squash_merge: ready,
+          allow_rebase_merge: false,
+        }
+      if (p === '/pulls/42' && ready && reason === 'blocked')
+        return Object.assign({}, data, { mergeable_state: 'blocked' })
+      return data
+    })
+    if (reason === 'changed' || reason === 'blocked') {
+      const result = await f.forge.applyApproved(connection, await f.draft(), allow)
+      assert.equal(result.reason, 'merge_restricted')
+      assert.deepEqual(
+        f.writes.map((w) => w.path),
+        ['/pulls', '/graphql'],
+      )
+    } else {
+      const result = await f.forge.inspectResult(connection, runId)
+      assert.equal(result.mergePolicy, reason === 'read' ? 'merge_unreadable' : 'merge_restricted')
+      assert.equal(f.writes.length, 0)
+    }
+  }
+})
+
+await test('branch rules change or become unreadable after the draft is marked ready', async () => {
+  for (const reason of ['merge_restricted', 'merge_unreadable']) {
+    let ready = false
+    const f = fixture((p, data) => {
+      if (p === '/branches/main') return Object.assign({}, data, { protected: true })
+      if (p === '/graphql' && !(data as { data?: unknown }).data) ready = true
+      if (ready && p === '/rules/branches/main')
+        return reason === 'merge_unreadable'
+          ? new Response('{}', { status: 403 })
+          : [{ type: 'pull_request', parameters: { allowed_merge_methods: ['rebase'] } }]
+      return data
+    })
+    const approved = await f.draft()
+    assert.equal(approved.mergeMethod, 'squash')
+    const result = await f.forge.applyApproved(connection, approved, allow)
+    assert.deepEqual([result.status, result.reason], ['blocked', reason])
+    assert.deepEqual(
+      f.writes.map((w) => w.path),
+      ['/pulls', '/graphql'],
+    )
+  }
 })
 
 await test('expiry, digest mismatch, read-only scope and revoked authorization block every write', async () => {
@@ -545,8 +713,8 @@ await test('the title of a pull request names kind and number, never text of the
   }
   const change = await fixture().proposal()
   for (const topic of [
-    { language: 'de', kind: 'Kunde Meier', count: 1 },
-    { language: 'de', kind: 'titles', count: 1, text: 'Kunde Meier' },
+    { language: 'de', kind: 'kunde.example', count: 1 },
+    { language: 'de', kind: 'titles', count: 1, text: 'kunde.example' },
   ])
     assert.equal(GithubChange.strict().safeParse({ ...change, topic }).success, false)
 })
@@ -592,6 +760,9 @@ const source = { key: quarantineKey, read: () => Promise.resolve(sealed) }
 async function reviewed(f: ReturnType<typeof fixture>): Promise<ApprovedChange> {
   const result = await f.forge.inspectResult(connection, runId, proposal)
   assert.equal(result.quarantined, true)
+  assert.equal(result.mergePolicy, 'merge')
+  assert.deepEqual(result.before, [{ ...replacement, content: 'old' }])
+  assert.deepEqual(result.files, [replacement])
   assert.equal(result.head, head)
   assert.equal(result.base, base)
   assert.equal(result.pullNumber, null)
@@ -602,6 +773,7 @@ async function reviewed(f: ReturnType<typeof fixture>): Promise<ApprovedChange> 
     runId,
     proposal,
     quarantined: true,
+    mergeMethod: result.mergePolicy,
     diffDigest: result.diffDigest,
     operationKey: randomUUID(),
     expiresAt: now + 60_000,
@@ -641,6 +813,8 @@ await test('quarantine freezes one Git-compatible child commit locally and creat
   )
   const remote = await f.forge.inspectResult(connection, runId, proposal)
   assert.equal(remote.diffDigest, change.diffDigest)
+  assert.deepEqual(remote.before, [{ ...replacement, content: 'old' }])
+  assert.deepEqual(remote.files, [replacement])
   assert.equal(remote.pullStatus, 'draft')
   assert.equal(remote.quarantined, undefined)
   assert.equal((await f.forge.applyApproved(connection, change, allow)).status, 'applied')

@@ -1,8 +1,9 @@
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import type { ConnectResult, SourceFailure, SourceState } from '@crawlfoundry/contracts/sources'
+import type { ConnectResult, Login, SourceFailure, SourceState } from '@crawlfoundry/contracts/sources'
 import {
   settings,
   sources,
+  type daily,
   type Database,
   type Principal,
   type Scope,
@@ -13,6 +14,16 @@ import { Fault } from './access.ts'
 import { ProviderError } from './fault.ts'
 import { moduleCommand } from './modules.ts'
 import type { SourceRuntime } from './sources.ts'
+
+export type SourceIdentity = Pick<Scope, 'org' | 'site' | 'customer' | 'domain' | 'actor'>
+// Work without a session: the ticket carries the sealed Google account.
+export type BackgroundTicket = Pick<daily.Ticket, 'provider' | 'identity' | 'google'>
+export type SourceRead = Pick<daily.Ticket, 'target' | 'searchAiDays'> & {
+  identity: SourceIdentity
+  token?: string
+  connected?: string
+  login: Login | { provider: 'tracking' }
+}
 
 export function problem(error: unknown): SourceFailure {
   if (error instanceof ProviderError) return error.issue

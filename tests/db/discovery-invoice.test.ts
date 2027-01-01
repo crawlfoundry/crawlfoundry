@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import type { ProviderReceipt } from '@crawlfoundry/contracts/provider-settings'
 import { cancelOrder } from '@crawlfoundry/core'
 import { compareInvoice, Invoice } from '@crawlfoundry/core/invoice'
+import { operatorBoardService } from '@crawlfoundry/core/operator-board'
 import { keywordDiscovery as store } from '@crawlfoundry/database'
 import { maintain } from '@crawlfoundry/database/operator'
 import { setup, type TestSystem } from '../setup.ts'
@@ -296,6 +297,18 @@ for (const legacy of [false, true])
     await t.admin.query('UPDATE data.discovery_task SET finished_at=finished_at-7200000 WHERE id=$1', [
       id,
     ])
+    await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+    const board = operatorBoardService(t.app)
+    const pending = async () => {
+      const team = await board.organization(owner, t.fixture.org)
+      const figures = await board.figures(owner, { from: 0, until: 1 })
+      assert.deepEqual(
+        team.runs.filter((r) => r.id === id).map((r) => r.state),
+        ['unresolved'],
+      )
+      assert.equal(figures.products.find((p) => p.product === 'discovery')?.openCount, 1)
+    }
+    await pending()
     const before = await bill.check([], '0')
     assert.deepEqual(
       before.findings.map((f) => f.issue),
@@ -315,6 +328,7 @@ for (const legacy of [false, true])
     assert.deepEqual(await bill.check([], '0'), before)
     await eraseTrash(t, w.worker)
     assert.deepEqual(await bill.check([], '0'), before)
+    await pending()
     const status = await maintain(t.urls.migrate, t.epoch, { action: 'status' })
     assert.ok('discoveryAlerts' in status)
     assert.deepEqual(

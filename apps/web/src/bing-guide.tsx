@@ -206,91 +206,90 @@ function Steps({
   }
   const reading = busy || connection?.loading === true
   return (
-    <>
-      <Guide
-        tone="website"
-        name={name}
-        steps={() => [{ id: 'login', label: t('gsStepSign'), done: !!found && !back, pages: [page] }]}
-        // Back from the sign-in, the window first says what it brought.
-        settled={!!connection && answer?.bing !== 'connected'}
-        end={{
-          title: t('gsLinked', words),
-          why: t(connection?.fetchedAt ? 'gsBingBeside' : 'gsBingSoon'),
-          picture: <LinkPicture icon="globe" state="ok" />,
-          body: (
-            <GuideRecap
-              facts={[
-                { id: 'site', label: 'Website', value: connection?.address ?? site.domain },
-                { id: 'login', label: t('gsStepSign'), value: t('gsStored') },
-              ]}
-            />
-          ),
-          left: <GuideQuiet label={t('payFinish')} run={() => close(true)} />,
-          main: {
-            label: t('gsShowNumbers'),
-            primary: true,
-            run: () => {
-              close(true)
-              openSite(site, '/uebersicht', { tab: 'google' })
-            },
+    <Guide
+      tone="website"
+      name={name}
+      steps={() => [{ id: 'login', label: t('gsStepSign'), done: !!found && !back, pages: [page] }]}
+      // Back from the sign-in, the window first says what it brought.
+      settled={!!connection && answer?.bing !== 'connected'}
+      end={{
+        title: t('gsLinked', words),
+        why: t(connection?.fetchedAt ? 'gsBingBeside' : 'gsBingSoon'),
+        picture: <LinkPicture icon="globe" state="ok" />,
+        body: (
+          <GuideRecap
+            facts={[
+              { id: 'site', label: 'Website', value: connection?.address ?? site.domain },
+              { id: 'login', label: t('gsStepSign'), value: t('gsStored') },
+            ]}
+          />
+        ),
+        left: <GuideQuiet label={t('payFinish')} run={() => close(true)} />,
+        main: {
+          label: t('gsShowNumbers'),
+          primary: true,
+          run: () => {
+            close(true)
+            openSite(site, '/uebersicht', { tab: 'google' })
           },
-        }}
-        overview={(change) => {
-          const line = back ?? looked ?? (trouble && { state: 'bad' as const, say: t(trouble, words) })
-          const again = {
-            label: t(trouble ? 'gdCheckAgain' : 'gsCheckNow'),
-            run: check,
-            busy: reading,
-            // Only whoever may use the stored sign-in can read with it.
-            disabled: connection?.usable === false,
-          }
-          const anew = { label: t('gsSignAgain'), run: sign, busy: pending || away, disabled: reading }
-          return {
-            title: t(trouble ? 'gsBroken' : 'gsLinked', words),
-            why: t(trouble ? 'gsDataStays' : 'gsDaily'),
-            picture: <LinkPicture icon="globe" state={trouble ? 'late' : 'ok'} />,
-            body: (
-              <>
-                <GuideFacts
-                  facts={[
-                    { id: 'site', label: 'Website', value: connection?.address ?? site.domain },
-                    {
-                      id: 'numbers',
-                      label: t('gsLastNumbers'),
-                      value: connection?.fetchedAt
-                        ? displayDate(connection.fetchedAt, locale)
-                        : t('gsNoNumbers'),
-                      ...(trouble && { state: 'late' as const }),
-                    },
-                    {
-                      id: 'login',
-                      label: t('gsStepSign'),
-                      value: t(expired ? 'gsNotValid' : 'gsStored'),
-                      ...(trouble
-                        ? { state: 'late' as const }
-                        : {
-                            action: <Change label={t('gsStepSign')} run={() => change('login')} />,
-                          }),
-                    },
-                  ]}
-                />
-                {(reading || line) && (
-                  <GuideResult state={reading ? 'busy' : (line?.state ?? 'open')}>
-                    {reading ? t('gdAsking', { name }) : line?.say}
-                  </GuideResult>
-                )}
-              </>
-            ),
-            left: <GuideQuiet label={t('gsDrop')} run={() => remove(true)} />,
-            ...(!trouble
-              ? { main: again }
-              : expired
-                ? { back: again, main: { ...anew, primary: true } }
-                : { back: anew, main: { ...again, primary: true } }),
-          }
-        }}
-        close={() => close(false)}
-      />
+        },
+      }}
+      overview={(change) => {
+        const line = back ?? looked ?? (trouble && { state: 'bad' as const, say: t(trouble, words) })
+        const again = {
+          label: t(trouble ? 'gdCheckAgain' : 'gsCheckNow'),
+          run: check,
+          busy: reading,
+          // Only whoever may use the stored sign-in can read with it.
+          disabled: connection?.usable === false,
+        }
+        const anew = { label: t('gsSignAgain'), run: sign, busy: pending || away, disabled: reading }
+        return {
+          title: t(trouble ? 'gsBroken' : 'gsLinked', words),
+          why: t(trouble ? 'gsDataStays' : 'gsDaily'),
+          picture: <LinkPicture icon="globe" state={trouble ? 'late' : 'ok'} />,
+          body: (
+            <>
+              <GuideFacts
+                facts={[
+                  { id: 'site', label: 'Website', value: connection?.address ?? site.domain },
+                  {
+                    id: 'numbers',
+                    label: t('gsLastNumbers'),
+                    value: connection?.fetchedAt
+                      ? displayDate(connection.fetchedAt, locale)
+                      : t('gsNoNumbers'),
+                    ...(trouble && { state: 'late' as const }),
+                  },
+                  {
+                    id: 'login',
+                    label: t('gsStepSign'),
+                    value: t(expired ? 'gsNotValid' : 'gsStored'),
+                    ...(trouble
+                      ? { state: 'late' as const }
+                      : {
+                          action: <Change label={t('gsStepSign')} run={() => change('login')} />,
+                        }),
+                  },
+                ]}
+              />
+              {(reading || line) && (
+                <GuideResult state={reading ? 'busy' : (line?.state ?? 'open')}>
+                  {reading ? t('gdAsking', { name }) : line?.say}
+                </GuideResult>
+              )}
+            </>
+          ),
+          left: <GuideQuiet label={t('gsDrop')} run={() => remove(true)} />,
+          ...(!trouble
+            ? { main: again }
+            : expired
+              ? { back: again, main: { ...anew, primary: true } }
+              : { back: anew, main: { ...again, primary: true } }),
+        }
+      }}
+      close={() => close(false)}
+    >
       {removing && (
         <RemovalDialog
           title={t('scDrop')}
@@ -303,6 +302,6 @@ function Steps({
           close={() => remove(false)}
         />
       )}
-    </>
+    </Guide>
   )
 }

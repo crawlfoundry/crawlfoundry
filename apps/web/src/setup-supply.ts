@@ -2,7 +2,6 @@ import type { SetupSources } from '@crawlfoundry/contracts/provider-settings'
 import type { ConnectView } from '@crawlfoundry/contracts/connect-installation'
 import { supplierNames, type DataSupplier } from '@crawlfoundry/contracts/data-suppliers'
 import type { SetupProgress } from '@crawlfoundry/contracts/session'
-import type { SignupRequests } from '@crawlfoundry/contracts/signup'
 import type { Feature } from '@crawlfoundry/contracts/modules'
 import type { SymbolName } from '@crawlfoundry/ui'
 import type { z } from 'zod'
@@ -42,33 +41,41 @@ const connectParts: readonly ConnectPart[] = ['seo', 'answers', 'texts', 'agents
 // What somebody chose on the page and the server does not know yet.
 export type Wish = { own?: boolean | undefined; ways?: Partial<Record<SourcePart, Way>> | undefined }
 export type Supply = ReturnType<typeof supplyOf>
+export function offersPart(offer: readonly ConnectPart[], part: SourcePart) {
+  return offer.includes(part === 'ai' ? 'answers' : part)
+}
 export function supplyOf(sources: Sources, view: ConnectView | undefined, wish: Wish = {}) {
   // Only what the server offers ever shows, also before anything is connected.
   const offer = connectParts.filter((part) => sources.available && sources.offers[part])
   const link = liveOf(view)
-  const linked = !!link && offer.length > 0
+  // Pairing is free. Signed product offers only arrive after pairing.
+  const linked = !!link && sources.available
   const chosen = view?.sources
   const { uses } = sources
-  const mixed = linked && (chosen?.data.source === 'own_key' || chosen?.answers.source === 'own_key')
+  const mixed =
+    linked &&
+    ((offer.includes('seo') && chosen?.data.source === 'own_key') ||
+      (offer.includes('answers') && chosen?.answers.source === 'own_key'))
   const already = !linked && (uses.seo === 'own' || uses.answers === 'own')
-  // Connect is chosen until somebody prefers own accesses or has them.
-  const open = !offer.length || mixed || (wish.own ?? already)
+  // A cancelled switch leaves the actual sources in place.
+  const open = !sources.available || mixed || (wish.own ?? already)
   const wayOf = (part: SourcePart): Way => {
-    if (!offer.length || (part === 'mail' && !offer.includes('mail'))) return 'own'
-    if (!open) return 'connect'
+    if (!offersPart(offer, part)) return 'own'
+    // A stored mail server takes over from Connect, also beside the one card for everything.
+    if (!open) return part === 'mail' && uses.mail === 'own' ? 'own' : 'connect'
     if (part === 'mail')
-      return linked && uses.mail === 'connect' ? 'connect' : (wish.ways?.mail ?? 'own')
+      return wish.ways?.mail ?? (linked && uses.mail === 'connect' ? 'connect' : 'own')
     if (linked)
       return chosen?.[part === 'seo' ? 'data' : 'answers'].source === 'connect' ? 'connect' : 'own'
     return wish.ways?.[part] ?? 'own'
   }
   const ways = { seo: wayOf('seo'), ai: wayOf('ai'), mail: wayOf('mail') }
   // The link counts from the moment it is confirmed, also while its balance is still empty.
-  const connected = link?.state === 'active'
+  const connected = linked && link.state === 'active'
   const readyOf = (part: SourcePart) =>
-    ways[part] === 'connect' ? connected : uses[part === 'ai' ? 'answers' : part] === 'own'
-  // Emails belong to this page only where they are chosen here.
-  const parts = sourceParts.filter((part) => part !== 'mail' || open || offer.includes('mail'))
+    ways[part] === 'connect'
+      ? connected && offersPart(offer, part)
+      : uses[part === 'ai' ? 'answers' : part] === 'own'
   return {
     offer,
     linked,
@@ -76,30 +83,14 @@ export function supplyOf(sources: Sources, view: ConnectView | undefined, wish: 
     open,
     ways,
     ready: { seo: readyOf('seo'), ai: readyOf('ai'), mail: readyOf('mail') },
-    parts,
-    all: !open || parts.every((part) => ways[part] === 'connect'),
+    parts: sourceParts,
+    // One line for everything, unless the own mail server sends.
+    all: (!open && uses.mail !== 'own') || sourceParts.every((part) => ways[part] === 'connect'),
   }
 }
-// The name says what the page decides: emails only where they are chosen here.
-export const sourcesName = ({ parts }: Supply) => (parts.includes('mail') ? 'fsSources' : 'fsSourcesFew')
 export const configured = ({ providers }: Sources, ...wanted: Provider[]) =>
   providers.some((entry) => entry.configured && wanted.includes(entry.provider))
 
-export type MailRole = 'own' | 'codes' | 'extra'
-// The own mail server stands in one place only: on the page of the sources with own accesses,
-// otherwise among the connections. own: Connect sends nothing. codes: new accounts wait for their
-// code. extra: invitations and passwords also work as a link.
-export const mailRole = (
-  { open, ways, offer }: Supply,
-  registration: SignupRequests['way'] | undefined,
-): MailRole | undefined =>
-  open && ways.mail === 'own'
-    ? undefined
-    : !offer.includes('mail')
-      ? 'own'
-      : registration === 'code'
-        ? 'codes'
-        : 'extra'
 // Agents and texts need a key of their own while Connect only answers questions.
 export const wantsModels = (supply: Supply, modules: readonly Feature[]) =>
   supply.ways.ai === 'connect' &&

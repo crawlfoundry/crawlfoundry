@@ -48,7 +48,7 @@ export function TrendPurchase({
       close={close}
       bought={bought}
     >
-      <p className="tr-chosen">
+      <p className="tr-chosen" title={names}>
         <bdi>{t('trChosen', { count: phrases.length, names })}</bdi>
       </p>
       {place ? (

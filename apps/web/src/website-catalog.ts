@@ -14,6 +14,7 @@ import { auditCrawlMessages } from './audit-crawl-messages.ts'
 import { auditCheckMessages } from './audit-check-messages.ts'
 import { auditDeviceMessages } from './audit-device-messages.ts'
 import { auditProofMessages } from './audit-proof-messages.ts'
+import { auditFindingMessages } from './audit-finding-messages.ts'
 import { firstAuditMessages } from './first-audit-messages.ts'
 import { domainInputMessages } from './domain-input-messages.ts'
 import { targetMessages } from './target-messages.ts'
@@ -22,16 +23,20 @@ import { keywordOrderMessages } from './keyword-orders-messages.ts'
 import { keywordLibraryMessages } from './keyword-library-messages.ts'
 import { keywordResearchMessages } from './keyword-research-messages.ts'
 import { keywordDiscoveryMessages } from './keyword-discovery-messages.ts'
+import { keywordTopicMessages } from './keyword-topics-messages.ts'
 import { googleMessages } from './google-messages.ts'
 import { siteGuideMessages } from './site-guide-messages.ts'
 import { googleIndexMessages } from './google-index-messages.ts'
 import { indexMonitorMessages } from './index-monitor-messages.ts'
 import { domainsMessages } from './domains-messages.ts'
+import { competitorStudyMessages } from './competitor-study-messages.ts'
 import { competitorsMessages } from './competitors-messages.ts'
+import { competitorsWordsMessages } from './competitors-words-messages.ts'
 import { contentMessages } from './content-messages.ts'
 import { contentPageMessages } from './content-page-messages.ts'
 import { contentWorkMessages } from './content-work-messages.ts'
 import { backlinksMessages } from './backlinks-messages.ts'
+import { contentComparisonMessages } from './content-comparison-messages.ts'
 import { knowledgeBriefMessages } from './knowledge-brief-messages.ts'
 import { backlinksWords } from './backlinks-words.ts'
 import { knowledgeMessages } from './knowledge-messages.ts'
@@ -40,11 +45,17 @@ import { behaviorMessages } from './behavior-messages.ts'
 import { brandCheckMessages } from './brand-check-messages.ts'
 import { checksMessages } from './checks-messages.ts'
 import { toolsMessages } from './tools-messages.ts'
+import { ownModelMessages } from './own-models-messages.ts'
 import { visibilityAreaMessages } from './visibility-area-messages.ts'
+import { visibilityFindMessages } from './visibility-find-messages.ts'
 import { visibilityMessages } from './visibility-messages.ts'
 import { visibilityTopicMessages } from './visibility-topics-messages.ts'
 import { visibilityScheduleMessages } from './visibility-schedule-messages.ts'
 import { analyticsMessages } from './analytics-messages.ts'
+import { searchFieldMessages } from './search-field-messages.ts'
+import { sideDockMessages } from './side-dock-messages.ts'
+import { aiConnectMessages } from './ai-connect-messages.ts'
+import { chatMessages } from './chat-messages.ts'
 import { searchPerformanceMessages } from './search-performance-messages.ts'
 import { visitorVitalsMessages } from './visitor-vitals-messages.ts'
 import { marketMessages } from './market-messages.ts'
@@ -90,6 +101,7 @@ export const websiteCatalog = {
   ...auditCheckMessages,
   ...auditDeviceMessages,
   ...auditProofMessages,
+  ...auditFindingMessages,
   ...firstAuditMessages,
   ...domainInputMessages,
   ...targetMessages,
@@ -98,29 +110,39 @@ export const websiteCatalog = {
   ...keywordLibraryMessages,
   ...keywordResearchMessages,
   ...keywordDiscoveryMessages,
+  ...keywordTopicMessages,
   ...googleMessages,
   ...siteGuideMessages,
   ...googleIndexMessages,
   ...indexMonitorMessages,
   ...domainsMessages,
   ...competitorsMessages,
+  ...competitorStudyMessages,
+  ...competitorsWordsMessages,
   ...contentMessages,
   ...contentWorkMessages,
   ...contentPageMessages,
   ...backlinksMessages,
   ...backlinksWords,
   ...knowledgeMessages,
+  ...contentComparisonMessages,
   ...knowledgeBriefMessages,
   ...reportsMessages,
   ...behaviorMessages,
   ...brandCheckMessages,
   ...checksMessages,
   ...toolsMessages,
+  ...ownModelMessages,
   ...visibilityMessages,
   ...visibilityAreaMessages,
+  ...visibilityFindMessages,
   ...visibilityTopicMessages,
   ...visibilityScheduleMessages,
   ...analyticsMessages,
+  ...searchFieldMessages,
+  ...sideDockMessages,
+  ...aiConnectMessages,
+  ...chatMessages,
   ...searchPerformanceMessages,
   ...visitorVitalsMessages,
   ...marketMessages,

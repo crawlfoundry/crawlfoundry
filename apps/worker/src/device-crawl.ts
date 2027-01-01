@@ -23,7 +23,8 @@ import {
   type Fetched,
 } from '@crawlfoundry/contracts/fetch'
 import {
-  analyze,
+  comparisonView,
+  PageBudgetExceeded,
   check,
   compareDevices,
   deviceRules,
@@ -59,8 +60,6 @@ export type DeviceCrawlOptions = {
 }
 type Result = {
   facts: DeviceFacts
-  meta?: ReturnType<typeof compareDevices>['meta']
-  added: string[]
   differs: boolean
 }
 
@@ -103,10 +102,13 @@ export function deviceCrawl(options: DeviceCrawlOptions) {
 
   const view = (reply: Page): DeviceView => {
     if (reply.status !== 200 || !reply.html) return { status: reply.status }
-    const parsed = analyze(reply.html, origin, reply.path, reply.robots, options.scope)
     return {
       status: 200,
-      view: { facts: parsed.facts, links: parsed.links.map((link) => link.path) },
+      view: comparisonView(reply.html, origin, reply.path, {
+        robots: reply.robots,
+        scope: options.scope,
+        headLinks: reply.headLinks,
+      }),
     }
   }
   // The desktop version of one path through the same gateway. A throttled host is asked
@@ -141,7 +143,7 @@ export function deviceCrawl(options: DeviceCrawlOptions) {
   }
   const failure = (reply: Extract<Fetched, { ok: false }>): DeviceFacts['failure'] =>
     reply.reason === 'redirect' ||
-    reply.reason === 'robots' ||
+    (reply.reason === 'robots' && !reply.unreadable) ||
     reply.reason === 'oversize' ||
     reply.reason === 'unsupported'
       ? reply.reason
@@ -150,21 +152,32 @@ export function deviceCrawl(options: DeviceCrawlOptions) {
     const other = await desktop(mobile.path)
     if (!other) return planner.cancel(mobile.path)
     if (!other.ok) {
-      results.set(mobile.path, { facts: { why, failure: failure(other) }, added: [], differs: false })
+      results.set(mobile.path, { facts: { why, failure: failure(other) }, differs: false })
       return planner.record(mobile.path, { failed: true, reasons: [] })
     }
     // The desktop request moved to another page of the site: the versions differ in
     // their address, the content is not comparable.
     if (other.path !== mobile.path) {
-      results.set(mobile.path, { facts: { why, failure: 'redirect' }, added: [], differs: true })
+      results.set(mobile.path, { facts: { why, failure: 'redirect' }, differs: true })
       return planner.record(mobile.path, { failed: false, reasons: ['status' as RenderReason] })
     }
-    const delta = compareDevices(view(mobile), view(other))
+    const first = view(mobile)
+    const second = view(other)
+    if (!first.view || (second.status === 200 && !second.view)) {
+      results.set(mobile.path, { facts: { why, failure: 'unsupported' }, differs: false })
+      return planner.record(mobile.path, { failed: true, reasons: [] })
+    }
+    const delta = compareDevices(first, second)
+    const facts = { why, ...delta.facts }
+    const { gained, lost } = deviceRules(first.view.facts, facts, check, delta.meta)
     const added = delta.added.filter((path) => ProofPath.safeParse(path).success)
     results.set(mobile.path, {
-      facts: { why, ...delta.facts, ...(added.length && { addedPaths: added.slice(0, 4) }) },
-      added: delta.added,
-      meta: delta.meta,
+      facts: {
+        ...facts,
+        ...(added.length && { addedPaths: added.slice(0, 4) }),
+        ...(gained.length && { gained }),
+        ...(lost.length && { lost }),
+      },
       differs: delta.reasons.length > 0,
     })
     // The planner keeps the reasons per template. Device reasons share its vocabulary
@@ -179,9 +192,10 @@ export function deviceCrawl(options: DeviceCrawlOptions) {
       try {
         if (stop) return planner.cancel(mobile.path)
         await compare(mobile, why)
-      } catch {
+      } catch (error) {
         // An unparsable page fails its own comparison, never the crawl.
-        results.set(mobile.path, { facts: { why, failure: 'unsupported' }, added: [], differs: false })
+        const failure = error instanceof PageBudgetExceeded ? 'oversize' : 'unsupported'
+        results.set(mobile.path, { facts: { why, failure }, differs: false })
         planner.record(mobile.path, { failed: true, reasons: [] })
       } finally {
         active--
@@ -242,12 +256,18 @@ export function deviceCrawl(options: DeviceCrawlOptions) {
     if (job.resource || job.device || job.origin !== origin || stop) return reply
     // A mobile request redirected to another host: the site keeps a separate mobile
     // address. The page is crawled in its desktop version and judged for its annotation.
-    if (!reply.ok && reply.reason === 'redirect') {
+    if (!reply.ok && reply.reason === 'redirect' && reply.redirectCause === 'away' && reply.targetHash) {
       const other = await desktop(job.path)
-      if (other?.ok && other.status === 200 && other.html && !results.has(other.path)) {
+      if (
+        other?.ok &&
+        other.status === 200 &&
+        other.path === job.path &&
+        other.html &&
+        !results.has(other.path)
+      ) {
         separate++
-        results.set(other.path, { facts: { why: 'separate' }, added: [], differs: true })
-        return other
+        results.set(other.path, { facts: { why: 'separate' }, differs: true })
+        return { ...other, mobileTarget: reply.targetHash }
       }
       return reply
     }
@@ -327,29 +347,18 @@ export function deviceCrawl(options: DeviceCrawlOptions) {
     const pages = details.pages.map((record) => {
       const result = record.host ? undefined : results.get(record.path)
       if (!record.facts || !result) return record
-      const base = { ...record.facts, device: result.facts }
-      const { gained, lost } = result.facts.failure
-        ? { gained: [], lost: [] }
-        : deviceRules(base, result.facts, (facts) => check(facts, version), result.meta)
-      // A value outside the contract drops the comparison of this page, never the run.
-      const device = DeviceFacts.safeParse({
-        ...result.facts,
-        ...(gained.length && { gained }),
-        ...(lost.length && { lost }),
-      })
+      const device = DeviceFacts.safeParse(result.facts)
       if (!device.success) return record
       const facts = { ...record.facts, device: device.data }
       const issues = check(facts, version)
       const mobile = issues.map((issue) => issue.rule)
       const desktop = new Set(mobile)
-      for (const rule of lost) desktop.delete(rule)
-      for (const rule of gained) desktop.add(rule)
+      for (const rule of device.data.lost ?? []) desktop.delete(rule)
+      for (const rule of device.data.gained ?? []) desktop.add(rule)
       const error = (rules: Iterable<Rule>) => [...rules].some((rule) => ruleLevel(rule) === 'error')
       shift.errors += Number(error(desktop)) - Number(error(mobile))
       shift.affected += Number(desktop.size > 0) - Number(mobile.length > 0)
-      if (device.data.status !== undefined && device.data.status !== 200)
-        shift.noindex -= Number(!!record.facts.noindex)
-      else if (device.data.noindex !== undefined)
+      if (device.data.noindex !== undefined)
         shift.noindex += Number(device.data.noindex) - Number(!!record.facts.noindex)
       if (device.data.status !== undefined)
         shift.broken += Number(device.data.status !== 200) - Number(record.status !== 200)

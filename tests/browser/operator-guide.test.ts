@@ -46,7 +46,7 @@ await test('email goes from the server to a test email, and a wrong entry names 
   const { page, site, admin, main } = p
   const guide = guided(page, 'mail')
   await page.goto(site.origin + '/admin/providers')
-  await main.getByRole('button', { name: 'Einrichten: E-Mail-Versand' }).click()
+  await main.getByRole('button', { name: 'Einrichten: Eigener Mailserver' }).click()
   await guide.title('Mailserver eintragen')
   await guide.looks('server')
   await guide.field('host').fill('kein server')
@@ -112,7 +112,7 @@ await test('email goes from the server to a test email, and a wrong entry names 
   await guide.window.waitFor({ state: 'hidden' })
 
   // The same window is the overview. The old server counts until the new one answered.
-  await main.getByText('smtp.garten.example', { exact: true }).waitFor()
+  await main.getByText('berichte@garten.example verschickt alles.', { exact: true }).waitFor()
   await page.goto(site.origin + '/admin/providers/mail')
   await guide.title('E-Mail-Versand ist verbunden')
   await guide.looks('laeuft')
@@ -121,7 +121,8 @@ await test('email goes from the server to a test email, and a wrong entry names 
   await page.route('**/api/v1/operator/mail', async (route) => {
     const response = await route.fetch()
     const settings = (await response.json()) as MailSettings
-    const none = { configured: false, host: null, username: null, sender: null, test: null }
+    const kinds = settings.kinds.map((row) => ({ ...row, way: 'connect', reason: undefined }))
+    const none = { configured: false, host: null, username: null, sender: null, test: null, kinds }
     await route.fulfill({ response, json: { ...settings, ...(!own && none), connect: true } })
   })
   await page.reload()
@@ -135,7 +136,7 @@ await test('email goes from the server to a test email, and a wrong entry names 
   })
   await page.reload()
   await guide.title('Mailserver eintragen')
-  await guide.window.getByText('Connect schickt nur Hinweise an das zahlende Konto.').waitFor()
+  await guide.window.getByText('Connect verschickt schon für dich.').waitFor()
   await guide.looks('ueber-connect')
   await page.unrouteAll({ behavior: 'wait' })
   await page.reload()
@@ -144,10 +145,14 @@ await test('email goes from the server to a test email, and a wrong entry names 
   await guide.title('Mailserver eintragen')
   await guide.press('Nicht ändern')
   await guide.press('Entfernen')
-  const sure = page.locator('dialog[open]').last()
+  const sure = page.locator('dialog[open] > .dialog-page')
+  await sure.locator('h2:focus').waitFor()
+  await page.keyboard.press('Escape')
+  await guide.title('E-Mail-Versand ist verbunden')
+  await guide.press('Entfernen')
   await sure.getByRole('button', { name: 'Entfernen', exact: true }).click()
   await guide.window.waitFor({ state: 'hidden' })
-  await main.getByRole('button', { name: 'Einrichten: E-Mail-Versand' }).waitFor()
+  await main.getByRole('button', { name: 'Einrichten: Eigener Mailserver' }).waitFor()
   p.clean()
 })
 

@@ -1,3 +1,4 @@
+import { labChannel } from '@crawlfoundry/core/answer-lab'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
@@ -90,7 +91,7 @@ await test('Connect bounds the complete UTF-8 prompt before sending and checks i
     assert.ok(line)
     const bytes = Buffer.byteLength(JSON.stringify(line.text.request))
     assert.ok(bytes <= (path === 'text/review' ? 14000 : 12000) / 3)
-    assert.match(line.text.request.messages[1]!.content, /東京/)
+    assert.match(line.text.request.messages[1].content, /東京/)
     assert.doesNotMatch(JSON.stringify(fitted), /\\u[dD][89a-fA-F][0-9a-fA-F]{2}/u)
     assert.ok(
       Number(line.maximumUsd) >=
@@ -163,6 +164,9 @@ await test('the profile holds only words the person had on screen', () => {
     ['Wir pflegen Gärten.', 'Wir pflegen Gärten.', null, 120],
   )
   assert.equal(briefProfile('Per Du.', ['A', 'Per Du.'], 'a').offer, 'Per Du.')
+  // A limit in the middle of an emoji never refuses the text of a person.
+  const long = briefProfile('a'.repeat(2399) + '🌿 und mehr', [], 'b'.repeat(119) + '🌿')
+  assert.deepEqual([long.audience, long.brand], ['a'.repeat(2399), 'b'.repeat(119)])
 })
 
 await test('a named address is a clean public page and only its readable words are used', () => {
@@ -216,4 +220,10 @@ await test('only the stored website can be read without a click', () => {
     assert.equal(WriteCompanyBrief.safeParse({ ...base, source }).success, false)
     assert.ok(WriteCompanyBrief.safeParse({ ...base, automatic: false, source }).success)
   }
+})
+
+await test('answer lab accepts only a direct installation for model work', () => {
+  for (const serviceMode of ['cloud', 'connect-local', 'connect-cloud'] as const)
+    assert.equal(labChannel({ serviceMode }), 'closed')
+  assert.equal(labChannel({ serviceMode: 'selfhost' }), 'selfhost')
 })

@@ -35,8 +35,12 @@ const Stored = z.strictObject({
   password: z.string().nullable(),
   content: ReportPreview,
 })
-export async function lookup(tx: Tx, link: string) {
-  const result = await tx.execute(sql`SELECT app.public_report_lookup(${link}) AS value`)
+export async function lookup(tx: Tx, link: string, candidate?: string) {
+  const result = await tx.execute(
+    candidate
+      ? sql`SELECT app.report_mail_lookup(${link},${candidate}) AS value`
+      : sql`SELECT app.public_report_lookup(${link}) AS value`,
+  )
   return Stored.nullable().parse(result.rows[0]?.value ?? null)
 }
 export async function viewed(tx: Tx, link: string) {

@@ -1,4 +1,7 @@
-import type { z } from 'zod'
+import { z } from 'zod'
+import { ResultSubject } from '@crawlfoundry/contracts/result-pages'
+import { lookupSample } from '@crawlfoundry/contracts/agent/serp-lookups'
+import { courseCsv } from '../result-pages.ts'
 import { instant } from '@crawlfoundry/contracts/agent/common'
 import { sample as saved } from '@crawlfoundry/contracts/agent/keywords'
 import {
@@ -32,7 +35,7 @@ import {
 import { wrong } from './execute.ts'
 import { chosen } from './keyword-filter.ts'
 import { reasons, span, usualInterval } from './keyword-insights.ts'
-import { nextPage, periodOf, reach } from './paging.ts'
+import { nextPage, periodOf, reach, slice } from './paging.ts'
 import { capability, type Call } from './registry.ts'
 
 // Stored result pages of saved keywords. Nothing here asks a search engine.
@@ -73,21 +76,23 @@ export const page = capability({
         position,
         url,
         depth,
+        ...(found.unknown && { unknown: found.unknown }),
         types: found.types ?? [],
-        results: organic
-          .slice(0, results)
-          .flatMap(({ position, url, host, title, own, cut }) =>
-            position === null ? [] : [{ position, url: cut ? null : url, host, title, own }],
-          ),
+        results: organic.flatMap(({ position, url, host, title, own, cut }) =>
+          position === null || position > results
+            ? []
+            : [{ position, url: cut ? null : url, host, title, own }],
+        ),
         questions: found.questions,
         related: found.related,
         days: days.flatMap((entry) => (entry.page ? [entry.day] : [])).slice(0, 20),
       },
       asOf: found.asOf,
       source: found.source,
-      missing: organic.length
-        ? []
-        : await without(call, ['results'], position !== null || depth !== null),
+      missing:
+        organic.length || found.unknown
+          ? []
+          : await without(call, ['results'], position !== null || depth !== null),
       link: addresses.sitePaths.keyword(phrase),
     }
   },
@@ -107,6 +112,39 @@ async function subjectOf(
     throw wrong(!phrase ? 'keywordId' : market ? 'language' : 'market', 'required')
   return { phrase, place: { market, language, device, location } }
 }
+export const exportCourse = capability({
+  id: 'research.serp_course_export',
+  right: 'read',
+  paged: true,
+  usual: 10,
+  title: { de: 'Monatliche Positionen als CSV', en: 'Monthly positions as CSV' },
+  text: {
+    de: 'Lies den Verlauf als CSV. Die erste Zeile enthält die Monate.',
+    en: 'Read the monthly positions as CSV. Join lines in order. The first line holds the months.',
+  },
+  input: z.strictObject({ subject: ResultSubject }),
+  output: z.strictObject({ items: z.array(z.strictObject({ line: z.string() })) }),
+  rest: { method: 'POST', path: '/serp-course/export' },
+  untrusted: ['items.line'],
+  example: {
+    subject: {
+      phrase: lookupSample.phrase,
+      market: 'DE',
+      language: 'de',
+      device: 'desktop',
+      location: null,
+    },
+  },
+  async run({ db, actor, site, page }, { subject }) {
+    const lines = await courseCsv(db, actor, site.id, subject)
+    const { items, ...rest } = slice(
+      page,
+      lines.map((line) => ({ line })),
+    )
+    return { data: { items }, ...rest, source: 'mixed', link }
+  },
+})
+
 export const course = capability({
   id: 'research.serp_course',
   right: 'read',
@@ -128,7 +166,8 @@ export const course = capability({
     return {
       data: {
         ...{ keywordId: found.id, phrase: found.phrase },
-        months: found.months.map(({ month, at, archive }) => ({
+        months: found.months.map(({ month, at, archive, unknown }) => ({
+          ...(unknown && { unknown }),
           ...{ month, measuredAt: time(at) },
           from: at === null ? null : archive ? ('archive' as const) : ('measured' as const),
         })),
@@ -174,7 +213,8 @@ export const history = capability({
         hosts: found.hosts.slice(0, 10),
         items: found.pages
           .slice(offset, offset + limit)
-          .map(({ at, position, depth, archive, entered, left }) => ({
+          .map(({ at, position, depth, archive, entered, left, unknown }) => ({
+            ...(unknown && { unknown }),
             measuredAt: instant(at),
             from: archive ? ('archive' as const) : ('measured' as const),
             position,

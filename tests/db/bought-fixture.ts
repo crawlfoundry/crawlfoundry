@@ -7,7 +7,7 @@ import type { Channel } from '../agent.ts'
 import type { TestSystem } from '../setup.ts'
 
 // Answers the account the readings were bought with. url stands on place 4.
-export async function boughtKeyword(t: TestSystem, site: WorkspaceId, url: string) {
+export async function boughtKeyword(t: TestSystem, site: WorkspaceId, url: string, previous = false) {
   const { org, customerA, owner } = t.fixture
   const accountId = randomUUID()
   const account = digest(JSON.stringify(['keyword-data/v1', accountId, false]))
@@ -25,9 +25,10 @@ export async function boughtKeyword(t: TestSystem, site: WorkspaceId, url: strin
     cpc: { minor: 85, currency: 'EUR' },
   }
   const serp = { depth: 10, ended: true, results: [{ absolute: 4, organic: 4, url, title: 'Rosen' }] }
-  for (const [kind, value, depth, position] of [
-    ['metrics', metrics, null, null],
-    ['serp', serp, 10, 4],
+  for (const [kind, value, depth, position, ago] of [
+    ['metrics', metrics, null, null, 0],
+    ['serp', serp, 10, 4, 0],
+    ...(previous ? [['serp', serp, 10, 4, 86400000] as const] : []),
   ] as const) {
     const id = randomUUID()
     const quote = { id, organizationId: org, workspaceId: site, kind }
@@ -58,10 +59,19 @@ export async function boughtKeyword(t: TestSystem, site: WorkspaceId, url: strin
       `INSERT INTO data.keyword_reading(workspace_id,keyword_id,kind,observed_at,source,order_id,value,depth,
          position,absolute,landing)
        VALUES($1,$2,$3,$4,'provider',$5,$6,$7,$8,$8,$9)`,
-      [...[site, keyword, kind, Date.now() - 2000, id, value, depth, position], position ? url : null],
+      [
+        ...[site, keyword, kind, Date.now() - 2000 - ago, id, value, depth, position],
+        position ? url : null,
+      ],
     )
   }
   for (const name of tables) await t.admin.query(`ALTER TABLE ${name} ENABLE TRIGGER USER`)
+  if (previous)
+    await t.admin.query(
+      `UPDATE data.keyword_reading r SET profile=jobs.keyword_profile(o) FROM jobs.keyword_order o
+     WHERE r.workspace_id=$1 AND r.keyword_id=$2 AND r.kind='serp' AND o.workspace_id=$1 AND o.id=r.order_id`,
+      [site, keyword],
+    )
   return account
 }
 // The supplier agreed that this product may leave the app on this way.

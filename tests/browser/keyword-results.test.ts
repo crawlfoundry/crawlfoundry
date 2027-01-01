@@ -45,8 +45,14 @@ await test('saved quote and history open the same older results and Escape retur
   await link.press('Enter')
   const results = page.getByRole('dialog', { name: 'Gespeicherte Suchergebnisse', exact: true })
   const last = results.getByText('other.example/100', { exact: true })
-  await last.waitFor()
-  assert.equal(await results.locator('tbody tr').count(), 100)
+  // The window never scrolls: it shows the 100 results in pages.
+  await results.getByText(/^1 bis \d+ von 100$/).waitFor()
+  const toLast = async () => {
+    const next = results.getByRole('button', { name: 'Nächste Seite' })
+    while (await next.isEnabled()) await next.click()
+    await last.waitFor()
+  }
+  await toLast()
   assert.deepEqual(reads, [
     { ...term, observedAt: quote.items[0]?.measuredAt, source: 'provider', minimumDepth: 100 },
   ])
@@ -56,7 +62,10 @@ await test('saved quote and history open the same older results and Escape retur
   await page.keyboard.press('Escape')
   await results.waitFor({ state: 'hidden' })
   await link.waitFor()
-  assert.ok(await link.evaluate((button) => button === document.activeElement))
+  assert.ok(
+    await link.evaluate((button) => button === document.activeElement),
+    'focused instead: ' + (await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200))),
+  )
   await accept('Zurück')
   await kind.selectOption('tracking')
   await accept('Preis prüfen')
@@ -70,7 +79,8 @@ await test('saved quote and history open the same older results and Escape retur
     .getByRole('button', { name: /Gespeicherte Suchergebnisse/ })
     .last()
     .click()
-  await last.waitFor()
+  await results.getByText(/^1 bis \d+ von 100$/).waitFor()
+  await toLast()
   await page.keyboard.press('Escape')
   assert.deepEqual(reads, [reads[0], reads[0]])
   assert.deepEqual(orders, [])
@@ -134,7 +144,7 @@ await test('the complete quoted metrics can be expanded after a more recent manu
   const saved = page.getByRole('dialog')
   for (const text of ['Datenabruf', '22', '40', 'Wissen', '73 / 100'])
     await saved.getByText(text, { exact: true }).first().waitFor()
-  await saved.getByText(/1,75\s*\$/).waitFor()
+  await saved.getByText(/1,75\sUSD/).waitFor()
   await saved.getByRole('table', { name: 'Monatswerte' }).getByText('2025-07', { exact: true }).waitFor()
   await saved.getByText('20', { exact: true }).first().waitFor()
   await page.setViewportSize({ width: 375, height: 900 })

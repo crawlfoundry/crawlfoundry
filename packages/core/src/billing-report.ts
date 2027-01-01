@@ -7,7 +7,7 @@ import { Fault } from './access.ts'
 
 // The stored decimal price and exchange rate each have up to 18 places.
 // Apply markup before rounding the entire month to euro cents once.
-export function billMonth(usage: MonthlyUsage, { month, markupBps }: BillingRequest) {
+export function billMonth(usage: MonthlyUsage, { month, markupBps = 0 }: BillingRequest) {
   let total = 0n
   let undelivered = 0n
   for (const { costEur, basis } of usage.lines) {

@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react'
-import { ActionMenu, Button, Dialog, Icon, Loading, type SymbolName } from '@crawlfoundry/ui'
+import { useState } from 'react'
+import { ActionMenu, Button, Dialog, Icon, Loading } from '@crawlfoundry/ui'
 import type { AreaSchedule, LocalOverviewPlace, LocalSurface } from '@crawlfoundry/contracts/documents'
 import { useQuery } from '@tanstack/react-query'
 import { resumeDate } from './area-draft.ts'
@@ -12,6 +12,7 @@ import { usePage } from './context.ts'
 import { useCommand, useExpired } from './evidence.tsx'
 import type { Translate } from './messages.ts'
 import { Spark } from './area-spark.tsx'
+import { Toast } from './page-toast.tsx'
 import { useBinned } from './trash-api.ts'
 
 export const placeTitle = ({ business, location }: Pick<LocalOverviewPlace, 'business' | 'location'>) =>
@@ -284,34 +285,6 @@ export function usePlaceActions(places: readonly Place[] | undefined) {
   return { act, windows }
 }
 
-// One line at the lower edge that says what just happened.
-export function Toast({
-  icon,
-  close,
-  children,
-}: {
-  icon: SymbolName
-  close: () => void
-  children: ReactNode
-}) {
-  const { t } = usePage()
-  return (
-    <div className="kd-toasts" role="status">
-      <div className="kd-toast">
-        <Icon name={icon} />
-        <span>{children}</span>
-        <Button
-          variant="ghost"
-          icon="close"
-          className="icon-only"
-          aria-label={t('close')}
-          onClick={close}
-        />
-      </div>
-    </div>
-  )
-}
-
 function ResumeWindow({
   schedule,
   name,
@@ -321,7 +294,7 @@ function ResumeWindow({
   name: string
   close: () => void
 }) {
-  const { t, locale, client, generation, site, linked } = usePage()
+  const { t, locale, client, generation, site } = usePage()
   const command = useCommand(schedule.id)
   // Only reopening the window or an expired price may ask for another offer.
   const query = useQuery({
@@ -341,7 +314,9 @@ function ResumeWindow({
   const quote = query.data
   const expired = useExpired(quote?.validUntil ?? Infinity)
   const runs = Math.max(0, schedule.maximumRuns - schedule.admitted)
-  const total = quote?.priced ? areaAmounts(quote, linked, locale, runs).total : null
+  const total = quote?.priced
+    ? areaAmounts(quote, quote.channel === 'connect', locale, runs, site.eurPerUsd).total
+    : null
   const ready = quote?.offerId && quote.reason === null && total !== null && !expired
   function resume() {
     if (!quote?.offerId || quote.priceVersion === null) return
@@ -402,6 +377,7 @@ function ResumeWindow({
             </Button>
           ) : (
             <Button
+              review={total ?? undefined}
               variant="primary"
               icon={command.busy ? 'loading' : 'play'}
               disabled={!ready || command.busy}

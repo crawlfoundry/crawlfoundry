@@ -1,4 +1,7 @@
 import { useLayoutEffect, useState } from 'react'
+import { pageEnd, pageScroller } from './page-scroll.ts'
+
+export { pageEnd, pageScroller }
 
 // Rows of a table card that fill the window: the card ends at the window edge
 // with its pager, without a scrollbar inside and without an empty band below.
@@ -31,10 +34,10 @@ export function usePageFit({ enabled = true, min = 5, max = 100, stretched = fal
         const inner = body.getBoundingClientRect().height
         const row = inner / shown
         const chrome = (stretched ? natural(node, wrap) : card.height) - inner
-        const top = card.top + window.scrollY
-        const page = document.documentElement
+        const { scrollTop } = pageScroller()
+        const top = card.top + scrollTop
         // Space the page keeps below the card, such as its bottom padding.
-        const below = Math.min(48, Math.max(0, page.scrollHeight - (card.bottom + window.scrollY)))
+        const below = Math.min(48, Math.max(0, pageEnd() - (card.bottom + scrollTop)))
         const bar = document.querySelector<HTMLElement>('.top')?.offsetHeight ?? 0
         const view = window.innerHeight
         const start = top + chrome + min * row + below > view ? bar + below : top
@@ -50,6 +53,9 @@ export function usePageFit({ enabled = true, min = 5, max = 100, stretched = fal
     measure()
     const watch = new ResizeObserver(measure)
     watch.observe(document.documentElement)
+    // Beside a bar the window keeps its size while the page grows.
+    const main = node.closest('main')
+    if (main) watch.observe(main)
     watch.observe(node)
     window.addEventListener('resize', measure)
     return () => {

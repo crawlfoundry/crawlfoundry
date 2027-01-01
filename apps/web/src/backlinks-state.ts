@@ -6,10 +6,10 @@ import {
   type BacklinkQuery,
   type SearchPage,
 } from '@crawlfoundry/contracts/backlinks'
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { DashboardSpan } from '@crawlfoundry/contracts/monitoring'
 import { MarketDomain, marketDomain } from '@crawlfoundry/contracts/market-domain'
-import { usePage, type Search } from './context.ts'
+import { searchSchema, usePage, type Search } from './context.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { RequestError } from './api.ts'
 import { resolveSearchPeriod, storedSearchPeriodRequest } from './backlinks-search-gap-data.ts'
@@ -92,9 +92,9 @@ export function useBacklinkPrices(domain: string, enabled: boolean) {
 }
 
 // Earlier fetches across every checked domain and the merged own sources (entry).
-export function useBacklinkChecks() {
+export function useBacklinkChecks(enabled = true) {
   const api = useBacklinks()
-  return useSiteQuery(['backlinks-checks'], (signal) => api.checks(signal))
+  return useSiteQuery(['backlinks-checks'], (signal) => api.checks(signal), enabled)
 }
 // Only the counts and days of the own sources, without their rows.
 export const ownSources = {
@@ -193,4 +193,18 @@ export function useSearchPages(span: DashboardSpan, enabled: boolean) {
     periodResult: request ? period.data : undefined,
   })
   return pages.status === 'ready' ? searchPageMap(pages.pages) : undefined
+}
+
+const backlinkText = searchSchema.shape.blText.unwrap().unwrap()
+
+export function useLinkSearch(current: string, change: (patch: Partial<Search>) => void) {
+  const [text, setText] = useState(current)
+  const invalid = !backlinkText.safeParse(text).success
+  useEffect(() => setText(current), [current])
+  useEffect(() => {
+    if (invalid || text === current) return
+    const timer = window.setTimeout(() => change({ blText: text || undefined }), 300)
+    return () => window.clearTimeout(timer)
+  })
+  return { text, setText, invalid }
 }

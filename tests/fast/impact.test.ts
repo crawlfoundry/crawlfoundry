@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { shiftDay } from '@crawlfoundry/contracts/monitoring'
-import { reportImpact, workPart } from '@crawlfoundry/contracts/shared-reports'
+import {
+  composeReport,
+  defaultReportSettings,
+  ReportTaskEntry,
+  reportImpact,
+  workPart,
+} from '@crawlfoundry/contracts/shared-reports'
 import { impactReading, pageExpressions } from '../../packages/core/src/impact-reading.ts'
 
 const windows = {
@@ -171,4 +177,120 @@ await test('reports count finished results of their period and claim no cause', 
   )
   assert.match(part?.section.text ?? '', /belegt keine Ursache/)
   assert.equal(workPart([], { language: 'de', label }), undefined)
+})
+
+await test('completed work joins results by task, keeps next steps and skips an empty chapter', () => {
+  const workspaceId = 'site'
+  const site = { workspaceId, domain: 'garten.example', modules: ['agents', 'googleSearch'] }
+  const window = { from: '2026-07-01', to: '2026-07-31' }
+  const at = Date.parse(window.from)
+  const task = (number: number, decidedAt: number | null, path = '/garten') =>
+    ReportTaskEntry.parse({
+      number,
+      source: 'free',
+      rule: null,
+      path,
+      createdAt: at - 1,
+      decidedAt,
+    })
+  const items = [
+    task(1, at),
+    task(2, at - 1),
+    task(3, null, '/garten?private=123'),
+    task(4, Date.parse('2026-08-01')),
+  ]
+  const settings = { ...defaultReportSettings('de'), chapters: ['work' as const] }
+  const steps = { workspaceId, items }
+  const data = { readAt: at, window, steps }
+  const metrics = (clicks: number) => ({ clicks, impressions: 100, ctr: clicks / 100, position: 5 })
+  const impact = {
+    workspaceId,
+    measurements: [
+      {
+        number: 1,
+        state: 'done' as const,
+        readAt: at + 86400000,
+        days: { before: 28, after: 28 },
+        before: metrics(4),
+        after: metrics(7),
+      },
+    ],
+  }
+  const report = composeReport(site, { ...data, impact }, { settings })
+  const section = report.body?.sections[0]
+  assert.equal(section?.heading, 'Erledigte Arbeit')
+  const rows = section?.table?.rows
+  assert.equal(rows?.length, 2)
+  assert.match(rows?.[0]?.[0] ?? '', /#1/)
+  assert.match(rows?.[0]?.[0] ?? '', /\/garten/)
+  assert.deepEqual(rows?.[0]?.slice(1, 4), ['4', '7', '+3'])
+  assert.match(rows?.[1]?.[0] ?? '', /#3/)
+  assert.equal(rows?.[1]?.[4], 'Nächster Schritt')
+  assert.doesNotMatch(JSON.stringify(section), /private|#2|#4|workspaceId|packageId/)
+  const unavailable = composeReport({ ...site, modules: ['agents'] }, { ...data, impact }, { settings })
+  assert.equal(unavailable.body?.sections[0]?.chart, undefined)
+  assert.equal(unavailable.body?.sections[0]?.table?.rows[1]?.[1], 'Keine Seite angegeben')
+  const hidden = composeReport(site, data, { settings: { ...settings, chapters: ['health'] } })
+  assert.equal(hidden.body, null)
+  for (const other of [
+    { workspaceId: 'other', items },
+    { workspaceId, items: [] },
+  ]) {
+    assert.equal(composeReport(site, { ...data, steps: other }, { settings, notes: true }).body, null)
+  }
+  const many = Array.from({ length: 25 }, (_, i) => task(i + 10, at))
+  const full = composeReport(
+    site,
+    { ...data, steps: { workspaceId, items: [...many, task(42, null)] } },
+    { settings: { ...settings, language: 'en' } },
+  )
+  const table = full.body?.sections[0]?.table
+  assert.equal(table?.rows.length, 24)
+  assert.equal(table?.total, 26)
+  assert.ok(table?.rows.some((row) => row.includes('Next step')))
+})
+
+await test('an audit recheck names the finding and result without copying evidence', () => {
+  const workspaceId = 'site'
+  const domain = 'garten.example'
+  const readAt = Date.parse('2026-07-14')
+  const window = { from: '2026-07-01', to: '2026-07-31' }
+  const entry = ReportTaskEntry.parse({
+    source: 'audit',
+    number: 8,
+    rule: 'title_missing',
+    path: '/baum',
+    createdAt: readAt - 2,
+    decidedAt: readAt - 1,
+  })
+  const before = {
+    state: 'retained' as const,
+    evidenceId: 'one',
+    auditId: 'first',
+    outcome: 'baseline',
+    checkedAt: readAt - 2,
+    snapshot: { domain, source: 'http' as const, excerpt: 'Private Alice' },
+  }
+  const after = { ...before, evidenceId: 'two', auditId: 'second', outcome: 'fixed', checkedAt: readAt }
+  const work = [
+    {
+      workspaceId,
+      number: 8,
+      decision: 'applied',
+      decidedAt: entry.decidedAt,
+      state: 'fixed',
+      before,
+      after,
+    },
+  ]
+  const steps = { workspaceId, items: [entry] }
+  const notes = { settings: defaultReportSettings('de'), notes: true }
+  const chapter = composeReport(
+    { workspaceId, domain },
+    { readAt, window, work, steps },
+    notes,
+  ).body?.sections.find((s) => s.chapter === 'work')
+  assert.deepEqual(chapter?.table?.rows[0]?.slice(0, 2), ['#8 · Seitentitel fehlt', '/baum'])
+  assert.match(chapter?.table?.rows[0]?.[2] ?? '', /Behoben/)
+  assert.doesNotMatch(JSON.stringify(chapter), /Private|Alice|title_missing|evidenceId/)
 })

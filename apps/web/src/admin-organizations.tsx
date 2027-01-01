@@ -2,8 +2,8 @@ import { useState } from 'react'
 import type { OperatorOrganizations } from '@crawlfoundry/contracts/operator-users'
 import { Button, DataTable, Field, Loading, Pager, Panel, State } from '@crawlfoundry/ui'
 import { HeldDeletions } from './admin-closures.tsx'
-import { CreditDialog, type Team } from './admin-dialogs.tsx'
-import { Two } from './admin-parts.tsx'
+import { GiftDialog, type Team } from './admin-gift.tsx'
+import { TeamLink, Two } from './admin-parts.tsx'
 import { peoplePageSize, useOrganizations, useSearch } from './admin-people.ts'
 import { errorLabel } from './api.ts'
 import { useSessionPage } from './context.ts'
@@ -61,7 +61,7 @@ export function AdminOrganizations() {
                   const person = item.ownerId && { s: 'users' as const, entry: item.ownerId }
                   return (
                     <Two
-                      top={item.name}
+                      top={<TeamLink id={item.id} name={item.name} />}
                       sub={
                         person ? (
                           <Button
@@ -111,10 +111,10 @@ export function AdminOrganizations() {
                       display: (item: Item) => (
                         <Button
                           icon="plus"
-                          aria-label={t('adCredit') + ': ' + item.name}
+                          aria-label={t('obGift') + ': ' + item.name}
                           onClick={() => setTeam(item)}
                         >
-                          <span className="desktop">{t('adCredit')}</span>
+                          <span className="desktop">{t('obGiveNone')}</span>
                         </Button>
                       ),
                     },
@@ -134,7 +134,7 @@ export function AdminOrganizations() {
           />
         )}
       </Panel>
-      {team && <CreditDialog team={team} close={() => setTeam(undefined)} />}
+      {team && <GiftDialog team={team} close={() => setTeam(undefined)} />}
     </>
   )
 }

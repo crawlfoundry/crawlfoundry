@@ -71,6 +71,7 @@ export async function schedule(tx: Tx) {
     }))
 }
 export const OpenWake = Wake.extend({
+  instructionVersion: z.int().positive().optional(),
   expiresAt: z.int().positive().nullable().optional(),
   legacyModel: ModelName.optional(),
   approved: ModelPriceProof.optional(),
@@ -364,7 +365,16 @@ export function settleRun(
     )
   return value(
     tx,
-    z.enum(['settled', 'same', 'conflict', 'invalid', 'not_found', 'cancelled']),
+    z.enum([
+      'settled',
+      'same',
+      'conflict',
+      'invalid',
+      'not_found',
+      'cancelled',
+      'waived',
+      'cancelled_free',
+    ]),
     sql`jobs.settle_agent_run(${lease.runId},${lease.generation}::integer,${outcome.state},${outcome.chargedCents}::integer,
       ${outcome.tokensIn ?? null}::integer,${outcome.tokensOut ?? null}::integer,${outcome.failure ?? null}::text,${at}::bigint)`,
   )
@@ -379,6 +389,7 @@ export const RunInfo = z.strictObject({
   repositoryCheck: z.literal('html_canonical').optional(),
   direct: modelRate.optional(),
   connect: z.strictObject({ grantId: z.uuid() }).optional(),
+  sale: modelRate.extend({ version: z.int().positive() }).optional(),
   cloud: modelRate.extend({ version: z.int().positive() }).optional(),
   // Kept at admission. Every call and the settlement use exactly this price.
   price: ModelPriceProof.optional(),
@@ -451,6 +462,7 @@ export function backfillBriefs(tx: Tx) {
 export const AgentPrice = z.strictObject({
   direct: z.literal(true).optional(),
   cloud: z.literal(true).optional(),
+  sale: z.literal(true).optional(),
   connect: z.literal(true).optional(),
   // An own key in Connect mode, chosen by the operator.
   connectMode: z.literal(true).optional(),
@@ -481,8 +493,10 @@ export function evidence(
       ${input.search ?? null}::text,${input.limit ?? 50}::integer)`,
   )
 }
+const taskKey = z.string().regex(/^[a-z0-9][a-z0-9:._/-]{0,199}$/)
 export const CreateTaskInput = z.strictObject({
-  fingerprint: z.string().regex(/^[a-z0-9][a-z0-9:._/-]{0,199}$/),
+  fingerprint: taskKey,
+  prior: z.strictObject({ legacy: taskKey, subject: z.string().min(1).max(1000) }).optional(),
   origin: OriginKind.exclude(['user']),
   title: z.string().min(1).max(500),
   brief: WorkBrief.partial(),
@@ -501,7 +515,7 @@ export function createTask(tx: Tx, lease: Lease, input: z.input<typeof CreateTas
     tx,
     CreateTaskResult,
     sql`data.agent_create_task(${lease.runId},${lease.generation}::integer,${t.fingerprint},${t.origin},${t.title},
-      ${JSON.stringify(t.brief)}::jsonb,${at}::bigint)`,
+      ${JSON.stringify({ ...t.brief, ...t.prior })}::jsonb,${at}::bigint)`,
   )
 }
 export const PlannedAgent = z.strictObject({
@@ -575,6 +589,9 @@ export async function refuseStart(
   reason: AgentStartReason,
 ) {
   await tx.execute(sql`SELECT jobs.end_agent_start(${wake},${outcome},${reason},${at}::bigint)`)
+}
+export async function reviewActions(tx: Tx) {
+  await tx.execute(sql`SELECT jobs.review_existing_actions()`)
 }
 export async function expireStarts(tx: Tx) {
   await tx.execute(sql`SELECT jobs.expire_agent_starts()`)

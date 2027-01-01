@@ -10,6 +10,12 @@ Archivieren schließt etwas, ohne Daten zu verlieren. Löschen legt es in den Pa
 | Wie lange          | So lange du willst.                                                          | Bis du es zurückholst. Das endgültige Löschen ist ausgeschaltet. |
 | Wer es darf        | Wer die Website oder den Kunden verwaltet. Die Organisation nur ihr Inhaber. | Inhaber und Admins. Die Organisation nur ihr Inhaber.            |
 
+Eine Einladung pausiert, solange die Organisation oder ein darin genannter Kunde oder eine genannte Website im Archiv liegt. Holst du den Eintrag zurück, gilt die Einladung bis zum bisherigen Ablaufdatum.
+
+Legst du einen Kunden oder eine Website in den Papierkorb, verschwindet dieser Eintrag dauerhaft aus offenen Einladungen. Löschst du die Websites des Kunden mit, gilt das auch für sie. Für die übrigen Kunden oder Websites gilt derselbe Link bis zum bisherigen Ablaufdatum. Bleibt kein Eintrag übrig oder löschst du die Organisation, endet die Einladung.
+
+Wenn du eine [Website übergibst](site-transfer.md), fällt sie aus offenen Einladungen heraus, auch wenn du sie später zurückholst. Die Einladungen geben nie Zugriff auf die Kopie in der neuen Organisation.
+
 ## Etwas zurückholen
 
 1. Öffne **Einstellungen → Organisation → Archiv und Papierkorb**.
@@ -32,7 +38,7 @@ Es ist vorerst ausgeschaltet, automatisch und von Hand. Wird es eingeschaltet, b
 Löschst du ein Keyword, eine Liste, einen Bericht, einen Wissenseintrag oder einen Zeitplan, liegt das 30 Tage im Papierkorb der Website. Danach ist es endgültig weg.
 
 - Direkt nach dem Löschen holst du es mit **Rückgängig** zurück.
-- Später öffnest du den Papierkorb über das Symbol oben auf der Seite des Bereichs. Er zeigt, wer etwas gelöscht hat, auch wenn es ein verbundenes Programm war, und wie viele Tage bleiben.
+- Öffne später im selben Bereich den **Papierkorb**. Er zeigt, wer etwas gelöscht hat, auch wenn es ein verbundenes Programm war, und wie viele Tage bleiben.
 - Was zusammen gelöscht wurde, steht zusammen und kommt mit einem Klick zurück.
 - Zeitpläne und Agenten bleiben danach pausiert, bis du sie startest.
 - Geht etwas nicht zurück, etwa weil es den Namen inzwischen wieder gibt, steht der Grund mit dem nächsten Schritt daneben.

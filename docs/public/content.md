@@ -1,6 +1,6 @@
 # See which pages are worth work
 
-Choose the website and open **Content**. It reads the newest audit, Search Console and your saved keywords. No model, no paid request and no visit to your website is needed.
+Choose the website and open **Content**. It reads the newest audit, Search Console and your saved keywords. Opening the overview needs no model, paid request or visit to your website.
 
 ## Content score
 
@@ -37,24 +37,33 @@ Potential clicks are an estimate of additional clicks. They are the impressions 
 
 ## Choose a page
 
-**Opportunities** starts with the pages where work pays off. **All pages** also lists the others, including pages only Google knows. The six reasons above the list work as filters. A page appears under its strongest reason only.
+**Opportunities** includes broken links even when Google has no data for the target. **All pages** lists pages the audit could read and pages Google knows. You can filter by the reasons above the list. Each page appears under its strongest reason only.
 
-| Reason          | When it applies                                                                                 |
-| --------------- | ----------------------------------------------------------------------------------------------- |
-| Losing clicks   | At least 20% and five clicks fewer than in the three months before, or a clearly lower position |
-| Close to page 1 | Average position above 10 and up to 20                                                          |
-| Outdated        | The text has been the same for at least a year                                                  |
-| Overlap         | Google shows several of your pages for the same search                                          |
-| Too thin        | Little text                                                                                     |
-| Page missing    | A saved keyword none of your pages is about                                                     |
+| Reason               | When it applies                                                                                 |
+| -------------------- | ----------------------------------------------------------------------------------------------- |
+| Page is gone         | The audit found a 404 or 410 and recommends checking links or setting up a redirect             |
+| Losing clicks        | At least 20% and five clicks fewer than in the three months before, or a clearly lower position |
+| Close to page 1      | Average position above 10 and up to 20                                                          |
+| Outdated             | The text has been the same for at least a year                                                  |
+| Overlap              | Google shows several of your pages for the same search                                          |
+| Too thin             | Little text                                                                                     |
+| Topic without a page | A saved keyword none of your pages is about                                                     |
 
-Sort by any column, or switch to **Map** to see score and possible clicks at once. Click a row to open its details beside the list. A dash means that a figure is unknown. Hover over it to read why.
+Sort by any column, or switch to **Map** to see score and possible clicks at once. Click a row to open its details beside the list. On a phone, the details replace the list. Choose **Back to the list** to return to your place. A dash means that a figure is unknown. Hover over it to read why.
 
-Select pages to add them to your plan. Each page with open steps gets a free task in the Action Center. Existing tasks count separately. Only pages that failed stay selected. **Leave as is** takes a page off the list until you bring it back. You find it under **All pages**.
+Select pages to add them to your plan. Each page with open steps gets a free task in the Action Center. Existing tasks count separately. Pages that failed and any pages you selected while waiting stay selected. **Leave as is** takes a page off the list until you bring it back. You find it under **All pages**.
+
+**Download table** uses the filters from the list or map. If the page count fails to load, choose **Try again**.
 
 Before the first audit you see the pages Google knows. The audit adds scores and next steps.
 
+Under **Page is gone**, choose **Add to plan** to remove links or check a redirect, even without a score. The task leaves the website unchanged. **Topic without a page** lists keywords for new content.
+
 ## Improve a page
+
+If a page needs maintenance and has no other next step, you can add the maintenance task to your plan directly from the page.
+
+If the latest audit found a 404 or 410, review the suggested redirect or remove outdated links. Creating a task records the recommendation. It changes no links or redirects.
 
 1. **Score** shows the seven parts. Choose one to see what was found and what was expected. The next steps name the points each one can win. Tick the ones you want.
 2. **Compare topics** reads the first ten results for the strongest search of the page and shows which topics they cover and you do not. The maximum price is on the button. Stored results are free.
@@ -77,8 +86,60 @@ The copy and the agent task keep your notes and outline. Reopening an unchanged 
 
 ## Check a text
 
-**Check text** runs in the browser and discards the draft when the window closes. At 120 words or more the score is the percentage of applicable checks passed. Unmeasured criteria do not reduce it. A number without a Markdown link in the same paragraph is a prompt to check the source. It does not affect the score.
+**Check text** opens **Compare text with knowledge**. One field takes both. Paste your text or the address of a page on your website, and the line below says what was recognized. Your own pages stand below the field to pick from, the ones changed last first. Every page in the list and its own menu offer **Compare with knowledge**. Reading a page takes up to 45 seconds. If it times out, check that the page opens and try again.
+
+When you reopen a link to a page comparison, the page address loads first. If loading fails, choose **Try again**.
+
+Your text then stands on the left with marked places, and what your knowledge says on the right. Every difference shows both, with source and date. A click on the right jumps to the place on the left and the other way round.
+
+- **Replace** exists only for words on your list and the spelling of your name. For three matches, choose **Replace all 3**. Use **Undo** to reverse a step.
+- You decide about figures yourself, with **Change text** or **Change knowledge**.
+- **Fine as it is** takes a difference off the list.
+- You can only look at a page of your website here. Change it where you maintain it.
+
+The word list matches only the exact word form. For example, “cheap” does not match “cheaper”. If the exact spot is unclear, use the paragraph and quote. The comparison covers at most 50 figures and names and 50 words.
+
+**Structure** checks the text without your knowledge. At 120 words or more the score is the percentage of applicable checks passed. Unmeasured criteria do not reduce it. A number without a Markdown link in the same paragraph is a prompt to check the source. It does not affect the score. You can add a search term and a page title there.
+
+The check treats 1,200.50 euros and 1.200,50 euros as the same price. If a page takes too long to respond, you can retry. If it has no readable text, paste the text yourself.
+
+The comparison is free and saves neither the draft nor the page. **Compare** sends your text to the server, which takes read access to Content. To read a page you need write access to Content and a public address without a query string. A redirect to a different website is blocked. You see what your knowledge says with read access to Knowledge.
+
+Use **Copy text** to take the checked draft with you. If your browser blocks copying, choose **Edit** and copy the text by hand.
+
+## Add knowledge
+
+Under **Knowledge → Add**, bring in a page, a file or text, or analyze your website. See [sources, costs and limits](knowledge.md#add-a-source).
+
+## Set your words
+
+In the company profile, [choose words to avoid and their replacements](knowledge.md#set-your-words).
+
+## Compare a question
+
+Open **Content → Content comparison** and write down what your customers search for. A page, a watched AI question, keyword research and the in-depth analysis lead there too, with the question already in the field. Nothing is bought before you click the button that names the price.
+
+1. **What people want to know** shows the questions that fit your search and that other pages or AI answers ask or answer. Headings of your own page alone do not count, and neither do sources that could not be read. A few questions are not a mistake.
+2. **Who answers it** shows the AI answers word for word and the websites behind them. Google takes part with the AI overview of its results page. If Google shows none, the page says so. **Not in the first 10** only appears when every one of these places is known. Otherwise it says **Not found on Google** or **Place unknown**.
+3. **What is missing on your page** puts your page beside another one. Click a quote to open its source. **Not found** means the whole page was read and held no answer. **Not readable** leaves that open.
+4. **What you write** gives you one paragraph per open question. You enter what only you know right in the text. Then create a task or open everything as a draft. Nothing changes on your website.
+
+If none of your pages matches, you see the closest ones and why they do not fit. You can choose another page. Google and the AI assistants are not asked again for this. You can stop a running comparison and leave the page at any time. If a receipt is still missing, Crawl Foundry waits for it and buys nothing twice.
+
+If the Google results, an AI answer or the text comparison does not arrive, you see the reason and the next step. You can ask for each part again on its own. The maximum price is on the button. If Google is missing and only one assistant answered, the page shows what is missing first and the evidence below it. It does not claim a finished comparison.
+
+## What a content comparison costs
+
+One confirmation covers the results page, selected answers and text analysis. The preview shows which measurements are still usable for free, each price and fee, when the offer expires and the maximum per payer. A direct supplier invoice stays separate from your balance. You can see the available balance if you have billing access.
+
+Matching measurements less than 24 hours old can be reused. Google’s AI overview comes from the same results page. An empty answer does not tell you whether Google displayed an overview. The results page can still cost money.
+
+Text analysis uses your saved choice or the most recently linked account. If your subscription is unavailable, the preview offers a word comparison. It does not switch to your balance. If you stop the run, delivered parts still count. Pending receipts are checked against the original order.
+
+For long pages, the analysis shares the available space across all sources. A valid reply counts against your balance even when it contains no matches. Unreadable or invalid replies are free. You can change your own page once the order has settled.
+
+You can filter tasks by **Content comparison**. Each task shows the question and, when available, the target page. Look for **Content comparison** in activity, order details and billing.
 
 ## Where the figures come from
 
-Clicks, impressions and positions cover the last three months in Search Console and the three months before. The queries of a page follow the period you choose in the header. Google dates use Pacific time and withhold some queries, so the sum of the queries can be lower than the total of a page. Saved positions use their own dates in UTC. The two sources may end on different days.
+Clicks, impressions and positions cover the last three months in Search Console and the three months before. Page queries use the selected period. Google dates use Pacific time and withhold some queries, so the sum of the queries can be lower than the total of a page. Saved positions use their own dates in UTC. The two sources may end on different days.

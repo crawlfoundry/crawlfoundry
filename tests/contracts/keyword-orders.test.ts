@@ -4,6 +4,10 @@ import { randomUUID } from 'node:crypto'
 import { startAudit } from '@crawlfoundry/core'
 import { Timeline } from '@crawlfoundry/contracts/activity'
 import { Cancellation } from '@crawlfoundry/contracts/cancellation'
+import { browserBudgetResponse } from '../../apps/server/src/budget-response.ts'
+import { VisibilityState } from '@crawlfoundry/contracts/visibility'
+import { LinkDataQuote, KeywordDataQuote } from '@crawlfoundry/contracts/data-suppliers'
+import { LocalVolumeQuote } from '@crawlfoundry/contracts/local-volume'
 import { KeywordOrders, KeywordOrder } from '@crawlfoundry/contracts/keyword-orders'
 import { featureClient, ok } from '../features.ts'
 import { expectProblem } from '../client.ts'
@@ -188,4 +192,34 @@ await test('concurrent quotes deduplicate a metric across devices without blocki
   assert.equal((await order(rank)).status, 202)
   assert.equal((await order(serp)).status, 202)
   await expectProblem(await order(await offer(mobile, { kind: 'serp', depth: 100 })), 409)
+})
+
+await test('open tabs keep their strict preview fields until they opt in', () => {
+  const limit = {
+    scope: 'customer',
+    period: 'monthly',
+    canRaise: false,
+    remainingCents: null,
+    raise: null,
+  }
+  const keyword = {
+    blocked: 'limit',
+    limit,
+    first: { blocked: 'limit', limit, quotes: [{ limit: null }] },
+  }
+  assert.deepEqual(browserBudgetResponse(KeywordDataQuote, keyword), {
+    blocked: 'limit',
+    first: { quotes: [{}] },
+  })
+  assert.equal(browserBudgetResponse(KeywordDataQuote, keyword, '1'), keyword)
+  const local = { offer: { limit, short: 'limit' } }
+  assert.deepEqual(browserBudgetResponse(LocalVolumeQuote, local), { offer: { short: 'limit' } })
+  assert.equal(browserBudgetResponse(LocalVolumeQuote, local, '1'), local)
+  assert.deepEqual(browserBudgetResponse(LinkDataQuote, { limit: 100, purchase: { limit } }), {
+    limit: 100,
+  })
+  const quote = { blocked: 'limit', limit, affordable: false, limitRemainingCents: null }
+  assert.deepEqual(browserBudgetResponse(VisibilityState, { explorationQuote: quote }), {
+    explorationQuote: { affordable: false, limitRemainingCents: null },
+  })
 })

@@ -15,9 +15,67 @@ import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 import { analyticsFixture } from '../tracking.ts'
 import { featureClient, ok } from '../features.ts'
+import { back } from './shell.ts'
 import { ConnectResult, SourceState } from '@crawlfoundry/contracts/sources'
 import { AuditStats } from '@crawlfoundry/contracts/audit-stats'
+import { UrlEvidence } from '@crawlfoundry/contracts/reader'
 import { AuditInsights } from '@crawlfoundry/contracts/audit-insights'
+import { switchLanguage, switchTheme } from './language.ts'
+
+// An older server falls back to the affected rows. A late copy belongs to its own dialog.
+async function checkAuditCopy(page: Page) {
+  const exportRoute = '**/audits/*/export?*'
+  await page.route(exportRoute, async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({
+      response,
+      status: 404,
+      contentType: 'application/json',
+      json: { error: 'not_found', requestId: randomUUID() },
+    })
+  })
+  await page.evaluate(() => {
+    const pending = Promise.withResolvers<void>()
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        finish: pending.resolve,
+        writeText(text: string) {
+          document.body.dataset.auditCopy = text
+          return pending.promise
+        },
+      },
+    })
+  })
+  const trigger = page.getByRole('button', { name: 'Exportieren', exact: true }).first()
+  const dialog = page.getByRole('dialog')
+  const copy = dialog.getByRole('button', { name: 'Kopieren', exact: true })
+  try {
+    await trigger.click()
+    await dialog.getByRole('radio', { name: 'Dieser Befund · Seitentitel fehlt' }).check()
+    await copy.click()
+    await page.waitForFunction(() => document.body.dataset.auditCopy?.includes('/garten/'))
+    await page.keyboard.press('Escape')
+    await trigger.click()
+    await page.evaluate(() => {
+      const clipboard = navigator.clipboard as Clipboard & { finish(): void }
+      clipboard.finish()
+      return new Promise<void>((done) => requestAnimationFrame(() => done()))
+    })
+    await copy.click()
+    await dialog.getByRole('button', { name: 'Kopiert', exact: true }).waitFor()
+    await page.keyboard.press('Escape')
+    await trigger.click()
+    await copy.waitFor()
+    await page.keyboard.press('Escape')
+  } finally {
+    await page.unroute(exportRoute)
+    await page.evaluate(() => {
+      Reflect.deleteProperty(navigator, 'clipboard')
+      delete document.body.dataset.auditCopy
+    })
+  }
+}
 
 // The export dialog names what to export as a choice, then downloads it as CSV.
 async function auditCsv(page: Page, choice: string, trigger?: Locator) {
@@ -59,14 +117,10 @@ await test('seven audit views, sample isolation, checked pages, link navigation 
       .getByRole('button', { name, exact: true })
       .click()
   // The trail above a detail leads back to the list it came from.
-  const back = (name: string) =>
-    page
-      .getByRole('navigation', { name: 'Pfad im Site Audit' })
-      .getByRole('button', { name, exact: true })
-      .click()
+  const up = (name: string) => back(page, name)
   const tab = async (name: string) => {
     // A detail leaves through the start of its trail.
-    const root = page.locator('nav.audit-crumbs').getByRole('button').first()
+    const root = page.locator('.trail-crumb').getByText('Site Audit', { exact: true })
     if (await root.isVisible()) await root.click()
     // Tabs without room fold behind the last button of the row.
     const tabs = page.locator('.audit-screen nav.tabs')
@@ -121,7 +175,11 @@ await test('seven audit views, sample isolation, checked pages, link navigation 
   assert.match(await clean.innerText(), /^Ohne Fehler\s+67\s%/)
   assert.doesNotMatch(await page.locator('.audit-screen').innerText(), /alpenrad|1\.284|78 von 100/i)
   assert.equal(started, 1)
-  await click('Priorität 1 Seitentitel fehlt · 1 Seite Jetzt prüfen')
+  const first = page.locator('.af-first')
+  await first.getByRole('heading', { name: 'Was zuerst zählt' }).waitFor()
+  await first.locator('.af-ranks button').first().waitFor()
+  assert.match(await first.locator('.af-ranks button').first().innerText(), /^1\s+Seitentitel fehlt/)
+  await first.getByRole('button', { name: '1 Seite ansehen' }).click()
   await page.waitForURL(new RegExp(runs + '1/findings/title_missing$'))
   await show('Im geprüften HTML fehlt ein ausgefülltes title-Element.')
   const rank = (name: string) =>
@@ -153,6 +211,7 @@ await test('seven audit views, sample isolation, checked pages, link navigation 
   await page.waitForURL(new RegExp(runs + '1/pages\\?rule=title_missing$'))
   await page.getByRole('heading', { name: 'Betroffene URLs · 1' }).waitFor()
   await sizes('affected URLs')
+  await checkAuditCopy(page)
   const affected = await csv('Dieser Befund · Seitentitel fehlt')
   assert.match(affected, /\/garten\//)
   assert.doesNotMatch(affected, /\/kontakt\//)
@@ -163,17 +222,28 @@ await test('seven audit views, sample isolation, checked pages, link navigation 
     7,
   )
   await detail('Befunde')
-  await page
-    .getByRole('button', { name: /Arbeitspaket anlegen · Seitentitel fehlt/ })
-    .first()
-    .waitFor()
+  const add = page.getByRole('button', { name: /Arbeitspaket anlegen · Seitentitel fehlt/ }).first()
+  await add.waitFor()
+  // Rule set 15 starts a new series, so an older finding needs a new crawl first.
+  await page.route('**/audits/*/urls/*', async (route) => {
+    const response = await route.fetch()
+    const old = UrlEvidence.parse(await response.json())
+    await route.fulfill({ response, json: { ...old, run: { ...old.run, ruleVersion: 13 } } })
+  })
+  await page.reload()
+  await detail('Befunde')
+  await page.getByRole('button', { name: 'Neuer Vorher-Beleg nötig', exact: true }).first().waitFor()
+  assert.equal(await add.count(), 0)
+  await page.unroute('**/audits/*/urls/*')
+  await page.reload()
+  await add.waitFor()
   await detail('Links')
   await show('Kürzester Klickpfad')
   await detail('Bilder und Ressourcen')
   await detail('Änderungen')
   await detail('Technik')
   // The trail leads back to the finding and from there to its explanation.
-  await back('Seitentitel fehlt')
+  await up('Seitentitel fehlt')
   await show('So beheben')
   await tab('Seiten')
   await page.getByRole('button', { name: '1 Ohne Titel' }).click()
@@ -208,7 +278,10 @@ await test('seven audit views, sample isolation, checked pages, link navigation 
   assert.equal(inFolder.trim().split(/\r?\n/).length, 2)
   await click('Verzeichnisfilter entfernen · /garten/')
   await show('Seite 1 von 1 · 3 URLs')
-  await page.getByRole('searchbox', { name: 'URL oder Titel suchen' }).fill('GARTEN')
+  const urlSearch = page.getByRole('searchbox', { name: 'URL suchen', exact: true })
+  await urlSearch.fill('\u200b')
+  await show('Gib sichtbare Zeichen ein.')
+  await urlSearch.fill('GARTEN')
   await click('Suchen')
   await show('Seite 1 von 1 · 1 URL')
   const list = page.url()
@@ -217,7 +290,7 @@ await test('seven audit views, sample isolation, checked pages, link navigation 
   await sizes('URL overview')
   await detail('Links')
   await sizes('URL evidence')
-  await back('Seiten')
+  await up('Seiten')
   await page.waitForURL(list)
   await tab('Strukturierte Daten')
   await page.getByRole('table', { name: 'JSON-LD' }).waitFor()
@@ -329,23 +402,13 @@ await test('seven audit views, sample isolation, checked pages, link navigation 
   await history.getByRole('button', { name: 'Lauf öffnen' }).last().click()
   await page.waitForURL(/\/jobs\/\d+\?from=history$/)
   await page.getByRole('heading', { name: /^Prüflauf · /, level: 1 }).waitFor()
-  await click('Zurück zu den Prüfläufen')
+  await back(page, 'Site Audit')
   await page.waitForURL(/\/audit\/history$/)
   // The comparison puts two runs side by side, all rows or only the changes.
   await tab('Vergleich')
-  await page.getByRole('heading', { name: 'Läufe vergleichen', level: 2 }).waitFor()
-  await page
-    .getByRole('table', { name: 'Allgemein' })
-    .getByRole('row', { name: 'Health Score 19 19 0' })
-    .waitFor()
-  await page
-    .getByRole('table', { name: 'Allgemein' })
-    .getByRole('row', { name: 'Gecrawlte Seiten 3 3 0' })
-    .waitFor()
-  await page
-    .getByRole('group', { name: 'Nur Änderungen' })
-    .getByRole('button', { name: 'Nur Änderungen' })
-    .click()
+  const figures = page.getByRole('table', { name: 'Kennzahlen beider Läufe' })
+  await figures.getByRole('row', { name: 'Health Score 19 19 0' }).waitFor()
+  await figures.getByRole('row', { name: 'Gecrawlte Seiten 3 3 0' }).waitFor()
   await sizes('run comparison')
   // Only the most recent run is in the series. The bookmarked earlier run still opens.
   const seriesRoute = '**/audit-stats?part=series'
@@ -356,23 +419,25 @@ await test('seven audit views, sample isolation, checked pages, link navigation 
     return intercept.fulfill({ response, json: { ...data, runs: data.runs.slice(0, 1) } })
   })
   await page.goto(t.origin + '/o/studio-nord/w/garten-example/audit/compare/1...2')
-  await page.getByRole('table', { name: 'Allgemein' }).waitFor()
+  await figures.waitFor()
   await page
-    .getByRole('option', { name: /· Lauf 1$/ })
+    .getByRole('combobox', { name: 'Früherer Lauf' })
+    .getByRole('option', { name: /^Nr\. 1, / })
     .first()
     .waitFor({ state: 'attached' })
-  await page.unroute(seriesRoute)
-  // From a finding, the comparison of the latest two runs shows its findings and link changes.
+  // The list may still be on its way when the run it does not hold is open.
+  await page.unrouteAll({ behavior: 'wait' })
+  // From a finding, the comparison of the latest two runs shows this finding in both.
   await tab('Befunde')
   await finding('Seitentitel fehlt').click()
   await click('Läufe vergleichen')
-  await show('Veränderte und bestehende Befunde')
-  await page.getByLabel('Prüfregel auswählen').selectOption('description_missing')
-  await show('Meta-Beschreibung fehlt')
+  await page.waitForURL(/\/audit\/compare\/1\.\.\.2/)
+  await show('Dieser Befund in beiden Läufen')
+  await tab('Vergleich')
   await click('Linkänderungen')
   await show('Keine Linkänderungen in dieser Auswahl')
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await show('No link changes in this selection')
   await sizes('comparison EN dark')
   await tab('Overview')
@@ -505,14 +570,10 @@ await test('captured HTML drives the technical inventory, structured history, di
       .getByRole('button', { name, exact: true })
       .click()
   // The trail above a detail leads back to the list it came from.
-  const back = (name: string) =>
-    page
-      .getByRole('navigation', { name: 'Pfad im Site Audit' })
-      .getByRole('button', { name, exact: true })
-      .click()
+  const up = (name: string) => back(page, name)
   const tab = async (name: string) => {
     // A detail leaves through the start of its trail.
-    const root = page.locator('nav.audit-crumbs').getByRole('button').first()
+    const root = page.locator('.trail-crumb').getByText('Site Audit', { exact: true })
     if (await root.isVisible()) await root.click()
     // Tabs without room fold behind the last button of the row.
     const tabs = page.locator('.audit-screen nav.tabs')
@@ -569,7 +630,7 @@ await test('captured HTML drives the technical inventory, structured history, di
   const fieldPage = page.url()
   await click('Beleg ansehen · /')
   await show('Product.offers.priceCurrency')
-  await show('Ergänze den dreistelligen Währungscode beim zugehörigen Preis.')
+  await show('Gib beim Preis eine gültige Währung an, etwa EUR.')
   await inspect('product field advice')
   await detail('Änderungen')
   await page
@@ -577,7 +638,7 @@ await test('captured HTML drives the technical inventory, structured history, di
     .getByText(/0\s*→\s*1/)
     .first()
     .waitFor()
-  await back('Strukturierte Daten')
+  await up('Strukturierte Daten')
   await page.waitForURL(fieldPage)
   await show('Seite 1 von 1 · 1 URL')
   // The broken JSON-LD finding lists its affected URLs with the measured value.
@@ -638,24 +699,24 @@ await test('captured HTML drives the technical inventory, structured history, di
   await show('Fehlerziel')
   await show('Enthält Weiterleitung')
   await inspect('link graph')
-  await view('Klicktiefe')
-  await show('Verteilung der Klicktiefe')
+  await view('Struktur')
+  await page.getByRole('table', { name: 'Bereiche nach Klicks von der Startseite' }).waitFor()
+  await inspect('structure')
+  const group = page.getByRole('combobox', { name: 'Seiten finden' })
+  await group.selectOption('all')
   await show('Seite 1 von 1 · 4 URLs')
   await inspect('click depth')
-  await click('2 Klicks 1 URL')
+  await group.selectOption('two')
   await show('Seite 1 von 1 · 1 URL')
   const depth = page.url()
   await click('Beleg ansehen · /gone/')
   await detail('Links')
   await show('Kürzester Klickpfad')
-  await back('Klicktiefe')
+  await up('Struktur')
   await page.waitForURL(depth)
   await show('Seite 1 von 1 · 1 URL')
-  await click('Alle Tiefen')
+  await group.selectOption('all')
   await show('Seite 1 von 1 · 4 URLs')
-  await click('1 URL ohne andere Quellseite')
-  await show('Seite 1 von 1 · 1 URL')
-  assert.equal(await page.getByLabel('Prüfmerkmal').inputValue(), 'no_sources')
   // The overview splits the checked URLs by HTTP status and opens the failed one.
   await page.goto(route)
   const httpMix = page
@@ -674,7 +735,7 @@ await test('captured HTML drives the technical inventory, structured history, di
   assert.equal(await page.getByLabel('Prüfmerkmal').inputValue(), 'http_4xx')
   const failed = page.url()
   await click('Beleg ansehen · /gone/')
-  await back('Seiten')
+  await up('Seiten')
   await page.waitForURL(failed)
   await show('Seite 1 von 1 · 1 URL')
   await tab('Übersicht')
@@ -720,14 +781,14 @@ await test('captured HTML drives the technical inventory, structured history, di
   await changes.locator('tbody tr').nth(1).waitFor({ state: 'detached' })
   await changes.getByText('Angebote', { exact: true }).filter({ visible: true }).first().waitFor()
   assert.equal(await changes.locator('tbody tr').count(), 1)
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await show('Link changes')
   await inspect('link changes EN dark')
-  // Without the fetch service its notice replaces the start and stays inside the page head.
+  // Without the fetch service its notice replaces the start, below the row of the head.
   await installation.heartbeat(worker, false)
   await page.goto(page.url())
-  await page.locator('.page-actions').getByText('HTTPS lab unavailable', { exact: true }).waitFor()
+  await page.locator('.page-notes').getByText('HTTPS lab unavailable', { exact: true }).waitFor()
   await inspect('unavailable crawl')
   assert.deepEqual(errors, [])
 })
@@ -807,8 +868,8 @@ await test('field metrics use the connected website and stored period without tr
   await inspect('device measurements')
   await values.getByRole('button', { name: /TTFB/ }).click()
   await desktop.getByText('290 ms', { exact: true }).waitFor()
-  await click('Sprache wechseln · EN')
-  await click('Dark theme')
+  await switchLanguage(page, 'EN')
+  await switchTheme(page, 'dark')
   await visible('1.32 s')
   await visible('0.02')
   await details.getByText('TTFB · First byte', { exact: true }).waitFor()
@@ -909,10 +970,7 @@ await test('URL performance requests only a matching tracked path and never subs
   const loaded = calls.length
   await accessibility(page)
   // The trail above the page leads back to the page list it came from.
-  await page
-    .getByRole('navigation', { name: 'Pfad im Site Audit' })
-    .getByRole('button', { name: 'Seiten', exact: true })
-    .click()
+  await back(page, 'Seiten')
   await page.getByRole('button', { name: 'Beleg ansehen · /seen', exact: true }).waitFor()
   assert.deepEqual(Object.fromEntries(new URLSearchParams(page.url().split('?')[1])), inventory)
   const response = page.waitForResponse((item) => item.url().endsWith('/sources/monitoring'))

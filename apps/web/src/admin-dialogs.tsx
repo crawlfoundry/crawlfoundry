@@ -1,88 +1,26 @@
+import { amountOf } from './order-money-data.ts'
 import { useState } from 'react'
 import { Permission, type Spending } from '@crawlfoundry/contracts/organization'
 import {
-  OperatorCredit,
   OperatorInvite,
-  operatorCreditMaximumCents,
   OperatorUserChange,
-  type OperatorOrganizations,
   type OperatorUser,
 } from '@crawlfoundry/contracts/operator-users'
 import { Button, Field, Select } from '@crawlfoundry/ui'
+import type { Team } from './admin-gift.tsx'
 import { useOrganizations, usePeopleActions, useSearch } from './admin-people.ts'
 import { Row } from './admin-parts.tsx'
 import { errorLabel, RequestError } from './api.ts'
 import { useSessionPage } from './context.ts'
+import { InviteLink } from './team-dialog.tsx'
 import { Form } from './form-dialog.tsx'
 import type { Label } from './messages.ts'
-import { euro } from './order-money.tsx'
-
-export type Team = Pick<OperatorOrganizations['organizations'][number], 'id' | 'name' | 'availableCents'>
 
 function cents(value: string) {
-  const amount = value.trim().replace(',', '.')
-  if (!/^\d{1,7}(\.\d{1,2})?$/.test(amount)) return 0
-  const [whole = '0', fraction = ''] = amount.split('.')
-  return Number(whole) * 100 + Number(fraction.padEnd(2, '0'))
+  return /^\d{1,7}(?:[.,]|$)/.test(value.trim()) ? (amountOf(value) ?? 0) : 0
 }
 const uncertain = (error: unknown) =>
   error instanceof RequestError && ['network', 'proxy', 'unavailable'].includes(error.code)
-
-export function CreditDialog({ team, close }: { team: Team; close: () => void }) {
-  const { t, locale } = useSessionPage()
-  const { credit } = usePeopleActions()
-  // Sending the same request again after a lost answer books nothing twice.
-  const [requestId] = useState(() => crypto.randomUUID())
-  const [amount, setAmount] = useState('')
-  const [reason, setReason] = useState('')
-  const given = cents(amount)
-  const input = OperatorCredit.safeParse({ requestId, cents: given, reason })
-  const maximum = euro(operatorCreditMaximumCents, locale)
-  const fits = given > 0 && given <= operatorCreditMaximumCents
-  return (
-    <Form
-      title={t('adCreditTo', { name: team.name })}
-      label={fits ? t('adCreditGive', { amount: euro(given, locale) }) : t('adCredit')}
-      ready={input.success}
-      close={close}
-      run={() => (input.success ? credit(team.id, input.data) : Promise.resolve())}
-      failure={(e) => {
-        if (uncertain(e)) return 'adCreditUnclear'
-        if (e instanceof RequestError && e.code === 'conflict') return 'adCreditConflict'
-        return undefined
-      }}
-    >
-      <Field
-        type="text"
-        label={t('adAmount', { limit: maximum })}
-        value={amount}
-        change={setAmount}
-        maxLength={10}
-        autoComplete="off"
-      />
-      {given > operatorCreditMaximumCents && (
-        <p role="alert" className="feature-error">
-          {t('adAmountHigh', { limit: maximum })}
-        </p>
-      )}
-      <Field
-        type="text"
-        label={t('adReason')}
-        value={reason}
-        change={setReason}
-        maxLength={500}
-        autoComplete="off"
-      />
-      <ul className="ad-rows ad-framed">
-        <Row top={t('adBalanceNow')}>{euro(team.availableCents, locale)}</Row>
-        <Row top={t('adBalanceThen')}>
-          <strong>{fits ? euro(team.availableCents + given, locale) : '–'}</strong>
-        </Row>
-      </ul>
-      <p className="sub">{t('adCreditText')}</p>
-    </Form>
-  )
-}
 
 export type PersonAction = OperatorUserChange['action']
 const personTexts = {
@@ -222,8 +160,10 @@ function TeamChoice({ team, choose }: { team: Team | undefined; choose: (team?: 
   )
 }
 
-export function InviteDialog({ close }: { close: () => void }) {
-  const { t } = useSessionPage()
+export function InviteDialog({ close, copy }: { close: () => void; copy: boolean }) {
+  const page = useSessionPage()
+  const { t } = page
+  const [link, setLink] = useState<{ token: string; expiresAt: number }>()
   const { invite } = usePeopleActions()
   const [chosen, setChosen] = useState<Team>()
   const [email, setEmail] = useState('')
@@ -234,6 +174,7 @@ export function InviteDialog({ close }: { close: () => void }) {
   const spends = access !== 'read' && access !== 'none'
   const input = OperatorInvite.safeParse({
     organizationId: chosen?.id,
+    ...(copy && { copy: true }),
     email: email.trim().toLowerCase(),
     permission: permission(access),
     spending: !spends
@@ -243,13 +184,18 @@ export function InviteDialog({ close }: { close: () => void }) {
         : { mode },
   })
   const [, help] = accesses[access]
+  if (link) return <InviteLink page={page} link={link} email={email.trim()} close={close} />
   return (
     <Form
       title={t('adInvite')}
-      label={t('adInviteSend')}
+      label={t(copy ? 'tmIssueLink' : 'adInviteSend')}
       ready={input.success}
       close={close}
-      run={() => (input.success ? invite(input.data) : Promise.resolve())}
+      run={async () => {
+        if (!input.success) return
+        const { token, expiresAt } = await invite(input.data)
+        if (token) setLink({ token, expiresAt })
+      }}
       failure={(e) => {
         if (uncertain(e)) return 'adInviteUnclear'
         if (!(e instanceof RequestError)) return undefined
@@ -297,7 +243,7 @@ export function InviteDialog({ close }: { close: () => void }) {
           autoComplete="off"
         />
       )}
-      <p className="sub">{t('adInviteText')}</p>
+      <p className="sub">{t(copy ? 'tmLinkOnly' : 'adInviteText')}</p>
     </Form>
   )
 }

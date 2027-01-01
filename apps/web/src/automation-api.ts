@@ -30,7 +30,7 @@ import {
 import type { Dashboard } from '@crawlfoundry/contracts/audit'
 import { canInvite } from '@crawlfoundry/contracts/organization'
 import type { AutomationApi } from '@crawlfoundry/server/automation'
-import { read } from './api.ts'
+import { read, write } from './api-response.ts'
 import { usePage, useSessionPage } from './context.ts'
 
 const client = hc<AutomationApi>('/').api.v1
@@ -104,7 +104,7 @@ export const automationApi = {
       AutomationPolicy,
     ),
   savePolicy: (session: string, json: AutomationPolicyCommand) =>
-    read(client.automation.policy.$post({ json }, { headers: hdr(session) }), AutomationPolicy),
+    write(client.automation.policy.$post({ json }, { headers: hdr(session) }), AutomationPolicy),
   listWorkspace: (session: string, workspaceId: WorkspaceId, signal?: AbortSignal) =>
     read(
       client.workspaces[':workspaceId'].automation.schedules.$get(
@@ -135,7 +135,7 @@ export const automationApi = {
       AutomationSchedule,
     ),
   create: (session: string, access: string, workspaceId: WorkspaceId, json: CreateScheduleInput) =>
-    read(
+    write(
       client.workspaces[':workspaceId'].automation.schedules.$post(
         { param: { workspaceId }, json },
         { headers: hdr(session, access) },
@@ -149,7 +149,7 @@ export const automationApi = {
     scheduleId: ScheduleId,
     json: UpdateScheduleInput,
   ) =>
-    read(
+    write(
       client.workspaces[':workspaceId'].automation.schedules[':scheduleId'].$post(
         { param: { workspaceId, scheduleId }, json },
         { headers: hdr(session, access) },
@@ -157,7 +157,7 @@ export const automationApi = {
       AutomationSchedule,
     ),
   pause: (session: string, access: string, workspaceId: WorkspaceId, scheduleId: ScheduleId) =>
-    read(
+    write(
       client.workspaces[':workspaceId'].automation.schedules[':scheduleId'].pause.$post(
         { param: { workspaceId, scheduleId } },
         { headers: action(session, access) },
@@ -165,7 +165,7 @@ export const automationApi = {
       AutomationSchedule,
     ),
   resume: (session: string, access: string, workspaceId: WorkspaceId, scheduleId: ScheduleId) =>
-    read(
+    write(
       client.workspaces[':workspaceId'].automation.schedules[':scheduleId'].resume.$post(
         { param: { workspaceId, scheduleId } },
         { headers: action(session, access) },
@@ -181,7 +181,7 @@ export const automationApi = {
       AutomationRunRecord,
     ),
   remove: (session: string, access: string, workspaceId: WorkspaceId, scheduleId: ScheduleId) =>
-    read(
+    write(
       client.workspaces[':workspaceId'].automation.schedules[':scheduleId'].delete.$post(
         { param: { workspaceId, scheduleId } },
         { headers: action(session, access) },
@@ -194,7 +194,7 @@ export const automationApi = {
     workspaceId: WorkspaceId,
     json: BulkScheduleCommand,
   ) =>
-    read(
+    write(
       client.workspaces[':workspaceId'].automation.bulk.$post(
         { param: { workspaceId }, json },
         { headers: hdr(session, access) },
@@ -207,7 +207,7 @@ export const automationApi = {
     organizationId: OrganizationId | undefined,
     json: BulkScheduleCommand,
   ) =>
-    read(
+    write(
       client.automation.bulk.$post(
         { query: organizationId ? { organizationId } : {}, json },
         { headers: hdr(session, access) },
@@ -219,7 +219,7 @@ export const automationApi = {
     query: {
       organizationId?: OrganizationId
       workspaceId?: WorkspaceId
-      site?: WorkspaceId
+      site?: WorkspaceId | 'mine'
       tool?: AutomationToolKind
       startDate?: string
     },
@@ -247,7 +247,7 @@ export const automationApi = {
       SchedulePreview,
     ),
   save: async (session: string, access: string, workspaceId: WorkspaceId, input: SaveSchedule) =>
-    read(
+    write(
       client.workspaces[':workspaceId'].automation.save.$post(
         { param: { workspaceId }, json: SaveSchedule.parse(input) },
         { headers: hdr(session, access) },
@@ -261,7 +261,7 @@ export const automationApi = {
     scheduleId: ScheduleId,
     rules: NotificationRuleInput[],
   ) =>
-    read(
+    write(
       client.workspaces[':workspaceId'].automation.schedules[':scheduleId'].rules.$post(
         { param: { workspaceId, scheduleId }, json: { rules } },
         { headers: hdr(session, access) },
@@ -300,7 +300,7 @@ export const automationApi = {
       NotificationListResponse,
     ),
   markRead: (session: string, access: string, workspaceId: WorkspaceId, ids?: string[]) =>
-    read(
+    write(
       client.workspaces[':workspaceId'].automation.notifications.read.$post(
         { param: { workspaceId }, json: ids ? { ids } : {} },
         { headers: hdr(session, access) },
@@ -358,7 +358,7 @@ export function useAutomationCalendar(
   query: {
     organizationId?: OrganizationId
     workspaceId?: WorkspaceId
-    site?: WorkspaceId
+    site?: WorkspaceId | 'mine'
     tool?: AutomationToolKind
     startDate?: string
   },

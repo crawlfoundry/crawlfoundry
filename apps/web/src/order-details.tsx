@@ -13,9 +13,10 @@ import type {
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import { displayDate, elapsed, statusTone, usePage } from './context.ts'
 import { formatDay } from './analytics-labels.ts'
+import { channelPayer } from './balance-wording.ts'
 import { channels } from './keyword-orders-history.tsx'
 import type { Label, Translate } from './messages.ts'
-import { BudgetAmounts, euro, usd, usdCeiling } from './order-money.tsx'
+import { BudgetAmounts, euro, SupplierAmount } from './order-money.tsx'
 import { reportLink, reportNames, reportOwner } from './market-report-data.ts'
 import { useFailureLabel } from './failure-reasons.ts'
 import { RunLines } from './visibility-run-lines.tsx'
@@ -35,8 +36,16 @@ const kinds = {
   companyBrief: 'odBrief',
   reviewAnswer: 'odReviewAnswer',
   websiteAnalysis: 'odWebsiteAnalysis',
+  answerLab: 'odAnswerLab',
+  contentComparison: 'odContentComparison',
+  studyWording: 'odStudyWording',
   localVolume: 'odVolume',
-} as const
+  area: 'fundsArea',
+  discovery: 'fundsDiscovery',
+  agent: 'fundsAgent',
+  domainCheck: 'odDomainCheck',
+  linkCheck: 'linkCheck',
+} as const satisfies Record<OrderKind, Label>
 const origins = { manual: 'odManual', schedule: 'odSchedule', automatic: 'odAutomatic' } as const
 const states = { waiting: 'koWaiting', partial: 'koPartial', checking: 'mlChecking' } as const
 const tones = { ...statusTone, waiting: 'blue', partial: 'amber', checking: 'blue' } as const
@@ -68,17 +77,25 @@ export function OrderStatusBadge({ status }: { status: OrderStatus }) {
 type Detail = SingleOrder['detail']
 const testOrder = (d: Order['detail']) => 'simulated' in d && d.simulated
 const fromBalance = (d: Detail) => d.channel === 'brief' && d.priceVersion !== null
-// A purchase through Connect names no supplier price, see jobs.market_charges.
-const viaConnect = (d: Detail, linked: boolean) =>
-  linked && d.channel === 'market' && !d.simulated && !d.budget && d.externalUsd == null
-function billingLabel(d: Detail, linked: boolean): Label | null {
-  if (d.channel === 'audit' || d.channel === 'visibility') return null
+function receiptPayer(d: Detail) {
+  if (d.channel === 'market' || d.channel === 'localVolume') return d.payer
+  if (d.channel === 'selfhost' || d.channel === 'cloud' || d.channel === 'connect')
+    return channelPayer[d.channel]
+  return undefined
+}
+
+function billingLabel(d: Detail): Label | null {
+  if (testOrder(d)) return null
+  if (d.channel === 'work' || d.channel === 'audit' || d.channel === 'visibility') return null
   if (d.channel === 'brief') return fromBalance(d) ? channels.cloud : 'odDirect'
   if (d.channel === 'visibilityRun') return d.payer === 'operator' ? 'odDirect' : null
-  if (d.channel === 'market')
-    return d.simulated ? null : viaConnect(d, linked) ? channels.connect : 'odDirect'
-  if (d.channel === 'localVolume')
-    return d.simulated ? null : d.externalUsd === null ? channels.cloud : 'odDirect'
+  if (d.channel === 'market' || d.channel === 'localVolume') {
+    if (d.payer === 'wallet') return channels.cloud
+    if (d.payer === 'connect') return channels.connect
+    return d.payer === 'supplier' || d.externalUsd != null || ('budget' in d && d.budget)
+      ? 'odDirect'
+      : null
+  }
   return channels[d.channel]
 }
 
@@ -88,9 +105,32 @@ export function OrderCost({ order }: { order: Order }) {
   function amount() {
     const market = d.channel === 'market' || d.channel === 'bundle' || d.channel === 'localVolume'
     if (d.channel === 'selfhost' || (market && d.externalUsd != null)) {
-      if (d.actualUsd != null) return usd(d.actualUsd, locale)
+      // Use a single fallback rate only when all parts of the bundle share it.
+      const budget = 'budget' in d ? d.budget : undefined
+      const rates =
+        d.channel === 'bundle' ? new Set(d.parts.map((p) => p.detail.budget?.eurPerUsd)) : null
+      const [rate] = rates?.size === 1 ? rates : []
+      const source = { workspaceId: order.workspaceId, rate: budget?.eurPerUsd ?? rate }
+      const direct = d.channel !== 'selfhost'
+      if (d.actualUsd != null)
+        return (
+          <SupplierAmount
+            {...source}
+            value={d.actualUsd}
+            cents={budget?.usedCents ?? (direct ? d.chargedCents : null)}
+          />
+        )
       if (order.status === 'unresolved' || (market && d.finishedAt !== null)) return t('odNoAmount')
-      return d.externalUsd == null ? t('odNoAmount') : '≈ ' + usdCeiling(d.externalUsd, locale)
+      if (d.externalUsd == null) return t('odNoAmount')
+      return (
+        <SupplierAmount
+          {...source}
+          value={d.externalUsd}
+          cents={budget?.maximumCents ?? (direct ? d.maximumCents : null)}
+          maximum
+          label={(amount) => '≈ ' + amount}
+        />
+      )
     }
     if (d.chargedCents !== null) return euro(d.chargedCents, locale)
     if (d.maximumCents === null) return t('odHidden')
@@ -116,8 +156,56 @@ function releasedCents(d: Detail, maximumCents: number) {
     : null
 }
 
+// What the supplier invoices the operator for it, beside what the platform charged.
+function SupplierCharge({
+  charge,
+  workspaceId,
+  held,
+  missing,
+}: {
+  charge: Pick<SingleOrder['detail'], 'chargedCents' | 'maximumCents'> & {
+    externalUsd?: string | null | undefined
+    actualUsd?: string | null | undefined
+  }
+  workspaceId: SingleOrder['workspaceId']
+  held: boolean
+  missing: string
+}) {
+  const { t } = usePage()
+  const { externalUsd, actualUsd, chargedCents, maximumCents } = charge
+  return (
+    <>
+      {externalUsd != null && (
+        <>
+          <dt>{t('odEstimate')}</dt>
+          <dd>
+            <SupplierAmount
+              value={externalUsd}
+              workspaceId={workspaceId}
+              maximum
+              cents={held ? maximumCents : null}
+            />
+          </dd>
+        </>
+      )}
+      <dt>{t('odExternal')}</dt>
+      <dd>
+        {actualUsd == null ? (
+          missing
+        ) : (
+          <SupplierAmount
+            value={actualUsd}
+            workspaceId={workspaceId}
+            cents={held ? chargedCents : null}
+          />
+        )}
+      </dd>
+    </>
+  )
+}
+
 function Charges({ order }: { order: SingleOrder }) {
-  const { t, locale, linked } = usePage()
+  const { t, locale } = usePage()
   const d = order.detail
   const { chargedCents, maximumCents } = d
   if (maximumCents === null) return <p className="sub">{t('odHidden')}</p>
@@ -133,7 +221,7 @@ function Charges({ order }: { order: SingleOrder }) {
     order.status,
   )
   const missing = t(pending ? 'koOpenAmount' : 'odNoAmount')
-  const billing = billingLabel(d, linked)
+  const billing = billingLabel(d)
   return (
     <section className="ko-summary">
       <div className="feature-row split">
@@ -144,11 +232,16 @@ function Charges({ order }: { order: SingleOrder }) {
         {billing && (
           <>
             <dt>{t('odBilling')}</dt>
-            <dd>{t(billing)}</dd>
+            <dd>{t(billing, undefined, receiptPayer(d))}</dd>
           </>
         )}
         {budget ? (
-          <BudgetAmounts budget={budget} missing={missing} />
+          <BudgetAmounts
+            budget={budget}
+            usd={'externalUsd' in d ? d.externalUsd : null}
+            actualUsd={'actualUsd' in d ? d.actualUsd : null}
+            missing={missing}
+          />
         ) : (
           <>
             <dt>{t(directMarket ? 'odBudgetHeld' : own ? 'koPlatformPrice' : 'koPrice')}</dt>
@@ -161,17 +254,13 @@ function Charges({ order }: { order: SingleOrder }) {
             )}
           </>
         )}
-        {own && d.channel !== 'brief' && (
-          <>
-            {d.externalUsd != null && (
-              <>
-                <dt>{t('odEstimate')}</dt>
-                <dd>{usdCeiling(d.externalUsd, locale)}</dd>
-              </>
-            )}
-            <dt>{t('odExternal')}</dt>
-            <dd>{d.actualUsd == null ? missing : usd(d.actualUsd, locale)}</dd>
-          </>
+        {own && !budget && d.channel !== 'brief' && (
+          <SupplierCharge
+            charge={d}
+            workspaceId={order.workspaceId}
+            held={directMarket}
+            missing={missing}
+          />
         )}
         {released !== null && released > 0 && (
           <>
@@ -179,7 +268,7 @@ function Charges({ order }: { order: SingleOrder }) {
             <dd>{euro(released, locale)}</dd>
           </>
         )}
-        {d.priceVersion !== null && (
+        {'priceVersion' in d && d.priceVersion !== null && (
           <>
             <dt>{t('fundsPriceVersion')}</dt>
             <dd>{d.priceVersion}</dd>
@@ -190,10 +279,10 @@ function Charges({ order }: { order: SingleOrder }) {
         <p className="sub">{t('koSimulation')}</p>
       ) : budget || directMarket ? (
         <p className="sub">{t('odBudgetNote')}</p>
-      ) : d.channel === 'market' ? (
-        <p className="sub">{t('mlDirectBilling')}</p>
+      ) : (d.channel === 'market' || d.channel === 'localVolume') && d.payer ? (
+        <p className="sub">{t('mlDirectBilling', undefined, d.payer)}</p>
       ) : own ? (
-        <p className="sub">{t('koOwnBilling')}</p>
+        <p className="sub">{t('koOwnBilling', undefined, 'supplier')}</p>
       ) : null}
     </section>
   )
@@ -205,10 +294,13 @@ const briefSources = {
   document: 'abFile',
   review: 'odReview',
   analysis: 'abPage',
-} as const
+  answer_lab: 'odAnswerLab',
+  comparison: 'odContentComparison',
+  study: 'odStudyWording',
+} as const satisfies Record<Extract<Detail, { channel: 'brief' }>['source'], Label>
 function Scope({ detail: d }: { detail: Detail }) {
   const { t, locale } = usePage()
-  if (d.channel === 'audit') return null
+  if (d.channel === 'audit' || d.channel === 'work') return null
   if (d.channel === 'brief')
     return (
       <>
@@ -330,18 +422,23 @@ function Scope({ detail: d }: { detail: Detail }) {
   )
 }
 
+function briefHint(
+  d: Extract<SingleOrder['detail'], { channel: 'brief' }>,
+  status: SingleOrder['status'],
+): Label | null {
+  if (d.result === 'model_price' && d.chargedCents === 0) return 'aiModelPrice'
+  if (status === 'unresolved') return 'odBriefOpen'
+  if (d.result !== 'little') return null
+  if (d.source === 'review') return 'odReviewAnswerLittle'
+  return d.source === 'comparison' ? 'odComparisonLittle' : 'odBriefLittle'
+}
+
 export function orderHint(
   { detail: d, status }: SingleOrder,
   failure: ReturnType<typeof useFailureLabel>,
 ): Label | null {
-  if (d.channel === 'brief')
-    return status === 'unresolved'
-      ? 'odBriefOpen'
-      : d.result !== 'little'
-        ? null
-        : d.source === 'review'
-          ? 'odReviewAnswerLittle'
-          : 'odBriefLittle'
+  if (d.channel === 'work') return null
+  if (d.channel === 'brief') return briefHint(d, status)
   if (d.channel === 'localVolume') return volumeHint(d, status) ?? (d.failure && failure(d.failure))
   if (d.channel === 'visibility') {
     if (d.failure)
@@ -525,14 +622,17 @@ function AccountLink({ detail: d }: { detail: Detail }) {
   return <AnswerLink providers={refused.map((line) => line.provider)} reason={reason} />
 }
 
-export function OrderDetails(props: Props) {
+export function OrderDetails(
+  props: Omit<Props, 'site'> & { site: WorkspaceOverview | undefined; organization?: string },
+) {
   const { order, site, close } = props
   const { t, locale } = usePage()
   const failure = useFailureLabel()
   const [notice, setNotice] = useState<'copied' | 'copyFailed'>()
-  if (order.workspaceId !== site.workspaceId) return null
+  if (order.workspaceId !== (site?.workspaceId ?? null)) return null
   const d = order.detail
   const note = orderHint(order, failure)
+  const person = order.kind === 'agent' ? (order.detail.subject ?? t('agAgent')) : t('odPerson')
   const copy = () => {
     if (!navigator.clipboard) return setNotice('copyFailed')
     navigator.clipboard.writeText(order.operationId).then(
@@ -548,7 +648,7 @@ export function OrderDetails(props: Props) {
       closeLabel={t('close')}
     >
       <div className="stack">
-        {order.origin === 'schedule' && (
+        {order.origin === 'schedule' && order.workspaceId && (
           <div>
             <JobScheduleBackrefButton workspaceId={order.workspaceId} jobId={order.operationId} />
           </div>
@@ -556,18 +656,20 @@ export function OrderDetails(props: Props) {
         <div>
           <div className="feature-row split">
             <strong>
-              <bdi>{site.domain}</bdi>
+              <bdi>
+                {site?.domain ?? (d.channel === 'work' ? d.subject : null) ?? props.organization}
+              </bdi>
             </strong>
             <OrderStatusBadge status={order.status} />
           </div>
           <div className="sub">
-            <bdi>{site.organization}</bdi> · {t(orderOriginLabel(order.origin))} ·{' '}
-            {order.agent ? <bdi>{order.agent.client}</bdi> : t('odPerson')}
+            <bdi>{site?.organization ?? props.organization}</bdi> · {t(orderOriginLabel(order.origin))} ·{' '}
+            {order.agent ? <bdi>{order.agent.client}</bdi> : person}
           </div>
         </div>
         {note && (
           <div className="linked-pair">
-            <p>{t(note)}</p>
+            <p>{t(note, undefined, receiptPayer(d))}</p>
             <AccountLink detail={d} />
           </div>
         )}
@@ -581,7 +683,7 @@ export function OrderDetails(props: Props) {
                 <bdi>{order.agent.client}</bdi> · {order.agent.kind.toUpperCase()}
               </>
             ) : (
-              t('odPerson')
+              person
             )}
           </dd>
           {order.agent && (
@@ -628,7 +730,7 @@ export function OrderDetails(props: Props) {
           <code>{order.operationId}</code>
           <span role="status">{notice && t(notice)}</span>
         </div>
-        <Result {...props} />
+        {site && <Result {...props} site={site} />}
       </div>
     </Dialog>
   )

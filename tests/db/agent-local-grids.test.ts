@@ -1,7 +1,7 @@
 // Programs follow a running grid and read its days, but only what the supplier lets them have.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { Reply } from '../agent.ts'
+import { without, type Reply } from '../agent.ts'
 import { buying, shareable } from '../purchases.ts'
 import { rateScope } from '../../packages/core/src/keyword-quote.ts'
 import { at, minute, morning, selfhost, single } from './area-run-fixture.ts'
@@ -40,6 +40,25 @@ await test('a program follows a run, reads its days and opens one task', async (
 
   own.supplier.ready = true
   await at(morning + 10 * minute, own.setClock, () => own.tick(12))
+  const reader = await t.server.connect('mcp', { rights: without('local', 'buy') })
+  for (const view of ['grid', 'runs']) {
+    const full = await ask('local_get', { view, gridId })
+    assert.match(JSON.stringify(full.body.data), /"chargedCents":/)
+    const limited = await t.server.call(reader, 'local_get', { view, gridId })
+    assert.equal(limited.status, 200, limited.text)
+    assert.match(JSON.stringify(limited.body.data), /"state":/)
+    if (view === 'grid') {
+      assert.partialDeepStrictEqual(limited.body.data, {
+        approvedPerRunCents: null,
+        approvedTotalCents: null,
+        lastRun: { chargedCents: null },
+      })
+    } else {
+      const runs = rowsOf(limited)
+      assert.ok(runs.length)
+      for (const run of runs) assert.equal(run.chargedCents, null)
+    }
+  }
   const days = () => ask('local_get', { view: 'days', surface: 'organic', period: '7d' })
   const read = await days()
   assert.equal(read.status, 200, read.text)

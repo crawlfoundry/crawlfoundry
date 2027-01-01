@@ -137,11 +137,15 @@ export function VerdictCell({
   )
 }
 
-// One task per page of the own website: a missing page is redirected, a page without links gets
-// some. The server answers with the open task when it exists already.
+export const canRedirect = (status: number | null) => status === 404 || status === 410
+const pageTasks = {
+  redirect: ['redirect:', 'lnGoalRedirect', 'lnWhyRedirect'],
+  check: ['check:', 'lnGoalCheck', 'lnWhyCheck'],
+  links: ['backlink:', 'lnGoalLinks', 'lnWhyLinks'],
+} as const
 export type PageTask = {
   url: string
-  kind: 'redirect' | 'links'
+  broken: boolean
   links: number | null
   status: number | null
   clicks: number | null
@@ -152,24 +156,28 @@ export type PageTask = {
 function usePageTask() {
   const { t, locale, data, site } = usePage()
   const { send } = actionClient(data.identity.session, site, undefined, () => Promise.resolve())
-  return async ({ url, kind, links, status, clicks, position, redirectTo }: PageTask) => {
+  return async ({ url, broken, links, status, clicks, position, redirectTo }: PageTask) => {
     const path = pathOf(url)
-    const subject = (kind === 'redirect' ? 'redirect:' : 'backlink:') + path
+    const redirect = canRedirect(status)
+    const [prefix, goal, why] = pageTasks[redirect ? 'redirect' : broken ? 'check' : 'links']
+    const subject = prefix + path
     const stated = (label: string, value: number | null) =>
       value === null ? [] : [{ label, value: value.toLocaleString(locale) }]
     const body = CreateTask.parse({
       from: 'free',
       task: {
         ...(/^\S{1,200}$/u.test(path) && { subject }),
-        goal: t(kind === 'redirect' ? 'lnGoalRedirect' : 'lnGoalLinks', { path }).slice(0, 500),
-        rationale: t(kind === 'redirect' ? 'lnWhyRedirect' : 'lnWhyLinks'),
+        goal: t(goal, { path }).slice(0, 500),
+        rationale: t(why),
         pages: url.length <= 1024 ? [url] : [],
         evidence: [
           ...stated(t('b2Links'), links),
           ...stated(t('lnAnswer'), status),
           ...stated(t('lnClicks'), clicks),
           ...stated(t('lnPosition'), position),
-          ...(redirectTo ? [{ label: t('lnProposal'), value: pathOf(redirectTo).slice(0, 200) }] : []),
+          ...(redirect && redirectTo
+            ? [{ label: t('lnProposal'), value: pathOf(redirectTo).slice(0, 200) }]
+            : []),
         ],
       },
     })

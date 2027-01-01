@@ -17,3 +17,5 @@ Follow these steps to hand the website over to another organization.
 The destination needs room for the website and cannot already have the same domain. If the same website is still in its archive or trash, for example because it once belonged to that organization, it has to be brought back or finally deleted there first. The window says which one it is. It gets a new website ID, the domain, display name, market, language, page limit, the keywords with their lists and the manually entered or imported readings shown in the preview. Audits of pages you uploaded move too, provided every audit of the website is one of them and none was received from somebody else. They are readable in the app only, not through API keys or programs.
 
 The previous website goes into the archive. Documents, tasks, crawled audits, purchased search data and invoices stay behind. Connections, program access, budgets and schedules end. Set them up again at the destination as needed.
+
+Wait for [content comparison](content.md#compare-a-question) jobs and open receipts to settle. Versions, excerpts, tasks, spending mandates and comparison results stay behind.

@@ -173,6 +173,23 @@ await test('a person looks up result pages and reads them', async (suite) => {
         depth: 2,
         unknown: [1],
       })
+      const hidden = { depth: 2, unknown: [1, 2], results: [] }
+      await t.admin.query(
+        `INSERT INTO data.keyword_reading(workspace_id,keyword_id,kind,source,observed_at,value,depth)
+         VALUES($1,$2,'serp','manual',$3,$4::jsonb,2)`,
+        [a, keywordId, at + 1, hidden],
+      )
+      assert.partialDeepStrictEqual(await resultPage(app, owner, a, input), {
+        ...hidden,
+        measuredAt: at + 1,
+        expired: false,
+        position: null,
+      })
+      const points = await t.admin.query(
+        'SELECT FROM data.rank_point WHERE workspace_id=$1 AND keyword_id=$2 AND observed_at>=$3',
+        [a, keywordId, at],
+      )
+      assert.equal(points.rowCount, 0)
     },
   )
 

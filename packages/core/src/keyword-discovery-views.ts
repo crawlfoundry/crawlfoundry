@@ -2,6 +2,7 @@ import type { z } from 'zod'
 import {
   Candidate,
   type FanoutMatrix,
+  type StartMarket,
   type SearchConsoleStarts,
   type Topics,
 } from '@crawlfoundry/contracts/keyword-discovery'
@@ -96,7 +97,11 @@ export async function fanoutMatrix(
 
 // Free starting points without a seed: the Search Console queries with the
 // most clicks and those on positions 8 to 20.
-export async function searchStarts(tx: Tx, s: Scope): Promise<z.input<typeof SearchConsoleStarts>> {
+export async function searchStarts(
+  tx: Tx,
+  s: Scope,
+  region?: StartMarket,
+): Promise<z.input<typeof SearchConsoleStarts>> {
   const search = await store.searchQueries(tx, s.site)
   const rows = (search?.rows ?? []).flatMap((r) => {
     const phrase = Phrase.safeParse(r.name.replace(/["“”]/gu, '').trim()).data
@@ -110,6 +115,25 @@ export async function searchStarts(tx: Tx, s: Scope): Promise<z.input<typeof Sea
     .filter((r) => r.position !== null && r.position >= 8 && r.position <= 20)
     .sort((a, b) => b.impressions - a.impressions || b.clicks - a.clicks)
     .slice(0, 25)
+  const tracked =
+    region && rows.length
+      ? new Set((await store.trackedQueries(tx, s.site, region.market, region.language)).map(fold))
+      : new Set<string>()
+  const untracked =
+    region &&
+    rows
+      .filter(
+        ({ position, impressions }) =>
+          position !== null && position >= 4 && position <= 20 && impressions > 0,
+      )
+      .sort((a, b) => b.impressions - a.impressions || b.clicks - a.clicks)
+      .filter(({ phrase }) => {
+        const key = fold(phrase)
+        if (!key || tracked.has(key)) return false
+        tracked.add(key)
+        return true
+      })
+      .slice(0, 25)
   return {
     source: rows.length ? ('search_console' as const) : ('none' as const),
     fetchedAt: rows.length ? (search?.fetchedAt ?? null) : null,
@@ -117,5 +141,6 @@ export async function searchStarts(tx: Tx, s: Scope): Promise<z.input<typeof Sea
     queries: rows.length,
     top,
     near,
+    ...(untracked && { untracked }),
   }
 }

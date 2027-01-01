@@ -11,7 +11,7 @@ import {
 } from '@crawlfoundry/contracts/agent/audit'
 import { ruleText } from '@crawlfoundry/contracts/audit-export'
 import type { LinkFilter } from '@crawlfoundry/contracts/audit-insights'
-import { Rule } from '@crawlfoundry/contracts/evidence'
+import { pageAddress, Rule } from '@crawlfoundry/contracts/evidence'
 import type { ExternalState } from '@crawlfoundry/contracts/external-links'
 import { auditReader, type Database, type Principal } from '@crawlfoundry/database'
 import {
@@ -23,6 +23,7 @@ import {
   auditPages,
   readRun,
 } from './audit-reader.ts'
+import { exportAudit } from './audit-export.ts'
 import { exportSource, siteOf, type ExportColumn, type ExportSource } from './exports.ts'
 import { Fault } from './fault.ts'
 import { allWindows } from './listing.ts'
@@ -58,7 +59,7 @@ const states = {
 type Page = PageList['items'][number]
 const page = columns<Page>()
 const pageColumns = [
-  page('path', ['Seite', 'Page'], 'text', 60, (r) => r.path),
+  page('path', ['Seite', 'Page'], 'text', 60, pageAddress),
   page('status', ['HTTP-Status', 'HTTP status'], 'number', 12, (r) => r.status ?? null),
   page('title', ['Seitentitel', 'Title'], 'text', 50, (r) => r.title ?? null),
   page('description', ['Beschreibung', 'Description'], 'text', 60, (r) => r.description ?? null),
@@ -119,8 +120,8 @@ const findingColumns = [
 type Link = z.infer<typeof auditReader.LinkStep>['rows'][number]
 const link = columns<Link>()
 const linkColumns = [
-  link('source', ['Von', 'From'], 'text', 55, (r) => r.source),
-  link('target', ['Nach', 'To'], 'text', 55, (r) => r.target),
+  link('source', ['Von', 'From'], 'text', 55, (r) => pageAddress(r.source)),
+  link('target', ['Nach', 'To'], 'text', 55, (r) => pageAddress(r.target)),
   link('anchor', ['Linktext', 'Link text'], 'text', 40, (r) => r.anchor),
   link('placement', ['Bereich', 'Placement'], 'text', 14, (r) => r.placement),
   link('nofollow', ['Nofollow', 'Nofollow'], 'text', 10, (r) => flag((r.flags & 1) > 0)),
@@ -150,6 +151,8 @@ const externalColumns = [
   external('pages', ['Verlinkende Seiten', 'Linking pages'], 'number', 18, (r) => r.pages),
   external('example', ['Beispielseite', 'Example page'], 'text', 55, (r) => r.example),
 ]
+
+const Brief = FindingListQuery.pick({ audit: true }).extend({ rule: Rule.optional() })
 
 export function auditExports(db: Database): ExportSource[] {
   async function fixed(
@@ -184,6 +187,28 @@ export function auditExports(db: Database): ExportSource[] {
     }),
     exportSource({
       kind: 'audit.findings',
+      async markdown({ actor, owner, filter, locale }) {
+        const parsed = Brief.safeParse(filter)
+        if (!parsed.success)
+          throw new Fault('invalid_request', { fields: [{ path: 'filter', issue: 'invalid_value' }] })
+        const workspaceId = siteOf(owner)
+        const auditId = await fixed(actor, workspaceId, parsed.data.audit)
+        if (!auditId) throw new Fault('not_found')
+        const report = await exportAudit(
+          db,
+          actor,
+          { workspaceId, auditId },
+          {
+            format: 'markdown',
+            locale,
+            rule: parsed.data.rule,
+          },
+        )
+        async function* body() {
+          for await (const chunk of report.body) yield Buffer.from(chunk)
+        }
+        return { file: 'audit-findings', body: body(), rows: () => report.rows }
+      },
       filter: FindingListQuery.omit({ limit: true, offset: true, sort: true, locale: true }).extend({
         // The pages of a single rule.
         rule: Rule.optional(),
@@ -203,8 +228,9 @@ export function auditExports(db: Database): ExportSource[] {
               for await (const rows of allWindows((range) =>
                 auditFindingPages(db, actor, site, { audit: list.audit, rule, ...range }),
               ))
-                yield rows.map(({ path, status, count, excepted }): Found => ({
-                  ...{ rule, title, severity, fix, path, status, count, excepted },
+                yield rows.map(({ path, host, status, count, excepted }): Found => ({
+                  ...{ rule, title, severity, fix, status, count, excepted },
+                  path: pageAddress({ host, path }),
                 }))
         }
         return { columns: findingColumns, pages: pages() }
@@ -220,11 +246,6 @@ export function auditExports(db: Database): ExportSource[] {
         if (!id) return { columns: linkColumns, pages: [] }
         const query = { ...filter, audit: id }
         const { audit, placement, rel = 'all', pageId, url, search } = query
-        async function* listed() {
-          const windows = allWindows((range) => auditLinks(db, actor, site, { ...query, ...range }))
-          for await (const items of windows)
-            yield items.map((row) => ({ ...row, source: row.source.path, target: row.target.path }))
-        }
         async function* walked(rel: Exclude<LinkFilter, 'weak'>) {
           for (let start: number | null = 0; start !== null;) {
             const from: number = start
@@ -242,7 +263,11 @@ export function auditExports(db: Database): ExportSource[] {
           }
         }
         const narrow = pageId ?? url ?? search
-        return { columns: linkColumns, pages: narrow || rel === 'weak' ? listed() : walked(rel) }
+        const pages =
+          narrow || rel === 'weak'
+            ? allWindows((range) => auditLinks(db, actor, site, { ...query, ...range }))
+            : walked(rel)
+        return { columns: linkColumns, pages }
       },
     }),
     exportSource({

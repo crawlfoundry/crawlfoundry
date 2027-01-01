@@ -31,9 +31,13 @@ const tools = {
   discovery: ['Keyword-Ideen', 'Keyword ideas'],
   area: ['Lokale Rankings', 'Local rankings'],
   agent: ['Agenten', 'Agents'],
+  chat: ['Website-Chat', 'Website chat'],
   companyBrief: ['Text über die Firma', 'Text about the company'],
   reviewAnswer: ['Antwort auf eine Rezension', 'Answer to a review'],
   websiteAnalysis: ['Auswertung der Website', 'Website analysis'],
+  answerLab: ['KI-Such-Labor', 'AI search lab'],
+  contentComparison: ['Content-Vergleich', 'Content comparison'],
+  studyWording: ['Texte der Tiefenanalyse', 'Texts of the deep analysis'],
   localVolume: ['Suchvolumen je Ort', 'Search volume by place'],
   connect: ['Connect', 'Connect'],
 } as const satisfies Record<SpendTool, Words>

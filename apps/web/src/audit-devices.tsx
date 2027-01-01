@@ -5,6 +5,7 @@ import type { DeviceGroup, DeviceSummary } from '@crawlfoundry/contracts/devices
 import type { DeviceFacts, Observations } from '@crawlfoundry/contracts/evidence'
 import { usePage } from './context.ts'
 import { useSiteQuery } from './feature-state.tsx'
+import { ListFrame } from './audit-frame.tsx'
 import { StatusMark, type Mark } from './audit-status-mark.tsx'
 
 // Rule set 13. Every crawl fetches its pages as mobile, as Google indexes them, and
@@ -34,9 +35,9 @@ export function DeviceToggle({ all = false }: { all?: boolean }) {
       label={t('dvToggle')}
       value={all && search.device === 'all' ? 'all' : device}
       options={[
-        ...(all ? [{ value: 'all' as const, label: t('csAll') }] : []),
-        { value: 'mobile', label: t('dvMobile') },
-        { value: 'desktop', label: t('dvDesktop') },
+        ...(all ? [{ value: 'all' as const, label: t('csAll'), icon: 'devices' as const }] : []),
+        { value: 'desktop', label: t('dvDesktop'), icon: 'monitor' },
+        { value: 'mobile', label: t('dvMobile'), icon: 'phone' },
       ]}
       change={(value) =>
         openSite(site, '/audit', { ...search, device: value === 'mobile' ? undefined : value })
@@ -63,26 +64,32 @@ export function DeviceComparison({
   if (!d) return null
   const n = (value: number | undefined) => (value ?? 0).toLocaleString(locale)
   const yesNo = (value: boolean | undefined) => t(value ? 'yes' : 'no')
-  const change = (before: ReactNode, after: ReactNode) => (
-    <>
-      <bdi>{before}</bdi> → <bdi>{after}</bdi>
-    </>
-  )
+  const change = (before: ReactNode, after: ReactNode) =>
+    before === after ? (
+      t('rdChangedValue')
+    ) : (
+      <>
+        <bdi>{before}</bdi> → <bdi>{after}</bdi>
+      </>
+    )
+  const differences = (): Row[] => {
+    const rows: Row[] = []
+    if (d.contentLimited) rows.push([t('dvMissingWords'), t('auNotChecked'), 'review'])
+    if (d.linksLimited) rows.push([t('auLinks'), t('auNotChecked'), 'review'])
+    if (d.structuredLimited) rows.push([t('auStructured'), t('auNotChecked'), 'review'])
+    if (d.missingWords) rows.push([t('dvMissingWords'), n(d.missingWords), 'review'])
+    if (d.missingType) rows.push([t('dvMissingType'), d.missingType, 'review'])
+    return rows
+  }
   const rows: Row[] = [
     [t('dvWhy'), t(`dvWhy_${d.why}`), 'tracked'],
     ...(d.failure ? [[t('dvFailure'), t(`dvFailure_${d.failure}`), 'review'] as Row] : []),
     ...(d.status !== undefined ? [['HTTP', change('200', String(d.status)), 'review'] as Row] : []),
     ...(d.title !== undefined
-      ? [[t('auTitle'), change(f.title ?? t('auMissing'), d.title ?? t('auMissing')), 'review'] as Row]
+      ? [[t('auTitle'), change(f.title ?? '–', d.title ?? '–'), 'review'] as Row]
       : []),
     ...(d.description !== undefined
-      ? [
-          [
-            t('dvDescription'),
-            change(f.description ?? t('auMissing'), d.description ?? t('auMissing')),
-            'review',
-          ] as Row,
-        ]
+      ? [[t('dvDescription'), change(f.description ?? '–', d.description ?? '–'), 'review'] as Row]
       : []),
     ...(d.noindex !== undefined
       ? [['noindex', change(yesNo(f.noindex), yesNo(d.noindex)), 'review'] as Row]
@@ -113,11 +120,12 @@ export function DeviceComparison({
         ]
       : []),
     ...(d.structured !== undefined
-      ? [[t('auBlocks'), change(n(f.structured?.entities), n(d.structured)), 'review'] as Row]
+      ? [[t('auEntities'), change(n(f.structured?.entities), n(d.structured)), 'review'] as Row]
       : []),
     ...(d.viewport !== undefined
       ? [[t('dvViewport'), change(yesNo(f.technical?.viewport), yesNo(d.viewport)), 'review'] as Row]
       : []),
+    ...differences(),
     ...(d.gained?.length
       ? [[t('dvGained'), d.gained.map((rule) => t(rule)).join(', '), 'review'] as Row]
       : []),
@@ -159,10 +167,28 @@ export function DeviceRun({ auditId, summary: s }: { auditId: AuditId; summary: 
   if (device !== 'desktop' || (!s.differing && !s.separate && !s.failed)) return null
   const n = (value: number) => value.toLocaleString(locale)
   const rules = (devices.data?.rules ?? []).filter((rule) => rule.gained || rule.lost)
-  const groups = s.list.filter((group) => group.decision !== 'same')
+  // Templates share a path pattern when their pages are built differently: one row per pattern.
+  const groups = new Map<string, DeviceGroup>()
+  for (const group of s.list) {
+    if (group.decision === 'same') continue
+    const key = group.decision + ' ' + group.pattern
+    const same = groups.get(key)
+    groups.set(
+      key,
+      same
+        ? {
+            ...same,
+            pages: same.pages + group.pages,
+            checked: same.checked + group.checked,
+            differing: same.differing + group.differing,
+            reasons: [...new Set([...same.reasons, ...group.reasons])],
+          }
+        : group,
+    )
+  }
   return (
-    <Panel
-      className="audit-table cr-render"
+    <ListFrame
+      className="cr-device"
       title={t('dvRunTitle')}
       tools={
         <span className="as-tools sub">
@@ -185,8 +211,8 @@ export function DeviceRun({ auditId, summary: s }: { auditId: AuditId; summary: 
             </div>
           </li>
         ))}
-        {groups.map((group, index) => (
-          <li key={group.pattern + '/' + index}>
+        {[...groups].map(([key, group]) => (
+          <li key={key}>
             <Badge tone={decisionTone[group.decision]}>{t(`dvDecision_${group.decision}`)}</Badge>
             <div className="ax-asset-main">
               <bdi className="ax-asset-path">{group.pattern}</bdi>
@@ -204,6 +230,6 @@ export function DeviceRun({ auditId, summary: s }: { auditId: AuditId; summary: 
           </li>
         ))}
       </ul>
-    </Panel>
+    </ListFrame>
   )
 }

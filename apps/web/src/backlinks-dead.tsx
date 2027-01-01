@@ -1,7 +1,7 @@
 import type { BacklinkLinkRow } from '@crawlfoundry/contracts/backlinks'
 import { Button, Icon } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
-import type { LinkActions, PageTask } from './backlinks-actions.tsx'
+import { canRedirect, type LinkActions, type PageTask } from './backlinks-actions.tsx'
 import { pathOf } from './backlinks-rows.tsx'
 import type { SearchPage } from './backlinks-state.ts'
 
@@ -48,7 +48,7 @@ export function DeadEnds({
   if (!list.length) return null
   const more = list.length - deadEndRows
   const taskOf = ({ url, links, status, redirectTo }: DeadEnd): PageTask => ({
-    ...{ url, kind: 'redirect', links, status, redirectTo },
+    ...{ url, broken: true, links, status, redirectTo },
     ...{ clicks: clicks?.clicks ?? null, position: clicks?.position ?? null },
   })
   return (
@@ -65,12 +65,12 @@ export function DeadEnds({
                 {pathOf(end.url)}
               </b>
               <small className="sub">
-                {t(end.status === 404 || end.status === 410 ? 'lnDeadGone' : 'lnPageBroken', {
+                {t(canRedirect(end.status) ? 'lnDeadGone' : 'lnPageBroken', {
                   status: end.status,
                 })}
               </small>
             </span>
-            {end.redirectTo && (
+            {canRedirect(end.status) && end.redirectTo && (
               <>
                 <Icon name="right" />
                 <span>
@@ -85,10 +85,12 @@ export function DeadEnds({
               <Button
                 disabled={actions.tasking}
                 title={t('lnTaskHint')}
-                aria-label={t('lnRedirectPath', { path: pathOf(end.url) })}
+                aria-label={t(canRedirect(end.status) ? 'lnRedirectPath' : 'lnCheckPath', {
+                  path: pathOf(end.url),
+                })}
                 onClick={() => actions.pageTasks([taskOf(end)])}
               >
-                {t('lnRedirect')}
+                {t(canRedirect(end.status) ? 'lnRedirect' : 'lnCheckPage')}
               </Button>
             )}
           </li>

@@ -583,7 +583,7 @@ export function Pane({
 const isBroken = (row: PanePage) => row.status !== null && row.status >= 400
 const pageTaskOf = (row: PanePage, clicks: SearchPage | undefined): PageTask => ({
   url: row.url,
-  kind: isBroken(row) ? 'redirect' : 'links',
+  broken: isBroken(row),
   links: row.links,
   status: row.status,
   clicks: clicks?.clicks ?? null,

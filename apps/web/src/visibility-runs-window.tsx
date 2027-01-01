@@ -219,8 +219,9 @@ function RunDetail({ page, run, close }: { page: Page; run: VisibilityRun; close
     .map(([reason]) => reason)
     .filter(settledOutside)
     .slice(0, 2) as VisibilityGap[]
-  const retry = useRetry({ page })
+  const retry = useRetry({ page, inWindow: true })
   const stop = useStop(running ? run.id : undefined)
+  if (retry.trouble) return <div className="kv-pane">{retry.trouble}</div>
   return (
     <div className="kv-pane">
       <RunLines lines={run.lines} running={running} chargedCents={run.costCents} />
@@ -279,7 +280,6 @@ function RunDetail({ page, run, close }: { page: Page; run: VisibilityRun; close
           )}
         </span>
       </div>
-      {retry.trouble}
     </div>
   )
 }

@@ -49,13 +49,12 @@ export async function previewedWithin(
   return { data: { ...preview, fitted } }
 }
 const target = ({ actor, site }: Call) => ({ actor, site: site.id })
-const scheduleKind: PurchaseKind = 'automation.schedule'
 // An accepted purchase goes on in its runs. A schedule starts them later, again and again.
 async function followed({ db, reader, site }: Call, bought: Purchase): Promise<Answer<Purchase>> {
   const cents = bought.chargedCents ?? 0
   if (bought.state !== 'accepted' || bought.scheduleId) return { data: bought, cents }
   // Nothing links it to a schedule any more and none of its runs ever started.
-  if (bought.kind === scheduleKind && !bought.runs.length) {
+  if (['automation.schedule', 'local.schedule'].includes(bought.kind) && !bought.runs.length) {
     const ended = { state: 'incomplete', reason: 'replaced', note: endingNotes.replaced } as const
     return { data: { ...bought, ...ended }, cents }
   }
@@ -77,6 +76,13 @@ async function followed({ db, reader, site }: Call, bought: Purchase): Promise<A
   return { data: { ...bought, state: 'incomplete', reason, afterSeconds, note }, cents }
 }
 
+export async function confirmPreview(call: Call, previewId: string) {
+  return followed(
+    call,
+    await purchaseService(call.purchases).confirm(target(call), previewId, call.within),
+  )
+}
+
 const confirm = capability({
   id: 'purchases.confirm',
   right: 'buy',
@@ -91,12 +97,7 @@ const confirm = capability({
   idempotent: true,
   additive: true,
   example: { previewId: sample },
-  async run(call, { previewId }) {
-    return followed(
-      call,
-      await purchaseService(call.purchases).confirm(target(call), previewId, call.within),
-    )
-  },
+  run: (call, { previewId }) => confirmPreview(call, previewId),
 })
 const ask = capability({
   id: 'purchases.ask',

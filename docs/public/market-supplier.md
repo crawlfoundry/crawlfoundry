@@ -1,8 +1,8 @@
 # Buy SEO data
 
-Rankings, search results, keyword metrics, domain analyses and backlinks come from DataForSEO. In a self-hosted installation you use your own account there. Most operators only [enter it under **Settings** → **Operator** → **Providers**](providers.md). [SE Ranking can deliver keyword metrics as well](providers.md#two-suppliers-of-seo-data). This page explains quotes and receipts, the account in a file and the connection of a gateway of your own.
+Rankings, search results, keyword metrics, domain analyses and backlinks come from DataForSEO. If you host Crawl Foundry yourself, you can use [Connect](connect.md) or your own provider account. You can [set up your own account under **Settings** → **Operator** → **Providers**](providers.md). [SE Ranking can deliver keyword metrics as well](providers.md#two-suppliers-of-seo-data). This page explains quotes and receipts, the account in a file and the connection of a gateway of your own.
 
-Before you start, make sure that you may store the results for the customer. Compare the [rates of your account](https://docs.dataforseo.com/v3/appendix/user_data/) with the first quote.
+Before you start, make sure that you may store the results for the customer. If you use your own account, compare the [rates of your account](https://docs.dataforseo.com/v3/appendix/user_data/) with the first quote.
 
 ## DataForSEO in Cloud
 
@@ -15,6 +15,10 @@ Open **Settings → Operator → Providers → SEO data for Cloud**. The status 
 ## Provider access for Connect
 
 Open **Settings → Operator → Crawl Foundry Connect**. For a shared login follow the steps above. For a separate account use the private sales profile `connect-relay` and the matching Connect code. Follow the [Cloud procedure](#dataforseo-in-cloud). Rotation preserves account identity, signing material and other suppliers. Install the reviewed file after backup and restart the relay in a maintenance window. Initial setup or a new purchasing account requires an [approved sales profile](https://github.com/crawlfoundry/crawlfoundry/blob/main/docs/cloud-operator.md). A pairing-only relay has no sales account.
+
+## Reports with no matches
+
+If the supplier confirms there are no matches, Crawl Foundry saves the empty report. The supplier may still charge the request fee. You can reuse the report while it is current without buying it again. If the supplier returns matches without a total, you can still see those matches.
 
 ## When a data request fails
 
@@ -41,11 +45,13 @@ Close sales with `close-sales` before changing the key, account or tariff. Repea
 
 Look at stored results and [licensed data](market-library.md) first, because every refresh costs the full amount, even if nothing has changed. A quote reserves no money. It shows base fee, unit price, quantity, estimate and payer and is valid for up to five minutes.
 
-- The amount in euros is the estimate in US dollars at your exchange rate, rounded up to a full cent. Your account pays the actual amount. The provider knows no price cap per request.
+- In Cloud, your organization pays from its balance. With Connect, you pay from the balance at Crawl Foundry. In both cases you pay at most the amount shown.
+- With your own provider account, the provider invoices you directly. The euro amount is a budget estimate based on your exchange rate, rounded up to a full cent. The provider does not cap the invoice per request.
+- A simulation uses no real funds. Receipts show who paid at the time of purchase, even if you change accounts later.
 - Row limits are upper bounds. Ranking keywords order 500 rows by default, other lists 100, domain history 18 months and backlink history 12 months. Nothing is ever loaded beyond that automatically.
 - Right before sending, Crawl Foundry checks rates and credit of the account. If something does not match, the order stops before it costs anything.
 - The daily limit follows the UTC day. Keyword orders also have a limit over the last 24 hours, so a new order can be blocked although the day still has budget.
-- A schedule runs weekly or monthly with 2 to 12 runs. It needs its own approval with a maximum per run and in total. You can pause or end it at any time. Requests already sent are still invoiced.
+- A schedule runs weekly or monthly with 2 to 12 runs. It needs its own approval with a maximum per run and in total. You can pause or end it at any time. Requests already sent are settled under the original terms.
 
 Rankings are bought with a depth of 10 to 100 positions in steps of ten. Google sometimes shows fewer results. The page then shows the depth that was really measured.
 
@@ -53,7 +59,7 @@ New ranking orders and schedules also pay for one more result page per keyword, 
 
 ## After an interruption
 
-Open **All jobs** and look at the original order. Crawl Foundry never sends a paid request twice.
+Open **All jobs** and look at the original order. Crawl Foundry never sends a paid request twice. The following costs apply to your own provider account. With Cloud or Connect you pay only for delivered data.
 
 | State                    | Costs                                                                                                                                                       |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |

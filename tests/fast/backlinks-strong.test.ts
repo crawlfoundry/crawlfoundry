@@ -242,6 +242,40 @@ await test('without a page report the broken step and the list group active link
   )
 })
 
+await test('a shortened list counts stored rows before filters, even without a supplier total', () => {
+  const result = table('lost', data({ referrers: [{ ...referrers(now, today), partial: true }] }))
+  assert.partialDeepStrictEqual(result, { loaded: 5, partial: true, reported: null, total: 0 })
+})
+
+await test('a missing daily domain figure keeps the monthly count unknown in either order', () => {
+  const linkHistory = [
+    saved(now, { type: 'linkHistory' as const, rows: [{ date: '2026-11-30', links: 200 }] }),
+  ]
+  const rows: Read['data']['reports']['linkChanges'][number]['report']['rows'] = [
+    { date: '2026-11-01', newLinks: 4, lostLinks: 2, newDomains: 2 },
+    { date: '2026-11-30', newLinks: 1, lostLinks: 2, lostDomains: 1 },
+  ]
+  const series = (values: typeof rows) =>
+    view(
+      now,
+      data({
+        linkHistory,
+        linkChanges: [{ ...saved(now, { type: 'linkChanges' as const, rows: values }), total: 90 }],
+      }),
+    ).months?.points.at(-1)
+  assert.partialDeepStrictEqual(series(rows), {
+    date: '2026-11-30',
+    newLinks: 5,
+    lostLinks: 4,
+    newDomains: null,
+    lostDomains: null,
+  })
+  assert.partialDeepStrictEqual(series(rows.map((row) => ({ newDomains: 0, lostDomains: 0, ...row }))), {
+    newDomains: 2,
+    lostDomains: 1,
+  })
+})
+
 await test('a change series ends the day before purchase, even in a newer daily chart', () => {
   const changes = (date: string) =>
     view(

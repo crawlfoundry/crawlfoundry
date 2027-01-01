@@ -166,13 +166,14 @@ dialog:has(.ko-log) .dialog-heading h2 {
 }
 .ko-log {
   display: grid;
-  gap: 14px;
+  gap: 8px;
   overflow-wrap: normal;
 }
 .ko-log table {
   width: 100%;
 }
 .ko-log :is(th, td) {
+  height: auto;
   padding: 10px 12px;
   white-space: nowrap;
   vertical-align: middle;
@@ -238,10 +239,40 @@ dialog:has(.ko-log) .dialog-heading h2 {
   font-size: 0.82rem;
 }
 @media (max-width: 620px) {
-  .ko-log {
-    overflow-x: auto;
+  /* Kind and cost, below them date and state. The chosen one also shows its scope. */
+  .ko-log thead,
+  .ko-history.ko-log tr:not(.on) > td:nth-child(3) {
+    display: none;
+  }
+  .ko-log :is(table, tbody) {
+    display: block;
+  }
+  .ko-log tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 12px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  .ko-log tr.on {
+    background: var(--teal-bg);
+  }
+  .ko-history.ko-log tr > :is(th, td):nth-child(n) {
+    display: block;
+    width: auto;
+    height: auto;
+    padding: 0;
+    border: 0;
+  }
+  .ko-log td.num {
+    grid-area: 1 / 2;
+  }
+  .ko-log td:nth-child(3) {
+    grid-area: 3 / 1 / 3 / 3;
   }
   .ko-facts dl {
     grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding: 10px 12px;
   }
 }

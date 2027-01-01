@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Page } from 'playwright'
+import { samplePolar } from '../../tools/sample-payments.ts'
 import { product } from './product.ts'
 import { accessibility, verifyLayout, windowEverywhere } from './checks.ts'
 import { resultPages } from './result-pages-fixture.ts'
@@ -18,8 +19,10 @@ const theme = (page: Page, dark: boolean) =>
   }, dark)
 
 await test('result pages: reading without a jump, buying, removing and layout', async () => {
-  await using p = await product()
-  const { page, context, site, dialog } = p
+  const sample = samplePolar()
+  await using p = await product(undefined, undefined, undefined, { payments: sample.payments })
+  const { page, context, site, dialog, accept } = p
+  await sample.enable(site)
   const release = await page.locator('meta[name=cf-release]').getAttribute('content')
   assert.ok(release)
   const fake = resultPages(site.fixture.a, release, 'garten.example')
@@ -152,6 +155,10 @@ await test('result pages: reading without a jump, buying, removing and layout', 
   await main.getByRole('button', { name: 'Nachschlagen', exact: true }).click()
   const price = dialog.getByRole('button', { name: 'Preis ansehen' })
   assert.ok(await price.isDisabled())
+  const lines = dialog.getByRole('textbox', { name: 'Phrasen, je Zeile eine' })
+  await lines.fill(['Rosen', 'a'.repeat(181), 'Tulpen'].join('\n'))
+  await dialog.getByText(/Eine Zeile ausgelassen/).waitFor()
+  assert.match(await dialog.locator('#srp-count').innerText(), /2 Phrasen/)
   await dialog
     .getByRole('textbox', { name: 'Phrasen, je Zeile eine' })
     .fill('Frühbeet kaufen\nhochbeet kaufen, frühbeet kaufen\nfrühbeet holz')
@@ -202,8 +209,35 @@ await test('result pages: reading without a jump, buying, removing and layout', 
   assert.ok(await dialog.getByRole('button', { name: /^Für höchstens/ }).isDisabled())
   await verifyLayout(page, 'too low')
   await windowEverywhere(page, 'nachschlagen-guthaben')
-  await dialog.getByRole('button', { name: 'Abbrechen' }).click()
+  const before = fake.asked.filter(({ path }) => path === 'quotes').at(-1)
+  const orders = fake.ordered.length
+  await accept('Guthaben aufladen')
+  await dialog.getByRole('textbox', { name: /Wunschbetrag in Euro/ }).fill('17')
+  await accept('Betrag prüfen')
+  const opened = context.waitForEvent('page')
+  await accept('Weiter zu Polar')
+  const provider = await opened
+  await provider.getByText('Bezahlung nachstellen').click()
+  await provider.getByText('Guthaben aufgeladen', { exact: true }).waitFor()
+  await provider.close()
+  await page.bringToFront()
+  await dialog.getByText('Guthaben aufgeladen', { exact: true }).waitFor()
+  await dialog.getByText('Danach verfügbar', { exact: true }).waitFor()
+  await windowEverywhere(page, 'nachschlagen-aufgeladen')
   fake.blocked = null
+  const renewed = page.waitForRequest('**/result-pages/quotes')
+  await accept('Fertig')
+  assert.deepEqual((await renewed).postDataJSON(), before?.body)
+  await dialog
+    .getByText(/^18,40\s*€$/)
+    .first()
+    .waitFor()
+  await dialog
+    .getByRole('button', { name: /^Für höchstens/ })
+    .and(page.locator(':enabled'))
+    .waitFor()
+  assert.equal(fake.ordered.length, orders)
+  await dialog.getByRole('button', { name: 'Abbrechen' }).click()
 
   // The bar of a selection floats above, nothing below it moves. Removed phrases come back.
   const still = await boxes()

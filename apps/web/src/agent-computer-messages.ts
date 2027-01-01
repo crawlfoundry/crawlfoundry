@@ -3,13 +3,22 @@ export const agentComputerMessages = {
   pcProgram: ['Welches KI-Programm nutzt du?', 'Which AI program do you use?'],
   pcByKey: ['Von {maker}. Mit deinem API-Schlüssel.', 'By {maker}. With your API key.'],
   pcByPlan: [
-    'Von {maker}. Mit deinem API-Schlüssel oder deinem Abo (Vorschau).',
-    'By {maker}. With your API key or your subscription (preview).',
+    'Von {maker}. Mit deinem Abo oder einem API-Schlüssel.',
+    'By {maker}. With your subscription or an API key.',
   ],
   pcPreviewOff: [
-    'Die Anmeldung mit einem Abo ist eine Vorschau und hier noch ausgeschaltet.',
-    'Signing in with a subscription is a preview and still switched off here.',
+    'Abos sind hier ausgeschaltet. Nutze einen API-Schlüssel.',
+    'Subscriptions are disabled here. Use an API key.',
   ],
+  pcSchedule: [
+    'Darf nach Zeitplan laufen, auch wenn ich nicht da bin',
+    'Allow scheduled runs even when I’m away',
+  ],
+  pcScheduleHint: [
+    'Nur für dein Abo und deine Zeitpläne. Mit API-Schlüssel bleibt alles wie bisher.',
+    'Only for your subscription and your schedules. API keys work as before.',
+  ],
+  pcShowCommand: ['Befehl anzeigen', 'Show command'],
   pcSafe: [
     'Du meldest dich direkt bei {maker} an. Crawl Foundry sieht deine Zugangsdaten nicht.',
     'You sign in directly with {maker}. Crawl Foundry never sees your credentials.',
@@ -67,7 +76,7 @@ export const agentComputerMessages = {
   pcLimit: ['Limit erreicht', 'Limit reached'],
   pcOutdated: ['Version zu alt', 'Version too old'],
   pcBlocked: ['Zum Schutz gestoppt', 'Stopped for protection'],
-  pcPreview: ['Abo noch nicht freigeschaltet', 'Subscription not enabled yet'],
+  pcPreview: ['Abos ausgeschaltet', 'Subscriptions disabled'],
   pcBroken: ['{program} startet nicht', '{program} does not start'],
   pcSilent: ['Meldet sich nicht', 'Not responding'],
   pcMissing: ['Noch nicht verbunden', 'Not connected yet'],
@@ -82,7 +91,7 @@ export const agentComputerMessages = {
   pcOwner: ['Verbunden von', 'Connected by'],
   pcMe: ['Dir', 'You'],
   pcKey: ['Mit API-Schlüssel', 'With an API key'],
-  pcPlan: ['Mit Abo (Vorschau)', 'With a subscription (preview)'],
+  pcPlan: ['Mit Abo', 'With a subscription'],
   pcOther: ['Andere Anmeldeart', 'Another sign-in method'],
   pcNone: ['Keine', 'None'],
   pcAuto: ['{program} wählt selbst', '{program} chooses'],
@@ -121,10 +130,7 @@ export const agentComputerMessages = {
     'Das KI-Programm wollte Werkzeuge nutzen, die nicht erlaubt sind. Melde dich auf dem Computer neu an, dann arbeitet dein Team weiter.',
     'The AI program tried to use tools that are not allowed. Sign in again on the computer and your team continues.',
   ],
-  pcPreviewTitle: [
-    'Dein Abo ist hier noch nicht freigeschaltet',
-    'Your subscription is not enabled here yet',
-  ],
+  pcPreviewTitle: ['Abos sind hier ausgeschaltet', 'Subscriptions are disabled here'],
   pcPreviewHint: [
     'Melde dich mit einem API-Schlüssel an, dann kann dein Team arbeiten.',
     'Sign in with an API key so your team can work.',

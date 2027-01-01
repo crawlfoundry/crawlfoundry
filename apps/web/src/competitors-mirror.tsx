@@ -74,19 +74,21 @@ export function MarketMirror({
     .filter((d): d is string => !!d)
     .sort()
     .at(-1)
-  const lines: Line[] = [...(a ? [] : [A.host]), ...(b ? [] : [B.host])].flatMap((domain) =>
-    missing(shared.figures.get(domain), ['history']).map((module) => ({ domain, module })),
-  )
+  const lines: Line[] = [A.host, B.host]
+    .filter((host) => !shared.markets.get(host)?.organic)
+    .flatMap((domain) =>
+      missing(shared.figures.get(domain), ['history']).map((module) => ({ domain, module })),
+    )
   return (
     <Card
       title={t('caDistribution')}
       note={date ? t('caMarketAsOf', { date: formatDay(date, locale, false) }) : t('caMarket')}
       foot={
         <span className="ca-legend">
-          <span>
+          <span title={A.host}>
             <Mark side={A} /> {nameA} · {fmt.big(ma?.organic?.keywords)}
           </span>
-          <span>
+          <span title={B.host}>
             <Mark side={B} /> {nameB} · {fmt.big(mb?.organic?.keywords)}
           </span>
           <span className="ca-grow" />
@@ -150,7 +152,10 @@ export function PairRow({
       </td>
       <td className="ca-factor-cell">
         {factor && (
-          <span className={'ca-factor ' + (better === 'a' ? A.tone : better === 'b' ? B.tone : '')}>
+          <span
+            className={'ca-factor ' + (better === 'a' ? A.tone : better === 'b' ? B.tone : '')}
+            title={factor}
+          >
             {better === 'a' && <span aria-hidden="true">◀ </span>}
             {factor}
             {better === 'b' && <span aria-hidden="true"> ▶</span>}
@@ -194,10 +199,10 @@ export function DuelHistory({ shared, A, B }: { shared: Shared; A: Side; B: Side
       }
       foot={
         <span className="ca-legend">
-          <span>
+          <span title={A.host}>
             <Mark side={A} /> {A.own ? t('caYou') : shortHost(A.host)}
           </span>
-          <span>
+          <span title={B.host}>
             <Mark side={B} /> {shortHost(B.host)}
           </span>
           <span className="ca-grow" />
@@ -271,7 +276,9 @@ export function MirrorBands({
             <th scope="col">
               <span className="ca-hidden">{B.host}</span>
             </th>
-            <th scope="col">{shortHost(B.host)}</th>
+            <th scope="col" title={B.host}>
+              {shortHost(B.host)}
+            </th>
           </tr>
         </thead>
         <tbody>

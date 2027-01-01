@@ -1,3 +1,4 @@
+import { ClickPrice } from './order-money.tsx'
 import { useState, type ReactNode } from 'react'
 import type { DomainSnapshot, FeatureState } from '@crawlfoundry/contracts/documents'
 import type { Comparison, Market } from '@crawlfoundry/contracts/keywords'
@@ -5,7 +6,7 @@ import { Badge, Button, DataTable, Icon, type Column } from '@crawlfoundry/ui'
 import { displayDate, usePage } from './context.ts'
 import { CutAddress } from './cut-address.tsx'
 import { HitAddress } from './hit-address.tsx'
-import { currency, estimateClicks, readingLabel } from './keyword-library-data.ts'
+import { estimateClicks, readingLabel } from './keyword-library-data.ts'
 import { Movement, Score, scoreName } from './keyword-library-view.tsx'
 import { comparable, rankedPages } from './domains-data.ts'
 import { RequestError } from './api.ts'
@@ -59,7 +60,9 @@ function Evidence({ row, target }: { row: DomainReading; target: Target }) {
       </div>
       <div>
         <dt>{t('kwCpc')}</dt>
-        <dd>{currency(cpc, locale)}</dd>
+        <dd>
+          <ClickPrice price={cpc} />
+        </dd>
       </div>
       {row.kind === 'measured' ? (
         <div>
@@ -242,7 +245,9 @@ function Landing({
                   <bdi>{domain}</bdi> ·{' '}
                   {hit
                     ? t('ovRank', { number: hit.organic ?? '–' })
-                    : t('kwNoHit', { n: row.latest.depth })}
+                    : row.latest.observed?.[index] === false
+                      ? t('dmUncertain')
+                      : t('kwNoHit', { n: row.latest.depth })}
                 </strong>
                 {hit && (
                   <div className="cell-label">
@@ -259,9 +264,11 @@ function Landing({
                 {prior && (
                   <div className="sub">
                     {t('dmEarlier')} · {displayDate(prior.observedAt, locale)} ·{' '}
-                    {prior.ranks[index] == null
-                      ? t('kwNoHit', { n: prior.depth })
-                      : t('ovRank', { number: prior.ranks[index] })}
+                    {prior.observed?.[index] === false
+                      ? t('dmUncertain')
+                      : prior.ranks[index] == null
+                        ? t('kwNoHit', { n: prior.depth })
+                        : t('ovRank', { number: prior.ranks[index] })}
                     {index === pages.length - 1 && row.previousUrl && row.previousUrl !== row.url && (
                       <>
                         {' '}
@@ -374,9 +381,11 @@ export function RankingTable({
       sort: (row) => row.position ?? 101,
       display: (row) =>
         row.position ??
-        (row.kind === 'import'
-          ? t(row.observed ? 'doMiss' : 'dmUncertain')
-          : t('kwNoHit', { n: row.depth })),
+        (!row.observed
+          ? t('dmUncertain')
+          : row.kind === 'import'
+            ? t('doMiss')
+            : t('kwNoHit', { n: row.depth })),
     },
     {
       id: 'volume',
@@ -421,7 +430,7 @@ export function RankingTable({
         title: 'CPC',
         numeric: true,
         ...(currencies.size === 1 ? { sort: (row: DomainReading) => row.stats?.cpc?.minor ?? -1 } : {}),
-        display: ({ stats }) => currency(stats?.cpc, locale),
+        display: ({ stats }) => <ClickPrice price={stats?.cpc} />,
       },
       paid
         ? {

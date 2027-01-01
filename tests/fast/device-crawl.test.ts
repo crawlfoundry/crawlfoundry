@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import {
@@ -10,7 +10,7 @@ import {
 } from '@crawlfoundry/contracts/fetch'
 import { DeviceFacts, Rule, ruleLevel, ruleVersion } from '@crawlfoundry/contracts/evidence'
 import { DeviceSummary } from '@crawlfoundry/contracts/devices'
-import { ruleText } from '@crawlfoundry/contracts/audit-export'
+import { checkGap, ruleText } from '@crawlfoundry/contracts/audit-export'
 import { ruleComparable } from '@crawlfoundry/contracts/audit-stats'
 import { samples } from '@crawlfoundry/worker/sample'
 import { crawlerAgent } from '../../apps/worker/src/gateway/http.ts'
@@ -66,7 +66,12 @@ const home = (paths: string[]) =>
 type Corpus = (
   path: string,
   job: FetchJob,
-) => string | { vary: true; html: string } | { separate: true } | undefined
+) =>
+  | string
+  | { vary: true; html: string }
+  | { separate: true }
+  | { broken: 'loop' | 'missing' | 'limit' }
+  | undefined
 function serve(corpus: Corpus) {
   const asked: { path: string; device?: 'desktop' }[] = []
   const fetch: FetchPage = (job) => {
@@ -76,7 +81,14 @@ function serve(corpus: Corpus) {
     asked.push({ path: job.path, ...(job.device && { device: job.device }) })
     const page = corpus(job.path, job)
     if (typeof page === 'object' && 'separate' in page)
-      return Promise.resolve({ ok: false, reason: 'redirect' } as const)
+      return Promise.resolve({
+        ok: false,
+        reason: 'redirect',
+        redirectCause: 'away',
+        targetHash: createHash('sha256').update('https://m.devices.auditfixture/').digest('hex'),
+      } as const)
+    if (typeof page === 'object' && 'broken' in page)
+      return Promise.resolve({ ok: false, reason: 'redirect', redirectCause: page.broken } as const)
     if (page === undefined)
       return Promise.resolve({ ok: true, status: 404, redirects: 0, path: job.path, html: '' })
     const html = typeof page === 'string' ? page : page.html
@@ -230,15 +242,36 @@ await test('pages answering Vary: User-Agent are compared while their template i
   assert.ok(asked.some((item) => item.device && item.path.startsWith('/blog/')))
 })
 
+await test('a mobile loop, missing target and sixth hop never substitute a desktop 200', async () => {
+  for (const broken of ['loop', 'missing', 'limit'] as const) {
+    const { details, asked } = await crawl((path, job) =>
+      path === '/' ? home(['/mobile']) : job.device ? home([]) : { broken },
+    )
+    assert.ok(!asked.some((job) => job.path === '/mobile' && job.device))
+    assert.ok(!details.pages.some((page) => page.path === '/mobile'))
+    assert.equal(
+      details.pages[0]?.issues.some((i) => i.rule === 'link_redirect_broken'),
+      broken !== 'limit',
+    )
+  }
+})
+
 await test('a separate mobile address is crawled as desktop and needs its annotation', async () => {
   const annotated =
     '<link rel="alternate" media="only screen and (max-width: 640px)" href="https://m.devices.auditfixture/">'
-  for (const mark of [false, true]) {
+  for (const mark of [false, true, 'wrong']) {
     const { details, device } = await crawl((path, job) =>
       job.device !== 'desktop'
         ? { separate: true as const }
         : path === '/'
-          ? home([]).replace('</head>', (mark ? annotated : '') + '</head>')
+          ? home([]).replace(
+              '</head>',
+              (mark === 'wrong'
+                ? annotated.replace('fixture/', 'fixture/other')
+                : mark
+                  ? annotated
+                  : '') + '</head>',
+            )
           : undefined,
     )
     assert.ok(device)
@@ -247,8 +280,70 @@ await test('a separate mobile address is crawled as desktop and needs its annota
     assert.equal(page?.facts?.device?.why, 'separate')
     assert.equal(
       page?.issues.some((issue) => issue.rule === 'mobile_alternate_invalid'),
-      !mark,
+      mark !== true,
     )
+  }
+})
+
+await test('device comparisons use the full metadata, main text, type counts and a single buy link', async () => {
+  const title = 'abc '.repeat(40)
+  const html = (desktop: boolean) =>
+    '<title>' +
+    title +
+    (desktop ? 'A' : 'B') +
+    '</title>' +
+    '<link rel="canonical" href="https://hidden.example/' +
+    (desktop ? 'a' : 'b') +
+    '">' +
+    '<meta name="viewport" content="width=' +
+    (desktop ? 'device-width' : '1024') +
+    '">' +
+    '<script type="application/ld+json">{"@type":"' +
+    (desktop ? 'Product' : 'Organization') +
+    '"}</script>' +
+    '<main>' +
+    (desktop ? 'Produkttext '.repeat(100) + '<a href="/buy">Kaufen</a>' : 'Sonstiges '.repeat(101)) +
+    '</main>'
+  const { details } = await crawl((path, job) =>
+    path === '/' ? html(job.device === 'desktop') : undefined,
+  )
+  const page = details.pages[0]
+  assert.ok(page?.facts?.device)
+  const device = page.facts.device
+  assert.ok(device.title)
+  assert.equal(device.title, page.facts.title)
+  assert.equal(device.canonical, 'external')
+  assert.equal(device.structured, undefined)
+  assert.equal(device.missingType, 'Product')
+  assert.equal(device.words, undefined)
+  assert.equal(device.missingWords, 101)
+  assert.equal(device.added, 1)
+  assert.ok(device.importantLink)
+  assert.ok(device.lost?.includes('viewport_fixed'))
+  for (const rule of thirteen.slice(0, 4))
+    assert.ok(
+      page.issues.some((issue) => issue.rule === rule),
+      rule,
+    )
+  assert.doesNotMatch(JSON.stringify(device), /hidden\.example|Produkttext|Sonstiges/u)
+})
+
+await test('truncated link lists and a skipped block cannot prove absence on mobile', async () => {
+  const markup = '<script type="application/ld+json">{"@type":"Product"}</script>'
+  const mobile =
+    '<a href="/same">x</a>'.repeat(1001) +
+    '<script type="application/ld+json">{}</script>'.repeat(64) +
+    markup
+  const desktop = markup + '<main><a href="/buy">Kaufen</a></main>'
+  const { details } = await crawl((path, job) =>
+    path === '/' ? (job.device === 'desktop' ? desktop : mobile) : undefined,
+  )
+  const page = details.pages[0]
+  assert.ok(page?.facts?.device?.linksLimited)
+  assert.ok(page.facts.device.structuredLimited)
+  for (const rule of ['device_links_missing', 'device_structured_missing'] as const) {
+    assert.equal(checkGap(rule, { status: 200, issues: [], facts: page.facts }), 'sample')
+    assert.ok(!page.issues.some((issue) => issue.rule === rule))
   }
 })
 
@@ -273,7 +368,7 @@ await test('the desktop comparison reuses the render comparison and reports rule
   assert.deepEqual(status.reasons, ['status'])
   const broken = deviceRules(mobile, { why: 'sample', ...status.facts }, (f) => check(f))
   assert.deepEqual(broken.gained, ['http_error'])
-  assert.ok(broken.lost.includes('title_missing'))
+  assert.deepEqual(broken.lost, [])
   const long = blog(1)
     .replace('Blog 1', 'a'.repeat(100))
     .replace('</head>', '<meta name="description" content="' + 'b'.repeat(200) + '"></head>')
@@ -299,8 +394,17 @@ await test('the desktop comparison reuses the render comparison and reports rule
 })
 
 await test('rule set 13 is registered: levels, comparisons, proofs, fixes and migration order', async () => {
-  assert.equal(ruleVersion, 13)
-  assert.deepEqual(Rule.options.slice(Rule.options.indexOf('device_content_delta')), [...thirteen])
+  assert.equal(ruleVersion, 16)
+  assert.deepEqual(Rule.options.slice(Rule.options.indexOf('device_content_delta')), [
+    ...thirteen,
+    'asset_broken',
+    'asset_large',
+    'asset_empty',
+    'asset_type',
+    'asset_cache',
+    'asset_slow',
+    'soft_404',
+  ])
   assert.deepEqual(
     thirteen.map((rule) => ruleLevel(rule)),
     ['warning', 'warning', 'warning', 'warning', 'warning', 'info'],
@@ -321,6 +425,7 @@ await test('rule set 13 is registered: levels, comparisons, proofs, fixes and mi
   for (const rule of thirteen) {
     assert.equal(ruleComparable(12, 13, rule), false, rule)
     assert.equal(ruleComparable(13, 13, rule), true, rule)
+    assert.equal(ruleComparable(13, 14, rule), true, rule)
   }
   for (const rule of [
     'http_redirect_missing',

@@ -22,7 +22,7 @@ import { operatorRefusal } from '@crawlfoundry/contracts/operator-refusal'
 import { connectionKey } from '@crawlfoundry/core'
 import { agentKey } from '@crawlfoundry/core/provider-settings'
 import { makeKey, seal, unlock } from '../../deploy/archive.ts'
-import { sameServices } from '../../deploy/check-update.ts'
+import { sameServices, serviceFileMatches } from '../../deploy/check-update.ts'
 import type * as Config from '../../deploy/config.ts'
 import type * as Control from '../../deploy/control.ts'
 import { atomicFile } from '../../deploy/files.ts'
@@ -38,6 +38,7 @@ await test('a newly installed agent role covers the SQL calls of the isolated se
     'data.backfill_briefs',
     'jobs.expire_agent_starts',
     'jobs.agent_notices',
+    'jobs.review_existing_actions',
   ])
   const required = new Set([
     'pgboss.job_now',
@@ -46,6 +47,7 @@ await test('a newly installed agent role covers the SQL calls of the isolated se
     'app.provider_runtime',
     'app.settle_provider_usage',
     'jobs.agent_beat',
+    'jobs.next_agent_job',
   ])
   for (const [file, calls] of [
     ['agent-worker', /\b((?:jobs|data|app)\.\w+)(?=\(|`)/g],
@@ -99,6 +101,7 @@ function controller(t: TestContext) {
   const mode = 'nginx'
   const epoch = randomUUID()
   mkdirSync(secrets, { recursive: true, mode: 0o700 })
+  mkdirSync(join(home, 'web/assets'), { recursive: true })
   mkdirSync(join(root, 'images'))
   cpSync('deploy/templates', templates, { recursive: true })
   for (const name of ['compose.yaml', 'nginx.yaml', 'preview.yaml'])
@@ -165,18 +168,25 @@ function controller(t: TestContext) {
       const call = args.join(' ')
       const trace = join(import.meta.dirname, 'commands')
       appendFileSync(trace, call+'\\n')
+      const ok = (stdout = '') => ({ status: 0, stdout })
       if (args.includes('template1')) return {status:0, stdout:'ready'}
       if (args.includes('psql')) {
+        if (options.input.includes('pg_database_size')) return ok('4096')
+        if (options.input.includes('pg_try_advisory_lock')) {
+          appendFileSync(trace, 'schema-lock\\n')
+          return ok('t')
+        }
         const role = options.input.split('\\n').find(s => s.startsWith('CREATE ROLE cf_agent'))
         if (role) appendFileSync(trace, role+'\\n')
       }
-      const ok = (stdout = '') => ({ status: 0, stdout })
       if (args[0] === 'context') return ok('unix:///mock')
       if (args[0] === 'container' && args[1] === 'ls' && args.some((a) => a.startsWith('label=com.docker.compose.project='))) return ok()
       if (args[0] === 'container' && args[1] === 'inspect' && args.at(-1).endsWith('-operator')) return { status: 1 }
       if (args[0] === 'version') return ok('linux/amd64')
       if (args[0] === 'run') {
         const { action } = JSON.parse(options.input)
+        if (['drain', 'restart', 'migrate'].includes(action))
+          appendFileSync(trace, 'operator.'+action+'\\n')
         const probe = join(import.meta.dirname, 'probe')
         if (action === 'status' && JSON.parse(options.input).recovery && existsSync(probe)) {
           appendFileSync(trace, options.input+'\\n')
@@ -207,6 +217,8 @@ function controller(t: TestContext) {
         }))
       }
       if (args[0] !== 'compose') throw new Error('Unexpected Docker operation')
+      if (call.endsWith('df -Pk /var/lib/postgresql')) return ok('/dev/db 8388608 1024 8387584 1% /')
+      if (call.endsWith('running postgres')) return ok('postgres')
       if (call.endsWith('ps -a --format json'))
         return ok(JSON.stringify(['app','postgres','browser','worker','mail','valkey']
           .map(Service => ({ Service, State: 'running' }))))
@@ -594,6 +606,17 @@ await test('isolated key mode persists without starting the agent, even on failu
   assert.match(yaml, /profiles: \[agent\]/)
   assert.match(yaml, /restart: 'no'/)
   assert.match(yaml, /CF_TASK: agent/)
+  assert.ok(yaml.includes('CF_AGENT_SLOTS: ${CF_AGENT_SLOTS:-2}'))
+  assert.ok(yaml.includes('CF_COMPUTER_PACKAGE: ${CF_COMPUTER_PACKAGE:-}'))
+  assert.ok(yaml.includes('CF_COMPUTER_SUBSCRIPTION: ${CF_COMPUTER_SUBSCRIPTION:-1}'))
+  const beforeComputer = yaml.replace(/^ +CF_COMPUTER_.*\r?\n/gm, '')
+  assert.ok(serviceFileMatches('agent.yaml', beforeComputer, yaml))
+  const previousAgent = beforeComputer.replace(/^ +CF_AGENT_SLOTS:.*\r?\n/m, '')
+  assert.ok(serviceFileMatches('agent.yaml', previousAgent, yaml))
+  assert.equal(
+    serviceFileMatches('agent.yaml', previousAgent.replace('isolated', 'shared'), yaml),
+    false,
+  )
   assert.match(yaml, /secrets: \[agent, agent-key\]/)
   assert.match(yaml, / {2}app:\s+volumes: \[agent-catalog:\/run\/cf-catalog\]/)
   assert.match(
@@ -657,7 +680,11 @@ await test('isolated key mode persists without starting the agent, even on failu
   assert.doesNotMatch(await run(resume, 1), /--profile agent stop/)
   await makeKey(join(root, 'recovery', instance.id + '.key'))
   const rollback = await run(resume, 1)
-  assert.match(rollback, /--profile agent stop --timeout 45 agent/)
+  assert.match(
+    rollback,
+    /--profile agent stop --timeout 45 agent\n[\s\S]*operator\.drain\n[\s\S]*schema-lock\n[\s\S]*operator\.restart\n/,
+  )
+  assert.doesNotMatch(rollback, /operator\.migrate/)
   assert.match(rollback, /-f agent.yaml up -d --wait --wait-timeout 420\n/)
   assert.doesNotMatch(rollback, /--profile agent up/)
   assert.equal(existsSync(update), false)
@@ -666,9 +693,22 @@ await test('isolated key mode persists without starting the agent, even on failu
   writeFileSync(update, JSON.stringify({ ...state, phase: 'start' }))
   const finish = await run(resume)
   assert.match(finish, /-f agent.yaml up -d --wait --wait-timeout 420\n/)
-  assert.doesNotMatch(finish, /--profile agent up/)
+  assert.doesNotMatch(finish, /--profile agent up|operator\.migrate/)
   assert.equal(existsSync(update), false)
   checkMode()
+  for (const invalid of ['0', '9', '1.5', '2x'])
+    assert.equal(await run([...start, '--slots', invalid], 1), '')
+  assert.equal(await run(['agent-stop', '--slots', '1'], 1), '')
+  assert.equal(await run(['agent-start', '--slots', '1'], 1), '')
+  checkMode()
+  for (const slots of [1, 8]) {
+    assert.match(await run([...start, '--slots', String(slots)]), /--profile agent up /)
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { ...isolated, agentSlots: slots })
+    assert.ok(readFileSync(join(home, '.env'), 'utf8').includes('CF_AGENT_SLOTS=' + slots + '\n'))
+    await run(['agent-stop'])
+  }
+  assert.match(await run(start), /--profile agent up /)
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { ...isolated, agentSlots: 8 })
 })
 
 await test('backups preserve isolated mode and accept older manifests without a mode', async (t) => {

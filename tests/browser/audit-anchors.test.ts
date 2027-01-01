@@ -4,6 +4,7 @@ import { AuditInsights } from '@crawlfoundry/contracts/audit-insights'
 import { local } from '../../tools/local.ts'
 import { auditPage } from './audit-page.ts'
 import { accessibility } from './checks.ts'
+import { switchLanguage } from './language.ts'
 
 const pages: Record<string, string> = {
   '/': '<html lang="de"><title>Start</title><nav><a href="/a/">A</a><a href="/b/">B</a></nav><main><p>Mehr unter <a href="/a/">A</a></p></main>',
@@ -58,7 +59,7 @@ await test('the link explorer summarizes the most common internal anchor texts o
     await card.locator('dl').innerText(),
     /Vorkommen mit unbekanntem oder ausgeblendetem Text\s+2/,
   )
-  await page.getByRole('button', { name: 'Sprache wechseln · EN' }).click()
+  await switchLanguage(page, 'EN')
   const attached = { state: 'attached' } as const
   await card.locator('dt', { hasText: 'Occurrences with unknown or redacted text' }).waitFor(attached)
   await card.locator('dd', { hasText: 'Not measured' }).waitFor(attached)

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { LinkDelivery } from './mail.ts'
 import { OrganizationId, WorkspaceId, Identity, Site, Revision } from './access.ts'
 import { Setup } from './session.ts'
 import { WebsiteDomain } from './settings.ts'
@@ -38,8 +39,8 @@ export const Directory = z.strictObject({
   canCreate: z.boolean(),
   moduleStamp: Access.optional(),
   tools: z.array(z.enum(['visibility', 'backlinks'])).optional(),
-  // SEO data of this installation is paid from the balance at Crawl Foundry.
-  linked: z.literal(true).optional(),
+  // Default for SEO data without a quote. true keeps the original Connect value.
+  linked: z.literal([true, 'cloud']).optional(),
 })
 export type Directory = z.infer<typeof Directory>
 export const canAdminister = (o: Organization) => o.role !== 'member'
@@ -103,6 +104,7 @@ export const Member = z.strictObject({
 })
 export type Member = z.infer<typeof Member>
 export const Invitation = z.strictObject({
+  delivery: LinkDelivery.optional(),
   id: z.uuid().toLowerCase(),
   email: Setup.shape.email,
   permission: Permission,
@@ -135,7 +137,56 @@ export type TeamView = z.infer<typeof TeamView>
 // The link goes to the invited person by mail and the answer does not contain
 // it. Without this the inviting person passes the link on.
 const InviteByMail = z.literal(true).optional()
+const BudgetAmount = SpendLimit.shape.maximumCents
+const BudgetKind = z.enum(['customer', 'workspace'])
+const Markup = z.int().min(0).max(2147483647).nullable()
+const Delegate = z.strictObject({ workspaceId: WorkspaceId, userId: Person })
+export const ClientBudgets = z.strictObject({
+  organizationId: OrganizationId,
+  revision: Revision,
+  zone: SpendLimit.shape.zone.nullable(),
+  items: z.array(
+    z.strictObject({
+      kind: BudgetKind,
+      target: z.uuid(),
+      maximumCents: BudgetAmount,
+      ceilingCents: BudgetAmount,
+      usedCents: z.int().nonnegative().nullable(),
+      reservedCents: z.int().nonnegative().nullable(),
+      usageReason: z.enum(['missing_customer', 'missing_period']).nullable(),
+      setBy: z.enum(['admin', 'manager']).nullable(),
+      managers: z
+        .strictObject({
+          names: z.array(z.string()).max(5),
+          count: z.int().nonnegative(),
+        })
+        .nullable(),
+      canChange: z.boolean(),
+      markupBps: Markup.optional(),
+    }),
+  ),
+  delegates: z.array(Delegate),
+})
+export type ClientBudgets = z.infer<typeof ClientBudgets>
 export const OrganizationChange = z.discriminatedUnion('action', [
+  z.strictObject({
+    action: z.literal('customerBudget'),
+    customerId: z.uuid(),
+    maximumCents: BudgetAmount,
+  }),
+  z.strictObject({
+    action: z.literal('siteBudget'),
+    workspaceId: WorkspaceId,
+    maximumCents: BudgetAmount,
+  }),
+  z.strictObject({
+    action: z.literal('budgetCeiling'),
+    kind: BudgetKind,
+    target: z.uuid(),
+    ceilingCents: BudgetAmount,
+  }),
+  Delegate.extend({ action: z.literal('budgetDelegate'), enabled: z.boolean() }),
+  z.strictObject({ action: z.literal('customerMarkup'), customerId: z.uuid(), markupBps: Markup }),
   z.strictObject({ action: z.literal('dailyLimit'), maximumCents: z.int().min(0).max(2147483647) }),
   // The monthly money limit of the organization. null lifts it. zone is the IANA
   // time zone of the calendar month, unchanged when left out.
@@ -191,7 +242,7 @@ export const OrganizationResult = z.strictObject({
   invitation: z.strictObject({ token: Token, expiresAt: Time }).optional(),
   // Nothing was added: this website already lies in the archive or the trash.
   closed: z.literal(true).optional(),
-  mailed: z.strictObject({ expiresAt: Time }).optional(),
+  mailed: z.strictObject({ expiresAt: Time, delivery: LinkDelivery.optional() }).optional(),
 })
 export type OrganizationResult = z.infer<typeof OrganizationResult>
 export const OrganizationAvailability = z.strictObject({ enabled: z.boolean() })
@@ -211,11 +262,17 @@ export const activityKinds = [
   'program',
   'dailyLimit',
   'monthlyLimit',
+  'customerBudget',
+  'siteBudget',
+  'budgetCeiling',
+  'budgetDelegate',
+  'customerMarkup',
   'created',
   'rename',
   // before and after: the number of the style (PdfStyle).
   'pdfStyle',
   'addSite',
+  'correctDomain',
   'addCustomer',
   'renameCustomer',
   'assign',

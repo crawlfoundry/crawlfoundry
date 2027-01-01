@@ -1,19 +1,20 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, Dialog, Notice, Radio, Segments } from '@crawlfoundry/ui'
+import { Button, Dialog, Notice, Radio, Segments, ToolButton } from '@crawlfoundry/ui'
 import { downloadText } from './delimited.ts'
-import { Rule } from '@crawlfoundry/contracts/evidence'
+import { pageAddress, Rule } from '@crawlfoundry/contracts/evidence'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import { UrlId } from '@crawlfoundry/contracts/access'
 import { AuditFolder, type PageInsight } from '@crawlfoundry/contracts/audit-insights'
 import { usePage, type Search } from './context.ts'
 import { inventoryFilters, linkFilters, useInsights } from './audit-state.tsx'
-import { exportAuditCsv } from './audit-issues.tsx'
+import { auditCsv, exportAuditCsv } from './audit-issues.tsx'
 import { RequestError } from './api.ts'
 import { LoadProblem } from './evidence.tsx'
 import { auditSourceLabel } from './audit-source.ts'
 
 type Cell = string | number | null
 type Choice = 'inventory' | 'links' | 'overview' | 'affected'
+type CopyText = ((text: string) => Promise<void>) | undefined
 type Format = 'csv' | 'markdown' | 'json'
 function selectedRows(search: Search) {
   if (search.ansicht === 'links') {
@@ -67,13 +68,17 @@ export function AuditExport({
   const [empty, setEmpty] = useState(false)
   const request = useRef<AbortController | null>(null)
   useLayoutEffect(() => () => request.current?.abort(), [])
-  function close() {
+  function reset() {
     request.current?.abort()
     request.current = null
-    setOpen(false)
+    setCopied(false)
     setFailure(undefined)
     setProgress(undefined)
     setEmpty(false)
+  }
+  function close() {
+    reset()
+    setOpen(false)
   }
   async function collectAffected(run: AuditSummary, signal: AbortSignal) {
     if (!scope) throw new RequestError('invalid_request')
@@ -115,7 +120,7 @@ export function AuditExport({
           run.auditId,
           new Date(run.checkedAt).toISOString(),
           t(scope),
-          item.path,
+          pageAddress(item),
           item.status,
           item.count,
           item.requested,
@@ -140,7 +145,7 @@ export function AuditExport({
   function inventoryCells(row: PageInsight): Cell[] {
     const f = row.facts
     return [
-      row.path,
+      pageAddress(row),
       row.status,
       f?.title ?? null,
       f?.description ?? null,
@@ -321,8 +326,8 @@ export function AuditExport({
       } else {
         for (const row of value.rows)
           append([
-            row.source.path,
-            row.target.path,
+            pageAddress(row.source),
+            pageAddress(row.target),
             row.requested,
             row.status,
             t(`place_${row.placement}`),
@@ -346,13 +351,7 @@ export function AuditExport({
     return file
   }
   // One file per choice: CSV, or Markdown and JSON for agents to copy or download.
-  async function deliver(
-    rows: Cell[][],
-    kind: Choice,
-    filtered: boolean,
-    format: Format,
-    copy: boolean,
-  ) {
+  function deliver(rows: Cell[][], kind: Choice, filtered: boolean, format: Format, copy: CopyText) {
     if (!result) return
     if (rows.length < 2) return setEmpty(true)
     const name =
@@ -362,6 +361,7 @@ export function AuditExport({
       (kind === 'affected' && scope ? scope : kind) +
       (filtered ? '-filtered' : '')
     if (format === 'csv') {
+      if (copy) return copy(auditCsv(rows))
       exportAuditCsv(name, rows)
       return close()
     }
@@ -395,11 +395,7 @@ export function AuditExport({
                 '| ' + row.map((cell) => String(cell ?? '').replace(/[|\n]/g, ' ')).join(' | ') + ' |',
             ),
           ].join('\n')
-    if (copy) {
-      await navigator.clipboard.writeText(text)
-      setCopied(true)
-      return
-    }
+    if (copy) return copy(text)
     downloadText(
       name + (format === 'json' ? '.json' : '.md'),
       text,
@@ -407,14 +403,10 @@ export function AuditExport({
     )
     close()
   }
-  async function deliverText(text: string, kind: Choice, format: Format, copy: boolean) {
+  function deliverText(text: string, kind: Choice, format: Format, copy: CopyText) {
     if (!result) return
     if (!text.trim()) return setEmpty(true)
-    if (copy) {
-      await navigator.clipboard.writeText(text)
-      setCopied(true)
-      return
-    }
+    if (copy) return copy(text)
     const name = 'audit-' + result.auditId + '-' + (kind === 'affected' && scope ? scope : 'all')
     const type = {
       csv: 'text/csv;charset=utf-8',
@@ -438,10 +430,16 @@ export function AuditExport({
     // the export route falls back to the page by page reading.
     const routed =
       !filtered && (kind === 'overview' || (kind === 'affected' && scope && !picked?.length))
-    const fallback = () =>
-      collect(kind, result, controller.signal, filtered).then((rows) =>
-        deliver(rows, kind, filtered, format, copy),
-      )
+    const write = async (text: string) => {
+      await navigator.clipboard.writeText(text)
+      if (!controller.signal.aborted) setCopied(true)
+    }
+    const fallback = async () => {
+      if (feed.getSnapshot().generation !== generation) throw new RequestError('forbidden')
+      const rows = await collect(kind, result, controller.signal, filtered)
+      controller.signal.throwIfAborted()
+      return deliver(rows, kind, filtered, format, copy ? write : undefined)
+    }
     ;(routed
       ? client
           .exportAudit(
@@ -450,8 +448,13 @@ export function AuditExport({
             controller.signal,
           )
           .then(
-            (text) => deliverText(text, kind, format, copy),
+            (text) => {
+              controller.signal.throwIfAborted()
+              if (feed.getSnapshot().generation !== generation) throw new RequestError('forbidden')
+              return deliverText(text, kind, format, copy ? write : undefined)
+            },
             (error: unknown) => {
+              controller.signal.throwIfAborted()
               if (
                 error instanceof RequestError &&
                 (error.code === 'not_found' || error.code === 'invalid_request')
@@ -511,16 +514,17 @@ export function AuditExport({
           name="export-what"
           label={choice.label.replace(/ (als|as) CSV$| exportieren$/, '').replace(/^Export /, '')}
           checked={chosen === choice.value}
-          change={() => setWhat(choice.value)}
+          change={() => {
+            reset()
+            setWhat(choice.value)
+          }}
         />
       ))}
     </fieldset>
   )
   return (
     <>
-      <Button icon="download" className="icon-only" title={t('auExport')} onClick={() => setOpen(true)}>
-        <span className="sr">{t('auExport')}</span>
-      </Button>
+      <ToolButton icon="download" label={t('auExport')} onClick={() => setOpen(true)} />
       {open && (
         <Dialog title={t('auExportTitle')} close={close} closeLabel={t('close')}>
           <div className="stack">
@@ -537,7 +541,10 @@ export function AuditExport({
                 { value: 'markdown', label: t('auExportMarkdown') },
                 { value: 'json', label: t('auExportJson') },
               ]}
-              change={setFormat}
+              change={(value) => {
+                reset()
+                setFormat(value)
+              }}
             />
             <p className="sub">{t(format === 'csv' ? 'auExportOnly' : 'auExportAgent')}</p>
             <div className="actions end">

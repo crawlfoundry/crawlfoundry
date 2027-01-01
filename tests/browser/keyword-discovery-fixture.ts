@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Route } from 'playwright'
+import { problemBody } from '@crawlfoundry/contracts/errors'
 
 const total = 1000
 export const seed = 'e-bike leasing'
+export const longSeeds = [
+  'beste orte für autofotografie in nordrhein westfalen und umgebung',
+  'auto fotospots in düsseldorf und umgebung bei nacht',
+  'motorrad fotoshooting im studio oder draußen',
+  'oldtimer fotografie preise für sammler',
+  'fotograf für sportwagen in der nähe',
+  'autofotograf buchen',
+]
 export const topicIds = Array.from({ length: 8 }, (_, i) => (i + 1).toString(16).padStart(16, 'a'))
 export const topicNames = [
   'Leasing Arbeitgeber',
@@ -88,7 +97,7 @@ function candidate(i: number) {
             source: 'search_console' as const,
           }
         : null,
-    topic: topicIds[i % 8]!,
+    topic: topicIds[i % 8]! as string | null,
     createdAt: Date.now() - i * 1000,
     opportunity: measured ? (i * 13) % 100 : null,
   }
@@ -121,6 +130,7 @@ export function discovery(workspaceId: string, release: string) {
   const saved: unknown[] = []
   const started: unknown[] = []
   const deleted: number[] = []
+  const edited: Record<string, unknown>[] = []
   // Name, pin and note of run 7 and its hidden rows, which a person changes.
   const hidden = new Set<string>()
   const shelf: { name: string | null; pinned: boolean; note: string | null } = {
@@ -136,12 +146,12 @@ export function discovery(workspaceId: string, release: string) {
       id: '6f1c0b5e-4c1d-4a3a-9a11-3c0e2d1b7a07',
       number: 7,
       workspaceId,
-      seeds: [seed],
+      seeds: limit.seeds,
       ...shelf,
       market: 'DE',
       language: 'de',
       groups: ['base', 'questions'],
-      state: polls++ < 1 ? 'collecting' : 'ready',
+      state: polls++ < 1 || topics.collecting ? 'collecting' : 'ready',
       candidates: total,
       hidden: hidden.size,
       measured,
@@ -173,8 +183,6 @@ export function discovery(workspaceId: string, release: string) {
     const include = (body.include as string[] | undefined) ?? []
     for (const term of include)
       list = list.filter((r) => r.phrase.toLowerCase().includes(term.toLowerCase()))
-    for (const term of (body.exclude as string[] | undefined) ?? [])
-      list = list.filter((r) => !r.phrase.toLowerCase().includes(term.toLowerCase()))
     const starts = body.starts as string | undefined
     if (starts) list = list.filter((r) => r.phrase.toLowerCase().startsWith(starts.toLowerCase()))
     const cpc = body.cpc as { min?: number; max?: number } | undefined
@@ -193,7 +201,7 @@ export function discovery(workspaceId: string, release: string) {
           r.metrics.volume >= (volume.min ?? 0) &&
           r.metrics.volume <= (volume.max ?? Infinity),
       )
-    const chosen = body.topics as string[] | undefined
+    const chosen = body.topics as (string | null)[] | undefined
     if (chosen) list = list.filter((r) => chosen.includes(r.topic))
     const sources = body.sources as string[] | undefined
     if (sources) list = list.filter((r) => r.sources.some((s) => sources.includes(s)))
@@ -205,6 +213,11 @@ export function discovery(workspaceId: string, release: string) {
           r.metrics.difficulty >= (difficulty.min ?? 0) &&
           r.metrics.difficulty <= (difficulty.max ?? 100),
       )
+    // Excluded words come last, the page says how many keywords they leave out.
+    const without = ((body.exclude as string[] | undefined) ?? []).map((term) => term.toLowerCase())
+    const leftOut = (r: Row) => without.some((term) => r.phrase.toLowerCase().includes(term))
+    const excluded = list.filter(leftOut)
+    list = list.filter((r) => !leftOut(r))
     const sort = (body.sort as string | undefined) ?? 'volume'
     const desc = body.desc !== false
     const value = (r: Row): number | string | null =>
@@ -216,7 +229,9 @@ export function discovery(workspaceId: string, release: string) {
             ? ((r.provenance[0] as { clicks?: number } | undefined)?.clicks ?? null)
             : sort === 'cpc'
               ? (r.metrics?.cpc.minor ?? null)
-              : (r.metrics?.volume ?? null)
+              : sort === 'position'
+                ? (r.position?.position ?? null)
+                : (r.metrics?.volume ?? null)
     list = list.toSorted((a, b) => {
       const x = value(a)
       const y = value(b)
@@ -229,7 +244,8 @@ export function discovery(workspaceId: string, release: string) {
     for (const r of list) if (r.question) words.set(r.question, (words.get(r.question) ?? 0) + 1)
     // Counts hold under the column filters, the page shows the chosen quick filter.
     const filtered = list
-    list = list.filter(quick[typeof body.tab === 'string' ? body.tab : 'all']!)
+    const inTab = quick[typeof body.tab === 'string' ? body.tab : 'all']!
+    list = list.filter(inTab)
     return {
       run: 7,
       total: list.length,
@@ -237,6 +253,7 @@ export function discovery(workspaceId: string, release: string) {
       pageSize: size,
       rows: list.slice((number - 1) * size, number * size),
       counts: {
+        excluded: excluded.filter(inTab).length,
         tabs: Object.fromEntries(
           Object.entries(quick).map(([id, test]) => [id, filtered.filter(test).length]),
         ),
@@ -258,6 +275,7 @@ export function discovery(workspaceId: string, release: string) {
             'competitor',
             'fanout',
             'fanout_stated',
+            'ai_answers',
             'seed',
           ].map((source) => [source, filtered.filter((r) => r.sources.includes(source)).length]),
         ),
@@ -267,10 +285,28 @@ export function discovery(workspaceId: string, release: string) {
       questions: [...words].map(([word, count]) => ({ word, count })),
     }
   }
+  type Topic = {
+    id: string
+    name: string
+    count: number
+    volume: number | null
+    difficulty: number | null
+    measured: number
+    opportunity: {
+      score: number | null
+      status: 'high' | 'medium' | 'low' | 'unmeasured'
+      next: string
+      parts: { volume: number | null; ease: number | null; position: number }
+    }
+    examples: string[]
+    own?: true
+  }
+  // A test changes them. Their counts follow the rows.
   const topics = {
-    run: 7,
-    unassigned: 0,
-    topics: topicIds.map((id, i) => ({
+    fail: false,
+    // Free sources still bring keywords.
+    collecting: false,
+    list: topicIds.map((id, i): Topic => ({
       id,
       name: topicNames[i]!,
       count: 125,
@@ -285,6 +321,38 @@ export function discovery(workspaceId: string, release: string) {
       },
       examples: [`${seed} ${words[i]}`],
     })),
+  }
+  const shownTopics = () => {
+    const of = (id: string | null) => rows.filter((r) => r.topic === id && !hidden.has(r.key)).length
+    return {
+      run: 7,
+      unassigned: of(null),
+      topics: topics.list
+        .map((topic) => ({ ...topic, count: of(topic.id) }))
+        .filter((topic) => topic.own || topic.count > 0),
+    }
+  }
+  // An own topic takes the keywords of a filter or of single keys, null gives them back.
+  function assign(body: Record<string, unknown>) {
+    const keys = body.keys as string[] | undefined
+    const list = keys
+      ? rows.filter((r) => keys.includes(r.key))
+      : page({ ...(body.filter as Record<string, unknown>), pageSize: total }).rows
+    const name = body.topic as string | null
+    let own = name === null ? undefined : topics.list.find((topic) => topic.name === name)
+    if (name !== null && !own) {
+      own = {
+        ...{ id: createHash('sha256').update(name).digest('hex').slice(0, 16), name, own: true },
+        ...{ count: 0, volume: null, difficulty: null, measured: 0, examples: [] },
+        opportunity: {
+          ...{ score: null, status: 'unmeasured', next: 'load_metrics' },
+          parts: { volume: null, ease: null, position: 100 },
+        },
+      }
+      topics.list.push(own)
+    }
+    for (const row of list) row.topic = own?.id ?? topicIds[rows.indexOf(row) % 8]!
+    return { changed: list.length, topic: own ? { id: own.id, name: own.name } : null }
   }
   const models = {
     models: [
@@ -317,7 +385,12 @@ export function discovery(workspaceId: string, release: string) {
   }
   const budget = { remainingCents: 4680, limits: [monthly] }
   // tight: the limit is almost used up, so a competitor purchase is blocked.
-  const limit = { tight: false, unconnected: false, noModels: false, slow: 0 }
+  // raise: where the server says the limit can be raised.
+  const limit = {
+    ...{ both: false, pairTight: false, tight: false, unconnected: false, noModels: false, slow: 0 },
+    ...{ allTracked: false, seeds: [seed] },
+    raise: null as { target: string; revision: number } | null,
+  }
   // Purchases of related keywords stay in this state until a test changes it.
   const flow: { related: Partial<Order> | null } = { related: null }
   function quote(body: Record<string, unknown>, preview: boolean) {
@@ -360,6 +433,13 @@ export function discovery(workspaceId: string, release: string) {
             : 100
     return {
       ...(id && { id }),
+      ...(limit.both &&
+        preview &&
+        kind === 'related' &&
+        !body.supplier && {
+          comparison: { primary: 'dataforseo', seeds: [seed], skipped: 0, rowCap: 100 },
+        }),
+      ...(body.supplier === 'seranking' && { supplier: 'seranking' }),
       previewId: createHash('sha256')
         .update(JSON.stringify([body, cents]))
         .digest('hex'),
@@ -427,9 +507,25 @@ export function discovery(workspaceId: string, release: string) {
       priceVersion: 1,
       createdAt: Date.now(),
       expiresAt: Date.now() + 600000,
-      budget: over ? { remainingCents: 100, limits: [used] } : budget,
+      budget:
+        limit.pairTight && body.rowCap
+          ? { remainingCents: cents, limits: [] }
+          : over
+            ? { remainingCents: 100, limits: [used] }
+            : budget,
       blocked: over ? 'budget' : null,
       blocking: over ? used : null,
+      limit: {
+        ...{ scope: 'organization', period: 'monthly', canRaise: true },
+        remainingCents: over ? 100 : budget.remainingCents,
+        raise:
+          over && limit.raise
+            ? {
+                ...{ ...limit.raise, budgetKind: 'organization', currentCents: 5000 },
+                ...{ ceilingCents: null, neededCents: 4900 + cents },
+              }
+            : null,
+      },
     }
   }
   async function handle(route: Route) {
@@ -451,12 +547,14 @@ export function discovery(workspaceId: string, release: string) {
           { source: 'related', found: 280 },
         ],
       }
-      // Eleven older runs, so the list has a second page.
+      // Eleven older runs, so the list has a second page. One searched for several long keywords,
+      // one for another country.
       const older = Array.from({ length: 11 }, (_, i) => ({
         ...item,
         id: crypto.randomUUID(),
         number: 30 - i,
-        seeds: ['dienstrad ' + String(i + 1)],
+        seeds: i === 1 ? longSeeds : ['dienstrad ' + String(i + 1)],
+        market: i === 2 ? 'AT' : 'DE',
         name: null,
         pinned: false,
         note: null,
@@ -484,7 +582,8 @@ export function discovery(workspaceId: string, release: string) {
     }
     if (path === 'runs/7' && method === 'GET') return json(run())
     if (path === 'runs/7/candidates' && method === 'POST') return json(page(body))
-    if (path === 'runs/7/topics') return json(topics)
+    if (path === 'runs/7/topics')
+      return topics.fail ? json(problemBody('internal_error', randomUUID()), 500) : json(shownTopics())
     if (path === 'fanout-models') return json(limit.noModels ? { models: [] } : models)
     if (path === 'competitors')
       return json({
@@ -538,6 +637,12 @@ export function discovery(workspaceId: string, release: string) {
             page: null,
           })),
         ],
+        untracked: limit.allTracked
+          ? []
+          : Array.from({ length: 12 }, (_, i) => ({
+              ...{ phrase: 'lastenrad ' + words[i % 8] + ' ' + String(i + 1), clicks: 12 - i },
+              ...{ impressions: 300 - i * 10, position: 5 + i, page: null },
+            })),
         near: [
           { phrase: 'e-bike leasing rechner', clicks: 2, impressions: 300, position: 12.4, page: null },
           // Also among the top queries: it appears once.
@@ -553,6 +658,8 @@ export function discovery(workspaceId: string, release: string) {
         cached: false,
       })
     }
+    if (limit.both && path === 'runs/7/quotes' && body.supplier === 'seranking')
+      return json({ error: 'conflict', requestId: randomUUID() }, 409)
     if (path === 'runs/7/preview' || path === 'runs/7/quotes')
       return json(quote(body, path.endsWith('preview')))
     if (path === 'runs/7' && method === 'PATCH') {
@@ -560,6 +667,8 @@ export function discovery(workspaceId: string, release: string) {
       return json(run())
     }
     if (path === 'runs/7/candidates' && method === 'PATCH') {
+      edited.push(body)
+      if (body.topic !== undefined) return json(assign(body))
       const keys = body.keys as string[]
       for (const key of keys)
         if (body.hidden) hidden.add(key)
@@ -703,7 +812,10 @@ export function discovery(workspaceId: string, release: string) {
         headers: { 'X-Crawl-Release': release, 'content-type': 'text/csv' },
         body: 'keyword\n',
       })
-    return json({ type: 'about:blank', title: 'not_found', status: 404, code: 'not_found' }, 404)
+    return json(problemBody('not_found', randomUUID()), 404)
   }
-  return { handle, posted, suggests, saved, started, orders, deleted, shelf, limit, flow }
+  return {
+    ...{ handle, posted, suggests, saved, started, orders, deleted, shelf, limit, flow },
+    ...{ rows, topics, edited, page },
+  }
 }

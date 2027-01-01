@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import type { PackageId, UrlId } from '@crawlfoundry/contracts/access'
 import { BriefId, type BriefRequest, type StepAction } from '@crawlfoundry/contracts/agent/content'
 import type { TaskCreated } from '@crawlfoundry/contracts/task-work'
+import { useAi } from './ai-display.ts'
 import { announce } from './closure-api.ts'
 import { useContentRights } from './content-actions.ts'
 import { useContentApi, useContentChanged } from './content-api.ts'
@@ -13,6 +14,7 @@ import { StartNow } from './task-start.tsx'
 // confirmation (task-dialogs.tsx). Closing it leaves the task in the action center.
 export function useAgentStart() {
   const { tasks } = useContentRights()
+  const ai = useAi()
   const api = useContentApi()
   const changed = useContentChanged()
   const command = useCommand('content-start')
@@ -29,7 +31,7 @@ export function useAgentStart() {
   const begin = (create: () => Promise<TaskCreated>, title: string) =>
     command.run(create, ({ packageId }) => setJob({ packageId, title }))
   return {
-    allowed: tasks,
+    allowed: tasks && ai,
     pending: command.pending,
     problem: command.problem,
     job,

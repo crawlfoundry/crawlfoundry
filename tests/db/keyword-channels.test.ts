@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { sql } from 'drizzle-orm'
+import { rankingService } from '@crawlfoundry/core/rankings'
 import { KeywordId } from '@crawlfoundry/contracts/keywords'
 import { presetRights } from '@crawlfoundry/contracts/agent/connections'
 import {
@@ -382,7 +383,17 @@ await test('channel rights follow the original purchase through cache, exports a
       ]
       assert.deepEqual(await seen(), closed)
       assert.deepEqual(await wide(), { metrics: [null, 0, 'not_shared'], pages: noPages })
+      const filtered = () =>
+        rankingService(profile).competitorHeatmap({ ...actor, area: 'competitors' }, b, {
+          period: {
+            from: new Date(at - 86400000).toISOString().slice(0, 10),
+            to: new Date(at).toISOString().slice(0, 10),
+          },
+          filter: { intent: 'commercial' },
+        })
+      await assert.rejects(filtered(), { code: 'not_shared' })
       const metrics = await permit(kind, connection.id)
+      await filtered()
       assert.deepEqual(await seen(), { ...closed, volume: 400, withheld: ['serp'] })
       assert.deepEqual(await wide(), { metrics: [400, 1, 400], pages: noPages })
       const results = await permit(kind, connection.id, 'organic')

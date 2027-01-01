@@ -15,6 +15,7 @@ import { dayText } from './evaluations-api.ts'
 import { EvaluationDialog } from './evaluation-purchase.tsx'
 import { marketNames } from './keyword-dialogs.tsx'
 import { BusinessDialog } from './maps-business.tsx'
+import { Paged } from './paged.tsx'
 import { useSiteOptions } from './site-options.ts'
 
 const amounts = [0, 50, 100, 200] as const
@@ -89,21 +90,27 @@ export function ChooseRivals({
       <div className="stack compact lp-choose">
         <p className="sub">{t('lpPickHint', { most: comparedLimit, name })}</p>
         {others.length ? (
-          <ul>
-            {others.map((business) => (
-              <li key={business.id}>
-                <Check
-                  label={business.name}
-                  checked={ticked.includes(business.id)}
-                  disabled={!ticked.includes(business.id) && ticked.length >= comparedLimit}
-                  change={(on) =>
-                    setTicked(on ? [...ticked, business.id] : ticked.filter((id) => id !== business.id))
-                  }
-                />
-                <BusinessNote business={business} />
-              </li>
-            ))}
-          </ul>
+          <Paged items={others} most={6} of="">
+            {(shown) => (
+              <ul>
+                {shown.map((business) => (
+                  <li key={business.id}>
+                    <Check
+                      label={business.name}
+                      checked={ticked.includes(business.id)}
+                      disabled={!ticked.includes(business.id) && ticked.length >= comparedLimit}
+                      change={(on) =>
+                        setTicked(
+                          on ? [...ticked, business.id] : ticked.filter((id) => id !== business.id),
+                        )
+                      }
+                    />
+                    <BusinessNote business={business} />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Paged>
         ) : (
           <p className="sub lp-none">{t('lpPickNone')}</p>
         )}
@@ -215,21 +222,27 @@ export function LoadProfiles({
     >
       <div className="lp-buy-list" role="group" aria-label={t('lpBuyBusinesses')}>
         <span>{t('lpBuyBusinesses')}</span>
-        <ul>
-          {rows.map((business) => (
-            <li key={business.id}>
-              <Check
-                label={business.name}
-                checked={ticked.includes(business.id)}
-                disabled={!ticked.includes(business.id) && count >= profileLimit}
-                change={(on) =>
-                  setTicked(on ? [...ticked, business.id] : ticked.filter((id) => id !== business.id))
-                }
-              />
-              <BusinessNote business={business} />
-            </li>
-          ))}
-        </ul>
+        <Paged items={rows} most={6}>
+          {(shown) => (
+            <ul>
+              {shown.map((business) => (
+                <li key={business.id}>
+                  <Check
+                    label={business.name}
+                    checked={ticked.includes(business.id)}
+                    disabled={!ticked.includes(business.id) && count >= profileLimit}
+                    change={(on) =>
+                      setTicked(
+                        on ? [...ticked, business.id] : ticked.filter((id) => id !== business.id),
+                      )
+                    }
+                  />
+                  <BusinessNote business={business} />
+                </li>
+              ))}
+            </ul>
+          )}
+        </Paged>
         {count >= profileLimit && <p className="sub">{t('lpBuyLimit', { most: profileLimit })}</p>}
       </div>
     </EvaluationDialog>

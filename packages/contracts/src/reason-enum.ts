@@ -9,9 +9,12 @@ import { z } from 'zod'
 // compares every SQL check list with the keys (tests/db/operator-notice.test.ts).
 export const FailureFamily = z.enum(['transient', 'operator', 'user', 'owner', 'site', 'internal'])
 export type FailureFamily = z.infer<typeof FailureFamily>
+export const modelPriceFamily = { model_price: 'user' } as const
+
 export function reasonEnum<const R extends string>(families: Readonly<Record<R, FailureFamily>>) {
   const values = Object.keys(families) as R[]
   const [first, ...rest] = values
   if (first === undefined) throw new Error('A reason enum needs a value')
   return z.enum([first, ...rest])
 }
+export const ModelTextReason = reasonEnum(modelPriceFamily)

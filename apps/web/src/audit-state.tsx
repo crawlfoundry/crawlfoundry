@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { AuditId, UrlId } from '@crawlfoundry/contracts/access'
 import {
+  AuditSearchTerm,
   LinkFilter,
   StructureFilter,
   type AuditInsightQuery,
@@ -112,16 +113,18 @@ export function AuditSearch({ label }: { label: string }) {
   const { search, t } = usePage()
   const change = useAuditSearch()
   const [value, setValue] = useState(search.term ?? '')
+  const invalid = !!value.trim() && !AuditSearchTerm.safeParse(value).success
   return (
     <form
       className="audit-search"
       onSubmit={(event) => {
         event.preventDefault()
-        change({ term: value.trim() || undefined })
+        if (!invalid) change({ term: value.trim() || undefined })
       }}
     >
       <Field label={label} value={value} change={setValue} maxLength={64} />
-      <Button type="submit" variant="plain">
+      {invalid && <span role="alert">{t('auVisibleSearch')}</span>}
+      <Button type="submit" variant="plain" disabled={invalid}>
         {t('auFind')}
       </Button>
       {search.term && (

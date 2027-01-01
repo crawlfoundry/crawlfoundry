@@ -115,7 +115,7 @@ await test('a refused access and an own account besides the balance link to the 
     await pg.query("UPDATE app.provider_setting SET test_outcome='auth' WHERE kind='openrouter'")
     await pg.end()
     await page.goto(site.origin + '/admin')
-    await main.getByText('OpenRouter lehnt den Zugang ab').first().waitFor()
+    await main.getByRole('button', { name: /^OpenRouter lehnt den Zugang ab/ }).click()
     const link = main.getByRole('link', { name: 'Schlüssel bei OpenRouter anlegen' })
     assert.equal(await link.getAttribute('href'), 'https://openrouter.ai/settings/keys')
     for (const [width, height] of windowSizes) {

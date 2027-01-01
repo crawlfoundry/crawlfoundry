@@ -1,4 +1,4 @@
-export { orderWindow } from './orders.ts'
+export { openStates, orderWindow } from './orders.ts'
 export {
   orderAttention,
   supplierOutage,
@@ -17,6 +17,9 @@ export {
 export { setDatabaseLog, type DatabaseEvent, type DatabaseLog } from './log.ts'
 export { listScopes, sessionScope, bind, site, type Scope } from './access.ts'
 export * as evidence from './evidence.ts'
+export * as search from './search.ts'
+export * as chatgpt from './chatgpt.ts'
+export * as chat from './chat.ts'
 export * as auditInsights from './audit-insights.ts'
 export * as auditStats from './audit-stats.ts'
 export * as auditExport from './audit-export.ts'
@@ -56,6 +59,10 @@ export {
   printQueue,
   localVolumeQueue,
   queueName,
+  answerLabQueue,
+  comparisonQueue,
+  enqueueComparison,
+  studyQueue,
   suggestionsQueue,
   keywordQueue,
   automationQueue,
@@ -63,7 +70,9 @@ export {
   placeQueue,
   placeAttempts,
   agentQueue,
+  chatQueue,
   enqueueAgentRun,
+  fetchAgentRun,
 } from './queue.ts'
 export * as agents from './agents.ts'
 export * as taskWork from './task-work.ts'
@@ -81,6 +90,7 @@ export * as daily from './daily.ts'
 export * as documents from './documents.ts'
 export * as content from './content.ts'
 export * as knowledge from './knowledge.ts'
+export * from './answer-lab.ts'
 export * as websiteKnowledge from './website-knowledge.ts'
 export * as visibilityApp from './visibility-app.ts'
 export * as visibilityEvidence from './visibility-evidence.ts'
@@ -96,6 +106,7 @@ export * as visibilityRuns from './visibility-runs.ts'
 export * as keywordOrders from './keyword-orders.ts'
 export * as connect from './connect.ts'
 export * as connectLinks from './connect-links.ts'
+export * as connectMail from './connect-mail.ts'
 export * as connectedTracking from './connected-tracking.ts'
 export * as relayTracking from './relay-tracking.ts'
 export * as connectInstallation from './connect-installation.ts'
@@ -107,6 +118,10 @@ export * as rankingLosses from './ranking-losses.ts'
 export * as competitors from './competitors.ts'
 export * as domainProfile from './domain-profile.ts'
 export * as competitorAnalysis from './competitor-analysis.ts'
+export * as contentComparison from './content-comparison.ts'
+export * as competitorStudy from './competitor-study.ts'
+export * as studyWork from './competitor-study-work.ts'
+export * as studySources from './competitor-study-sources.ts'
 export * as agentConnections from './agent-connections.ts'
 export * as agentPurchases from './agent-purchases.ts'
 export * as agentContext from './agent-context.ts'
@@ -126,7 +141,12 @@ export * as reportDelivery from './report-delivery.ts'
 
 export { purchaseCover, readBalance, readFunds, supplierBalanceVisible } from './funds.ts'
 export { monthlyUsage } from './billing-report.ts'
-export { readSpending, readSpendingJobs, readSpendingOverview } from './spending-report.ts'
+export {
+  readSpending,
+  readSpendingJobs,
+  readSpendingOverview,
+  spendingClients,
+} from './spending-report.ts'
 export { readActivityDays, readActivityOverview } from './activity.ts'
 
 export * as sharedReports from './shared-reports.ts'
@@ -144,6 +164,7 @@ export * as checkout from './checkout.ts'
 export * as mail from './mail.ts'
 export * as payments from './payments.ts'
 export * as customerInvoices from './customer-invoice.ts'
+export * as operatorBoard from './operator-board.ts'
 export * as operatorUsers from './operator-users.ts'
 export * as providerSettings from './provider-settings.ts'
 export * as keywordDiscovery from './keyword-discovery.ts'

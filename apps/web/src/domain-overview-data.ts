@@ -35,7 +35,7 @@ function reading(row: ComparisonRow, index: number, domain: string | undefined) 
   return {
     ...row,
     kind: 'measured',
-    observed: true,
+    observed: row.latest.observed?.[index] !== false,
     depth: row.latest.depth,
     traffic: null,
     position,

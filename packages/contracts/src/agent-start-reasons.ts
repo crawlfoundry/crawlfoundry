@@ -1,7 +1,8 @@
 import { z } from 'zod'
-import { reasonEnum, type FailureFamily } from './reason-enum.ts'
+import { modelPriceFamily, reasonEnum, type FailureFamily } from './reason-enum.ts'
 
 export const agentStartFamily = {
+  ...modelPriceFamily,
   no_agent: 'user',
   no_match: 'user',
   model_missing: 'user',

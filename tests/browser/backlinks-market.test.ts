@@ -7,6 +7,7 @@ import { featureClient, ok } from '../features.ts'
 import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 import { periodPicker } from './period.ts'
+import { switchLanguage } from './language.ts'
 
 await test('domain link imports stay separate, preserve provenance and return to the same market', async () => {
   await using p = await product()
@@ -173,7 +174,7 @@ await test('domain link imports stay separate, preserve provenance and return to
   // The domain overview reads the newest stand. Back in Backlinks the chosen
   // link stand is still open.
   await click('Domain-Übersicht · shop.example')
-  await page.getByRole('heading', { name: 'Domain-Übersicht', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Domain-Übersicht shop.example', exact: true }).waitFor()
   await page.goBack()
   await visible('2 von 3 aktiven Links mit Autoritätswert')
   assert.equal(await picker.inputValue(), id)
@@ -185,7 +186,7 @@ await test('domain link imports stay separate, preserve provenance and return to
   assert.equal(await page.locator('.bl-table').count(), 0)
   await page.goto(opened)
   await visible('3 von 3 Links')
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await visible('2 of 3 active links have authority scores')
   await visible('2 of 3 active links have an HTTP result')
   await screens('backlinks-market-en')

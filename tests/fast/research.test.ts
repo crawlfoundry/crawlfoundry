@@ -15,6 +15,7 @@ import {
   subqueries,
   trendChange,
 } from '@crawlfoundry/contracts/research'
+import { candidateFilter } from '../../packages/core/src/keyword-discovery-enrich.ts'
 import * as page from '../../apps/web/src/keyword-library-data.ts'
 import * as shared from '@crawlfoundry/contracts/keyword-insights'
 
@@ -27,7 +28,16 @@ await test('the page uses the shared calculations and keeps none of its own', ()
   assert.equal(shared.estimateClicks(1000, 11), null)
 })
 
+await test('positive filters must retain a search key', () => {
+  for (const filter of [{ exact: '%' }, { starts: '~' }, { include: ['Rosen', '%'] }])
+    assert.throws(() => candidateFilter(filter), { code: 'invalid_request' })
+  assert.equal(candidateFilter({}).starts, undefined)
+  assert.deepEqual(candidateFilter({ include: ['50 %', 'Öl'] }).include, ['50', 'oel'])
+})
+
 await test('seeds, countries, bands and changes', () => {
+  const terms = Array.from({ length: 21 }, (_, i) => 'Rose ' + i)
+  assert.deepEqual(readSeeds([...terms, 'ROSE 0'].join(',')), terms)
   assert.deepEqual(readSeeds(' Rosen,  rosen ;Rosen  schneiden\n\nTulpen '), [
     'Rosen',
     'Rosen schneiden',

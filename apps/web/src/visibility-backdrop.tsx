@@ -10,8 +10,17 @@ const heights = [64, 45, 43, 29]
 const names = ['ChatGPT', 'Perplexity', 'AI Overviews', 'AI Mode']
 const cells = ['2.', 'x', '1.', '', '3.', 'x', '', '1.', '2.', '1.', 'x', '', '1.']
 
-export function Backdrop({ tab }: { tab: Tab }): ReactNode {
+export function Backdrop({ tab }: { tab: Tab | 'find' }): ReactNode {
   const { t, site } = usePage()
+  if (tab === 'find')
+    return (
+      <Rows
+        first={t('kvQuestion')}
+        columns={[t('ktSearches'), t('kvCourse'), t('kfSource')]}
+        label={t('kvTabQuestions')}
+        count={9}
+      />
+    )
   if (tab === 'questions')
     return (
       <Rows

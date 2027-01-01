@@ -4,6 +4,14 @@ import type { ApplyGlobalResponse } from 'hono/client'
 import { OrganizationId, type Problem } from '@crawlfoundry/contracts/access'
 import { AgentRunId } from '@crawlfoundry/contracts/agents'
 import {
+  StarterCode,
+  StarterPairing,
+  StarterControl,
+  StarterKey,
+  StarterMessage,
+  StarterPair,
+  StarterResponse,
+  StarterView,
   ComputerBeat,
   ComputerBeatReply,
   ComputerCall,
@@ -30,6 +38,7 @@ import {
   removeComputer,
   type ComputerOptions,
 } from '@crawlfoundry/core/computers'
+import { starterService } from '@crawlfoundry/core/starter'
 import type { Services } from '../services.ts'
 import { input, respond, sessionOnly, type FailureStatus } from '../transport.ts'
 
@@ -44,11 +53,42 @@ export function computerRoutes(
   options: ComputerOptions = computerOptions(process.env),
 ) {
   const session = sessionOnly(actor)
+  const starter = starterService(db, origin, options.subscription)
   const org = (raw: string | undefined) => input(OrganizationId, raw)
   const run = (raw: string | undefined) => input(AgentRunId, raw)
   return (
     new Hono()
       .basePath('/api/v1')
+      .get('/account/starter', async (c) =>
+        respond(c, StarterView, await starter.view(await session(c.req.raw)), 200),
+      )
+      .post(
+        '/account/starter/code',
+        validator('json', (raw) => input(StarterCode, raw)),
+        async (c) => respond(c, StarterPairing, await starter.code(await session(c.req.raw)), 200),
+      )
+      .post(
+        '/account/starter',
+        validator('json', (raw) => input(StarterControl, raw)),
+        async (c) =>
+          respond(
+            c,
+            ComputerRemoved,
+            await starter.control(await session(c.req.raw), c.req.valid('json')),
+            200,
+          ),
+      )
+      .post(
+        '/starter/pair',
+        validator('json', (raw) => input(StarterPair, raw)),
+        async (c) => respond(c, StarterKey, await starter.pair(c.req.raw, c.req.valid('json')), 200),
+      )
+      .post(
+        '/starter/messages',
+        validator('json', (raw) => input(StarterMessage, raw)),
+        async (c) =>
+          respond(c, StarterResponse, await starter.message(c.req.raw, c.req.valid('json')), 200),
+      )
       .get('/organizations/:organizationId/computer', async (c) =>
         respond(
           c,

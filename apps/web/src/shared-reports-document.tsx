@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Badge, BrandFrame, Button, DataTable, Notice, type ChartSource } from '@crawlfoundry/ui'
+import {
+  Badge,
+  BrandFrame,
+  Button,
+  DataTable,
+  Notice,
+  PageHeader,
+  type ChartSource,
+  type Crumb,
+} from '@crawlfoundry/ui'
 import type { Report, ReportChapter } from '@crawlfoundry/contracts/documents'
 import {
   periodLabel,
@@ -126,14 +135,18 @@ function Figures({
 
 export function CustomerCopy({
   report,
-  back,
+  title,
+  trail,
   locale,
   reload,
+  replies,
 }: {
   report: ReportPreview
-  back: ReactNode
+  title: string
+  trail: Crumb[]
   locale: Locale
   reload: () => Promise<ReportPreview | undefined>
+  replies?: ReactNode
 }) {
   const t = translator(locale)
   const view = useRef<HTMLDivElement>(null)
@@ -156,16 +169,33 @@ export function CustomerCopy({
   }
   return (
     <div className="stack rp-reader" ref={view}>
-      <div className="feature-row split rp-tools">
-        {back}
-        <Button variant="primary" disabled={status !== 'idle'} onClick={print}>
-          {t(status === 'checking' ? 'rpCheckAccess' : 'rpPrintCustomer')}
-        </Button>
-      </div>
+      <PageHeader
+        title={<span dir="auto">{title}</span>}
+        trail={trail}
+        filters={
+          <span className="sub">
+            <bdi>{report.domain}</bdi> · {periodLabel(report.period, locale)}
+          </span>
+        }
+        main={
+          <>
+            {replies}
+            <Button
+              variant="primary"
+              icon="print"
+              aria-label={t(status === 'checking' ? 'rpCheckAccess' : 'rpPrintCustomer')}
+              disabled={status !== 'idle'}
+              onClick={print}
+            >
+              {t(status === 'checking' ? 'rpCheckAccess' : 'rpPrintCustomer')}
+            </Button>
+          </>
+        }
+      />
       {status === 'changed' ? (
         <Notice alert tone="amber" title={t('rpPrintChanged')} />
       ) : (
-        <ReportPage title={report.title} domain={report.domain} body={report} locale={locale} />
+        <ReportPage inside title={report.title} domain={report.domain} body={report} locale={locale} />
       )}
     </div>
   )
@@ -177,21 +207,25 @@ export function ReportPage({
   domain,
   locale,
   preview = false,
+  inside = false,
 }: {
   title: string
   body: Report | ReportPreview
   domain: string
   locale: Locale
   preview?: boolean
+  // The page around it is named after the report already.
+  inside?: boolean
 }) {
   const language = body.language ?? locale
   const t = translator(language)
-  const Title = preview ? 'h2' : 'h1'
-  const SectionTitle = preview ? 'h3' : 'h2'
+  const below = preview || inside
+  const Title = below ? 'h2' : 'h1'
+  const SectionTitle = below ? 'h3' : 'h2'
   const header = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
-    if (!preview) header.current?.focus({ preventScroll: true })
-  }, [preview])
+    if (!below) header.current?.focus({ preventScroll: true })
+  }, [below])
   const brand = 'brand' in body ? body.brand : undefined
   const layout = body.layout ?? 'letter'
   return (

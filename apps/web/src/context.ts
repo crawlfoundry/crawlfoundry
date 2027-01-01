@@ -1,11 +1,20 @@
 import { createContext, useContext } from 'react'
 import { z } from 'zod'
+import { OpportunityReason } from '@crawlfoundry/contracts/agent/content'
 import { UrlOrder, UrlKind } from '@crawlfoundry/contracts/reader'
 import { BacklinkOrigin, LinkKind, LinkPlace } from '@crawlfoundry/contracts/backlinks'
 import { AuditCriterion } from '@crawlfoundry/contracts/audit-insights'
 import { TrashWho } from '@crawlfoundry/contracts/trash'
 import { StructuredType } from '@crawlfoundry/contracts/evidence'
-import { OrderCursor, OrderKind, OrderOrigin } from '@crawlfoundry/contracts/orders'
+import {
+  AgentCounts,
+  OrderAgentFilter,
+  OrderCursor,
+  OrderKind,
+  OrderOrigin,
+  OrderService,
+} from '@crawlfoundry/contracts/orders'
+import { RunState } from '@crawlfoundry/contracts/runs'
 import { JobCursor, OperationState } from '@crawlfoundry/contracts/audit'
 import {
   Criterion,
@@ -19,12 +28,14 @@ import {
 } from '@crawlfoundry/contracts/keywords'
 import { PlaceCode } from '@crawlfoundry/contracts/market-places'
 import { DataSupplier } from '@crawlfoundry/contracts/data-suppliers'
-import { CandidateSort } from '@crawlfoundry/contracts/keyword-discovery'
+import { CandidateKey, CandidateSort } from '@crawlfoundry/contracts/keyword-discovery'
 import { Topic } from '@crawlfoundry/contracts/visibility'
+import { studyFields } from './competitor-study-fields.ts'
 import { TrendsInput } from '@crawlfoundry/contracts/agent/search-trends'
 import { CheckQuery, ListingKey, ReviewShow, TrendShow } from '@crawlfoundry/contracts/evaluations'
 import { CheckList } from '@crawlfoundry/contracts/agent/bulk-checks'
 import { SearchTerm } from '@crawlfoundry/contracts/agent/common'
+import { TopicSort } from '@crawlfoundry/contracts/research'
 import { AnswerOrigin } from '@crawlfoundry/contracts/visibility-summary'
 import { CitationOwner } from '@crawlfoundry/contracts/visibility-citations'
 import {
@@ -57,6 +68,7 @@ import type { workspaceApi } from './api.ts'
 import type { Feed } from './live.ts'
 import type { Feature } from '@crawlfoundry/contracts/modules'
 import type { Label, Locale, Translate } from './messages.ts'
+import type { Theme } from '@crawlfoundry/contracts/session'
 
 // The programs a person can connect, as the address names them (program-guide.ts).
 export const guideWords = [
@@ -89,6 +101,7 @@ export const searchSchema = z.object({
     .optional()
     .catch(undefined),
   linkDoc: z.uuid().optional().catch('invalid'),
+  chat: z.uuid().optional().catch('invalid'),
   // One saved additional module of the domain overview. Both values open it together.
   reportDoc: z.uuid().optional().catch('invalid'),
   modul: DocumentReportType.exclude([...TargetReportType.options, ...TargetLinkReportType.options])
@@ -142,7 +155,7 @@ export const searchSchema = z.object({
   blOpen: z.string().max(1000).optional().catch(undefined),
   // Competitor analysis: the view, the pair of a duel (path), the keyword comparison
   // and the metric of the history (ADR 0010).
-  cpView: z.enum(['topics', 'keywords', 'duel']).optional().catch(undefined),
+  ...studyFields,
   // The tab of the domain overview (path).
   doTab: z
     .enum(['opportunities', 'rankings', 'market', 'history', 'checks'])
@@ -164,18 +177,33 @@ export const searchSchema = z.object({
   cpB: z.string().max(253).optional().catch(undefined),
   // The opened keyword of the gap.
   cpOpen: z.string().max(200).optional().catch(undefined),
-  cpRel: z.enum(['gap', 'shared', 'weaker', 'stronger']).optional().catch(undefined),
+  cpRel: z.enum(['gap', 'shared', 'weaker', 'stronger', 'onlyUs']).optional().catch(undefined),
+  // The keyword comparison: the saved lists or the tracked keywords, the sort column,
+  // the compared domains, how many of them at least and the hidden keywords instead.
+  cpFrom: z.enum(['lists', 'tracked']).optional().catch(undefined),
+  cpSort: z
+    .enum(['phrase', 'volume', 'traffic', 'difficulty', 'rivals', 'position', 'distance'])
+    .optional()
+    .catch(undefined),
+  cpRivals: z
+    .string()
+    .regex(/^[a-z0-9.,-]{1,2600}$/)
+    .optional()
+    .catch(undefined),
+  cpMin: z.coerce.number().int().min(2).max(10).optional().catch(undefined),
+  cpHidden: z.literal('1').optional().catch(undefined),
   cpMetric: z
     .enum(['visibility', 'top10', 'position', 'traffic', 'keywords', 'paid', 'domains'])
     .optional()
     .catch(undefined),
   cpScale: z.enum(['log']).optional().catch(undefined),
   cpGroup: z.enum(['topic', 'list', 'term']).optional().catch(undefined),
-  // Content: the briefings (path, their keyword is term), the map instead of the list, one
-  // reason, every page of the audit, the sort column (minus: descending) and the part of a score.
-  coView: z.literal('planning').optional().catch(undefined),
+  // Content views and their filters.
+  coView: z.enum(['planning', 'compare', 'comparisons']).optional().catch(undefined),
+  comparison: z.coerce.number().int().min(1).max(2147483647).optional().catch(undefined),
+  cvStep: z.coerce.number().int().min(1).max(4).optional().catch(undefined),
   coLook: z.literal('map').optional().catch(undefined),
-  coWhy: z.enum(['lost', 'near', 'stale', 'overlap', 'thin', 'missing']).optional().catch(undefined),
+  coWhy: OpportunityReason.optional().catch(undefined),
   coAll: z.literal('1').optional().catch(undefined),
   coSort: z
     .string()
@@ -216,10 +244,13 @@ export const searchSchema = z.object({
   // Rankings read it the other way round: absent means desktop.
   // Only the loading times of real visitors know all devices together.
   device: z.enum(['desktop', 'mobile', 'all']).optional().catch(undefined),
-  // The product-wide period of a page head (period-range.ts) and the comparison
-  // with the previous period.
+  // The product-wide period of a page head (period-range.ts) and what its figures compare
+  // with (comparison.ts). Older addresses only knew the period before.
   range: z.preprocess(formerRange, z.enum(rankingRanges).optional().catch(undefined)),
-  compare: z.literal('1').optional().catch(undefined),
+  compare: z.preprocess(
+    (v) => (String(v) === '1' ? 'previous' : v),
+    z.enum(['previous', 'year', 'none']).optional().catch(undefined),
+  ),
   quelle: z.enum(['b', 'g', 'a']).optional().catch(undefined),
   ansicht: z
     .enum([
@@ -248,6 +279,7 @@ export const searchSchema = z.object({
       'bestand',
       'papierkorb',
       'schluessel',
+      'list',
     ])
     .optional()
     .catch(undefined),
@@ -259,6 +291,7 @@ export const searchSchema = z.object({
         'notifications',
         'agents',
         'crawler',
+        'tracking',
         'access',
         'account',
         'operator',
@@ -275,6 +308,9 @@ export const searchSchema = z.object({
         'organizations',
         'connect',
         'registration',
+        'figures',
+        'runs',
+        'sales',
         'mode',
         'services',
         'sources',
@@ -305,9 +341,17 @@ export const searchSchema = z.object({
   dienst: OrderKind.optional().catch(undefined),
   ausloeser: OrderOrigin.optional().catch(undefined),
   zuordnung: z.literal('mine').optional().catch(undefined),
+  // The jobs of one service, in one state, and the runs of agents by what they need.
+  odArea: OrderService.optional().catch(undefined),
+  odState: RunState.optional().catch(undefined),
+  odAgents: AgentCounts.keyof().optional().catch(undefined),
+  odFrom: z.coerce.number().int().min(0).max(8_640_000_000_000_000).optional().catch(undefined),
+  orderAgent: OrderAgentFilter.optional().catch(undefined),
+  receipt: z.uuid().optional().catch(undefined),
   position: z.union([JobCursor, OrderCursor]).optional().catch(undefined),
   job: z.string().optional().catch('invalid'),
-  tab: z.enum(['besucher', 'ziele', 'google', 'ki', 'agenten']).optional().catch(undefined),
+  // budget: only on the page of a client.
+  tab: z.enum(['besucher', 'ziele', 'google', 'ki', 'agenten', 'budget']).optional().catch(undefined),
   // The return from Google (connect-visit.ts).
   reason: GoogleReason.optional().catch(undefined),
   google: z
@@ -327,6 +371,12 @@ export const searchSchema = z.object({
   guide: z.enum(guideWords).optional().catch(undefined),
   // The guided setup the operator has open, and the page inside its first open step.
   setup: z.enum(allSetups).optional().catch(undefined),
+  // The month of the operator's bill.
+  adMonth: z
+    .string()
+    .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+    .optional()
+    .catch(undefined),
   sheet: z.coerce.number().int().min(2).max(9).optional().catch(undefined),
   // The number of a connected program in the settings of its organization.
   agent: z.coerce.number().int().min(1).max(2147483647).optional().catch(undefined),
@@ -369,7 +419,7 @@ export const searchSchema = z.object({
   rivals: z.string().max(1280).optional().catch(undefined),
   origin: z.enum(['research', 'tracking', 'database']).optional().catch(undefined),
   action: z
-    .enum(['plan', 'wirkung', 'meldungen', 'laeufe', 'agenten', 'einrichtung'])
+    .enum(['plan', 'vorschlaege', 'wirkung', 'meldungen', 'laeufe', 'agenten', 'einrichtung'])
     .optional()
     .catch(undefined),
   kwPreset: z.enum(['standard', 'potenzial', 'ranking']).optional().catch(undefined),
@@ -448,15 +498,40 @@ export const searchSchema = z.object({
     .regex(/^[a-z_,]{1,200}$/)
     .optional()
     .catch(undefined),
-  // One or several topics of the run, comma separated.
+  // One or several topics of the run, comma separated. "none" stands for no topic.
   kwTopic: z
     .string()
-    .regex(/^[0-9a-f]{16}(,[0-9a-f]{16}){0,19}$/)
+    .regex(/^(?:none|[0-9a-f]{16})(?:,(?:none|[0-9a-f]{16})){0,19}$/)
+    .optional()
+    .catch(undefined),
+  // The run shows its topics until its keywords are asked for: order, search, next steps, ranges
+  // and the open topic.
+  tcLook: z.enum(['topics', 'keywords']).optional().catch(undefined),
+  tcSort: TopicSort.optional().catch(undefined),
+  tcText: SearchTerm.optional().catch(undefined),
+  tcStep: z
+    .string()
+    .regex(/^[a-z_,]{1,100}$/)
+    .optional()
+    .catch(undefined),
+  tcVolume: z
+    .string()
+    .regex(/^\d{0,11}-\d{0,11}$/)
+    .optional()
+    .catch(undefined),
+  tcDifficulty: z
+    .string()
+    .regex(/^\d{0,3}-\d{0,3}$/)
+    .optional()
+    .catch(undefined),
+  tcOpen: z
+    .string()
+    .regex(/^[0-9a-f]{16}$/)
     .optional()
     .catch(undefined),
   kwWord: z.string().max(20).optional().catch(undefined),
   kwShow: z
-    .enum(['chances', 'new', 'questions', 'ai', 'easy', 'volume', 'hidden'])
+    .enum(['chances', 'new', 'questions', 'ai', 'shared', 'easy', 'volume', 'hidden'])
     .optional()
     .catch(undefined),
   // How kwText compares: the phrase begins with it or equals it. Else it contains it.
@@ -492,6 +567,14 @@ export const searchSchema = z.object({
   kfText: z.string().max(200).optional().catch(undefined),
   kfSort: MeasuredQuestionSort.optional().catch(undefined),
   kfSize: z.enum(['10', '50', '100']).optional().catch(undefined),
+  // Finding new questions (path). The run is kwRun, the open question goes by its key.
+  kfView: z.literal('find').optional().catch(undefined),
+  kfOnly: z.literal('demand').optional().catch(undefined),
+  kfBy: z
+    .enum(['question', '-question', 'volume', '-volume', 'trend', '-trend', 'ai', '-ai'])
+    .optional()
+    .catch(undefined),
+  kfItem: CandidateKey.optional().catch(undefined),
   // Its sources: pages or websites, kind of link, group, search and table, and the open one.
   ztView: z.literal('domains').optional().catch(undefined),
   ztKind: z.literal('read').optional().catch(undefined),
@@ -584,6 +667,11 @@ export const searchSchema = z.object({
     .regex(/^[a-z,]{1,40}$/)
     .optional()
     .catch(undefined),
+  kbQuestion: z.enum(['yes', 'no']).optional().catch(undefined),
+  kbSerp: z
+    .templateLiteral([z.enum(['with-', 'without-']), SerpType])
+    .optional()
+    .catch(undefined),
   kbData: z.literal('missing').optional().catch(undefined),
   // Ranges as from-to, either side may be empty.
   kbVolume: z
@@ -625,6 +713,11 @@ export const searchSchema = z.object({
     .regex(/^\d{0,3}-\d{0,3}$/)
     .optional()
     .catch(undefined),
+  kbAi: z
+    .string()
+    .regex(/^\d{0,11}-\d{0,11}$/)
+    .optional()
+    .catch(undefined),
   kbView: SavedViewName.optional().catch(undefined),
   // The town whose search volume stands beside the national one, by its number.
   kbPlace: z.coerce.number().pipe(PlaceCode).optional().catch(undefined),
@@ -639,6 +732,8 @@ export const searchSchema = z.object({
   // A check of any domain by its number inside the paying organization (path).
   check: z.coerce.number().int().min(1).max(2147483647).optional().catch(undefined),
   tool: z.enum(['keywords', 'prompts', 'links', 'check', 'checker']).optional().catch(undefined),
+  // The Prompt Explorer asks the models of the website instead of the assistants.
+  tpModels: z.literal('own').optional().catch(undefined),
   from: z
     .enum(['jobs', 'history', 'organization', 'action', 'activity', 'finish', 'overview'])
     .optional()
@@ -646,10 +741,9 @@ export const searchSchema = z.object({
   // Trash: people, agents or one of them by the key the server names. The area uses filter.
   binWho: TrashWho.optional().catch(undefined),
   // Coming back from the page of a payment provider: the purchase, or that it was left.
-  payment: z
-    .union([z.uuid(), z.literal('cancelled')])
-    .optional()
-    .catch(undefined),
+  payment: z.uuid().or(z.literal('cancelled')).optional().catch(undefined),
+  checkout: z.uuid().optional().catch(undefined),
+  left: z.literal('1').optional().catch(undefined),
   // Coming from a connected installation to top up. It names the link that leads back.
   connect: z.uuid().optional().catch(undefined),
 })
@@ -703,6 +797,7 @@ export const routes = [
   '/ki/tracking',
   '/ki/zitate',
   '/tools',
+  '/chat',
   '/papierkorb',
   '/einstellungen',
 ] as const
@@ -754,6 +849,7 @@ export const pageTitles = {
   '/ki/tracking': 'visibility',
   '/ki/zitate': 'visibility',
   '/tools': 'tools',
+  '/chat': 'chatTitle',
   '/papierkorb': 'tbTitle',
 } as const satisfies Record<Route, Label>
 export const optionalPages: Partial<Record<Route, Feature>> = {
@@ -779,9 +875,11 @@ export type Shell = {
   // SEO data is paid from the balance at Crawl Foundry, prices show in euros.
   linked: boolean
   locale: Locale
+  // What the person chose and what the page shows. The device may decide between the two.
+  theme: Theme
   dark: boolean
-  toggleTheme: () => void
-  toggleLocale: () => void
+  setTheme: (theme: Theme) => void
+  setLocale: (locale: Locale) => void
 }
 export type Page = Shell & {
   client: ReturnType<typeof workspaceApi>
@@ -846,6 +944,15 @@ export function elapsed(start: number, end: number, locale: string) {
   if (ms < 0) return '–'
   if (ms < 1000) return ms.toLocaleString(locale) + ' ms'
   if (ms < 60000) return (ms / 1000).toLocaleString(locale, { maximumFractionDigits: 2 }) + ' s'
+  // Whole days and hours read faster than thousands of minutes.
+  if (ms >= 172_800_000)
+    return Math.floor(ms / 86_400_000).toLocaleString(locale, {
+      style: 'unit',
+      unit: 'day',
+      unitDisplay: 'long',
+    })
+  if (ms >= 3_600_000)
+    return `${Math.floor(ms / 3_600_000)} h ${Math.floor((ms % 3_600_000) / 60_000)} min`
   return (
     Math.floor(ms / 60000).toLocaleString(locale) +
     ' min ' +

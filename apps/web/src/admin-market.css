@@ -12,9 +12,22 @@
 .ad-market .notice > div {
   flex: 1 1 14rem;
 }
+/* A long command or answer keeps one line. The button copies all of it. */
+.ad-command {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
 .ad-transfer {
-  max-height: 10rem;
-  overflow: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ad-login {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 10px;
 }
 .ad-transfer,
 .ad-market code {

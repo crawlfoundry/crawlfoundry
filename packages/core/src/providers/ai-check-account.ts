@@ -1,8 +1,11 @@
+import { validQuestions } from './question-delivery.ts'
+import { toolPaths } from './dataforseo-lookup.ts'
 import { z } from 'zod'
 import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
+import { digest } from '../digest.ts'
 import type { AiToolRequest } from './dataforseo-ai-tools.ts'
 import { free, invoiceJson, taskId, unbilledFault } from './dataforseo-protocol.ts'
-import { apiRoot } from './dataforseo-products.ts'
+import { apiRoot, organicLiveMs, products } from './dataforseo-products.ts'
 import { listedStatus } from './dataforseo-lookup.ts'
 import type { MarketSupplier } from './market-supplier.ts'
 import { asJson, providerHttp, transportFor, type Transport } from './provider-http.ts'
@@ -36,11 +39,11 @@ function authorization(config: MarketSupplier) {
   return 'Basic ' + Buffer.from(login + ':' + password).toString('base64')
 }
 const connect = (config: MarketSupplier, authorize: () => Promise<boolean>, send?: Transport) => {
-  // An AI system may think for most of a minute.
-  const transport = send
-    ? transportFor(authorize)(send)
-    : providerHttp(undefined, answerMs, true, authorize)
   return (path: string, body: unknown) => {
+    const timeout = path === products.liveSerp.path ? organicLiveMs : answerMs
+    const transport = send
+      ? transportFor(authorize)(send)
+      : providerHttp(undefined, timeout, true, authorize)
     const { headers, ...rest } = asJson(body)
     return transport({
       url: apiRoot + path,
@@ -58,16 +61,31 @@ export async function askAi(
   tag: string,
   authorize: () => Promise<boolean>,
   send?: Transport,
+  linked = false,
 ): Promise<AiReply> {
   const { path, body } = request
   try {
-    const raw = await connect(config, authorize, send)(path, [{ ...body[0], tag }])
+    // The digest distinguishes tool prices from older visibility requests.
+    const mark = linked ? digest(tag) : tag
+    const tasks = [{ ...body[0], tag: mark }]
+    if (linked && !send) throw new Error('Missing relay transport')
+    const raw = linked
+      ? await transportFor(authorize)(send)({ url: apiRoot + path, method: 'POST', ...asJson(tasks) })
+      : await connect(config, authorize, send)(path, tasks)
     if (unbilledFault(raw)) return { state: 'unbilled' }
     const [item] = envelope.parse(invoiceJson(raw)).tasks
-    if (item.data.tag !== tag || item.path.join('/') !== 'v3/' + path) return { state: 'unclear' }
-    const proof = { usd: item.cost, task: item.id }
-    if (item.status_code === 40102) return { state: 'answered', ...proof, value: null }
+    if (item.data.tag !== mark || item.path.join('/') !== 'v3/' + path) return { state: 'unclear' }
     if ([20100, 40601, 40602].includes(item.status_code)) return { state: 'unclear' }
+    const proof = { usd: item.cost, task: item.id }
+    if (
+      path === products.liveSerp.path &&
+      item.data.resolve_goto_urls !== undefined &&
+      item.data.resolve_goto_urls !== true
+    )
+      return { state: 'rejected', ...proof }
+    if (path === toolPaths.storedAnswers && !validQuestions(tasks, raw))
+      return { state: 'rejected', ...proof }
+    if (item.status_code === 40102) return { state: 'answered', ...proof, value: null }
     if (item.status_code !== 20000) return { state: 'rejected', ...proof }
     return { state: 'answered', ...proof, value: item.result?.[0] ?? null }
   } catch {

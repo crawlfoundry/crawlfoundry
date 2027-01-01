@@ -19,6 +19,7 @@ export type Prepared = {
 }
 // After the connections exist that call the examples, one for each area.
 export type Connected = Prepared & {
+  worker: TestSystem['worker']
   programFor: (area: (typeof capabilities.capabilities)[number]['area']) => Program
   origin: string
   keywordRates: ReturnType<typeof exampleRates>

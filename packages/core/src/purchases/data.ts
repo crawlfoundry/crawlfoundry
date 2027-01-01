@@ -51,7 +51,13 @@ export async function offered(
     site,
     wish,
   )
-  const have = { payer, running, reused: { count: times.length, times }, availableCents, needs: [] }
+  const have = {
+    payer,
+    running,
+    reused: { count: times.length, times },
+    availableCents,
+    needs: [],
+  }
   if (!offer)
     return {
       ...have,
@@ -64,6 +70,8 @@ export async function offered(
     ...have,
     eurPerUsd: usd?.rate,
     items: lines.map(({ item, quantity }, n) => ({ item, quantity, ...sold(offer, n) })),
+    budgetCents: offer.leftCents,
+    limit: offer.limit,
     ...{ maximumCents, supplierUsd: usd?.total ?? null, blocked, expiresAt },
     quotes: [{ source: 'discovery', id }],
     order: { id, maximumCents, priceVersion, confirmed: true },

@@ -29,6 +29,7 @@ import type { SupplierJob } from './supplier-jobs.ts'
 const Plan = z.object({
   binding: dataSuppliers.Binding,
   run: z.uuid(),
+  language: z.enum(['de', 'en', 'fr', 'es']),
   source: z.string().regex(/^[a-z]{2}$/),
   requests: z.array(IdeaRequest).min(1),
 })
@@ -100,17 +101,20 @@ async function publish(
   lease: string,
   { run: id, request, ideas }: { run: string; request: IdeaRequest; ideas: Idea[] },
 ) {
-  const { rows } = merge(
+  const language = Plan.parse(task.plan).language
+  const { rows, rejected } = merge(
     [],
     strongestFirst(ideas).map(({ phrase }) => ({
       phrase,
       provenance: {
         source: 'supplier_related',
+        ...(task.plan.googleQuestions === true && { group: 'questions' }),
         supplier: 'seranking',
         seed: request.keyword,
         order: task.id,
       },
     })),
+    language,
   )
   const keep = new Set(rows.map(({ key }) => key))
   const figures = ideas.flatMap(({ phrase, stats }) => {
@@ -123,8 +127,9 @@ async function publish(
   const at = Date.now()
   if (!(await store.save(tx, task.id, lease, figures))) return 0
   await keywordDiscovery.bindLease(tx, task.id, lease)
-  const run = await keywordDiscovery.runById(tx, task.workspaceId, id)
+  const run = await keywordDiscovery.runById(tx, task.workspaceId, id, true)
   if (!run) return 0
+  await keywordDiscovery.countRejected(tx, task.workspaceId, id, rejected)
   const { inserted, changed } = await keywordDiscovery.upsertCandidates(
     tx,
     task.workspaceId,
@@ -165,6 +170,11 @@ export function ideasJob(task: keywordDiscovery.Claimed): SupplierJob {
               async save(tx, lease, answer) {
                 const found = readIdeas(request, answer)
                 if (!found) return { delivered, missing: 1 }
+                if (
+                  task.plan.googleQuestions === true &&
+                  found.ideas.some((idea) => (idea.stats?.volume ?? 0) > 0)
+                )
+                  await keywordDiscovery.beat(tx, task.id, lease, { hasDemand: true }, delivered)
                 delivered += await publish(tx, task, lease, {
                   run: plan.run,
                   request,

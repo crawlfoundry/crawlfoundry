@@ -1,19 +1,13 @@
+import { MetricMoney } from './order-money.tsx'
 import { useState } from 'react'
 import { Check, SelectionBar, Table } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { formatDay } from './analytics-labels.ts'
-import {
-  authorityOf,
-  bandsOf,
-  linkRow,
-  rivalRows,
-  sideOf,
-  type Line,
-  type Side,
-} from './competitors-data.ts'
+import { authorityOf, linkRow, rivalRows, sideOf, type Line, type Side } from './competitors-data.ts'
 import { Delta, Meter, Sparkline, ValueBar } from './competitors-chart.tsx'
 import { KeywordGapCard, RankingsHint } from './competitors-gap.tsx'
 import { History } from './competitors-history.tsx'
+import { studySearch } from './competitor-study-data.ts'
 import {
   type Shared,
   usePriceText,
@@ -74,6 +68,7 @@ export function Overview({ shared }: { shared: Shared }) {
   }
   const duelLabel =
     picked.length === 1 ? t('caDuelYou') : picked.length > 2 ? t('caDuelTooMany') : t('caDuel')
+  const studied = picked.length === 1 && picked[0] !== sides[0]!.host ? picked[0] : undefined
   const pickedLines = [...shared.marketLines, ...shared.linkLines].filter((l) =>
     picked.includes(l.domain),
   )
@@ -240,7 +235,7 @@ export function Overview({ shared }: { shared: Shared }) {
                               value={sum.value}
                               max={max.value}
                               side={side}
-                              text={fmt.money(sum.value)}
+                              text={<MetricMoney value={sum.value} rate={fmt.eurPerUsd} />}
                             />
                           </td>
                           <td>
@@ -316,6 +311,18 @@ export function Overview({ shared }: { shared: Shared }) {
                 disabled: picked.length > 2,
                 run: () => duel(picked),
               },
+              ...(studied
+                ? [
+                    {
+                      id: 'study',
+                      label: t('cyOpen'),
+                      short: t('cyTab'),
+                      icon: 'chart' as const,
+                      priority: 1,
+                      run: () => go(path, studySearch(search, studied)),
+                    },
+                  ]
+                : []),
               ...(shared.prices?.canBuy && pickedLines.length && pickedPrice
                 ? [
                     {
@@ -366,7 +373,7 @@ function OverviewCards({ shared, span }: { shared: Shared; span: string }) {
   const { data, markets } = shared
   const own = shared.sides[0]!.host
   const has = {
-    distribution: shared.measured || shared.sides.some((s) => !!bandsOf(markets.get(s.host))),
+    distribution: shared.measured || shared.sides.some((s) => markets.get(s.host)?.organic != null),
     moves:
       (shared.measured && data.compared > 0) ||
       [...markets.values()].some((m) => m.organic?.new !== undefined || m.organic?.lost !== undefined),

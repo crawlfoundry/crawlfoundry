@@ -111,7 +111,8 @@ await test('the web client assigns and revokes work on both hosts without a plat
       briefVersion: ready.briefVersion,
       proposalId: ready.proposal.proposalId,
     }
-    const approval = { target: 'result' as const, ...proof, ...(await commands.review(id, proof)) }
+    const { key, expiresAt } = await commands.review(id, proof)
+    const approval = { target: 'result' as const, ...proof, key, expiresAt }
     if (kind === 'own_computer') {
       const withdrawal = {
         key: randomUUID(),

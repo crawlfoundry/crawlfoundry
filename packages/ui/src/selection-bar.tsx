@@ -68,7 +68,8 @@ export function SelectionBar({
       const wide = window.innerWidth > 1030
       const compact = window.innerWidth < narrow
       const rail = wide ? parseFloat(getComputedStyle(own).getPropertyValue('--rail')) || 0 : 0
-      const room = window.innerWidth - rail - (wide ? 48 : 20)
+      const dock = parseFloat(getComputedStyle(own).getPropertyValue('--dock')) || 0
+      const room = window.innerWidth - rail - dock - (wide ? 48 : 20)
       const size = (selector: string) => sizes.querySelector<HTMLElement>(selector)?.offsetWidth ?? 0
       const width = (id: string) => size(`[data-size="${compact ? 'icon' : 'full'}"][data-id="${id}"]`)
       const base = 26 + size('[data-size="count"]') + gap * 2 + square
@@ -118,16 +119,17 @@ export function SelectionBar({
     <Button
       key={action.id}
       icon={action.busy ? 'loading' : action.icon}
-      className={icon ? 'icon-only' : ''}
+      className={icon && !action.price ? 'icon-only' : ''}
       disabled={action.disabled || action.busy}
       aria-label={icon ? [action.label, action.price].filter(Boolean).join(', ') : undefined}
       title={action.label}
       data-size={size}
       data-id={size ? action.id : undefined}
+      review={size ? undefined : action.price}
       onClick={size ? undefined : action.run}
     >
       {!icon && action.short}
-      {!icon && action.price && <b>{action.price}</b>}
+      {action.price && <b>{action.price}</b>}
     </Button>
   )
   return (
@@ -155,6 +157,7 @@ export function SelectionBar({
                   <Button
                     key={a.id}
                     role="menuitem"
+                    review={a.price}
                     variant="ghost"
                     icon={a.busy ? 'loading' : a.icon}
                     disabled={a.disabled || a.busy}

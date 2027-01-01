@@ -25,6 +25,7 @@ import {
   useSpan,
   type Shared,
 } from './competitors-parts.tsx'
+import { WordsFile } from './competitors-words-actions.tsx'
 import { DuelKeywordGap } from './competitors-gap.tsx'
 import { boughtOn } from './supplier-reading.ts'
 import { OriginFigure } from './supplier-value.tsx'
@@ -75,12 +76,8 @@ export function Duel({ shared, a, b }: { shared: Shared; a: string; b: string })
     <>
       <PageHeader
         title={t('caDuel')}
-        lead={
-          <Button variant="ghost" icon="left" onClick={back}>
-            {t('caBack')}
-          </Button>
-        }
-        context={
+        trail={[{ label: t('competition'), open: back }]}
+        filters={
           A &&
           B && (
             <span className="ca-pair">
@@ -90,7 +87,7 @@ export function Duel({ shared, a, b }: { shared: Shared; a: string; b: string })
             </span>
           )
         }
-        actions={
+        main={
           shared.prices?.canBuy &&
           lines.length > 0 &&
           price && (
@@ -141,6 +138,7 @@ function DuelBody({
 }) {
   const { t, locale } = usePage()
   const { fmt } = shared
+  const [file, showFile] = useState(false)
   const ha = shared.data.hosts[ia]!
   const hb = shared.data.hosts[ib]!
   const la = latestOf(shared.timeline, A)
@@ -265,7 +263,7 @@ function DuelBody({
   const winsB = data.winsB + (points.length - data.points.length)
   const beating = points
     .filter((p) => p.b !== null && (p.a ?? 999) > p.b)
-    .toSorted((x, y) => (y.volume ?? 0) - (x.volume ?? 0))
+    .toSorted((x, y) => (y.volume ?? -1) - (x.volume ?? -1))
   const beats = beating.slice(0, 5)
   const nameA = A.own ? t('caYou') : shortHost(A.host)
   const nameB = shortHost(B.host)
@@ -308,6 +306,13 @@ function DuelBody({
         {points.length ? (
           <Card
             title={t('caField')}
+            tools={
+              data.total > 0 && (
+                <Button icon="download" variant="ghost" onClick={() => showFile(true)}>
+                  {t('cgDuelFile')}
+                </Button>
+              )
+            }
             note={
               data.points.length < data.total || points.length > fieldLimit
                 ? t('caFieldShown', {
@@ -337,6 +342,16 @@ function DuelBody({
             }
           >
             <Field A={A} B={B} points={points} />
+            {file && (
+              <WordsFile
+                asked={{
+                  kind: 'competitors.duel',
+                  filter: { a: A.host, b: B.host, period: shared.r.period, filter: shared.r.filter },
+                }}
+                count={data.total}
+                close={() => showFile(false)}
+              />
+            )}
           </Card>
         ) : (
           <DuelKeywordGap shared={shared} A={A} B={B} nameA={nameA} nameB={nameB} />
@@ -790,7 +805,7 @@ function Field({
   const end = size - 8
   // Logarithmic: the first page gets most of the room, a missing side sits on the edge.
   const scale = (v: number | null) =>
-    pad + (Math.log(Math.min(v ?? 101, 101)) / Math.log(101)) * (end - pad)
+    pad + (Math.log(Math.max(1, Math.min(v ?? 101, 101))) / Math.log(101)) * (end - pad)
   const shown = points.slice(0, fieldLimit)
   const p = hover === undefined ? undefined : shown[hover]
   return (

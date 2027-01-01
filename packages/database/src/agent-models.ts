@@ -21,7 +21,7 @@ async function value<T extends z.ZodType>(tx: Tx, schema: T, query: ReturnType<t
 const list = (models: readonly string[]) =>
   sql`ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(models)}::jsonb))`
 const Changed = z.strictObject({ status: z.enum(['changed', 'same', 'conflict', 'invalid']) })
-const Desk = z.strictObject({
+export const Desk = z.strictObject({
   catalog: AgentModelCatalog,
   rules: ModelRules,
   revision: z.int().nonnegative(),
@@ -33,6 +33,9 @@ const View = Desk.extend({ canManage: z.boolean(), used: z.array(ModelName) })
 const listed = <T extends z.infer<typeof Desk>>(desk: T | null) =>
   desk?.catalog.models.length ? desk : null
 
+export async function comparisonDesk(tx: Tx, site: WorkspaceId) {
+  return listed(await value(tx, Desk.nullable(), sql`jobs.comparison_models(${site})`))
+}
 export async function knowledgeDesk(tx: Tx, site: WorkspaceId) {
   return listed(await value(tx, Desk.nullable(), sql`jobs.knowledge_models(${site})`))
 }
@@ -82,6 +85,13 @@ const State = z.strictObject({
 })
 export function state(tx: Tx) {
   return value(tx, State, sql`jobs.agent_model_state()`)
+}
+export function claimPriceCheck(tx: Tx) {
+  return value(
+    tx,
+    z.strictObject({ claimed: z.boolean(), at: z.int().positive() }).nullable(),
+    sql`jobs.agent_model_price_check()`,
+  )
 }
 export function save(tx: Tx, catalog: AgentModelCatalog, expected: number | null) {
   return value(

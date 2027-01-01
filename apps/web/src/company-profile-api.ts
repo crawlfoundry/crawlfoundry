@@ -1,9 +1,10 @@
 import { z } from 'zod'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { PackageId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import { GoogleInvoice, textPayer } from '@crawlfoundry/contracts/ai-payer'
 import { TextPreview } from '@crawlfoundry/contracts/connect-installation'
 import type { WriteCompanyBrief } from '@crawlfoundry/contracts/company'
-import { DocumentId, type Profile } from '@crawlfoundry/contracts/documents'
+import { DocumentId, Profile } from '@crawlfoundry/contracts/documents'
 import { read, RequestError } from './api.ts'
 import { actionClient, Missing, optional } from './action-client.ts'
 import { usePage } from './context.ts'
@@ -33,6 +34,10 @@ const Overview = z.object({
           .array(z.object({ field: Field, text: text(600), sources: z.array(Source).max(5) }))
           .max(20),
         questions: z.array(z.object({ field: Field, text: text(300) })).max(10),
+        // The whole list as it would be afterwards.
+        wordList: z
+          .object({ words: Profile.shape.words.unwrap(), sources: z.array(Source).max(5) })
+          .optional(),
       }),
     })
     .nullable(),
@@ -65,7 +70,9 @@ const Brief = z.object({
   offer: z
     .object({
       connect: TextPreview.optional(),
-      maximumCents: z.int().positive(),
+      ...textPayer,
+      google: GoogleInvoice.optional(),
+      maximumCents: z.int().nonnegative(),
       stored: z.boolean(),
       automatic: z.boolean(),
       balance: z.enum(['enough', 'short']).nullable(),
@@ -76,7 +83,7 @@ const Brief = z.object({
 export type BriefOffer = NonNullable<z.infer<typeof Brief>['offer']>
 const BriefText = z.union([
   z.object({ status: z.literal('ready'), text: text(4000), paid: Paid }),
-  z.object({ status: z.enum(['open', 'little', 'unreachable', 'failed']), paid: Paid }),
+  z.object({ status: z.enum(['open', 'little', 'unreachable', 'failed', 'model_price']), paid: Paid }),
 ])
 export type BriefText = z.infer<typeof BriefText>
 
@@ -104,12 +111,20 @@ export function useCompany() {
 
 // Reads what is stored and, when the server allows it, lets it write the text
 // once. The server answers a repeated automatic call without a second payment.
-export function useCompanyBrief(enabled: boolean, selection: WriteCompanyBrief['selection'] | null) {
+export function useCompanyBrief(
+  enabled: boolean,
+  selection: WriteCompanyBrief['selection'] | null,
+  // From the balance, although an own AI is chosen.
+  payWith?: 'wallet',
+) {
   const { data, site, locale } = usePage()
   const send = useCompanyRoute()
   const language = locale === 'de' ? 'de' : 'en'
   const write = (
-    input: Pick<WriteCompanyBrief, 'automatic' | 'maximumCents' | 'request' | 'source' | 'connect'>,
+    input: Pick<
+      WriteCompanyBrief,
+      'automatic' | 'maximumCents' | 'request' | 'source' | 'connect' | 'way' | 'planStamp' | 'payWith'
+    >,
     signal?: AbortSignal,
   ) =>
     read(
@@ -117,7 +132,8 @@ export function useCompanyBrief(enabled: boolean, selection: WriteCompanyBrief['
         method: 'POST',
         body: {
           ...input,
-          selection: selection ?? (input.connect ? { policy: 'auto' } : null),
+          selection:
+            selection ?? (input.connect || input.planStamp || input.payWith ? { policy: 'auto' } : null),
           language,
         },
         ...(signal && { signal }),
@@ -125,17 +141,20 @@ export function useCompanyBrief(enabled: boolean, selection: WriteCompanyBrief['
       BriefText,
     )
   const view = useSiteQuery(
-    ['company-brief', selection],
+    ['company-brief', selection, payWith ?? null],
     async (signal) => ({
       brief: await optional(
-        read(send('/brief', { method: 'POST', body: { selection }, signal }), Brief),
+        read(
+          send('/brief', { method: 'POST', body: { selection, ...(payWith && { payWith }) }, signal }),
+          Brief,
+        ),
       ),
     }),
     enabled,
     ({ brief }) => brief?.paid?.open === true,
   )
   const offer = view.data?.brief?.offer ?? undefined
-  const automatic = enabled && view.data?.brief?.text === null && offer?.automatic === true
+  const automatic = enabled && view.data?.brief?.text === null && offer?.automatic === true && !payWith
   // Not one of the shared site queries. Saving the team refreshes those and would
   // wait for this slow call.
   const reading = useQuery({

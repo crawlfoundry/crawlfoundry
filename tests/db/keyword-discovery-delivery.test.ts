@@ -1,10 +1,11 @@
+import { answerLab, runLabJob } from '@crawlfoundry/core/answer-lab'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import { importKeywords } from '@crawlfoundry/core'
-import { keywordDiscovery as store } from '@crawlfoundry/database'
+import { answerLab as labJobs, keywordDiscovery as store } from '@crawlfoundry/database'
 import type { ProviderRequest } from '@crawlfoundry/core/providers'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { DomainSnapshot } from '@crawlfoundry/contracts/market-snapshots'
@@ -520,4 +521,36 @@ await test('research combines fresh and archived desktop rankings and respects a
   )
   await insert(desktop, now - 1, null)
   assert.equal((await detail()).candidate.position, null)
+})
+
+await test('stopped lab preparation cannot issue a late page request', async () => {
+  await using t = await setup()
+  const { owner, a } = t.fixture
+  const lab = answerLab(t.app)
+  const { id } = await lab(owner, a, 'start', {
+    request: randomUUID(),
+    question: { text: 'Wo wächst Lavendel?' },
+    own: { kind: 'draft', text: 'Lavendel wächst an sonnigen Plätzen.' },
+  })
+  const { rows } = await t.admin.query<{ job: Parameters<typeof runLabJob>[1] }>(
+    'SELECT jobs.answer_lab_delivery(j) job FROM jobs.answer_lab j WHERE run_id=$1',
+    [id],
+  )
+  const worker = await t.worker()
+  try {
+    const delivery = rows[0]!.job
+    const lease = await labJobs.claim(worker, delivery)
+    assert.ok(lease)
+    assert.equal(await labJobs.allowed(worker, lease, false), true)
+    assert.equal(await labJobs.allowed(worker, { ...lease, generation: randomUUID() }, false), false)
+    await t.admin.query('UPDATE jobs.answer_lab SET lease_until=billing.now_ms()-1 WHERE id=$1', [
+      lease.jobId,
+    ])
+    assert.equal(await labJobs.allowed(worker, lease, false), false)
+    await lab(owner, a, 'stop', { id })
+    await runLabJob(worker, rows[0]!.job, () => assert.fail('Stopped'), AbortSignal.timeout(2000), true)
+    assert.equal((await lab(owner, a, 'read', { id })).state, 'stopped')
+  } finally {
+    await worker.close()
+  }
 })

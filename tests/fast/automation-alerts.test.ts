@@ -40,6 +40,7 @@ await test('every limit a member can choose has a measure and a text', () => {
     links: {
       at: 1,
       lost: [{ domain: 'zeitung.example', rank: 620, links: 4, nofollow: 0, spam: 2 }],
+      gained: [{ domain: 'neu.example', rank: 400, links: 2, nofollow: 0, spam: 5 }],
     },
     index: { since: 1, until: 2, checked: 40, dropped: 1, pages: [{ path: '/preise/', reason: 2 }] },
   }
@@ -210,6 +211,13 @@ await test('lost domains count only when strong, followed and without a spam war
     row('nofollow.example', { nofollow: 2 }),
     row('spam.example', { spam: 60 }),
   ]
+  const gains = { ...none, links: { at: 1, lost: [], gained: [...minor, row('neu.example')] } }
+  assert.equal(check(links(row('a.example')), 'links_gained', 1), null)
+  assert.equal(check(gains, 'links_gained', 2), null)
+  assert.partialDeepStrictEqual(check(gains, 'links_gained', 1), {
+    count: 1,
+    domains: [{ domain: 'neu.example', authority: 40 }],
+  })
   assert.equal(measure(links(...minor)), null)
   assert.equal(measure(none), null, 'no comparable list')
   assert.equal(measure(links(row('a.example')), 2), null, 'below the limit')
@@ -223,6 +231,22 @@ await test('lost domains count only when strong, followed and without a spam war
       ],
     },
   )
+  const repeated = links(
+    row('A.example'),
+    row('a.example', { rank: 620 }),
+    row('a.example', { spam: 95 }),
+  )
+  const extra = { ...none, links: { ...repeated.links!, partial: false } }
+  assert.equal(measure(extra, 2), null)
+  const hit = measure(extra)
+  assert.partialDeepStrictEqual(hit, { lostLinkCount: 2, count: 1 })
+  assert.equal(alertText(hit!), 'Verloren · 2 wichtige Links · a.example (Autorität 62).')
+  assert.equal(alertText(hit!, 'en'), 'Lost 2 important links · a.example (authority 62).')
+  assert.equal(measure(repeated, 2), null)
+  assert.partialDeepStrictEqual(measure(repeated), {
+    count: 1,
+    domains: [{ domain: 'a.example', authority: 62 }],
+  })
   const many = Array.from({ length: 5 }, (_, i) => row(`d${i}.example`))
   assert.partialDeepStrictEqual(measure(links(...many)), { count: 5 })
 })

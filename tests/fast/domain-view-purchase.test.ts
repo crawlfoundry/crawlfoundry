@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { MarketQuote, type ConfirmMarket, type MarketOrder } from '@crawlfoundry/contracts/market-orders'
+import { blocks, regularBlocks } from '@crawlfoundry/contracts/domain-view'
 import { RequestError } from '../../apps/web/src/api-response.ts'
 import {
   buyReviewed as buyBundled,
@@ -45,6 +46,17 @@ function offer(line: Parameters<typeof domainRequest>[1] = { module: 'history' }
     }),
   )
 }
+await test('ads and purchased losses need their own explicit selection', () => {
+  const ordinary: readonly string[] = regularBlocks.flatMap((block) => [...blocks[block]])
+  for (const module of [...blocks.ads, ...blocks.losses]) {
+    assert.ok(!ordinary.includes(module))
+    const { request, quote } = offer({ module })
+    assert.equal(request.selection.kind, 'domainSnapshot')
+    assert.deepEqual(quote.report, { type: module })
+    assert.equal(quote.maximumCents, 13)
+  }
+})
+
 const receipt = ({ quote }: Offer): MarketOrder => ({
   ...quote,
   state: 'queued',
@@ -88,6 +100,19 @@ await test('expiry, exhausted budget or a cancelled review stops before any purc
   const later = offer({ module: 'ranked' })
   later.quote.availableCents = 25
   assert.equal(await buyReviewed(reviewOffers([first, later]), active, noBuy), 'budget')
+})
+
+await test('one confirmation cannot mix balances or accept a receipt for another payer', async () => {
+  const first = offer()
+  const second = offer({ module: 'pages' })
+  first.quote.pricing = second.quote.pricing = undefined
+  first.quote.payer = 'wallet'
+  second.quote.payer = 'connect'
+  assert.equal(await buyReviewed(reviewOffers([first, second]), active, noBuy), 'changed')
+  const result = await buyReviewed(reviewOffers([first]), active, () =>
+    Promise.resolve({ ...receipt(first), payer: 'connect' }),
+  )
+  assert.equal(result, 'unclear')
 })
 
 await test('a simulated debit cannot be combined with a supplier invoice or accepted as its receipt', async () => {

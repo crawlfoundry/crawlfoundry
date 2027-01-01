@@ -17,14 +17,22 @@ import {
   reportLinks,
   storeDocument,
 } from '@crawlfoundry/core'
+import { createTask, finishTask } from '@crawlfoundry/core/task-work'
+import { agentServer, without } from '../agent.ts'
 import { rankingService } from '@crawlfoundry/core/rankings'
-import { reconcileAutomationCompletions, runAutomationPlannerTick } from '@crawlfoundry/core/worker'
-import { listScopes } from '@crawlfoundry/database'
+import {
+  printReport,
+  reconcileAutomationCompletions,
+  runAutomationPlannerTick,
+} from '@crawlfoundry/core/worker'
+import { listScopes, mail } from '@crawlfoundry/database'
+import { reportPrintFixture } from './report-print-fixture.ts'
 import { areaFixture } from '../area-fixture.ts'
 import { history, past } from './spending-fixture.ts'
 import { setup } from '../setup.ts'
 
 const day = 86400000
+
 const iso = (time: number) => new Date(time).toISOString().slice(0, 10)
 const fails = (code: string) => (error: unknown) => (error as { code?: string }).code === code
 const list = {
@@ -660,6 +668,38 @@ await test('dialog, preview, saved report and edition show the same figures', as
         readings.work.map((task) => task.decidedAt),
         [inside],
       )
+      const chapter = (await reports.preview(t.app, manager, a, request)).body?.sections.find(
+        (s) => s.chapter === 'work',
+      )
+      assert.equal(chapter?.table?.total, 102)
+      assert.match(chapter?.table?.rows[0]?.[0] ?? '', /^#1 · /)
+      assert.equal(chapter?.table?.rows[1]?.[2], 'Nächster Schritt')
+      await using server = await agentServer(t)
+      const program = await server.connect('api', { rights: without('audit', 'read') })
+      const denied = await server.rest(program, 'POST', '/api/v1/sites/' + a + '/reports/preview', {
+        ...period,
+        chapters: ['work'],
+        rows: 24,
+      })
+      assert.equal(denied.status, 200, denied.text)
+      assert.deepEqual((denied.body.data as { sections: unknown[] }).sections, [])
+
+      const id = DocumentId.parse(randomUUID())
+      await reports.create(t.app, manager, a, {
+        period,
+        settings: { chapters: ['work'] },
+        id,
+        draft: false,
+      })
+      const { id: key, secret } = await linkFor(id)
+      const open = () => reportLinks.openReport(t.app, { id: key, secret }, randomUUID())
+      assert.equal((await open()).state, 'ready')
+      await t.admin.query(
+        `UPDATE data.evidence SET expires_at=$2 WHERE workspace_id=$1 AND package_id IN
+         (SELECT id FROM data.work_package WHERE workspace_id=$1 AND number=1)`,
+        [a, Date.now() - 1],
+      )
+      await assert.rejects(open(), fails('not_found'))
     })
 
     await suite.test('foreign websites and modules that are off stay closed', async () => {
@@ -691,5 +731,157 @@ await test('dialog, preview, saved report and edition show the same figures', as
     })
   } finally {
     await worker.close()
+  }
+})
+
+await test('losing task access after printing removes the work PDF from the mail', async () => {
+  await using t = await setup()
+  const { a, editor, owner } = t.fixture
+  await createTask(t.app, editor, a, {
+    from: 'free',
+    task: {
+      goal: 'Private task',
+      rationale: 'Internal reason',
+      pages: ['https://garten.example/garten/'],
+    },
+  })
+  const [scope] = await t.app.read(owner, (tx) => listScopes(tx, a))
+  assert.ok(scope)
+  const manager = { ...owner, expectedAccess: scope.stamp }
+  const { id } = await reports.create(t.app, manager, a, {
+    period: { from: iso(Date.now() - day), to: iso(Date.now()) },
+    settings: { chapters: ['work'] },
+    id: DocumentId.parse(randomUUID()),
+    draft: false,
+  })
+  await t.admin.query(`INSERT INTO app.mail_setting(host,port,security,sender,version,updated_at)
+    VALUES('smtp.test',587,'starttls','reports@studio.example',1,1)`)
+  const recipients = ['report@kunde.example']
+  await reportDelivery.addRecipients(t.app, manager, a, recipients)
+  await using server = await agentServer(t)
+  const program = await server.connect('mcp')
+  const send = async (confirm?: string) => {
+    const result = await server.call(program, 'reports_send', {
+      action: 'send',
+      reportId: id,
+      recipients,
+      pdf: true,
+      confirm,
+    })
+    assert.equal(result.status, 200, result.text)
+    return result.body.data as { confirm: string; deliveryId: string }
+  }
+  const worker = await t.worker()
+  const kept = process.env.CF_RENDER_ENABLED
+  const { jobs, print } = reportPrintFixture(t)
+  try {
+    process.env.CF_RENDER_ENABLED = '1'
+    for (const revoke of [false, true]) {
+      const { confirm } = await send()
+      assert.ok(confirm)
+      const { deliveryId } = await send(confirm)
+      const task = await jobs(deliveryId)
+      let rendered = ''
+      await printReport(worker, task.job, print, (page) => {
+        rendered = JSON.stringify(page.sections)
+        return Promise.resolve('<p>Garten</p>')
+      })
+      assert.match(rendered, /\/garten\//)
+      assert.doesNotMatch(rendered, /Private task|Internal reason/)
+      if (revoke) {
+        const removed = await t.admin.query(
+          "DELETE FROM app.grant_right WHERE grant_id=$1 AND area='actions' AND need='read'",
+          [program.connection.id],
+        )
+        assert.equal(removed.rowCount, 1)
+      }
+      const claim = await mail.claim(worker, task.mail)
+      assert.ok(claim && 'attachment' in claim)
+      assert.equal(claim.attachment?.name, revoke ? undefined : 'report.pdf')
+    }
+  } finally {
+    if (kept === undefined) delete process.env.CF_RENDER_ENABLED
+    else process.env.CF_RENDER_ENABLED = kept
+    await worker.close()
+  }
+})
+
+await test('work uses task numbers and own paths only, subject to report and action rights', async () => {
+  await using t = await setup()
+  const { a, b, editor, owner, reader, other } = t.fixture
+  const add = async (path: string) =>
+    createTask(t.app, editor, a, {
+      from: 'free',
+      task: {
+        goal: 'Private Alice ' + path,
+        rationale: 'Agent Bob 45 EUR',
+        pages: ['https://garten.example/' + path],
+      },
+    })
+  const done = await add('start')
+  await finishTask(t.app, owner, a, done.packageId, true)
+  await add('weiter')
+  const period = { from: iso(Date.now() - day), to: iso(Date.now()) }
+  const request = { period, settings: { chapters: ['work' as const], language: 'de' as const } }
+  const preview = await reports.preview(t.app, reader, a, request)
+  const section = preview.body?.sections[0]
+  assert.equal(section?.heading, 'Erledigte Arbeit')
+  assert.equal(section?.table?.rows.length, 2)
+  assert.match(JSON.stringify(section?.table?.rows[0]), /\/start/)
+  assert.match(JSON.stringify(section?.table?.rows[1]), /\/weiter/)
+  assert.doesNotMatch(JSON.stringify(section), /Alice|Bob|EUR|Private|agentId|packageId|[Cc]ents/)
+  assert.equal((await reports.preview(t.app, owner, b, request)).body, null)
+  await assert.rejects(reports.preview(t.app, other, a, request), fails('not_found'))
+  await assert.rejects(
+    reports.create(t.app, reader, a, { ...request, id: DocumentId.parse(randomUUID()), draft: true }),
+    fails('forbidden'),
+  )
+  const [scope] = await t.app.read(owner, (tx) => listScopes(tx, a))
+  assert.ok(scope)
+  const manager = { ...owner, expectedAccess: scope.stamp }
+  const { id } = await reports.create(t.app, manager, a, {
+    ...request,
+    id: DocumentId.parse(randomUUID()),
+    draft: false,
+  })
+  const link = await reportLinks.createLink(t.app, manager, a, id, {
+    expiry: '30d',
+    confirmed: true,
+  })
+  const access = { id: link.id, secret: link.secret }
+  const opened = await reportLinks.openReport(t.app, access, randomUUID())
+  assert.ok(opened.state === 'ready')
+  assert.deepEqual(opened.report.sections[0]?.table, section?.table)
+  await using server = await agentServer(t)
+  for (const channel of ['api', 'mcp'] as const) {
+    const input = { ...period, ...request.settings, rows: 24 }
+    for (const allowed of [true, false]) {
+      const program = await server.connect(
+        channel,
+        allowed ? {} : { rights: without('actions', 'read') },
+      )
+      const shown =
+        channel === 'mcp'
+          ? await server.call(program, 'reports_get', { view: 'preview', ...input })
+          : await server.rest(program, 'POST', '/api/v1/sites/' + a + '/reports/preview', input)
+      assert.equal(shown.status, 200, shown.text)
+      if (allowed) {
+        const result = shown.body.data as { sections: { table?: { rows: string[][] } }[] }
+        assert.deepEqual(result.sections[0]?.table?.rows, section?.table?.rows)
+      } else {
+        assert.deepEqual(shown.body.missing, [{ fields: ['work'], reason: 'no_right' }])
+        assert.doesNotMatch(shown.text, /\/start|\/weiter|Alice|Bob/)
+      }
+      const saved =
+        channel === 'mcp'
+          ? await server.call(program, 'reports_get', { view: 'content', reportId: id, rows: 24 })
+          : await server.rest(program, 'GET', '/api/v1/sites/' + a + '/reports/' + id + '?rows=24')
+      assert.equal(saved.status, 200, saved.text)
+      if (allowed) assert.match(saved.text, /\/weiter/)
+      else {
+        assert.partialDeepStrictEqual(saved.body.data, { sections: [{ withheld: true }] })
+        assert.doesNotMatch(saved.text, /\/start|\/weiter|Alice|Bob/)
+      }
+    }
   }
 })

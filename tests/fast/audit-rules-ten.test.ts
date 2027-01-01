@@ -13,7 +13,7 @@ import {
   ruleLevel,
   type Rule,
 } from '@crawlfoundry/contracts/evidence'
-import { ruleText } from '@crawlfoundry/contracts/audit-export'
+import { checkGap, ruleText } from '@crawlfoundry/contracts/audit-export'
 import {
   FetchJob,
   HttpsBinding,
@@ -134,16 +134,15 @@ await test('the parser counts external targets once and stores no development ho
 })
 
 await test('hreflang duplicates, x-default, self links and document size', () => {
-  const alternates =
-    '<link rel="alternate" hreflang="de" href="/a"><link rel="alternate" hreflang="en" href="/en/a">'
+  const alternates = `<link rel="alternate" hreflang="de" href="${origin}/a"><link rel="alternate" hreflang="en" href="${origin}/en/a">`
   only(page('<a href="/b">B</a>', '/a', alternates).facts, 'hreflang_default')
   only(
     page(
       '<a href="/b">B</a>',
       '/a',
       alternates +
-        '<link rel="alternate" hreflang="en" href="/en/other">' +
-        '<link rel="alternate" hreflang="x-default" href="/a">',
+        `<link rel="alternate" hreflang="en" href="${origin}/en/other">` +
+        `<link rel="alternate" hreflang="x-default" href="${origin}/a">`,
     ).facts,
     'hreflang_duplicate',
   )
@@ -154,6 +153,42 @@ await test('hreflang duplicates, x-default, self links and document size', () =>
   assert.ok((large.facts.technical?.elements ?? 0) > largeDomElements)
   only(large.facts, 'dom_large')
   assert.equal(page('<a href="/b">B</a>').facts.technical?.elements, undefined)
+})
+
+await test('empty responses, repeated error text and sitemap chains ending at 404 retain proof', async () => {
+  const fetch: FetchPage = ({ path }) => {
+    if (path === '/A')
+      return Promise.resolve({ ok: true, path: '/404', status: 404, redirects: 2, html: '' })
+    if (path === '/empty')
+      return Promise.resolve({ ok: true, path, status: 204, redirects: 0, html: '' })
+    const html = path === '/' ? '<h1>Shop</h1>' : '<main><h1>Produkt nicht gefunden</h1></main>'
+    return Promise.resolve({ ok: true, path, status: 200, redirects: 0, html })
+  }
+  const result = await collect(origin, randomUUID(), 20, fetch, AbortSignal.timeout(5000), {
+    sitemap: () => Promise.resolve({ paths: new Set(['/A', '/empty', '/one', '/two']), limited: false }),
+  })
+  assert.ok(result.ok)
+  const home = result.details.pages[0]!
+  const empty = result.details.pages.find((p) => p.path === '/empty')
+  assert.deepEqual([empty?.status, empty?.facts, empty?.issues], [204, null, []])
+  assert.deepEqual(home.facts?.listing?.errorPaths, ['/empty'])
+  assert.deepEqual(home.facts?.failedRedirects?.examples, [
+    { path: '/A', hops: 2, status: 404, listed: true },
+  ])
+  for (const rule of ['redirect_chain', 'sitemap_redirect'])
+    assert.ok(home.issues.some((issue) => issue.rule === rule))
+  assert.equal(result.details.pages.find((p) => p.path === '/404')?.issues[0]?.rule, 'http_error')
+  assert.equal(result.details.pages.filter((p) => p.facts?.soft404).length, 2)
+  for (const page of result.details.pages.filter((p) => p.facts?.soft404))
+    assert.ok(page.issues.some((issue) => issue.rule === 'soft_404'))
+  assert.ok(!home.facts?.soft404)
+  const one = await collect(origin, randomUUID(), 2, fetch, AbortSignal.timeout(5000), ['/one'])
+  assert.ok(one.ok && one.details.pages[1]?.facts && !one.details.pages[1].facts.soft404)
+  assert.equal(one.ok && one.details.pages[1]?.facts?.errorText, true)
+  assert.equal(
+    checkGap('soft_404', { status: 200, issues: [], facts: one.details.pages[1].facts }),
+    'sample',
+  )
 })
 
 await test('the crawl records click depth, sitemap entries, broken redirects and navigation-only links', async () => {
@@ -183,7 +218,8 @@ await test('the crawl records click depth, sitemap entries, broken redirects and
       return Promise.resolve({ ok: true, path: '/a', status: 200, redirects: 1, html: html('/a') })
     if (path === '/gone') return Promise.resolve({ ok: true, path, status: 404, redirects: 0, html: '' })
     if (path === '/blocked') return Promise.resolve({ ok: false, reason: 'robots' })
-    if (path === '/loop') return Promise.resolve({ ok: false, reason: 'redirect' })
+    if (path === '/loop')
+      return Promise.resolve({ ok: false, reason: 'redirect', redirectCause: 'loop' })
     const body = site[path]
     return Promise.resolve(
       body === undefined
@@ -245,11 +281,15 @@ await test('the crawl records click depth, sitemap entries, broken redirects and
 // A local HTTP server stands in for foreign hosts. Synthetic DNS maps every name to
 // one public test address. The gateway's send forwards to the local server with the
 // same method, Host and the gateway's own response reader.
-await test('external targets are checked once through the gateway: HEAD, GET on error, no robots.txt', async (t) => {
+await test('external targets are checked once through the gateway: robots.txt before HEAD and GET on error', async (t) => {
   const hits: string[] = []
   const server = createServer((req, res) => {
     const host = req.headers.host ?? ''
     hits.push(req.method + ' ' + host + req.url)
+    if (req.url === '/robots.txt') {
+      res.end('User-agent: CrawlFoundry\nDisallow: /closed')
+      return
+    }
     const status: Record<string, number> = {
       'ok.linkfixture.auditfixture': 200,
       'gone.linkfixture.auditfixture': 404,
@@ -346,16 +386,18 @@ await test('external targets are checked once through the gateway: HEAD, GET on 
   const external = checked.pages[0]?.facts?.external
   assert.ok(external)
   assert.equal(external.links, 7)
-  assert.equal(external.checked, 5)
-  assert.equal(external.broken, 2)
+  assert.equal(external.checked, 4)
+  assert.equal(external.broken, 1)
   assert.equal(external.redirected, 1)
-  assert.equal(external.unverified, 2)
+  assert.equal(external.unverified, 3)
+  assert.equal(external.proof?.find((item) => item.url.includes('nowhere.'))?.reason, 'dns')
+  assert.ok(external.oldestMeasurement)
   assert.deepEqual(
     external.proof?.map((item) => [item.url, item.state, item.status]),
     [
       ['https://gone.linkfixture.auditfixture/missing', 'broken', 404],
-      ['https://nowhere.linkfixture.auditfixture/x', 'broken', undefined],
       ['https://moved.linkfixture.auditfixture/old', 'redirect', 301],
+      ['https://nowhere.linkfixture.auditfixture/x', 'unverified', undefined],
     ],
   )
   // The stored list keeps every address once, with all pages that link to it.
@@ -367,20 +409,50 @@ await test('external targets are checked once through the gateway: HEAD, GET on 
   )
   const rules = checked.pages[0]?.issues.map((i) => i.rule) ?? []
   assert.ok(rules.includes('external_link_broken') && rules.includes('external_link_redirect'))
-  // Every request is a status check without robots.txt, at most HEAD plus one GET per target.
+  // One policy per reachable host and run, including the redirect target.
   assert.ok(jobs.every((job) => job.resource === 'link'))
-  assert.ok(!hits.some((hit) => hit.endsWith('/robots.txt')))
+  const policies = hits.filter((hit) => hit.endsWith('/robots.txt'))
+  assert.equal(policies.length, 6)
+  for (const hit of hits.filter((hit) => hit.startsWith('HEAD '))) {
+    const policy = 'GET ' + hit.slice(5).split('/')[0] + '/robots.txt'
+    assert.ok(hits.indexOf(policy) >= 0 && hits.indexOf(policy) < hits.indexOf(hit))
+  }
+  assert.deepEqual(
+    await fetch(
+      {
+        run: randomUUID(),
+        origin: 'https://blocked.linkfixture.auditfixture',
+        path: '/closed',
+        resource: 'link',
+      },
+      AbortSignal.timeout(3000),
+    ),
+    { ok: false, reason: 'robots' },
+  )
+  assert.deepEqual(
+    hits.filter((hit) => hit.includes('blocked.')),
+    ['GET blocked.linkfixture.auditfixture/robots.txt'],
+  )
   assert.deepEqual(hits.filter((hit) => hit.includes('ok.linkfixture')).toSorted(), [
+    'GET ok.linkfixture.auditfixture/robots.txt',
     'HEAD ok.linkfixture.auditfixture/a',
     'HEAD ok.linkfixture.auditfixture/final',
   ])
   assert.deepEqual(
     hits.filter((hit) => hit.includes('gone.')),
-    ['HEAD gone.linkfixture.auditfixture/missing', 'GET gone.linkfixture.auditfixture/missing'],
+    [
+      'GET gone.linkfixture.auditfixture/robots.txt',
+      'HEAD gone.linkfixture.auditfixture/missing',
+      'GET gone.linkfixture.auditfixture/missing',
+    ],
   )
   assert.deepEqual(
     hits.filter((hit) => hit.includes('headless.')),
-    ['HEAD headless.linkfixture.auditfixture/x', 'GET headless.linkfixture.auditfixture/x'],
+    [
+      'GET headless.linkfixture.auditfixture/robots.txt',
+      'HEAD headless.linkfixture.auditfixture/x',
+      'GET headless.linkfixture.auditfixture/x',
+    ],
   )
   // A site crawl pool never serves a link check and a link job never reaches a page pool.
   const refused: Fetched = await service.fetchPage(
@@ -410,6 +482,73 @@ await test('external targets are checked once through the gateway: HEAD, GET on 
   )
 })
 
+await test('a refused external check is inconclusive while a missing page is broken', async () => {
+  const statuses = [400, 401, 403, 405, 429, 999, 404, 410]
+  const links = statuses.map((code) => 'https://other.example/' + code)
+  const html = links.map((url) => '<a href="' + url + '">Link</a>').join('')
+  const site: FetchPage = ({ path }) =>
+    Promise.resolve({ ok: true, path, status: 200, redirects: 0, html })
+  const result = await collect(origin, randomUUID(), 1, site, AbortSignal.timeout(5000))
+  assert.ok(result.ok)
+  const fetch: FetchPage = ({ path }) =>
+    Promise.resolve({
+      ok: true,
+      path,
+      status: Number(path.slice(1)),
+      redirects: 0,
+      html: '',
+      link: true,
+    })
+  const checked = await externalStatus(
+    randomUUID(),
+    result.details,
+    [links],
+    fetch,
+    AbortSignal.timeout(5000),
+  )
+  const facts = checked.details.pages[0]?.facts?.external
+  assert.equal(facts?.unverified, 6)
+  assert.equal(facts?.broken, 2)
+})
+
+await test('external 301 without Location, A to B to A and an open chain give distinct evidence', async () => {
+  const links = ['/missing', '/A', '/0'].map((path) => 'https://other.auditfixture' + path)
+  const html = links.map((url) => '<a href="' + url + '">Link</a>').join('')
+  const site: FetchPage = ({ path }) =>
+    Promise.resolve({ ok: true, path, status: 200, redirects: 0, html })
+  const result = await collect(origin, randomUUID(), 1, site, AbortSignal.timeout(5000))
+  assert.ok(result.ok)
+  const asked: string[] = []
+  const fetch: FetchPage = ({ path }) => {
+    asked.push(path)
+    const location = path === '/A' ? '/B' : path === '/B' ? '/A' : '/' + (Number(path.slice(1)) + 1)
+    return Promise.resolve({
+      ok: true,
+      path,
+      status: 301,
+      redirects: 0,
+      html: '',
+      link: true,
+      ...(path !== '/missing' && { location }),
+    })
+  }
+  const checked = await externalStatus(
+    randomUUID(),
+    result.details,
+    [links],
+    fetch,
+    AbortSignal.timeout(5000),
+  )
+  const external = checked.details.pages[0]?.facts?.external
+  assert.deepEqual(
+    external?.proof?.map((item) => item.reason),
+    ['missing', 'loop', 'open'],
+  )
+  assert.equal(external?.redirected, undefined)
+  assert.equal(external?.unverified, 1)
+  assert.deepEqual(asked, ['/missing', '/A', '/B', '/0', '/1', '/2', '/3'])
+})
+
 await test('rule set 10 is registered for levels, proofs and comparisons', async () => {
   const sql = await readFile(
     new URL('../../packages/database/migrations/rule_set_ten.sql', import.meta.url),
@@ -437,4 +576,75 @@ await test('rule set 10 is registered for levels, proofs and comparisons', async
   const settled = /FUNCTION data\.rule_settled[\s\S]*?\$\$;/.exec(sql)?.[0] ?? ''
   // A page that left the index scope is not checked, never fixed.
   assert.match(settled, /'content_short'[\s\S]*?noindex[\s\S]*?THEN false/)
+})
+
+await test('1,001 distinct links keep measured problems without proving completeness', async () => {
+  const links = Array.from({ length: 1001 }, (_, i) => '<a href="/p' + i + '">Open</a>').join('')
+  const fetch: FetchPage = ({ path }) =>
+    Promise.resolve({
+      ok: true,
+      status: path === '/p0' ? 404 : 200,
+      path: path === '/p1' ? '/moved' : path,
+      redirects: path === '/p1' ? 1 : 0,
+      html:
+        path === '/'
+          ? links
+          : path === '/p2'
+            ? '<meta name="robots" content="noindex">'
+            : path === '/p3'
+              ? '<link rel="canonical" href="/">'
+              : '',
+    })
+  const result = await collect(origin, randomUUID(), 6, fetch, new AbortController().signal)
+  assert.ok(result.ok)
+  const home = result.details.pages[0]?.facts?.links
+  assert.ok(home)
+  assert.deepEqual([home.broken, home.redirected, home.noindex, home.canonical], [1, 1, 1, 1])
+  assert.equal(home.body, undefined)
+  assert.equal(result.coverage, 'partial')
+})
+
+await test('a sitemap island and three further clicks have no path from home', async () => {
+  const fetch: FetchPage = ({ path }) =>
+    Promise.resolve({
+      ok: true,
+      path,
+      status: 200,
+      redirects: 0,
+      html:
+        path === '/' || path === '/3'
+          ? '<main>End</main>'
+          : '<a href="/' + (Number(path.slice(1)) + 1) + '">Next</a>',
+    })
+  const result = await collect(origin, randomUUID(), 10, fetch, new AbortController().signal, {
+    sitemap: () => Promise.resolve({ paths: new Set(['/0']), limited: false }),
+  })
+  assert.ok(result.ok)
+  const end = result.details.pages.find((p) => p.path === '/3')
+  assert.ok(end?.facts)
+  assert.equal(end.facts.depth, undefined)
+  assert.ok(!end.issues.some((i) => i.rule === 'depth_high'))
+})
+
+await test('the skipped 51st parameter page could be another source', async () => {
+  const listing = Array.from({ length: 51 }, (_, i) => '<a href="/shop?page=' + i + '">More</a>').join(
+    '',
+  )
+  const fetch: FetchPage = ({ path }) =>
+    Promise.resolve({
+      ok: true,
+      path,
+      status: 200,
+      redirects: 0,
+      html: path === '/' ? '<a href="/target">Target</a>' + listing : '<main>Shop</main>',
+    })
+  const result = await collect(origin, randomUUID(), 100, fetch, new AbortController().signal)
+  assert.ok(result.ok)
+  assert.equal(result.coverage, 'partial')
+  assert.equal(result.crawl.variantsSkipped, 1)
+  const target = result.details.pages.find((p) => p.path === '/target')
+  assert.ok(target?.facts)
+  assert.equal(target.facts.links?.incomingMinimum, 1)
+  assert.equal(target.facts.links?.incoming, undefined)
+  assert.ok(!target.issues.some((i) => i.rule === 'links_weak' || i.rule === 'links_orphan'))
 })

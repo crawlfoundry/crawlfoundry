@@ -312,13 +312,29 @@ await test('the http outcome follows the chain on the website only', () => {
       ],
       site,
     ),
-    { state: { state: 'temporary', status: 301 } },
+    { state: { state: 'temporary', status: 302 } },
   )
   assert.deepEqual(httpStep(url, [{ status: 302, location: 'https://other.auditfixture/' }], site), {
     state: { state: 'elsewhere', status: 302 },
   })
   assert.deepEqual(httpStep(url, [{ status: 200 }], site), { state: { state: 'served', status: 200 } })
-  assert.deepEqual(httpStep(url, [{ status: 404 }], site), { state: { state: 'redirect', status: 404 } })
+  assert.deepEqual(httpStep(url, [{ status: 404 }], site), {
+    state: { state: 'unverified', status: 404 },
+  })
+  assert.deepEqual(
+    httpStep('http://' + domain + '/artikel', [{ status: 301, location: origin + '/' }], site),
+    {
+      state: { state: 'elsewhere', status: 301 },
+    },
+  )
+  assert.deepEqual(
+    httpStep(url, [{ status: 301, location: origin + '/a' }], site, () => undefined),
+    {
+      state: { state: 'unverified', status: 301 },
+    },
+  )
+  const chain = ['/b', '/c', '/d'].map((location) => ({ status: 301, location }))
+  assert.deepEqual(httpStep(url, chain, site), { state: { state: 'unverified', status: 301 } })
   assert.deepEqual(httpStep(url, [{ status: 403 }], site), {
     state: { state: 'unverified', status: 403 },
   })
@@ -337,7 +353,7 @@ await test('the http outcome follows the chain on the website only', () => {
   assert.equal(siteHostLimit, 50)
 })
 
-await test('external link checks retry silent targets once and reuse answers per organization', async () => {
+await test('external link checks retry silent targets once and reuse only authorized workspace successes', async () => {
   forgetExternalStatus()
   const facts = analyze('<title>x</title>', origin, '/').facts
   const details = CrawlData.parse({
@@ -351,13 +367,14 @@ await test('external link checks retry silent targets once and reuse answers per
   ]
   const asked: string[] = []
   let slow = 0
+  let status = 200
   const fetch: FetchPage = (job) => {
     asked.push(job.origin + job.path)
     if (job.origin === 'https://slow.auditfixture' && slow++ === 0)
       return Promise.resolve({ ok: false, reason: 'unreachable' })
-    return Promise.resolve({ ok: true, path: job.path, status: 200, html: '', redirects: 0, link: true })
+    return Promise.resolve({ ok: true, path: job.path, status, html: '', redirects: 0, link: true })
   }
-  const run = (tenant: string) =>
+  const run = (tenant: string, workspaceId = 'a', fresh = false, approvalId = 'grant', allowed = true) =>
     externalStatus(
       randomUUID(),
       details,
@@ -366,7 +383,14 @@ await test('external link checks retry silent targets once and reuse answers per
       AbortSignal.timeout(5000),
       undefined,
       undefined,
-      tenant,
+      {
+        organizationId: tenant,
+        workspaceId,
+        revision: 'revision',
+        approvalId,
+        authorize: () => Promise.resolve(allowed),
+        fresh,
+      },
     )
   await run('org-a')
   assert.deepEqual(asked.toSorted(), [
@@ -380,6 +404,28 @@ await test('external link checks retry silent targets once and reuse answers per
   assert.deepEqual(asked, [])
   await run('org-b')
   assert.equal(asked.length, 3)
+  asked.length = 0
+  status = 404
+  const broken = await run('org-a', 'b')
+  assert.equal(asked.length, 3)
+  assert.equal(broken.external[0]?.[2], 404)
+  status = 200
+  const another = await run('org-a', 'c')
+  assert.equal(another.external[0]?.[2], 200)
+  assert.equal(asked.length, 6)
+  asked.length = 0
+  const repaired = await run('org-a', 'b')
+  assert.equal(repaired.external[0]?.[2], 200)
+  assert.equal(asked.length, 3)
+  await run('org-a', 'b', false, 'replacement')
+  assert.equal(asked.length, 6)
+  await run('org-a', 'b', true)
+  assert.equal(asked.length, 9)
+  await run('org-a', 'b', false, 'new-grant')
+  assert.equal(asked.length, 12)
+  const denied = await run('org-a', 'b', false, 'grant', false)
+  assert.equal(asked.length, 12)
+  assert.equal(denied.external[0]?.[2], null)
   forgetExternalStatus()
 })
 

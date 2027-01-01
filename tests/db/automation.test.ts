@@ -175,6 +175,20 @@ await test('automation schedules enforce tenancy, reader role, unified read mode
       },
     )
 
+    await suite.test('the planned jobs filter uses ownership within the authorized sites', async () => {
+      const mine = { siteFilter: 'mine', organizationId: org }
+      const own = await svc.getCalendar(owner, mine)
+      assert.ok(own.schedules.some((row) => row.id === created.id))
+      const shared = await svc.getCalendar(reader, mine)
+      assert.deepEqual(shared.schedules, [])
+      assert.equal(shared.summary.totalRunsInWindow, 0)
+      assert.deepEqual(shared.byWebsite, [])
+      await assert.rejects(svc.getCalendar(other, mine), { code: 'not_found' })
+      await assert.rejects(svc.getCalendar(owner, { ...mine, workspaceId: a }), {
+        code: 'invalid_request',
+      })
+    })
+
     await suite.test('foreign organization/workspace denied identically to unknown IDs', async () => {
       const missingId = randomUUID()
       await assert.rejects(svc.listWorkspaceSchedules(stranger, a), { code: 'not_found' })

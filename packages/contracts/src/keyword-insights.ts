@@ -75,7 +75,7 @@ export const KeywordOverview = z.strictObject({
   stages: z.partialRecord(KeywordStatus, count),
   // Added monthly searches, oldest first, and the change of the last month. counted: the
   // keywords with a value in that month.
-  demand: z.array(z.strictObject({ month: day, volume: count, counted: count })).max(12),
+  demand: Library.shape.demand.unwrap(),
   demandChange: z.int().nullable(),
   // What is still to do. purchasable: of those without a volume the ones an order can contain.
   open: z.strictObject({
@@ -218,6 +218,7 @@ export const StoredPage = z.strictObject({
   position: rank.nullable(),
   url: page,
   depth: rank.nullable(),
+  unknown: Results.shape.unknown,
   // cut: only the host of the address may be published.
   results: z
     .array(

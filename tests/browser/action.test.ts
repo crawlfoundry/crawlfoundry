@@ -7,7 +7,9 @@ import { policy, startAudit } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { sampleSource } from '@crawlfoundry/worker/sample'
 import { product } from './product.ts'
+import { back } from './shell.ts'
 import { standard } from '../setup.ts'
+import { switchLanguage } from './language.ts'
 
 const month = new Intl.DateTimeFormat('de', { month: 'long', timeZone: 'UTC' }).format(Date.now())
 
@@ -85,7 +87,7 @@ await test('Action Center plans, opens, rechecks and removes the work of the sel
   await click('Lauf öffnen')
   await openedSecond
   assert.ok(!page.url().includes(second))
-  await page.locator('main').getByRole('button', { name: 'Action Center', exact: true }).click()
+  await back(page, 'Action Center')
   await visible('Wartet 1')
   await processAudit(worker, sampleSource, second, Date.now)
   await click('Alle 2')
@@ -116,6 +118,7 @@ await test('Action Center plans, opens, rechecks and removes the work of the sel
   await page.goto(findings + 'description_missing')
   await page.getByRole('button', { name: /Arbeitspaket anlegen · Meta-Beschreibung fehlt/ }).click()
   await visible('Wer daran arbeitet')
+  const removedAddress = page.url()
   await page.goto(root)
   const other = page.locator('.task-card').filter({ hasText: 'Meta-Beschreibung fehlt' })
   await other.getByRole('button', { name: 'Weitere Aktionen für Meta-Beschreibung fehlt' }).click()
@@ -124,12 +127,17 @@ await test('Action Center plans, opens, rechecks and removes the work of the sel
   const remove = dialog.getByRole('button', { name: 'Aufgabe entfernen', exact: true })
   assert.ok(await remove.isDisabled())
   await dialog.getByText('Nicht relevant', { exact: true }).click()
+  await dialog.getByRole('textbox', { name: 'Notiz (optional)' }).fill('Kein Produkt mehr')
   await screens('action-remove')
   await remove.click()
   await dialog.waitFor({ state: 'hidden' })
   // A removed task leaves the plan or stays without actions.
   await other.locator('.ac-more').waitFor({ state: 'detached' })
-  await click('Sprache wechseln · EN')
+  await page.goto(removedAddress)
+  await visible('Nicht relevant: Kein Produkt mehr')
+  assert.doesNotMatch(await page.getByRole('main').innerText(), /not_relevant/)
+  await page.goto(root)
+  await switchLanguage(page, 'EN')
   await tab('Impact')
   await visible('Agent work')
   await screens('action-english')
@@ -160,9 +168,8 @@ await test('Action Center plans, opens, rechecks and removes the work of the sel
   // The reader on this device must not inherit the owner's language.
   await card.waitFor()
   assert.equal(await page.locator('.ac-more').count(), 0)
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await page.locator('.task-card .ac-open').filter({ hasText: 'Missing page title' }).click()
-  await click('Open task')
   await visible('Pflanzen im Sommer')
   assert.equal(await page.getByRole('button', { name: 'Start recheck' }).count(), 0)
   const denied: string[] = []
@@ -202,7 +209,7 @@ await test('run history keeps the site, cursor and status across navigation', as
   await click('Lauf öffnen')
   await opened
   assert.ok(!page.url().includes(first.operationId))
-  await page.locator('main').getByRole('button', { name: 'Action Center', exact: true }).click()
+  await back(page, 'Action Center')
   await rows.first().waitFor()
   assert.equal(await rows.count(), 1)
   assert.equal(page.url(), url)

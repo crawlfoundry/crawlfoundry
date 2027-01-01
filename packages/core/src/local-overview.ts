@@ -51,13 +51,15 @@ type Place = {
   keywords: string[] | null
   // The normalized ones of finished grids at the same place.
   former: string[]
-  first: boolean
+  grids: Grid[]
+  excluded: string[]
 }
-// One card for every grid that is still planned. Finished ones of the same place join the first of
-// them, or stand together as one.
-function placesOf(schedules: readonly AreaSchedule[], spots: readonly Spot[]) {
+type Grid = Awaited<ReturnType<typeof localOverview.fingerprints>>[number]
+// Active grids stand alone. Finished grids without an active plan keep their joint card.
+function placesOf(schedules: readonly AreaSchedule[], spots: readonly Spot[], active: Grid[]) {
   const groups = Map.groupBy(schedules, (item) => spotKey(spotOf(item)))
   const places: Place[] = []
+  const bySchedule = Map.groupBy(active, (grid) => grid.id)
   const oldest = [...groups.values()].sort(
     (a, b) => Math.min(...a.map((x) => x.createdAt)) - Math.min(...b.map((x) => x.createdAt)),
   )
@@ -65,27 +67,33 @@ function placesOf(schedules: readonly AreaSchedule[], spots: readonly Spot[]) {
     const running = group.filter(live).sort((a, b) => a.createdAt - b.createdAt)
     const finished = group.filter((item) => !live(item)).sort((a, b) => b.createdAt - a.createdAt)
     const shown = running.length ? running : finished.slice(0, 1)
-    shown.forEach((schedule, i) =>
+    shown.forEach((schedule) =>
       places.push({
         key: schedule.id,
         spot: spotOf(schedule),
         schedule,
         keywords: schedule.config.keywords,
-        former: i ? [] : finished.flatMap(({ config }) => config.keywords.map(normalize)),
-        first: i === 0,
+        former: finished.flatMap(({ config }) => config.keywords.map(normalize)),
+        grids: bySchedule.get(schedule.id) ?? [],
+        excluded: [],
       }),
     )
   }
-  for (const spot of spots)
-    if (!groups.has(spotKey(spot)))
+  for (const spot of spots) {
+    const group = groups.get(spotKey(spot))
+    if (!group || group.some(live))
       places.push({
         key: digest(spotKey(spot)).slice(0, 32),
         spot,
         schedule: null,
         keywords: null,
         former: [],
-        first: true,
+        grids: [],
+        excluded: (group ?? []).flatMap(({ id }) =>
+          (bySchedule.get(id) ?? []).map((grid) => grid.fingerprint),
+        ),
       })
+  }
   return places
 }
 const one = (devices: readonly Market['device'][], wanted: Market['device'] | undefined) =>
@@ -101,18 +109,27 @@ export function readLocalOverview(
   const query = LocalOverviewQuery.parse(raw)
   const { surface, place: code } = query
   return moduleQuery('keywords', db, actor, site, LocalOverview, async (tx, s) => {
-    const spots = await localOverview.spots(tx, s, surface)
+    const schedules = await grids(tx, s, surface)
+    const active = await localOverview.fingerprints(tx, schedules.filter(live))
+    const spots = await localOverview.spots(
+      tx,
+      s,
+      surface,
+      active.map((g) => g.fingerprint),
+    )
     const asked = query.document && (await localOverview.spotOf(tx, s, surface, query.document))
-    const all = placesOf(await grids(tx, s, surface), spots)
+    const all = placesOf(schedules, spots, active)
+    const matching =
+      asked &&
+      all.filter(({ spot, grids, excluded }) =>
+        grids.length
+          ? grids.some((grid) => grid.fingerprint === asked.fingerprint)
+          : spotKey(spot) === spotKey(asked) && !excluded.includes(asked.fingerprint),
+      )
     const wanted =
       all.find(({ key }) => code !== undefined && key.startsWith(code)) ??
-      (asked &&
-        (all.find(
-          ({ spot, keywords, former }) =>
-            spotKey(spot) === spotKey(asked) &&
-            (!keywords || [...keywords.map(normalize), ...former].includes(asked.term)),
-        ) ??
-          all.find(({ spot }) => spotKey(spot) === spotKey(asked)))) ??
+      (asked && matching?.find(({ keywords }) => keywords?.map(normalize).includes(asked.term))) ??
+      matching?.[0] ??
       all[0]
     const at = wanted ? all.indexOf(wanted) : 0
     const from = Math.max(0, Math.min(at, all.length - localOverviewPlaces))
@@ -125,10 +142,17 @@ export function readLocalOverview(
     const known = places.flatMap((place) => {
       const { schedule, spot } = place
       const stored = measured.get(spotKey(spot))
-      const devices = schedule?.config.devices ?? stored?.devices ?? []
+      const devices =
+        schedule && live(schedule)
+          ? schedule.config.devices
+          : (stored?.devices ?? schedule?.config.devices ?? [])
       const device = one(devices, query.device ?? asked?.device)
       if (!device) return []
-      const terms = place.keywords && [...new Set([...place.keywords.map(normalize), ...place.former])]
+      const grid = place.grids.find((g) => g.device === device)
+      const first =
+        !grid || all.find((p) => p.grids.some((g) => g.fingerprint === grid.fingerprint)) === place
+      const former = first ? place.former : []
+      const terms = place.keywords && [...new Set([...place.keywords.map(normalize), ...former])]
       return [
         {
           ...place,
@@ -136,7 +160,9 @@ export function readLocalOverview(
           device,
           stored,
           card: {
-            ...{ key: place.key, ...spot, device, terms, imports: place.first },
+            ...{ key: place.key, ...spot, device, terms, imports: first },
+            fingerprint: grid?.fingerprint ?? null,
+            excluded: place.excluded,
             depth: schedule?.config.depth ?? (stored && heads.get(stored.document)?.depth) ?? 100,
           },
         },

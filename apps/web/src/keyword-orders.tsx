@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Button, Dialog, Notice, StepDialog } from '@crawlfoundry/ui'
-import type { KeywordRow } from '@crawlfoundry/contracts/keywords'
+import { Button, Dialog, Notice, StepDialog, ToolButton } from '@crawlfoundry/ui'
+import { eligibleKeywords, type KeywordRow } from '@crawlfoundry/contracts/keywords'
 import type {
   KeywordOrder,
   KeywordQuote,
@@ -9,6 +9,9 @@ import type {
   QuoteRequest,
 } from '@crawlfoundry/contracts/keyword-orders'
 import type { SupplierOrder } from '@crawlfoundry/contracts/data-suppliers'
+import { fewerOf, limitOf, offered } from './budget-data.ts'
+import { BudgetRaised, LessNote } from './budget-raise.tsx'
+import { useSiteOptions } from './site-options.ts'
 import { usePage } from './context.ts'
 import { useDataSources } from './data-sources.tsx'
 import { errorLabel, RequestError } from './api.ts'
@@ -19,7 +22,14 @@ import { OwnLimit } from './team-spending-request.tsx'
 import { activeOrder, HistoryDialog, OrderSummary, State } from './keyword-orders-history.tsx'
 import { OrderCost } from './keyword-order-cost.tsx'
 import { refusals } from './keyword-orders-batch.tsx'
-import { matches, Options, quoteCounts, Selection, type Choices } from './keyword-orders-review.tsx'
+import {
+  KeywordSkips,
+  matches,
+  Options,
+  quoteCounts,
+  Selection,
+  type Choices,
+} from './keyword-orders-review.tsx'
 import { AutomationModal } from './automation-modal.tsx'
 import { scheduleIssue } from './ranking-schedule.ts'
 
@@ -58,12 +68,16 @@ export function useKeywordOrders(real: boolean) {
     refetch({ cancelRefetch: false }).catch(() => undefined)
     if (second) reload({ cancelRefetch: false }).catch(() => undefined)
   }, [refetch, reload, second])
+  // Ends once the newest orders are here, for example the one just bought.
+  const reread = useCallback(async () => {
+    await refetch()
+  }, [refetch])
   const data = real && !query.isError ? query.data : undefined
   const allowed = !!data && data.enabled && data.canOrder && site.canStart
   // Figures can be fetched from the second supplier even while the first one is not set up.
   const figures = second && !!data?.canOrder && site.canStart
   return {
-    ...{ data, allowed, check, busy: query.isFetching, figures, error: query.error },
+    ...{ data, allowed, check, reread, busy: query.isFetching, figures, error: query.error },
     supplied: second ? (supplies.data?.items ?? noOrders) : noOrders,
   }
 }
@@ -120,7 +134,15 @@ export function KeywordOrderHistory({ status }: { status: OrderAccess }) {
   )
 }
 
-type Trigger = { rows: KeywordRow[]; tracking: boolean; disabled: boolean; label?: string | undefined }
+type Trigger = {
+  rows: KeywordRow[]
+  tracking: boolean
+  disabled: boolean
+  label?: string | undefined
+  // In a page head the price stands inside the button.
+  head?: 'icon' | 'main' | undefined
+  note?: ReactNode
+}
 export function KeywordOrderButton({ status, ...props }: Trigger & { status: OrderAccess }) {
   const { data, check } = status
   const { site, generation } = usePage()
@@ -180,19 +202,32 @@ function Trigger(props: OrderProps) {
   const { t } = usePage()
   const [open, show] = useState(false)
   useOrderUpdates(open && !props.orders.some(activeOrder), props.check)
+  const label = props.label ?? t('koRequest')
+  function review() {
+    show(true)
+    props.check()
+  }
   return (
     <>
-      <Button
-        icon="refresh"
-        variant={open || props.disabled ? 'plain' : 'primary'}
-        disabled={props.disabled}
-        onClick={() => {
-          show(true)
-          props.check()
-        }}
-      >
-        {props.label ?? t('koRequest')}
-      </Button>
+      {props.head === 'icon' ? (
+        <ToolButton
+          icon="refresh"
+          label={label}
+          note={props.note}
+          disabled={props.disabled}
+          onClick={review}
+        />
+      ) : (
+        <Button
+          icon="refresh"
+          variant={open || props.disabled ? 'plain' : 'primary'}
+          disabled={props.disabled}
+          onClick={review}
+        >
+          {label}
+          {props.note && <span className="tool-note">{props.note}</span>}
+        </Button>
+      )}
       {/* The button may stand in a line that never breaks, the window must not inherit that. */}
       {open && createPortal(<OrderDialog {...props} close={() => show(false)} />, document.body)}
     </>
@@ -201,7 +236,8 @@ function Trigger(props: OrderProps) {
 
 const options = (value: Choices) => ({ ...value, depth: value.kind === 'metrics' ? null : value.depth })
 // An offer covers exactly the chosen rows and settings. `sent` once it was confirmed.
-type Offer = { quote: KeywordQuote; key: string; sent: boolean }
+// less: only the first ones of the rows, by an express choice.
+type Offer = { quote: KeywordQuote; key: string; sent: boolean; less?: number | undefined }
 
 // The way from a choice over its binding price to one order.
 function useOrder({ rows, simulated, orders, check }: OrderProps) {
@@ -227,13 +263,13 @@ function useOrder({ rows, simulated, orders, check }: OrderProps) {
     return () => window.clearTimeout(timer)
   }, [quote, order, noNewUnits])
 
-  function review(choice: Choices, found?: () => void) {
-    if (locked.current || busy) return
+  function review(choice: Choices, found?: () => void, less?: number) {
+    if (locked.current || busy || !rows.length) return
     dismiss()
     prepare((old) => old && { ...old, sent: false })
     const request: QuoteRequest = {
       ...options(choice),
-      targets: rows.map(({ id, version }) => ({ id, version })),
+      targets: rows.slice(0, less).map(({ id, version }) => ({ id, version })),
     }
     locked.current = true
     run(
@@ -250,7 +286,7 @@ function useOrder({ rows, simulated, orders, check }: OrderProps) {
         }
       },
       (quote) => {
-        prepare({ quote, key: crypto.randomUUID(), sent: false })
+        prepare({ quote, key: crypto.randomUUID(), sent: false, less })
         expire(false)
         found?.()
       },
@@ -301,34 +337,56 @@ function useOrder({ rows, simulated, orders, check }: OrderProps) {
   }
   return {
     ...{ quote, order, counts, noNewUnits, uncertain, expired: expired && !uncertain },
+    less: offer?.less,
     ...{ busy, error, dismiss, review, confirm },
   }
 }
 
-function OrderDialog(props: OrderProps & { close: () => void; results?: boolean }) {
-  const { rows, tracking, simulated, check, close, validUntil, results = false } = props
-  const { t, site, locale, path } = usePage()
-  const mixed = new Set(rows.map((row) => row.market + '/' + row.language)).size > 1
+// What keeps this offer from being bought and what a limit still covers of it.
+function roomOf(quote: KeywordQuote | undefined) {
+  if (!quote) return { needed: undefined, refused: undefined, limit: undefined, fewer: 0 }
+  const refused = quote.availability?.reason
+  const offer = offered(quote)
+  const limit = offer.blocked === 'limit' ? limitOf([offer]) : undefined
+  const fewer = limit ? fewerOf(limit, [quote], offer.maximumCents) : 0
+  return { needed: offer.maximumCents, refused, limit, fewer }
+}
+
+const mixedMarkets = (rows: KeywordRow[]) =>
+  new Set(rows.map((row) => row.market + '/' + row.language)).size > 1
+
+function useOrderChoice(rows: KeywordRow[], tracking: boolean, results: boolean) {
+  const mixed = mixedMarkets(eligibleKeywords(rows, 'metrics').eligible)
   const tracked = rows.every((row) => row.tracked)
   const initial: Measurement = tracking && tracked ? 'tracking' : mixed || results ? 'serp' : 'metrics'
-  const [choice, choose] = useState<Choices>({
+  const defaults = useSiteOptions()
+  const [chosen, choose] = useState<Choices>()
+  const choice = chosen ?? {
     kind: initial,
-    depth: 10,
+    depth: defaults.data?.tracking.depth ?? 10,
     fresh: initial === 'tracking',
-  })
+  }
+  return { choice, choose, tracked, defaults }
+}
+
+function OrderDialog(props: OrderProps & { close: () => void; results?: boolean }) {
+  const { tracking, simulated, check, close, validUntil, results = false } = props
+  const { t, site, locale, path } = usePage()
+  const { choice, choose, tracked, defaults } = useOrderChoice(props.rows, tracking, results)
+  const { eligible: rows, skipped } = eligibleKeywords(props.rows, choice.kind)
   const [stage, enter] = useState(0)
   const [scheduling, schedule] = useState(false)
-  const state = useOrder(props)
+  const state = useOrder({ ...props, rows })
   const { quote, order, noNewUnits, uncertain, expired, busy, error } = state
   const invalid = rows.some((row) => row.location !== null)
     ? 'koLocation'
-    : choice.kind === 'metrics' && mixed
+    : choice.kind === 'metrics' && mixedMarkets(rows)
       ? 'koMixed'
       : null
   const { kind, depth, fresh } = options(choice)
   // Back in the choice the price stays with the settings it was made for.
   const fits = quote?.kind === kind && quote.depth === depth && quote.fresh === fresh
-  const refused = quote?.availability?.reason
+  const { needed, refused, limit, fewer } = roomOf(quote)
   const trackingQuote =
     path === '/rankings' && tracking && quote?.kind === 'tracking' && !uncertain && !error ? quote : null
   const planIssue = trackingQuote && scheduleIssue(rows, trackingQuote)
@@ -384,18 +442,37 @@ function OrderDialog(props: OrderProps & { close: () => void; results?: boolean 
     const money = refused === 'balance' || refused === 'limit'
     return (
       <OwnLimit
-        needed={money ? (quote.availability?.budget?.maximumCents ?? quote.maximumCents) : undefined}
+        needed={money ? needed : undefined}
         available={quote.availability?.availableCents}
+        limit={limit}
+        raised={renew}
       >
         <Notice tone="amber" title={t(refusals[refused])} />
       </OwnLimit>
     )
   }
+  // The way out that was just taken: a higher limit or fewer keywords.
+  function cleared() {
+    if (error || expired || refused || needed === undefined) return null
+    if (!state.less) return <BudgetRaised needed={needed} />
+    return <LessNote count={state.less} all={rows.length} back={() => state.review(choice)} />
+  }
+  function renew() {
+    state.review(choice, undefined, state.less)
+  }
   function finish() {
     if (noNewUnits) return { label: t('close'), icon: 'done' as const, run: close }
+    if (!uncertain && !error && !expired && refused === 'limit')
+      return { label: purchase(), icon: 'refresh' as const, ready: false, first: true, run: renew }
     if (!uncertain && (expired || error || refused))
-      return { label: t('ppRenew'), icon: 'refresh' as const, run: () => state.review(choice) }
-    return { label: purchase(), icon: 'refresh' as const, run: state.confirm }
+      return { label: t('ppRenew'), icon: 'refresh' as const, run: renew }
+    return {
+      label: purchase(),
+      icon: 'refresh' as const,
+      ready: !!quote,
+      price: quote?.id,
+      run: state.confirm,
+    }
   }
   function purchase() {
     if (uncertain) return t('koRetry')
@@ -404,15 +481,28 @@ function OrderDialog(props: OrderProps & { close: () => void; results?: boolean 
       return t(quote.channel === 'connect' ? 'cnBuyFor' : 'koCharge', {
         price: euro(quote.maximumCents, locale),
       })
-    return t(quote?.channel === 'selfhost' ? 'koConfirmExternal' : 'koConfirmFree')
+    return quote?.channel === 'selfhost'
+      ? t('koConfirmExternal', undefined, 'supplier')
+      : t('koConfirmFree')
   }
   function other() {
     if (uncertain) return { label: t('koCheck'), run: check }
+    if (stage && fewer && !error && !expired)
+      return {
+        label: <span title={t('buLessTip', { count: fewer })}>{t('buLess', { count: fewer })}</span>,
+        run: () => state.review(choice, undefined, fewer),
+      }
     if (stage && trackingQuote && !planIssue && validUntil && !expired)
       return { label: t('rcSchedule'), run: () => schedule(true) }
     return undefined
   }
-  const selection = <Selection rows={rows} kind={choice.kind} quote={fits ? quote : undefined} />
+  const selection = (
+    <Selection
+      rows={rows.slice(0, stage ? state.less : undefined)}
+      kind={choice.kind}
+      quote={fits ? quote : undefined}
+    />
+  )
   return (
     <StepDialog
       title={t('koRequest')}
@@ -429,7 +519,7 @@ function OrderDialog(props: OrderProps & { close: () => void; results?: boolean 
         {
           id: 'choice',
           label: t('koStepChoice'),
-          ready: !invalid,
+          ready: rows.length > 0 && !invalid && !defaults.isPending,
           next: { label: t('koReview'), run: (go) => state.review(choice, go) },
           content: (
             <>
@@ -442,7 +532,8 @@ function OrderDialog(props: OrderProps & { close: () => void; results?: boolean 
                   choose(value)
                 }}
               />
-              {selection}
+              <KeywordSkips skipped={skipped} />
+              {rows.length > 0 && selection}
               {!stage && failure()}
             </>
           ),
@@ -468,6 +559,7 @@ function OrderDialog(props: OrderProps & { close: () => void; results?: boolean 
                   {stage ? obstacle() : null}
                 </OrderCost>
               )}
+              {stage ? cleared() : null}
             </div>
           ),
         },

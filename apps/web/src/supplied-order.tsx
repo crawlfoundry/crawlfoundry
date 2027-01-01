@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Dialog, Notice, SourcedValue } from '@crawlfoundry/ui'
+import { limitOf } from './budget-data.ts'
+import { payerText } from './balance-wording.ts'
 import { usePage } from './context.ts'
 import { MarketLink } from './provider-link.tsx'
 import { LoadProblem, useExpired } from './evidence.tsx'
@@ -120,7 +122,7 @@ function OrderPreview({
   total,
   ...props
 }: Props & { terms: SecondTerms | undefined; total: string }) {
-  const { t, locale } = usePage()
+  const { t, locale, site } = usePage()
   const offer = terms?.offer
   const day = (at: number) => displayDay(at, locale)
   const free = [
@@ -149,15 +151,16 @@ function OrderPreview({
           note: offer
             ? t('kdoUnits', {
                 units: offer.units,
-                price: shortPrice(offer.eurPer1000Units, locale, 'EUR'),
+                price: shortPrice(offer.eurPer1000Units, locale),
               })
             : undefined,
         },
       ]}
       reused={free}
-      payer={t('ppOwnAccess')}
+      payer={payerText(t, offer?.channel ?? 'selfhost', site.organization)}
       available={offer?.remainingCents}
-      daily
+      limit={offer?.limit}
+      daily={!offer?.channel}
       expiresAt={offer?.expiresAt ?? null}
       blocked={!!offer?.blocked}
     >
@@ -213,8 +216,14 @@ function Review({
         )}
         {terms && !offer && <Notice tone="teal" title={t('koAllCurrent')} />}
         {(offer || !terms) && !failed && <OrderPreview {...props} terms={terms} total={total} />}
-        {offer?.blocked && (
-          <OwnLimit needed={offer.maximumCents} available={offer.remainingCents}>
+        {offer && (
+          <OwnLimit
+            needed={offer.maximumCents}
+            available={offer.remainingCents}
+            fits={!offer.blocked}
+            limit={limitOf([offer])}
+            raised={renew}
+          >
             <Notice tone="amber" title={t('koNoBudget')} />
           </OwnLimit>
         )}
@@ -228,11 +237,12 @@ function Review({
       </div>
       <div className="actions end">
         <Button onClick={close}>{t(terms && !offer ? 'close' : 'cancel')}</Button>
-        {!failed && !offer?.blocked && (offer || !terms) && (
+        {!failed && (offer || !terms) && (
           <Button
-            variant="primary"
+            review={expired ? undefined : total}
+            variant={offer?.blocked ? 'plain' : 'primary'}
             icon={command.pending || !terms ? 'loading' : 'refresh'}
-            disabled={command.pending || !terms}
+            disabled={command.pending || !terms || !!offer?.blocked}
             onClick={expired ? renew : buy}
           >
             {expired ? t('ppRenew') : uncertain ? t('koRetry') : t('kdoFetchFor', { price: total })}

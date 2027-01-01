@@ -8,7 +8,7 @@ import type {
 } from '@crawlfoundry/contracts/agent/budgets'
 import { budgetPeriodDays } from '@crawlfoundry/contracts/agent/purchases'
 import type { Organization } from '@crawlfoundry/contracts/organization'
-import { Button, Meter, Notice } from '@crawlfoundry/ui'
+import { Button, Meter, Notice, ToolButton, HeadNote } from '@crawlfoundry/ui'
 import { limitText } from './connect-parts.tsx'
 import { useSessionPage } from './context.ts'
 import { useProgramCommand } from './program-command.tsx'
@@ -170,18 +170,17 @@ export function PauseButton({
   const paused = budget.state === 'paused'
   return (
     <>
-      <Button
-        icon={command.pending ? 'loading' : paused ? 'play' : 'pause'}
-        disabled={command.pending}
+      <ToolButton
+        icon={paused ? 'play' : 'pause'}
+        label={t(paused ? 'vaResume' : 'vaPause')}
+        busy={command.pending}
         onClick={() => {
           command.run(() =>
             api.state(connection, { budgetId: budget.id, action: paused ? 'resume' : 'pause' }),
           )
         }}
-      >
-        {t(paused ? 'vaResume' : 'vaPause')}
-      </Button>
-      {command.problem}
+      />
+      <HeadNote>{command.problem}</HeadNote>
     </>
   )
 }

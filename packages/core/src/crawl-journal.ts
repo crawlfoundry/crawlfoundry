@@ -1,5 +1,5 @@
-import type { z } from 'zod'
-import type { FetchFailure } from '@crawlfoundry/contracts/fetch'
+import { z } from 'zod'
+import { Fetched, type FetchFailure, type RedirectCause } from '@crawlfoundry/contracts/fetch'
 import type { PageSignals } from './page-relations.ts'
 import type { analyze } from './rules.ts'
 
@@ -11,7 +11,13 @@ type Failure = z.infer<typeof FetchFailure>
 // and `tries` describe the final request and feed the per-page request log.
 // `resources` are the counts measure returned, kept for a replay.
 export type Observation =
-  | { ok: false; reason: Failure }
+  | {
+      ok: false
+      reason: Failure
+      // The robots.txt could not be read, so it proves no rule for this path.
+      unreadable?: true
+      redirectCause?: RedirectCause | undefined
+    }
   | {
       ok: true
       path: string
@@ -26,7 +32,13 @@ export type Observation =
 // `limited`: the sitemaps were cut or partly unreadable. `ignored`: listed
 // entries that no request may check, such as foreign or unsafe URLs. `files`:
 // declared or child sitemap files that could not be read, with example paths.
-export type SitemapFiles = { files?: number | undefined; filePaths?: string[] | undefined }
+export type SitemapFiles = {
+  files?: number | undefined
+  filePaths?: string[] | undefined
+  otherScheme?: number | undefined
+  languages?: [path: string, lang: string, target: string][] | undefined
+  languageCut?: boolean | undefined
+}
 export type SitemapResult =
   | ({
       paths: ReadonlySet<string>
@@ -45,17 +57,28 @@ export const storedSitemap = (extra: SitemapResult): StoredSitemap =>
         paths: [...extra.paths],
         limited: extra.limited,
         ignored: extra.ignored,
+        ...(extra.otherScheme && { otherScheme: extra.otherScheme }),
+        ...(extra.languages && { languages: extra.languages }),
+        ...(extra.languageCut && { languageCut: true }),
         ...(extra.files ? { files: extra.files, filePaths: extra.filePaths?.slice(0, 4) } : {}),
       }
-// A journal entry is plain JSON. `checked` and `planned` describe the bounded
-// queue when the entry was written and feed the progress display. A fallback entry
-// marks the switch of a rate-limited links run to its sitemap URLs.
-export type JournalEntry =
-  | { v: number; path: string; observation: unknown; checked: number; planned: number }
-  | { v: number; sitemap: StoredSitemap; fallback?: true }
+// Absolute counts at a durable position, before switching modes on fallback.
+const ThrottleState = z.strictObject({
+  paused: z.int().min(0).max(86_400_000),
+  throttled: z.int().min(0).max(1_000_000),
+  phasePaused: z.int().min(0).max(86_400_000),
+})
+export type ThrottleState = z.infer<typeof ThrottleState>
+// The queue counts feed the progress display. Older entries lack throttle data.
+export type JournalEntry = { v: number; throttle?: ThrottleState } & (
+  | { path: string; observation: unknown; checked: number; planned: number }
+  | { sitemap: StoredSitemap; fallback?: true }
+)
 export type Journal = {
   // Entries of an earlier attempt of the same effect, in fetch order. Checked on use.
   replay: readonly unknown[]
+  // When present, replay is only the first batch. An empty batch ends replay.
+  read?: (seq: number) => Promise<readonly unknown[]>
   // Persists one entry at its position. Idempotent per position.
   record: (seq: number, entry: JournalEntry) => Promise<boolean>
 }
@@ -68,7 +91,9 @@ export function checkpointDue(pages: number, saved: number, limit: number) {
 
 const encodeSignals = (signals: PageSignals) => ({
   ...signals,
-  alternates: signals.alternates ? [...signals.alternates] : null,
+  alternates: signals.alternates
+    ? [...signals.alternates].map(([key, codes]) => [key, [...codes].join(' ')])
+    : null,
 })
 export function encode(observation: Observation): unknown {
   if (!observation.ok || !observation.analysis || observation.analysis === 'oversize') return observation
@@ -78,11 +103,16 @@ export function encode(observation: Observation): unknown {
 // Entries come from the bound worker's own table. Shape checks keep a damaged
 // row from entering the run. CrawlData.parse validates the final report again.
 export function decode(value: unknown): Observation | undefined {
-  if (!value || typeof value !== 'object' || !('ok' in value) || !('path' in value)) return undefined
-  if (value.ok === false)
-    return 'reason' in value && typeof value.reason === 'string' ? (value as Observation) : undefined
+  if (!value || typeof value !== 'object' || !('ok' in value)) return undefined
+  if (value.ok === false) {
+    const refusal = Fetched.options[1].safeParse(value)
+    if (!refusal.success || refusal.data.reason === 'throttled') return undefined
+    const { reason, unreadable, redirectCause } = refusal.data
+    return { ok: false, reason, ...(unreadable && { unreadable }), redirectCause }
+  }
   if (
     value.ok !== true ||
+    !('path' in value) ||
     typeof value.path !== 'string' ||
     !('status' in value) ||
     !Number.isInteger(value.status) ||
@@ -104,14 +134,28 @@ export function decode(value: unknown): Observation | undefined {
     return undefined
   const signals = analysis.signals
   const alternates: unknown = 'alternates' in signals ? signals.alternates : null
-  if (alternates !== null && !Array.isArray(alternates)) return undefined
+  if (
+    alternates !== null &&
+    (!Array.isArray(alternates) ||
+      alternates.some(
+        (entry: unknown) =>
+          !Array.isArray(entry) || typeof entry[0] !== 'string' || typeof entry[1] !== 'string',
+      ))
+  )
+    return undefined
   return {
     ...entry,
     analysis: {
       ...(analysis as Analysis),
       signals: {
         ...(signals as PageSignals),
-        alternates: alternates ? new Map(alternates as [string, string][]) : null,
+        alternates: alternates
+          ? new Map(
+              (alternates as [string, string][]).map(
+                ([key, codes]) => [key, new Set(codes.split(' '))] as const,
+              ),
+            )
+          : null,
       },
     },
   }
@@ -121,6 +165,7 @@ export function decode(value: unknown): Observation | undefined {
 export function journalEntry(value: unknown): JournalEntry | undefined {
   if (!value || typeof value !== 'object' || !('v' in value) || typeof value.v !== 'number')
     return undefined
+  if ('throttle' in value && !ThrottleState.safeParse(value.throttle).success) return undefined
   if ('sitemap' in value)
     return value.sitemap && typeof value.sitemap === 'object' ? (value as JournalEntry) : undefined
   return 'path' in value &&

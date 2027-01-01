@@ -3,24 +3,17 @@ import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { ClosurePreview } from '@crawlfoundry/contracts/closure'
 import { canAdminister, type Organization } from '@crawlfoundry/contracts/organization'
-import {
-  Button,
-  ChoiceCard,
-  Dialog,
-  Field,
-  Icon,
-  Loading,
-  Notice,
-  type SymbolName,
-} from '@crawlfoundry/ui'
+import { ChoiceCard, Field, Icon, Loading, Notice, StepDialog, type SymbolName } from '@crawlfoundry/ui'
 import { errorLabel } from './api.ts'
 import { closureApi, day, period, useClosureChange, type Target, type Team } from './closure-api.ts'
 import { sameText } from './closure-rows.ts'
 import { useSessionPage } from './context.ts'
 import type { Label } from './messages.ts'
 import { euro } from './order-money.tsx'
+import { Paged } from './paged.tsx'
 
-// The frame of every dialog here: text, problem, and a foot that stays in view.
+// The frame of every dialog here. What has to be typed before something goes away is a
+// second step, so the window never gets higher than the screen.
 export function ClosureFrame({
   title,
   label,
@@ -31,6 +24,8 @@ export function ClosureFrame({
   close,
   submit,
   children,
+  reach,
+  typed,
 }: {
   title: string
   label: string
@@ -41,38 +36,60 @@ export function ClosureFrame({
   close: () => void
   submit: () => void
   children: ReactNode
+  // What the reader chooses before the effects are named.
+  reach?: ReactNode
+  typed?: ReactNode
 }) {
   const { t } = useSessionPage()
-  const dismiss = () => {
-    if (!busy) close()
-  }
+  const trouble = problem && <Notice alert tone="red" title={problem} />
   return (
-    <Dialog title={title} close={dismiss} closeLabel={t('close')}>
-      <form
-        className="stack closure-dialog"
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (!busy && !blocked) submit()
-        }}
-      >
-        {children}
-        {problem && <Notice alert tone="red" title={problem} />}
-        <footer className="closure-foot">
-          <Button variant="ghost" disabled={busy} onClick={dismiss}>
-            {t('cancel')}
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            className={danger ? 'closure-danger' : undefined}
-            icon={busy ? 'loading' : undefined}
-            disabled={busy || blocked}
-          >
-            {label}
-          </Button>
-        </footer>
-      </form>
-    </Dialog>
+    <StepDialog
+      title={title}
+      closeLabel={t('close')}
+      close={close}
+      busy={busy}
+      steps={[
+        ...(reach
+          ? [
+              {
+                id: 'reach',
+                label: t('arcStepReach'),
+                content: <div className="stack closure-dialog">{reach}</div>,
+              },
+            ]
+          : []),
+        {
+          id: 'effect',
+          label: t('arcStepEffect'),
+          content: (
+            <div className="stack closure-dialog">
+              {children}
+              {!typed && trouble}
+            </div>
+          ),
+        },
+        ...(typed
+          ? [
+              {
+                id: 'confirm',
+                label: t('arcStepConfirm'),
+                content: (
+                  <div className="stack closure-dialog">
+                    {typed}
+                    {trouble}
+                  </div>
+                ),
+              },
+            ]
+          : []),
+      ]}
+      finish={{
+        label,
+        ready: !blocked,
+        className: danger ? 'closure-danger' : undefined,
+        run: submit,
+      }}
+    />
   )
 }
 
@@ -81,14 +98,18 @@ export function Facts({ title, rows }: { title: string; rows: [string, string][]
   return (
     <section className="closure-list">
       <h3>{title}</h3>
-      <dl>
-        {rows.map(([name, value]) => (
-          <div key={name}>
-            <dt>{name}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-      </dl>
+      <Paged items={rows} most={8}>
+        {(shown) => (
+          <dl>
+            {shown.map(([name, value]) => (
+              <div key={name}>
+                <dt>{name}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </Paged>
     </section>
   )
 }
@@ -235,6 +256,13 @@ function Purse({ preview, removes }: { preview: ClosurePreview; removes: boolean
   )
 }
 
+// What the law or the operator keeps.
+const Kept = ({ title, text }: { title: string; text: string }) => (
+  <p className="sub">
+    <strong>{title}</strong> {text}
+  </p>
+)
+
 type DialogProps = { org: Organization; target: Target; close: () => void; after?: () => void }
 
 // Archiving and moving to the trash. Both show first what stops and what is lost.
@@ -285,6 +313,18 @@ export function ClosureDialog({
       },
     ).catch(() => undefined)
   }
+  const text = (
+    <p>
+      {removes
+        ? t(preview?.erases ? 'arcDeleteText' : 'arcDeleteKept', {
+            name,
+            date: day(now + period, locale),
+          })
+        : t(kind === 'organization' ? 'arcArchiveOrg' : sites ? 'arcArchiveSites' : 'arcArchiveClient', {
+            name,
+          })}
+    </p>
+  )
   return (
     <ClosureFrame
       title={t(removes ? 'arcDeleteAsk' : 'arcArchiveAsk', { name })}
@@ -295,64 +335,56 @@ export function ClosureDialog({
       problem={problem && t(problem)}
       close={close}
       submit={submit}
-    >
-      <p>
-        {removes
-          ? t(preview?.erases ? 'arcDeleteText' : 'arcDeleteKept', {
-              name,
-              date: day(now + period, locale),
-            })
-          : t(
-              kind === 'organization' ? 'arcArchiveOrg' : sites ? 'arcArchiveSites' : 'arcArchiveClient',
-              { name },
+      typed={
+        removes && (
+          <>
+            <Typed
+              text={t(kind === 'site' ? 'arcTypeDomain' : 'arcTypeName', { name })}
+              value={word}
+              change={setWord}
+            />
+            {kind === 'organization' && (
+              <Field
+                label={t('arcOwnPassword')}
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                change={setPassword}
+              />
             )}
-      </p>
+            {preview?.erases ? (
+              <Kept
+                title={t('arcStays')}
+                text={t(kind === 'organization' ? 'arcStaysOrg' : 'arcStaysText')}
+              />
+            ) : (
+              kind === 'organization' && <Kept title={t('arcInvoices')} text={t('arcInvoicesText')} />
+            )}
+          </>
+        )
+      }
+      reach={
+        choice && (
+          <>
+            {text}
+            <Reach target={target} sites={preview.sites} all={all} change={choose} removes={removes} />
+          </>
+        )
+      }
+    >
+      {!choice && text}
       {query.isError ? (
         <Notice alert tone="red" title={t(errorLabel(query.error))} />
       ) : !preview ? (
         <Loading label={t('loading')} />
       ) : (
         <>
-          {choice && (
-            <Reach target={target} sites={preview.sites} all={all} change={choose} removes={removes} />
-          )}
           {removes ? (
             <Lost preview={preview} target={target} sites={sites} />
           ) : (
             sites && <Stops preview={preview} />
           )}
           {sites && <Purse preview={preview} removes={removes} />}
-          {removes && (
-            <>
-              <Typed
-                text={t(kind === 'site' ? 'arcTypeDomain' : 'arcTypeName', { name })}
-                value={word}
-                change={setWord}
-              />
-              {kind === 'organization' && (
-                <Field
-                  label={t('arcOwnPassword')}
-                  type="password"
-                  autoComplete="current-password"
-                  value={password}
-                  change={setPassword}
-                />
-              )}
-              {preview.erases ? (
-                <details className="closure-more">
-                  <summary>{t('arcStays')}</summary>
-                  <p>{t(kind === 'organization' ? 'arcStaysOrg' : 'arcStaysText')}</p>
-                </details>
-              ) : (
-                kind === 'organization' && (
-                  <details className="closure-more">
-                    <summary>{t('arcInvoices')}</summary>
-                    <p>{t('arcInvoicesText')}</p>
-                  </details>
-                )
-              )}
-            </>
-          )}
         </>
       )}
     </ClosureFrame>

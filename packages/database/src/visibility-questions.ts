@@ -5,7 +5,7 @@ import { Revision } from '@crawlfoundry/contracts/access'
 import { Answer, DocumentId, Prompt } from '@crawlfoundry/contracts/documents'
 import {
   AnswerOrigin,
-  Exploration,
+  SharedExploration,
   Topic,
   VisibilityConsent,
   VisibilityProvider,
@@ -144,7 +144,7 @@ export async function withheld(
   return Withheld.parse(rows)
 }
 
-const Explorations = z.object({ total: n, items: z.array(Exploration) })
+const Explorations = z.object({ total: n, items: z.array(SharedExploration) })
 export async function explorations(tx: Tx, s: Scope, term: string, limit: number, offset: number) {
   const { rows } = await tx.execute(
     sql`SELECT data.explorations(${s.site},${term},${limit}::integer,${offset}::integer) AS value`,

@@ -75,6 +75,8 @@ export function DeviceSwitch({
 }
 
 export function KeywordTable({
+  filter,
+  choose,
   surface,
   place,
   rows,
@@ -87,6 +89,8 @@ export function KeywordTable({
   device,
   add,
 }: {
+  filter: RowFilter
+  choose: (filter: RowFilter) => void
   surface: LocalSurface
   place: LocalOverviewPlace
   rows: readonly LocalOverviewRow[]
@@ -104,7 +108,6 @@ export function KeywordTable({
   add: () => void
 }) {
   const { t, locale } = usePage()
-  const [filter, choose] = useState<RowFilter>('all')
   const [picked, pick] = useState<string[]>([])
   const { schedule } = place
   const square = squareGrid(schedule?.config.grid, place.points)

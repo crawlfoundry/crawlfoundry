@@ -12,7 +12,7 @@ import { discoveryJournal } from './maintenance-discovery.ts'
 import { installationOwner } from './maintenance-sites.ts'
 import { acceptBooks, connectBooks } from './maintenance-handoff.ts'
 import { welcomeJournal } from './maintenance-welcome.ts'
-import { blockingOperations, walletReservations } from './recovery-check.ts'
+import { blockingOperations, labOrders, studyOrders, walletReservations } from './recovery-check.ts'
 
 export async function user(db: Client, mail: string) {
   const result = await db.query<{ id: string }>('SELECT id FROM auth."user" WHERE email=$1 FOR UPDATE', [
@@ -90,7 +90,20 @@ async function orderJournal(db: Client, epoch: string) {
 }
 
 async function purchaseJournal(db: Client, epoch: string) {
-  const purchases = await orderJournal(db, epoch)
+  let purchases = await orderJournal(db, epoch)
+  if (
+    (
+      await db.query<{ installed: boolean }>(
+        "SELECT to_regclass('jobs.competitor_study') IS NOT NULL AS installed",
+      )
+    ).rows[0]?.installed
+  ) {
+    const { rows } = await db.query<{ value: string | null }>(`
+      SELECT encode(sha256(string_agg(sha256(convert_to(jsonb_build_array(id,organization_id,workspace_id,customer_id,
+       maximum_cents,created_at,settled_at,charged_cents,usd)::text,'UTF8')),''::bytea ORDER BY id)),'hex') AS value
+      FROM jobs.company_brief WHERE source='study'`)
+    if (rows[0]?.value) purchases = fingerprint(['study-orders/v1', epoch, purchases, rows[0].value])
+  }
   const checks = await checkJournal(db)
   const checked = checks ? fingerprint(['check-journal/v1', epoch, purchases, checks]) : purchases
   const volume = await localVolumeJournal(db)
@@ -291,7 +304,8 @@ export async function validateRecovery(
       AND NOT EXISTS (SELECT FROM auth.session)
       AND NOT EXISTS (SELECT FROM app.access_grant WHERE NOT revoked)
       AND NOT EXISTS (SELECT FROM app.membership WHERE active)
-      AND NOT EXISTS (${walletReservations})
+      AND NOT (${studyOrders}) AND NOT EXISTS (${walletReservations})
+      AND NOT EXISTS (${labOrders})
       AND NOT EXISTS (${blockingOperations})`,
     [id, cmd.organization ?? null],
   )
@@ -319,6 +333,12 @@ export async function validateRecovery(
 }
 export async function resume(db: Client, cmd: Extract<Command, { action: 'resume' }>) {
   const id = await validateRecovery(db, cmd)
+  await db.query(`DELETE FROM jobs.answer_lab WHERE state='preview';
+    UPDATE data.answer_lab SET state='stopped',reason='expired'
+      WHERE id IN (SELECT run_id FROM jobs.answer_lab WHERE order_id IS NULL AND state IN ('queued','running','waiting'));
+    UPDATE jobs.answer_lab SET state='stopped',stop=true,reason='expired',lease_until=NULL,generation=NULL
+      WHERE order_id IS NULL AND state IN ('queued','running','waiting');
+    UPDATE data.answer_lab_check SET dirty=true`)
   // Abandon free local jobs. Never retry a historical dispatch.
   await db.query(`DO $$
   DECLARE j jobs.operation; at_ms bigint:=floor(extract(epoch FROM clock_timestamp())*1000);

@@ -19,10 +19,10 @@ import { displayName, pauseEnd, when } from './agents-labels.ts'
 import { errorLabel } from './api.ts'
 import { managesSite } from './automation-api.ts'
 import { usePage } from './context.ts'
-import { CreateDataWork } from './create-work.tsx'
 import { ProblemReference, useCommand } from './evidence.tsx'
 import type { Label } from './messages.ts'
 import { SupplierLink } from './provider-link.tsx'
+import { TopUpButton } from './top-up.tsx'
 import { screenModule } from './screen-module.tsx'
 
 // The windows show this state themselves, so their code comes with the first click.
@@ -105,6 +105,7 @@ type Place = {
   task?: StateTask | undefined
   // What the surrounding view does itself, such as reading the price again.
   act?: StateActions | undefined
+  topUp?: { open: boolean; back: () => void }
   primary?: boolean | undefined
 }
 
@@ -135,6 +136,7 @@ export function useStateView(state: AgentState | undefined, place: Place = {}) {
   const seen = silent && (computer?.lastSeenAt ?? state.at)
   const facts = [
     text.hint && t(text.hint, words),
+    (state.reason === 'service_silent' || state.reason === 'service_never') && !may && t('awSoonThen'),
     seen && t('awLastSeen', { time: when(t, locale, seen) }) + '.',
   ]
   const who = may
@@ -225,6 +227,7 @@ function FixButton({
   task,
   act,
   primary,
+  topUp,
 }: Place & { fix: Fix; label: Label; agent: AgentRow | undefined }) {
   const { t, site, go, openSite } = usePage()
   const cache = useQueryClient()
@@ -232,7 +235,7 @@ function FixButton({
   const command = useCommand('fix-' + fix)
   const [open, setOpen] = useState(false)
   const org = { org: site.organizationId }
-  const center = (action: 'plan' | 'laeufe' | 'agenten' | 'einrichtung') => () =>
+  const center = (action: 'plan' | 'vorschlaege' | 'laeufe' | 'agenten' | 'einrichtung') => () =>
     openSite(site, '/action', { action })
   const toTeam = center('agenten')
   // Undefined opens a window right here (FixWindow).
@@ -259,11 +262,12 @@ function FixButton({
     connect: () => go('/betreiber', { s: 'connect' }),
     system: () => go('/betreiber', { s: 'system' }),
     runs: center('laeufe'),
+    work: center('vorschlaege'),
   }
   if (fix === 'credits' || fix === 'account')
     return <SupplierLink supplier="openrouter" need={fix} label={label} />
-  if (fix === 'work' && !act?.work) return <CreateDataWork />
   const run = act?.[fix] ?? steps[fix] ?? (() => setOpen(true))
+  if (fix === 'funds' && topUp) return <StartTopUp topUp={topUp} funds={run} />
   return (
     <>
       <span className="aw-fix">
@@ -295,5 +299,17 @@ function FixButton({
         </Suspense>
       )}
     </>
+  )
+}
+
+function StartTopUp({ topUp, funds }: { topUp: NonNullable<Place['topUp']>; funds: () => void }) {
+  const page = usePage()
+  const { org } = useHelper()
+  return (
+    org && (
+      <TopUpButton {...page} view={{ organization: org }} inPlace={topUp} variant="primary">
+        <Button onClick={funds}>{page.t('orgFunds')}</Button>
+      </TopUpButton>
+    )
   )
 }

@@ -8,6 +8,7 @@ import {
 } from '@crawlfoundry/contracts/automation'
 import { Badge, Button, Check, Field, Icon, Notice, Segments, Select, Table } from '@crawlfoundry/ui'
 import { RequestError, errorLabel } from './api.ts'
+import { LoadProblem } from './evidence.tsx'
 import {
   automationApi,
   managesSite,
@@ -169,20 +170,17 @@ export function AutomationCreateButton({
 }
 
 export function AutomationPlannedView({
-  organization,
   organizationId,
-  workspaceId,
+  siteFilter,
 }: {
-  organization?: boolean
-  organizationId?: OrganizationId
-  workspaceId?: WorkspaceId
+  organizationId: OrganizationId | undefined
+  siteFilter: WorkspaceId | 'mine' | undefined
 }) {
   const { data, locale, t, openSite } = usePage()
   const binned = useBinned()
   const qc = useQueryClient()
 
   const [displayMode, setDisplayMode] = useState<DisplayMode>('calendar')
-  const [siteFilter, setSiteFilter] = useState<WorkspaceId | ''>('')
   const [toolFilter, setToolFilter] = useState<AutomationToolKind | ''>('')
   const [stateFilter, setStateFilter] = useState<StateFilter>('')
   const [query, setQuery] = useState('')
@@ -198,14 +196,13 @@ export function AutomationPlannedView({
   const today = localIso(new Date())
 
   const calQuery = useAutomationCalendar({
-    ...(organization && organizationId ? { organizationId } : {}),
-    ...(workspaceId ? { workspaceId } : {}),
+    ...(organizationId ? { organizationId } : {}),
     ...(siteFilter ? { site: siteFilter } : {}),
     ...(toolFilter ? { tool: toolFilter } : {}),
     startDate,
   })
 
-  const cal = calQuery.data
+  const cal = calQuery.isError ? undefined : calQuery.data
   const allSchedules = useMemo(() => cal?.schedules ?? [], [cal])
 
   // Planned cost per schedule in the visible window, or on the selected day.
@@ -215,8 +212,10 @@ export function AutomationPlannedView({
       if (selectedDay ? day.date !== selectedDay : day.date < today) continue
       for (const item of day.items) {
         const entry = map.get(item.scheduleId) ?? { cents: 0, runs: 0 }
-        entry.cents += item.estimatedCostCents
-        entry.runs += 1
+        if (item.status !== 'paused') {
+          entry.cents += item.estimatedCostCents
+          entry.runs += 1
+        }
         map.set(item.scheduleId, entry)
       }
     }
@@ -239,15 +238,10 @@ export function AutomationPlannedView({
   }, [allSchedules, plannedCost, query, selectedDay, stateFilter])
 
   const selectableRows = tableSchedules.filter((s) => !s.isLegacy && !!s.automationSchedule)
-  const allChecked = selectableRows.length > 0 && selectableRows.every((s) => selectedIds.has(s.id))
+  // The count, price and action must cover the same visible rows.
+  const chosen = selectableRows.filter((s) => selectedIds.has(s.id))
+  const allChecked = chosen.length > 0 && chosen.length === selectableRows.length
 
-  const visibleSites = useMemo(
-    () =>
-      organization && organizationId
-        ? data.sites.filter((s) => s.organizationId === organizationId)
-        : data.sites,
-    [data.sites, organization, organizationId],
-  )
   const presentTools = useMemo(() => {
     const kinds = new Set(allSchedules.map((s) => s.toolKind))
     return AutomationToolKind.options.filter((k) => kinds.has(k))
@@ -258,11 +252,9 @@ export function AutomationPlannedView({
   const upcoming = cal?.days.filter((d) => d.date >= today) ?? []
   const windowRuns = upcoming.reduce((n, d) => n + d.runCount, 0)
   const windowCents = upcoming.reduce((n, d) => n + d.totalCostCents, 0)
-  const selectedDayData = selectedDay ? cal?.days.find((d) => d.date === selectedDay) : undefined
+  const listRuns = tableSchedules.reduce((sum, s) => sum + (plannedCost.get(s.id)?.runs ?? 0), 0)
   const listCents = tableSchedules.reduce((sum, s) => sum + (plannedCost.get(s.id)?.cents ?? 0), 0)
-  const selectedCents = tableSchedules
-    .filter((s) => selectedIds.has(s.id))
-    .reduce((sum, s) => sum + (plannedCost.get(s.id)?.cents ?? 0), 0)
+  const selectedCents = chosen.reduce((sum, s) => sum + (plannedCost.get(s.id)?.cents ?? 0), 0)
 
   async function refreshAll() {
     await qc.invalidateQueries({ queryKey: ['automation-calendar'] })
@@ -289,19 +281,16 @@ export function AutomationPlannedView({
 
   // Failed rows stay selected with their reason, so the bar can retry them.
   async function handleBulk(action: 'pause' | 'resume' | 'run_now' | 'delete') {
-    const ids = [...selectedIds]
+    const ids = chosen.map((s) => s.id)
     if (ids.length === 0) return
     if (action === 'delete' && !window.confirm(t('autoConfirmDelete'))) return
-    const chosen = allSchedules.filter((s) => selectedIds.has(s.id))
     setRowNotes({})
     setBulkNote(null)
     try {
-      const result = await automationApi.bulkOrg(
-        data.identity.session,
-        '',
-        organization && organizationId ? organizationId : undefined,
-        { action, ids },
-      )
+      const result = await automationApi.bulkOrg(data.identity.session, '', organizationId, {
+        action,
+        ids,
+      })
       await refreshAll()
       const notes: Record<string, { failed: boolean; text: string }> = {}
       for (const f of result.failed) {
@@ -565,6 +554,7 @@ export function AutomationPlannedView({
     )
   }
 
+  if (calQuery.isError) return <LoadProblem query={calQuery} />
   return (
     <div className="stack auto-planned">
       {notice && (
@@ -590,18 +580,6 @@ export function AutomationPlannedView({
               { value: 'website', label: t('autoViewByWebsite') },
             ]}
             change={setDisplayMode}
-          />
-          <Select<string>
-            label={t('autoFilterWebsite')}
-            value={siteFilter}
-            options={[
-              { value: '', label: t('autoAllWebsites') },
-              ...visibleSites.map((s) => ({ value: s.workspaceId, label: s.displayName ?? s.domain })),
-            ]}
-            change={(v) => {
-              setSiteFilter(v as WorkspaceId | '')
-              setSelectedIds(new Set())
-            }}
           />
           <Select<AutomationToolKind | ''>
             label={t('autoFilterTool')}
@@ -692,8 +670,8 @@ export function AutomationPlannedView({
           <span className="db-total sub">
             {selectedDay
               ? t('autoDayTotal', {
-                  count: selectedDayData?.runCount ?? 0,
-                  amount: euroCents(selectedDayData?.totalCostCents ?? 0, locale),
+                  count: listRuns,
+                  amount: euroCents(listCents, locale),
                 })
               : t('autoListTotal', {
                   count: tableSchedules.length,
@@ -704,7 +682,11 @@ export function AutomationPlannedView({
 
         {tableSchedules.length === 0 ? (
           <div className="auto-empty">
-            <Notice icon="clock" title={t('autoNoSchedules')} description={t('autoNoSchedulesDesc')} />
+            {allSchedules.length || toolFilter ? (
+              <Notice icon="clock" title={t('noHits')} />
+            ) : (
+              <Notice icon="clock" title={t('autoNoSchedules')} description={t('autoNoSchedulesDesc')} />
+            )}
           </div>
         ) : (
           <div className="auto-table-wrap is-flush">
@@ -826,13 +808,13 @@ export function AutomationPlannedView({
           </div>
         )}
 
-        {selectedIds.size > 0 && (
+        {chosen.length > 0 && (
           <div
             className="auto-bulk-bar"
             role="region"
-            aria-label={t('autoSelectedCount', { count: selectedIds.size })}
+            aria-label={t('autoSelectedCount', { count: chosen.length })}
           >
-            <strong>{t('autoSelectedCount', { count: selectedIds.size })}</strong>
+            <strong>{t('autoSelectedCount', { count: chosen.length })}</strong>
             <RowNote note={bulkNote} />
             <div className="actions">
               <Button
@@ -878,7 +860,7 @@ export function AutomationPlannedView({
             </div>
             <span className="db-total sub">
               {t('autoSelectedTotal', {
-                count: selectedIds.size,
+                count: chosen.length,
                 total: tableSchedules.length,
                 amount: euroCents(selectedCents, locale),
               })}

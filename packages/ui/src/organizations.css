@@ -62,6 +62,36 @@
   font-size: 12px;
   max-width: 135px;
 }
+/* The switch between websites. Every line is equally high, so all pages of the list are as
+   well, and the list takes what the search above and the two ways on below leave. */
+dialog:has(.site-picker) {
+  width: min(380px, calc(100vw - 24px));
+}
+dialog[open]:has(.site-picker),
+dialog:has(.site-picker) > .dialog-content,
+.site-picker,
+.site-options {
+  display: flex;
+  flex-direction: column;
+}
+dialog:has(.site-picker) > .dialog-content,
+.site-picker,
+.site-options,
+.site-options > .paged {
+  flex: 1 0 auto;
+}
+.site-picker {
+  gap: 8px;
+}
+.site-options .btn.row {
+  height: 42px;
+  min-height: 0;
+}
+.site-option .site-mark {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
 .site-option .truncate,
 .group-switch .truncate {
   flex: 1;
@@ -79,18 +109,33 @@
 }
 .group-switch .btn.row {
   flex: 1;
+  min-width: 0;
 }
-.group-sites {
-  padding-left: 16px;
+.gh-paged > .site-lead ~ .site-option {
+  width: calc(100% - 16px);
+  margin-inline-start: 16px;
 }
-.site-options {
-  overflow: auto;
-  max-height: 54dvh;
-  scrollbar-width: thin;
+.site-lead {
+  height: 30px;
 }
-.site-options .btn.row {
-  min-height: 41px;
-  margin-block: 1px;
+.site-lead.group-switch {
+  gap: 11px;
+  padding-inline-start: 12px;
+}
+.site-lead > .btn {
+  min-height: 28px;
+  padding-block: 0;
+}
+.site-options > div + .paged {
+  margin-block-start: 5px;
+  border-top: 1px solid var(--line);
+}
+/* The lines of the list are organizations and websites. Their number says nothing. */
+.site-options:has(.site-lead) .pager-range {
+  display: none;
+}
+.site-options .pager-pages {
+  margin-inline-start: auto;
 }
 /* Creating something ends the list of the switcher. */
 .site-picker-add {
@@ -100,23 +145,20 @@
 }
 .site-picker-add .btn.row {
   height: auto;
-  min-height: 50px;
-  padding-block: 7px;
+  min-height: 46px;
+  padding-block: 5px;
 }
 .site-picker-add small {
   display: block;
   font-size: 12px;
   white-space: normal;
 }
-dialog:has(.site-picker) {
-  width: min(380px, calc(100vw - 24px));
-}
 @media (min-width: 1024px) {
   dialog:has(.site-picker) {
     margin: auto 0 auto 240px;
     max-height: 92dvh;
   }
-  .collapsed dialog:has(.site-picker) {
+  :is(.collapsed, .tucked) dialog:has(.site-picker) {
     margin-left: 60px;
   }
   dialog:has(.site-picker)::backdrop {
@@ -139,6 +181,28 @@ dialog:has(.site-picker) {
   .session-shell .btn.brand {
     font-size: 0;
     min-height: 40px;
+  }
+  /* The arrow leads to the same place. Its room belongs to the title. */
+  .session-shell .top:has(.trail-back) > .btn.brand {
+    display: none;
+  }
+  .session-shell .top {
+    align-items: center;
+  }
+  .session-shell .trail {
+    flex: 1 0 108px;
+    padding: 0;
+  }
+  .session-shell .utilities {
+    flex-wrap: nowrap;
+    & > .select {
+      flex: 0 1 auto;
+      min-width: 72px;
+    }
+    & > .select > select {
+      width: 100%;
+      min-width: 0;
+    }
   }
   .org-history th:first-child {
     width: 34%;

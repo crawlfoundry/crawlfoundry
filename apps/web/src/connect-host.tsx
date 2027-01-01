@@ -13,6 +13,7 @@ import {
   type ConnectVisit,
 } from './connect-visit.ts'
 import { usePage } from './context.ts'
+import { focusTitle } from './page-path.ts'
 import { InSite } from './in-site.tsx'
 import type { AccessSetUp } from './instance-providers.tsx'
 import { screenModule } from './screen-module.tsx'
@@ -112,8 +113,7 @@ export function ConnectHost() {
       go(path, { ...rest, setup: undefined }, true)
     }
     requestAnimationFrame(() => {
-      if (done || document.activeElement === document.body)
-        document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
+      if (done || document.activeElement === document.body) focusTitle()
     })
   }
   const { service, site: wanted } = visit

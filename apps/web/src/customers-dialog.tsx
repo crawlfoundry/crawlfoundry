@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { canAdminister, OrganizationChange } from '@crawlfoundry/contracts/organization'
-import { Button, Dialog, Field, Notice, Select } from '@crawlfoundry/ui'
+import { Button, Dialog, Field, Notice, Select, StepDialog } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
 import { SiteDialog } from './new-site.tsx'
 import type { OrganizationPage } from './organization-context.ts'
-import { AssignmentReview } from './customers-access.tsx'
+import { AssignmentAccess, AssignmentEffects, PendingAssignmentJobs } from './customers-access.tsx'
 import { assignmentPaused, customerLabels, type Customer, type Website } from './customers-data.ts'
 
 type Edit =
@@ -133,38 +133,20 @@ function Editor({
       .catch(warn)
       .finally(() => working(false))
   }
-  function editorActions() {
-    return (
-      <>
-        {error !== undefined && (
-          <Notice
-            tone="red"
-            alert
-            title={t(
-              error instanceof RequestError && error.code === 'conflict'
-                ? assigning
-                  ? 'cuAssignmentConflict'
-                  : 'cuConflict'
-                : errorLabel(error),
-            )}
-          />
+  const failure = () =>
+    error !== undefined && (
+      <Notice
+        tone="red"
+        alert
+        title={t(
+          error instanceof RequestError && error.code === 'conflict'
+            ? assigning
+              ? 'cuAssignmentConflict'
+              : 'cuConflict'
+            : errorLabel(error),
         )}
-        <div className="actions end">
-          <Button onClick={cancel} disabled={busy}>
-            {t('cancel')}
-          </Button>
-          <Button
-            type="submit"
-            variant="primary"
-            icon={busy ? 'loading' : 'check'}
-            disabled={busy || !valid}
-          >
-            {rename ? t('save') : assigning && changed && !customerId ? t('cuRemove') : title}
-          </Button>
-        </div>
-      </>
+      />
     )
-  }
 
   function customerFields() {
     return (
@@ -239,20 +221,63 @@ function Editor({
             />
           )}
         </div>
-        {changed ? (
-          <AssignmentReview
-            page={page}
-            selected={selected}
-            next={customerId || null}
-            note={targetId === undefined ? undefined : t('cuReload')}
-          />
-        ) : selected && selected.customer ? (
+        {paused ? (
+          <PendingAssignmentJobs page={page} site={selected.site} />
+        ) : !changed && selected?.customer ? (
           <p className="sub">{t('cuNoChange')}</p>
         ) : null}
       </div>
     )
   }
 
+  // Whoever moves a website reads what ends and who may open it before the last button.
+  const assignmentSteps = (assignment: Extract<Edit, { action: 'assign' }>) => [
+    {
+      id: 'choice',
+      label: t('cuStepChoice'),
+      ready: valid,
+      content: assignmentFields(assignment),
+    },
+    {
+      id: 'effects',
+      label: t('cuStepEffects'),
+      content: changed && (
+        <AssignmentEffects
+          page={page}
+          selected={selected}
+          note={targetId === undefined ? undefined : t('cuReload')}
+        />
+      ),
+    },
+    {
+      id: 'access',
+      label: t('cuStepAccess'),
+      content: (
+        <>
+          {changed && !paused && (
+            <AssignmentAccess page={page} selected={selected} next={customerId || null} />
+          )}
+          {failure()}
+        </>
+      ),
+    },
+  ]
+  if (assigning)
+    return (
+      <StepDialog
+        title={title}
+        close={cancel}
+        closeLabel={t('close')}
+        busy={busy}
+        steps={assignmentSteps(edit)}
+        finish={{
+          label: changed && !customerId ? t('cuRemove') : title,
+          icon: busy ? 'loading' : 'check',
+          ready: valid,
+          run: send,
+        }}
+      />
+    )
   return (
     <Dialog title={title} close={cancel} closeLabel={t('close')}>
       <form
@@ -262,8 +287,21 @@ function Editor({
           send()
         }}
       >
-        {assigning ? assignmentFields(edit) : customerFields()}
-        {editorActions()}
+        {customerFields()}
+        {failure()}
+        <div className="actions end">
+          <Button onClick={cancel} disabled={busy}>
+            {t('cancel')}
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            icon={busy ? 'loading' : 'check'}
+            disabled={busy || !valid}
+          >
+            {rename ? t('save') : title}
+          </Button>
+        </div>
       </form>
     </Dialog>
   )

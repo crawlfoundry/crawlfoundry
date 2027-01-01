@@ -4,6 +4,9 @@ import type { RouteRequest } from './route-access-requests.ts'
 
 // Working on the tasks of a website, from the start to the published change.
 export const taskRequests = (x: RouteObjects): Record<string, RouteRequest> => ({
+  'POST site/suggestions/decision': {
+    body: { kind: 'reject', ref: x.suggestionRef, reason: 'later' },
+  },
   'POST site/tasks/:packageId/cloud-instruction': { body: { quote: true } },
   'POST site/tasks/:packageId/start': { body: { quote: true } },
   'POST site/tasks/:packageId/assignment': {

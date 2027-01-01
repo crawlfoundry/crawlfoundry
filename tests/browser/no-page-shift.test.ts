@@ -11,7 +11,7 @@ import { local } from '../../tools/local.ts'
 import { launch } from './browser.ts'
 import { serveBundle } from './bundle.ts'
 
-type Frame = { t: number; path: string; head: string; main: string; scrolls: boolean }
+type Frame = { t: number; path: string; title: string; head: string; main: string; scrolls: boolean }
 declare global {
   interface Window {
     pageShift: { frames: Frame[]; still: number; content: string }
@@ -65,11 +65,19 @@ await test('area and tab switches keep the main column and the page head in plac
         const b = element?.getBoundingClientRect()
         return b?.width ? [b.x, b.y, b.width].map(Math.round).join(',') : ''
       }
+      // Where the title starts and the line it stands on, with and without places before it.
+      const title = () => {
+        const [trail, h1] = ['.top .trail', '.top .trail h1'].map((name) =>
+          document.querySelector(name)?.getBoundingClientRect(),
+        )
+        return trail && h1?.width ? [trail.x, (h1.top + h1.bottom) / 2].map(Math.round).join(',') : ''
+      }
       const tick = (t: number) => {
         const root = document.documentElement
         const frame = {
           t,
           path: location.pathname,
+          title: title(),
           head: box(document.querySelector('main .page-bar')),
           main: box(document.querySelector('main')),
           scrolls: root.scrollHeight > root.clientHeight,
@@ -129,8 +137,12 @@ await test('area and tab switches keep the main column and the page head in plac
       assert.deepEqual(new Set(frames.map((f) => f.scrolls)), new Set([true, false]), size)
       assert.equal(new Set(frames.map((f) => f.main)).size, 1, size)
       assert.equal(new Set(frames.filter((f) => f.head).map((f) => f.head)).size, 1, size)
-      // The head stands in every frame, while code and data arrive alike.
-      const headless = frames.filter((f) => !f.head).map((f) => f.path)
+      // The title and the row below it stand in every frame, while code and data arrive alike.
+      // The settings have no tools and so no row.
+      assert.equal(new Set(frames.map((f) => f.title)).size, 1, size)
+      const headless = frames
+        .filter((f) => !f.title || (!f.head && !f.path.includes('/settings')))
+        .map((f) => f.path)
       assert.deepEqual([...new Set(headless)], [], size + ' frames without the page head')
     }
     await tour()

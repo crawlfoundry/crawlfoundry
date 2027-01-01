@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { WorkspaceId } from './access.ts'
-import { largeHtmlBytes, Rule, ruleLevel, Severity } from './audit-rules.ts'
+import { largeHtmlBytes, Rule, ruleLevel, Severity, slowResponseMs } from './audit-rules.ts'
 import { median } from './domain-field.ts'
 import { LinkCheckReason } from './link-checks.ts'
 import { rateVital } from './vitals.ts'
@@ -54,10 +54,16 @@ export type Rating = z.infer<typeof Rating>
 // An error of the audit is poor, everything else it finds is medium. Structured data is a chance
 // and no duty, so a page without it is not judged.
 export function rateMeasure(facts: ComparedFacts, measure: ComparedMeasure): Rating | null {
+  // The audit needs two slow answers for a finding. Here the one shown value is judged on its scale.
+  if (measure === 'response') {
+    if (facts.ms === null) return null
+    if (facts.ms > slowResponseMs.error) return 'poor'
+    return facts.ms > slowResponseMs.warning ? 'medium' : 'good'
+  }
   const broken = facts.rules.filter((rule) => (measureRules[measure] as readonly Rule[]).includes(rule))
   if (broken.length) return broken.some((rule) => ruleLevel(rule) === 'error') ? 'poor' : 'medium'
   if (measure === 'files' || (measure === 'structured' && !facts.structured)) return null
-  return measure === 'response' && facts.ms === null ? null : 'good'
+  return 'good'
 }
 export const filesOf = ({ scripts, styles, images }: ComparedFacts) => scripts + styles + images
 // The value of one page: milliseconds, bytes or a number. Null: nothing was measured.

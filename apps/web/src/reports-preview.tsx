@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 
-function Turn({ page, pages, go }: { page: number; pages: number; go: (page: number) => void }) {
+export function Turn({ page, pages, go }: { page: number; pages: number; go: (page: number) => void }) {
   const { t } = usePage()
   if (pages < 2) return null
   return (

@@ -9,6 +9,7 @@ import {
 import { digest } from '../digest.ts'
 
 export const contexts = {
+  origin: 'connect-mail-origin/v1',
   call: 'connect-link/v1',
   reply: 'connect-link-reply/v1',
   pair: 'connect-link-pair/v1',

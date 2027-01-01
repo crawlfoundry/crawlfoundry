@@ -11,22 +11,54 @@
 .rc-entry {
   overflow-wrap: anywhere;
 }
-.rc-entry + .rc-entry,
-.rc-history {
+.rc-entry + .rc-entry {
   border-top: 1px solid var(--line);
 }
-.rc-history {
-  padding-top: var(--pad);
+/* The rows keep their height while the next ones load. */
+.rc-entries[data-full] {
+  display: grid;
+  grid-template-rows: repeat(3, minmax(104px, auto));
 }
-.rc-entry .feature-row {
-  flex-wrap: wrap;
+.rc-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 10px;
 }
-.rc-history summary {
-  cursor: pointer;
-  padding-block: 6px;
+.rc-entry-text,
+.rc-entry-side {
+  display: grid;
+  gap: 2px;
 }
-.rc-history .ko-summary {
-  margin-bottom: var(--gap);
+.rc-entry-side {
+  flex: none;
+  justify-items: end;
+}
+.rc-entry-side > span {
+  display: flex;
+  gap: 8px;
+}
+@media (max-width: 560px) {
+  .rc-entry {
+    display: grid;
+    align-content: center;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    padding-block: 4px;
+  }
+  .rc-entry-side {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+}
+.rc-dates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 4px 20px;
+  margin: 8px 0 0;
+  padding-inline-start: 24px;
 }
 @media (max-width: 350px) {
   .rc-inputs {

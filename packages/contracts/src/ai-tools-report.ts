@@ -5,23 +5,67 @@ import {
   type BrandAnswers,
   type BrandJudgement,
   type LiveAnswer,
+  type QuestionFinding,
   type StoredAnswer,
 } from './ai-tools.ts'
 import { belongsTo } from './market-snapshots.ts'
+import { visibleAnswer } from './documents.ts'
+import { beforeCut, firstName, type BrandSpelling } from './visibility.ts'
 
 const plain = (value: string) => value.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim()
-const word = /[\p{L}\p{N}\p{M}]/u
 
 // Where a name first stands as a whole word, or -1. Addresses do not count: a
 // linked page is a source, not a mention.
-export function firstMention(text: string, name: string) {
-  const needle = plain(name)
-  if (!needle) return -1
-  const hay = plain(text.replace(/https?:\/\/[^\s)\]]+/gu, ' '))
-  for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + 1))
-    if (!word.test(hay[at - 1] ?? '') && !word.test(hay[at + needle.length] ?? '')) return at
-  return -1
+export function firstMention(text: string, name: string | Parameters<typeof firstName>[1]) {
+  return firstName(text, typeof name === 'string' ? { names: [name] } : name) ?? -1
 }
+
+export function questionCitation(row: StoredAnswer, domain: string) {
+  return row.sources.length ? row.sources.some((source) => belongsTo(source.domain, domain)) : null
+}
+
+type Watched = {
+  own: BrandSpelling
+  rivals: { domain: string; names: string[] }[] | null
+}
+export function questionFinding(row: StoredAnswer, domain: string, watched?: Watched): QuestionFinding {
+  const unknown = { brandStatus: 'unknown', mentioned: null, competitors: null } as const
+  if (!visibleAnswer(row.answer)) return { ...unknown, brandReason: 'no_answer' }
+  if (!watched) return { ...unknown, brandReason: 'no_site' }
+  // A cut inside a word cannot prove its final boundary.
+  const text = row.answerTruncated ? beforeCut(row.answer) : row.answer
+  const hits = watched.rivals?.filter((rival) => firstMention(text, rival) >= 0)
+  const competitors =
+    row.answerTruncated && !hits?.length ? null : (hits?.map(({ domain }) => domain) ?? null)
+  if (!watched.own.names.length) return { ...unknown, competitors, brandReason: 'no_brand' }
+  const mentioned = firstMention(text, watched.own) >= 0
+  if (!mentioned && row.answerTruncated) return { ...unknown, competitors, brandReason: 'short_answer' }
+  const cited = questionCitation(row, domain)
+  if (mentioned && cited === null)
+    return { ...unknown, competitors, mentioned, brandReason: 'no_sources' }
+  return {
+    mentioned,
+    competitors,
+    brandReason: null,
+    brandStatus: !mentioned ? 'not_mentioned' : cited ? 'with_link' : 'without_link',
+  }
+}
+
+export type CheckedQuestion = StoredAnswer & QuestionFinding
+export type QuestionFilter = {
+  brandStatus?: QuestionFinding['brandStatus'] | undefined
+  competitor?: string | undefined
+}
+export function matchesQuestion(row: QuestionFinding, { brandStatus, competitor }: QuestionFilter) {
+  return (
+    (!brandStatus || row.brandStatus === brandStatus) &&
+    (!competitor || !!row.competitors?.includes(competitor))
+  )
+}
+
+export const searches = (row: StoredAnswer) => (row.engine === 'google' ? row.volume : null)
+export const requests = (row: StoredAnswer) =>
+  row.engine === 'chatgpt' ? (row.aiRequests?.estimate ?? row.volume) : null
 
 // The websites of one answer in the order in which the answer lists them.
 export function citedSites(answer: Pick<StoredAnswer, 'sources'>) {
@@ -34,21 +78,21 @@ export type MapSite = {
   // One entry per question: 0 = not cited, otherwise the place among the sources.
   places: number[]
   cited: number
-  // Share of the known AI search volume. Null when no volume is known.
+  // Share of known Google searches.
   reach: number | null
   average: number | null
 }
 
 // Which websites feed the answers to a topic, and where the checked one is missing.
-export function sourceMap(rows: StoredAnswer[], domain: string) {
+export function sourceMap<T extends StoredAnswer>(rows: T[], domain: string) {
   // Answers without any listed source say nothing about websites.
   const questions = rows
     .filter((row) => row.sources.length)
-    .sort((a, b) => (b.volume ?? -1) - (a.volume ?? -1) || a.question.localeCompare(b.question))
-  // A question can appear on both platforms. Keep its highest known volume once.
+    .sort((a, b) => (searches(b) ?? -1) - (searches(a) ?? -1) || a.question.localeCompare(b.question))
+  // A question can be cited on either platform. Only Google supplies its search volume.
   const volumes = new Map<string, number>()
-  for (const { question, volume } of questions)
-    if (volume !== null && !volumes.has(question)) volumes.set(question, volume)
+  for (const { question, volume, engine } of questions)
+    if (engine === 'google' && volume !== null && !volumes.has(question)) volumes.set(question, volume)
   const demand = [...volumes.values()].reduce((sum, volume) => sum + volume, 0)
   const sites = new Map<string, MapSite>()
   const site = (name: string) => {
@@ -94,7 +138,9 @@ export function sourceMap(rows: StoredAnswer[], domain: string) {
   const pages = new Map<string, number>()
   for (const row of questions)
     for (const url of new Set(
-      row.sources.filter((source) => belongsTo(source.domain, domain)).map((source) => source.url),
+      row.sources.flatMap((source) =>
+        source.url && belongsTo(source.domain, domain) ? [source.url] : [],
+      ),
     ))
       pages.set(url, (pages.get(url) ?? 0) + 1)
   return {

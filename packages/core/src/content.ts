@@ -48,7 +48,7 @@ import {
   type Tx,
 } from '@crawlfoundry/database'
 import { z } from 'zod'
-import { Fault } from './access.ts'
+import { digest, Fault } from './access.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 
 // The inventory of the own website for people and agents. The assessment is the one the
@@ -56,6 +56,9 @@ import { moduleCommand, moduleQuery } from './modules.ts'
 // pages, queries and anchors come from outside and stay data.
 
 export type Page = ReadPage & {
+  readingKey?: string | undefined
+  ignoredCare?: string[] | undefined
+  blockedCare?: string[] | undefined
   ordinal: number
   url: string
   outgoing: number
@@ -78,7 +81,15 @@ export type Inventory = {
 
 // A part that belongs to another area may be closed for this website, this person or this
 // connection. The rest still answers.
-const areaOf = { googleSearch: 'search_console', keywords: 'keywords', knowledge: 'knowledge' } as const
+const areaOf = {
+  agents: 'actions',
+  content: 'content',
+  googleSearch: 'search_console',
+  keywords: 'keywords',
+  knowledge: 'knowledge',
+  reports: 'reports',
+  visibility: 'ai_visibility',
+} as const
 export async function optional<T>(
   tx: Tx,
   s: Scope,
@@ -105,12 +116,35 @@ type SearchData =
 async function searchData(tx: Tx, s: Scope): Promise<SearchData> {
   const read = await optional(tx, s, 'googleSearch', (part) => sources.status(part, s, 'googleSearch'))
   if (!read) return { reason: 'no_right' }
-  const source = read.value
+  return searchSnapshot(read.value)
+}
+
+export function searchSnapshot(source: Awaited<ReturnType<typeof sources.status>>): SearchData {
   if (source?.provider !== 'gsc') return { reason: 'not_connected' }
   const { snapshot, fetchedAt, createdAt, restored, failure } = source
   if (snapshot?.kind !== 'search' || restored || !fetchedAt || fetchedAt < createdAt)
     return { reason: 'not_measured' }
   return { report: snapshot, fetchedAt, stale: !!failure || fetchedAt < Date.now() - freshMs }
+}
+
+export function inventoryPages(
+  rows: content.AuditedPage[],
+  metrics: Awaited<ReturnType<typeof auditInsights.linkMetrics>> | null,
+  home: string,
+) {
+  const graph = new Map(
+    metrics && metrics.state === 'stored'
+      ? metrics.rows.map(([ordinal, depth, linking]) => [ordinal, { depth, sources: linking }])
+      : [],
+  )
+  return rows.map(({ host, path, facts, ...row }): Page => ({
+    ...row,
+    path: host ? `//${host}${path}` : path,
+    url: (host ? 'https://' + host : home) + path,
+    facts,
+    description: facts?.description ?? null,
+    graph: graph.get(row.ordinal) ?? null,
+  }))
 }
 
 export async function inventory(tx: Tx, s: Scope): Promise<Inventory> {
@@ -119,14 +153,14 @@ export async function inventory(tx: Tx, s: Scope): Promise<Inventory> {
   const summary = run?.summary
   if (!summary) missing.push({ part: 'audit', reason: 'not_measured' })
   else if (!run.available) missing.push({ part: 'pages', reason: 'expired' })
-  const rows = run?.available ? await content.pages(tx, s, run.summary.auditId) : []
-  const metrics =
-    rows.length && run && (await auditInsights.linkMetrics(tx, s, run.summary.auditId, null))
-  const graph = new Map(
-    metrics && metrics.state === 'stored'
-      ? metrics.rows.map(([ordinal, depth, linking]) => [ordinal, { depth, sources: linking }])
-      : [],
-  )
+  const { rows, metrics } = await content.asRead(tx, async (part) => {
+    const rows = run?.available ? await content.pages(part, s, run.summary.auditId) : []
+    return {
+      rows,
+      metrics:
+        rows.length && run && (await auditInsights.linkMetrics(part, s, run.summary.auditId, null)),
+    }
+  })
   const linked = run?.retention === 'full'
   if (rows.length && !linked) missing.push({ part: 'links', reason: 'expired' })
   // Example pages have no visitors.
@@ -137,14 +171,7 @@ export async function inventory(tx: Tx, s: Scope): Promise<Inventory> {
   const stale = 'report' in found && found.stale
   const origin = (await evidence.origin(tx, s)).origin
   const home = origin ?? 'https://' + s.domain
-  const pages = rows.map(({ host, path, facts, ...row }): Page => ({
-    ...row,
-    path: host ? `//${host}${path}` : path,
-    url: (host ? 'https://' + host : home) + path,
-    facts,
-    description: facts?.description ?? null,
-    graph: graph.get(row.ordinal) ?? null,
-  }))
+  const pages = inventoryPages(rows, metrics || undefined, home)
   return {
     basis: {
       workspaceId: s.site,
@@ -205,6 +232,7 @@ const reasons: Record<Exclude<Advice['reason'], Rule>, CareReason> = {
   ctSplit: 'long_paragraphs',
   ctHeadings: 'no_subheadings',
   ctIsolated: 'no_internal_links',
+  ctSeason: 'seasonal',
   ctNoChanges: 'nothing_found',
 }
 const isHint = (reason: Advice['reason']): reason is keyof typeof reasons => reason in reasons
@@ -237,18 +265,37 @@ export async function decided(tx: Tx, s: Scope, kind: 'page' | 'link'): Promise<
   return new Map(rows.map((row) => [row.source + ' ' + row.target, row]))
 }
 // The decision about a page while it counts.
+export const activeDecision = (until: string | null) => !until || until >= today()
 function decisionOn(page: Page, decisions: Decisions) {
   const decision = decisions.get(page.path + ' ')
-  return decision && (!decision.until || decision.until >= today()) ? decision : undefined
+  return decision && activeDecision(decision.until) ? decision : undefined
 }
 export const isLeft = (page: Page, decisions: Decisions) =>
   decisionOn(page, decisions)?.decision === 'leave'
-export function describe(site: Inventory, page: Page, decisions: Decisions): ContentPage {
+export const contentKey = (reading: string | undefined, rule: string) =>
+  digest(JSON.stringify(['content', 1, reading, rule]))
+
+export const blockedImprovement = (page: Page) =>
+  page.blockedCare?.some((action) => ['improve', 'recover', 'earnLinks'].includes(action)) ?? false
+
+export function describe(
+  site: Pick<Inventory, 'search'>,
+  page: Page,
+  decisions: Decisions,
+  includeIgnored = false,
+): ContentPage {
   const search = site.search.values(page.path)
   const advice = recommendation(page, search)
   const reason = isHint(advice.reason) ? reasons[advice.reason] : advice.reason
   const { row, previous } = search
   const decision = decisionOn(page, decisions)
+  const blocked = page.blockedCare ?? []
+  const ignored =
+    blocked.includes(reason) ||
+    (advice.action === 'ctRedirect' && blocked.includes('redirect')) ||
+    (['lower_position', 'fewer_clicks', 'shared_queries'].includes(reason) &&
+      blockedImprovement(page)) ||
+    (!includeIgnored && page.ignoredCare?.includes(contentKey(page.readingKey, reason)))
   const facts = page.facts
   const canonical = facts?.technical?.canonical
   return {
@@ -284,7 +331,7 @@ export function describe(site: Inventory, page: Page, decisions: Decisions): Con
       action: actions[advice.action],
       reason,
       also: lost(search).filter((name) => name !== reason),
-      urgency: urgency(advice, search),
+      urgency: ignored ? null : urgency(advice, search),
     },
     decision: decision
       ? {
@@ -354,13 +401,17 @@ export function contentPages(
   })
 }
 
+export function needsCare({ care, decision }: Pick<ContentPage, 'care' | 'decision'>) {
+  return care.urgency !== null && !decision
+}
+
 // The care work of the whole website in a few figures.
 export function contentState(db: Database, actor: Principal, workspace: WorkspaceId) {
   return moduleQuery('content', db, actor, workspace, ContentState, async (tx, s) => {
     const site = await inventory(tx, s)
     const decisions = await decided(tx, s, 'page')
     const rows = site.pages.map((page) => describe(site, page, decisions))
-    const waiting = rows.filter(({ care, decision }) => care.urgency !== null && !decision)
+    const waiting = rows.filter(needsCare)
     return {
       ...site.basis,
       care: waiting.length,

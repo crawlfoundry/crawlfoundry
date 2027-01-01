@@ -106,16 +106,15 @@ export function PaymentGuide({
     }
   }
   return (
-    <>
-      <Guide
-        name={title}
-        steps={(changing) => steps(changing, () => setStopping('retire'))}
-        end={end}
-        overview={overview}
-        sheet={sheet}
-        turn={turn}
-        close={close}
-      />
+    <Guide
+      name={title}
+      steps={(changing) => steps(changing, () => setStopping('retire'))}
+      end={end}
+      overview={overview}
+      sheet={sheet}
+      turn={turn}
+      close={close}
+    >
       {stopping && account && (
         <Stop
           name={title}
@@ -129,7 +128,7 @@ export function PaymentGuide({
           close={() => setStopping(undefined)}
         />
       )}
-    </>
+    </Guide>
   )
 }
 

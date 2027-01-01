@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { Cents, OperationId, OrganizationId, Revision, WorkspaceId } from './access.ts'
+import { AuditJobInput } from './audit.ts'
 import { OrderId, QuoteLine, RankDepth } from './keyword-orders.ts'
 import { Market } from './keyword-filters.ts'
 import { promptLimit, runProviderLimit, VisibilityConsent, VisibilityProvider } from './visibility.ts'
@@ -46,6 +47,8 @@ export type WeekdayNumber = z.infer<typeof WeekdayNumber>
 
 export const IsoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
 export type IsoDate = z.infer<typeof IsoDate>
+// A day somebody names has to exist. 31 February would fail in the database or quietly move on.
+export const RealDate = IsoDate.refine((day) => z.iso.date().safeParse(day).success)
 
 export const TimeOfDay = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
 export type TimeOfDay = z.infer<typeof TimeOfDay>
@@ -80,6 +83,9 @@ const rhythm = z.strictObject({
 // Only what differs from a stored rhythm or from the usual one.
 export const RhythmChange = rhythm.partial()
 export type RhythmChange = z.infer<typeof RhythmChange>
+// The same as somebody sends it. Reading stays open for days stored before this check.
+const givenDays = { startDate: RealDate, endDate: RealDate.nullable() }
+export const GivenRhythmChange = rhythm.extend(givenDays).partial()
 export const ScheduleRhythm = rhythm.refine((value) => {
   if (value.endDate && value.endDate < value.startDate) return false
   if (value.frequency === 'weekly' && value.weekdays !== undefined && value.weekdays.length === 0)
@@ -87,6 +93,10 @@ export const ScheduleRhythm = rhythm.refine((value) => {
   return true
 })
 export type ScheduleRhythm = z.infer<typeof ScheduleRhythm>
+const GivenRhythm = ScheduleRhythm.refine(
+  ({ startDate, endDate }) =>
+    RealDate.safeParse(startDate).success && givenDays.endDate.safeParse(endDate ?? null).success,
+)
 
 export const ScheduleState = z.enum(['active', 'paused'])
 export type ScheduleState = z.infer<typeof ScheduleState>
@@ -109,6 +119,25 @@ export const AuditScopeConfig = z.strictObject({
   urls: z.array(z.string().trim().min(1).max(500)).max(200).optional(),
 })
 export type AuditScopeConfig = z.infer<typeof AuditScopeConfig>
+
+// Keep old schedules readable. Only an executable choice can be priced or admitted.
+export function scheduledCrawl(config: AuditScopeConfig) {
+  const { mode, maxPages: pageLimit, include, exclude, urls, render, sitemap } = config
+  if (mode === 'render' || mode === 'sample' || render) return null
+  const discover = mode === 'standard' && pageLimit > 1
+  if (sitemap !== undefined && sitemap !== (discover || mode === 'sitemap')) return null
+  const input = AuditJobInput.safeParse({
+    mode: 'http',
+    pageLimit,
+    ...(discover && { sitemap: true }),
+    ...(mode !== 'standard' && { crawl: mode }),
+    ...(urls && { urls }),
+    ...((include || exclude) && { scope: { ...(include && { include }), ...(exclude && { exclude }) } }),
+    ...(render === false && { rendering: 'off' }),
+    ...(config.assets !== false && { assets: true }),
+  })
+  return input.success ? input.data : null
+}
 
 export const TrackingScopeConfig = z.strictObject({
   kind: z.literal('tracking'),
@@ -175,7 +204,8 @@ export const ScheduleScope = z.discriminatedUnion('kind', [
   VisibilityScopeConfig,
   IndexScopeConfig,
   WatchScopeConfig,
-  GenericToolScopeConfig,
+  GenericToolScopeConfig.extend({ kind: z.enum(['market', 'competitors', 'reports']) }),
+  GenericToolScopeConfig.extend({ kind: z.literal('links'), lostLinks: z.boolean().optional() }),
 ])
 export type ScheduleScope = z.infer<typeof ScheduleScope>
 
@@ -197,6 +227,7 @@ export const NotificationThreshold = z.strictObject({
     'top10_lost',
     'target_changed',
     'links_lost',
+    'links_gained',
     'index_dropped',
     'mentions_drop',
     'voice_drop',
@@ -221,7 +252,7 @@ export const thresholdMetrics: Partial<Record<AutomationToolKind, readonly Measu
   audit: ['errors_min', 'score_drop'],
   tracking: ['rank_drop', 'top10_lost', 'target_changed', 'visibility_drop'],
   visibility: ['mentions_drop', 'voice_drop', 'citations_lost'],
-  links: ['links_lost'],
+  links: ['links_lost', 'links_gained'],
   index: ['index_dropped'],
   watch: [
     'clicks_drop',
@@ -359,7 +390,7 @@ export const CreateScheduleInput = z
     toolKind: NewScheduleTool,
     name: z.string().trim().min(1).max(120),
     scope: ScheduleScope,
-    rhythm: ScheduleRhythm,
+    rhythm: GivenRhythm,
     state: ScheduleState.optional(),
     capPerRunCents: Cents.nullable().optional(),
     capPerMonthCents: Cents.nullable().optional(),
@@ -380,7 +411,7 @@ export const UpdateScheduleInput = z
     version: Revision.optional(),
     name: z.string().trim().min(1).max(120).optional(),
     scope: ScheduleScope.optional(),
-    rhythm: ScheduleRhythm.optional(),
+    rhythm: GivenRhythm.optional(),
     state: ScheduleState.optional(),
     capPerRunCents: Cents.nullable().optional(),
     capPerMonthCents: Cents.nullable().optional(),

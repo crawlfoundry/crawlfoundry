@@ -2,11 +2,28 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout } from 'node:timers/promises'
-import { agentServer } from '../agent.ts'
+import { dashboard, ordersPage } from '@crawlfoundry/core'
+import { Work } from '@crawlfoundry/contracts/runs'
+import { agentServer, toQuery } from '../agent.ts'
 import { prepare } from '../capabilities/sites.ts'
 import { setup } from '../setup.ts'
 
 type Rows = { items: Record<string, unknown>[] }
+
+await test('a program can give its unnamed client a first name', async () => {
+  await using t = await setup()
+  const { customerA, customerB, org } = t.fixture
+  await t.admin.query('UPDATE app.customer SET name=NULL WHERE id=$1', [customerA])
+  await using server = await agentServer(t)
+  const api = await server.connect('api')
+  const rename = (id: string) =>
+    server.rest(api, 'PATCH', `/api/v1/organizations/${org}/customers/${id}`, { client: 'Garten REST' })
+  for (const id of [customerA, 'own'])
+    assert.deepEqual((await rename(id)).body.data, { id: customerA, name: 'Garten REST' })
+  assert.equal((await rename(customerB)).status, 404)
+  const { rows } = await t.admin.query('SELECT name FROM app.customer WHERE id=$1', [customerA])
+  assert.deepEqual(rows, [{ name: 'Garten REST' }])
+})
 
 await test('a program maintains its own client and reads what is new', async (suite) => {
   await using t = await setup()
@@ -18,6 +35,11 @@ await test('a program maintains its own client and reads what is new', async (su
   const save = (args: object, program = me) => server.call(program, 'sites_save', args)
 
   await suite.test('a new website belongs to the client but not yet to the connection', async () => {
+    const invalid = await save({ action: 'create', domain: 'localhost' })
+    assert.partialDeepStrictEqual(invalid.body, {
+      error: 'invalid_request',
+      fields: [{ path: 'domain', issue: 'invalid_domain' }],
+    })
     const domain = 'neu.example'
     const made = await save({ action: 'create', domain })
     assert.partialDeepStrictEqual(made.body, { data: { domain, connected: false } })
@@ -38,8 +60,69 @@ await test('a program maintains its own client and reads what is new', async (su
       'SELECT domain FROM app.workspace WHERE id=$1',
       [b],
     )
-    assert.equal((await save({ action: 'create', domain: others[0]?.domain })).body.error, 'conflict')
+    assert.partialDeepStrictEqual((await save({ action: 'create', domain: others[0]?.domain })).body, {
+      error: 'conflict',
+      reason: 'domain_unavailable',
+      retry: 'no',
+    })
     assert.equal((await save({ action: 'create', domain }, eyes)).status, 403)
+  })
+
+  await suite.test('one area outside its allowed period leaves other figures available', async () => {
+    const reply = await server.call(me, 'sites_figures', {
+      areas: ['actions', 'audit'],
+      from: '2021-01-01',
+      to: '2024-01-01',
+    })
+    assert.equal(reply.status, 200)
+    assert.partialDeepStrictEqual(reply.body.data, {
+      items: [
+        {
+          workspaceId: a,
+          areas: [{ area: 'actions', figures: [], missing: 'unavailable' }, { area: 'audit' }],
+        },
+      ],
+    })
+    const [item] = (reply.body.data as { items: { areas: { missing?: string }[] }[] }).items
+    assert.notEqual(item?.areas[1]?.missing, 'unavailable')
+  })
+
+  await suite.test('REST and MCP share ready reports and respect area rights', async () => {
+    const input = { areas: ['reports'] }
+    const api = await server.connect('api')
+    const path = '/api/v1/organizations/' + org + '/sites/figures' + toQuery(input)
+    const rest = await server.rest(api, 'GET', path)
+    const rpc = await server.call(me, 'sites_figures', input)
+    assert.equal(rest.status, 200)
+    assert.equal(rpc.status, 200)
+    assert.deepEqual(rest.body.data, rpc.body.data)
+    assert.partialDeepStrictEqual(rpc.body.data, {
+      items: [
+        { workspaceId: a, areas: [{ area: 'reports', figures: [{ name: 'ready_reports', value: 0 }] }] },
+      ],
+    })
+    const denied = await server.call(eyes, 'sites_figures', input)
+    assert.partialDeepStrictEqual(denied.body.data, {
+      items: [{ workspaceId: a, areas: [{ area: 'reports', figures: [], missing: 'no_right' }] }],
+    })
+  })
+
+  await suite.test('figures explain missing rights without leaking values', async () => {
+    const compared = await server.call(eyes, 'sites_figures', { areas: ['actions', 'audit'] })
+    assert.deepEqual(compared.body.data, {
+      items: [
+        {
+          workspaceId: a,
+          domain: 'garten.example',
+          areas: ['actions', 'audit'].map((area) => ({
+            area,
+            figures: [],
+            asOf: null,
+            missing: 'no_right',
+          })),
+        },
+      ],
+    })
   })
 
   await suite.test('names change for the own website and client only', async () => {
@@ -62,6 +145,40 @@ await test('a program maintains its own client and reads what is new', async (su
     assert.deepEqual(rows.map(({ action }) => action).slice(-2), ['addSite', 'renameCustomer'])
   })
 
+  await suite.test('website defaults require write access and both current revisions', async () => {
+    const card = await server.call(eyes, 'sites_card', { site: a })
+    const { revision } = card.body.data as { revision: number }
+    const tracking = { revision: 0, device: 'mobile', place: null, depth: 20, excludeTerms: ['Probe'] }
+    const request = { action: 'update', website: a, revision, market: 'GB', language: 'en', tracking }
+    assert.equal((await save(request, eyes)).status, 403)
+    assert.equal((await save({ ...request, website: t.fixture.c })).status, 404)
+    const changed = await save(request)
+    assert.partialDeepStrictEqual(changed.body.data, {
+      revision: revision + 1,
+      market: 'GB',
+      language: 'en',
+      tracking: { ...tracking, revision: 1 },
+    })
+    const api = await server.connect('api')
+    const path = '/api/v1/sites/' + a
+    const stale = await server.rest(api, 'PATCH', path, { market: 'AT', revision })
+    assert.equal(stale.body.error, 'conflict')
+    const conflict = await save({ ...request, revision: revision + 1, market: 'DE' })
+    assert.equal(conflict.body.error, 'conflict')
+    const after = await server.rest(api, 'GET', path)
+    assert.partialDeepStrictEqual(after.body.data, {
+      market: 'GB',
+      language: 'en',
+      tracking: { ...tracking, revision: 1 },
+    })
+    const fresh = await server.rest(api, 'PATCH', path, { market: 'AT', revision: revision + 1 })
+    assert.partialDeepStrictEqual(fresh.body.data, {
+      market: 'AT',
+      language: 'en',
+      revision: revision + 2,
+    })
+  })
+
   await suite.test('messages hide measured values and are marked only with the right', async () => {
     const list = (args: object = {}, program = me) =>
       server.call(program, 'updates_list', { view: 'notifications', ...args })
@@ -76,6 +193,30 @@ await test('a program maintains its own client and reads what is new', async (su
     )
     assert.equal((await list({ markRead: true }, eyes)).status, 403)
     assert.partialDeepStrictEqual((await list({ markRead: true })).body.data, { unread: 0 })
+    assert.deepEqual((await list({ unread: true })).body.data, { items: [], unread: 0 })
+
+    // These messages do not fit in one default tool answer.
+    await t.admin.query(
+      `INSERT INTO app.automation_notification(workspace_id,organization_id,schedule_id,recipient_user_id,event,title,message,created_at)
+       SELECT workspace_id,organization_id,schedule_id,recipient_user_id,event,title,repeat('x',1900),created_at+n
+       FROM app.automation_notification CROSS JOIN generate_series(1,5) n
+       WHERE workspace_id=$1 AND organization_id=$2 AND recipient_user_id=$3 AND event='finished'`,
+      [a, org, owner.subject],
+    )
+    const consume = { markRead: true, unread: true }
+    const first = await list(consume)
+    const shown = (first.body.data as Rows).items
+    assert.ok(shown.length > 0 && shown.length < 5)
+    const remaining = await list({ unread: true, limit: 5 })
+    const pending = (remaining.body.data as Rows).items
+    assert.equal(pending.length, 5 - shown.length)
+    const { next } = first.body.page as { next: string }
+    assert.ok(next)
+    const rest = await list({ ...consume, cursor: next, limit: 5 })
+    assert.deepEqual(
+      (rest.body.data as Rows).items,
+      pending.map((row) => ({ ...row, read: true })),
+    )
     assert.deepEqual((await list({ unread: true })).body.data, { items: [], unread: 0 })
   })
 
@@ -102,7 +243,33 @@ await test('a program maintains its own client and reads what is new', async (su
     const first = await news(me)
     const { mark } = first.body.data as { mark: string }
     await server.call(me, 'actions_save', { action: 'create', goal: 'Titel kürzen', rationale: 'Weil.' })
-    await server.call(me, 'actions_work', { action: 'claim' })
+    const claimed = await server.call(me, 'actions_work', { action: 'claim' })
+    const { run } = (claimed.body.data as { claim: { run: string } }).claim
+    const api = await server.connect('api', { rights: { actions: ['read'] } })
+    const check = async (state: string) => {
+      const { view } = await dashboard(t.app, owner)
+      assert.ok(view)
+      const page = await ordersPage(t.app, owner, { view, workspaceId: a, kind: 'agent' })
+      assert.equal(page.ownAgents, undefined)
+      const row = page.rows.find((item) => item.operationId === run)
+      assert.ok(row?.kind === 'agent')
+      assert.equal(row.state, state)
+      assert.equal(row.detail.agentId, null)
+      assert.equal(row.agent?.id, me.connection.id)
+      const { agentId, channel, ...legacy } = row.detail
+      assert.equal(channel, 'work')
+      assert.equal(agentId, null)
+      Work.parse({ kind: row.kind, detail: legacy })
+      const rest = await server.rest(api, 'GET', '/api/v1/sites/' + a + '/runs/' + run)
+      const mcp = await server.call(me, 'runs_get', { view: 'one', runId: run })
+      for (const reply of [rest, mcp]) {
+        assert.partialDeepStrictEqual(reply.body.data, { id: run, kind: 'agent', state })
+        assert.ok(!Object.hasOwn(reply.body.data as object, 'agentId'))
+      }
+      assert.ok(row.detail.taskId)
+      return row.detail.taskId
+    }
+    const taskId = await check('running')
     // Entries appear once their transaction is five seconds old.
     await setTimeout(5_100)
     const next = await news(me, { since: mark, kinds: ['task'] })
@@ -119,5 +286,11 @@ await test('a program maintains its own client and reads what is new', async (su
       missing: [{ fields: ['items.task'], reason: 'no_right' }],
     })
     assert.equal((await news(me, { website: b })).status, 404)
+    const release = await server.call(me, 'actions_work', { action: 'release', taskId })
+    assert.partialDeepStrictEqual(release.body.data, { status: 'released' })
+    await check('cancelled')
+    await setTimeout(5_100)
+    const ended = await news(me, { since: mark, kinds: ['run'] })
+    assert.ok((ended.body.data as Rows).items.some((item) => item.id === run && item.run === 'agent'))
   })
 })

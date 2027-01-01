@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { reasonEnum } from './errors.ts'
 import { WorkspaceId } from './access.ts'
+import { windowDays, yearLimit } from './period-data.ts'
 import { WebsiteDomain } from './settings.ts'
 
 const label = z
@@ -183,10 +184,22 @@ export const SearchRowPivot = z.strictObject({
   value: searchKey,
 })
 export type SearchRowPivot = z.infer<typeof SearchRowPivot>
+export const RowComparison = z.enum(['previous', 'year'])
+export function validComparison(query: {
+  span?: number | undefined
+  period?: Window | undefined
+  compare?: z.infer<typeof RowComparison> | undefined
+}) {
+  return (
+    query.compare !== 'year' ||
+    ((query.span ?? 30) <= yearLimit && (!query.period || windowDays(query.period) <= yearLimit))
+  )
+}
 export const SearchRowQuery = z
   .strictObject({
     dimension: SearchRowDimension,
     span: SearchRowSpan.optional(),
+    compare: RowComparison.optional(),
     period: Window.optional(),
     periodKey: z
       .string()
@@ -202,6 +215,8 @@ export const SearchRowQuery = z
     page: z.int().min(1).max(5000).optional(),
     pageSize: z.int().min(1).max(1000).optional(),
   })
+  .refine(validComparison, { path: ['compare'] })
+  .refine((value) => value.compare !== 'year' || !value.beside, { path: ['beside'] })
   .refine((value) => !value.pivot || value.dimension === 'queryPage')
   // Bing names no pairs of a query and its page.
   .refine((value) => !value.beside || value.dimension !== 'queryPage')
@@ -258,6 +273,8 @@ export const SearchRowPage = z.strictObject({
   unfilteredTotal: count,
   counts: SearchRowBandCounts,
   hasComparison: z.boolean(),
+  comparisonReason: z.literal('no_comparison').optional(),
+  availableFrom: Day.nullable().optional(),
   hasOverlap: z.boolean(),
   limited: z.boolean(),
   unavailable: z.boolean(),
@@ -272,10 +289,13 @@ export const SearchRowPage = z.strictObject({
   items: z.array(SearchRowItem).max(1000),
 })
 export type SearchRowPage = z.infer<typeof SearchRowPage>
-export const SearchRowSyncRequest = z.strictObject({
-  source: z.uuid().optional(),
-  span: SearchRowSpan.optional(),
-})
+export const SearchRowSyncRequest = z
+  .strictObject({
+    source: z.uuid().optional(),
+    span: SearchRowSpan.optional(),
+    compare: RowComparison.optional(),
+  })
+  .refine(validComparison, { path: ['compare'] })
 export type SearchRowSyncRequest = z.infer<typeof SearchRowSyncRequest>
 export const SearchRowSyncCounts = z.strictObject({
   query: count,
@@ -306,6 +326,8 @@ export const SearchRowSyncResult = z.discriminatedUnion('ok', [
     span: SearchRowSpan,
     period: Window,
     previousPeriod: Window.nullable(),
+    comparisonReason: z.literal('no_comparison').optional(),
+    availableFrom: Day.nullable().optional(),
     counts: SearchRowSyncCounts,
     limited: z.array(SearchRowDimension).max(3),
     unavailable: z.array(z.union([SearchRowDimension, z.literal('previous')])).max(4),

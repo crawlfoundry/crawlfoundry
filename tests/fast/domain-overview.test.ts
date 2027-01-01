@@ -1,3 +1,4 @@
+import { logRange, logTicks } from '../../apps/web/src/log-axis.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Comparison, ComparisonRow } from '@crawlfoundry/contracts/keywords'
@@ -378,4 +379,21 @@ await test('only active external backlinks to the exact page count, partial cove
     searchHighlights(search, linkProfile({ ...snapshot, partial: false })).pages.map((row) => row.links),
     [0, 1],
   )
+})
+
+await test('log charts have finite ticks for empty, negative, equal and mixed values', () => {
+  for (const values of [[], [0], [-4, -1, 0]]) {
+    assert.deepEqual(logRange(values), [1, 10])
+    assert.deepEqual(logTicks(...logRange(values)), [1, 2, 5, 10])
+  }
+  assert.deepEqual(logTicks(0, 1), [])
+  assert.deepEqual(logTicks(1, Infinity), [])
+  for (const values of [
+    [5, 5],
+    [-2, 0, 5, 10],
+  ]) {
+    const [low, high] = logRange(values)
+    assert.ok(0 < low && low < 5 && high > 5)
+    assert.ok(logTicks(low, high).includes(5))
+  }
 })

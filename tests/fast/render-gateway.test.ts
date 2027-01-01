@@ -35,6 +35,31 @@ const denied = { ok: false, reason: 'denied' }
 
 // In-memory response only. No listener, DNS resolution or outbound connection.
 
+await test('unreadable robots never authorizes a request', async () => {
+  for (const policy of [
+    message('text/plain', '', { 'content-encoding': ['unknown'] }),
+    message('text/plain', '', { location: ['/robots.txt'] }, 301),
+    message('text/plain', ' '.repeat(524289)),
+    message('text/plain', Buffer.from([0xff])),
+  ]) {
+    const paths: string[] = []
+    const { fetchPage } = publicHttpsGateway(profile, network, {
+      isolated,
+      resolve: () => Promise.resolve([ip]),
+      send(url) {
+        paths.push(url.pathname)
+        return readResponse(policy, true)
+      },
+    })
+    assert.deepEqual(await fetchPage(job, AbortSignal.timeout(3000), allow), {
+      ok: false,
+      reason: 'robots',
+      unreadable: true,
+    })
+    assert.deepEqual(paths, ['/robots.txt'])
+  }
+})
+
 await test('scripts require a public approval, a clean script path and a current permit before DNS', async () => {
   const never = () => assert.fail('Unexpected contact')
   const { fetchPage } = publicHttpsGateway(profile, network, { isolated, resolve: never, send: never })
@@ -172,7 +197,7 @@ await test('script redirects, wrong media, invalid UTF-8 and oversized responses
   })
 })
 
-await test('HTML forwards every enforcing CSP and only global robots restrictions, with no automatic script fetch', async (t) => {
+await test('HTML forwards every enforcing CSP and scoped robots restrictions, with no automatic script fetch', async (t) => {
   let now = Date.now()
   t.mock.method(Date, 'now', () => now)
   const html = '<script src="/assets/page.mjs"></script>'
@@ -214,12 +239,21 @@ await test('HTML forwards every enforcing CSP and only global robots restriction
     redirects: 0,
     html,
     csp,
-    robots: { noindex: false, nofollow: true },
+    robots: { noindex: false, nofollow: true, googlebot: { noindex: true, nofollow: true } },
   })
   assert.deepEqual(calls, ['/robots.txt', '/'])
-  for (const field of ['googlebot: none', 'bingbot: noindex, nofollow', 'all']) {
+  for (const field of ['googlebot: noindex', 'googlebot: none', 'bingbot: noindex, nofollow', 'all']) {
     const reply = await readResponse(message('text/html', html, { 'x-robots-tag': [field] }), false)
-    assert.deepEqual(reply, { status: 200, body: html })
+    const robots =
+      field === 'all'
+        ? undefined
+        : {
+            noindex: false,
+            nofollow: false,
+            [field.split(':')[0]!]: { noindex: true, nofollow: field !== 'googlebot: noindex' },
+          }
+    // A ban on indexing also counts as a ban on use by an AI.
+    assert.deepEqual(reply, { status: 200, body: html, ...(robots && { robots, reserved: true }) })
   }
   for (const field of ['none', '*: noindex, nofollow', 'NOINDEX NOFOLLOW']) {
     const reply = await readResponse(message('text/html', html, { 'x-robots-tag': [field] }), false)

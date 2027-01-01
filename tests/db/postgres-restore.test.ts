@@ -4,11 +4,14 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { Client } from 'pg'
-import { policy } from '@crawlfoundry/core'
+import { exportService, exportSources, policy } from '@crawlfoundry/core'
+import { openDatabase } from '@crawlfoundry/database'
 import { restore } from '@crawlfoundry/database/migrate'
+import { seed } from '@crawlfoundry/database/testing'
 import { Upstream } from '../../deploy/manifest.ts'
 import { disposablePostgres } from '../../tools/postgres.ts'
 import { testDatabase } from '../../tools/test-database.ts'
+import { answeredReport } from '../capabilities/reports.ts'
 import { checkFunctionAccess, migrationStartData } from './migration-catalog.ts'
 
 const bin = process.env.CF_TEST_PG_BIN
@@ -19,6 +22,14 @@ const skip = !bin && !docker && 'Set CF_TEST_PG_BIN to run pg_dump and pg_restor
 // role can actually do, including on objects created after the restore.
 async function privileges(client: Client) {
   await checkFunctionAccess(client)
+  const exposed = await client.query(`
+    SELECT rolname FROM pg_roles CROSS JOIN pg_class c
+    WHERE c.oid IN ('app.report_answer'::regclass,'data.answer_lab'::regclass,'data.answer_lab_text'::regclass,
+      'data.answer_lab_check'::regclass,'jobs.answer_lab'::regclass,'jobs.answer_lab_part'::regclass) AND rolname IN ('cf_app','cf_worker','cf_agent','cf_auth')
+      AND (NOT c.relrowsecurity OR NOT c.relforcerowsecurity
+        OR has_any_column_privilege(rolname,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')
+        OR has_table_privilege(rolname,c.oid,'DELETE,TRUNCATE,TRIGGER,MAINTAIN'))`)
+  assert.deepEqual(exposed.rows, [])
   await client.query('BEGIN')
   try {
     await client.query(`
@@ -66,7 +77,58 @@ async function privileges(client: Client) {
   }
 }
 
-await test('pg_restore preserves data and grants across clusters', { skip }, async () => {
+async function reportBackup(db: Awaited<ReturnType<typeof testDatabase>>, admin: Client) {
+  const { urls, epoch } = db
+  const fixture = await seed(urls.migrate, epoch)
+  const app = await openDatabase({ url: urls.app, role: 'app', epoch, policy })
+  try {
+    const { id, question } = await answeredReport({ admin, app, fixture })
+    const files = exportService(app, exportSources(app)).organization
+    const file = await files.create(fixture.owner, fixture.org, { kind: 'reports.list', format: 'json' })
+    return { id, question, file: file.id, person: fixture.reader.subject }
+  } finally {
+    await app.close()
+  }
+}
+
+async function replayDeletion(
+  db: Client,
+  { id, question, file, person }: Awaited<ReturnType<typeof reportBackup>>,
+) {
+  const answers = () =>
+    db.query('SELECT question FROM app.report_answer WHERE document_id=$1 ORDER BY slot', [id])
+  assert.deepEqual((await answers()).rows, [{ question: null }, { question }])
+  assert.equal((await db.query('SELECT FROM app.report_release WHERE document_id=$1', [id])).rowCount, 0)
+  const parts = () =>
+    db.query<{ content: Buffer }>('SELECT content FROM app.export_part WHERE file_id=$1 ORDER BY n', [
+      file,
+    ])
+  assert.ok(
+    Buffer.concat((await parts()).rows.map((part) => part.content))
+      .toString()
+      .includes(question),
+  )
+  const replay = await db.query(
+    "SELECT app.repeat_erasures(ARRAY[encode(sha256(convert_to('person:'||$1::text,'UTF8')),'hex')]) AS n",
+    [person],
+  )
+  assert.deepEqual(replay.rows, [{ n: 1 }])
+  const erased = await db.query(
+    "SELECT app.erase_step(id,500)->>'state' AS state FROM app.closure WHERE kind='person' AND target=$1",
+    [person],
+  )
+  assert.deepEqual(erased.rows, [{ state: 'erased' }])
+  assert.equal((await answers()).rowCount, 0)
+  assert.equal((await parts()).rowCount, 0)
+  assert.equal(
+    (await db.query('SELECT FROM app.export_file WHERE id=$1 AND expires_at<=app.slug_now()', [file]))
+      .rowCount,
+    1,
+  )
+  assert.equal((await db.query('SELECT FROM data.document WHERE id=$1', [id])).rowCount, 1)
+}
+
+await test('pg_restore preserves data and grants across clusters', { skip }, async (suite) => {
   const { postgres } = Upstream.parse(JSON.parse(await readFile('deploy/templates/images.json', 'utf8')))
   assert.ok(postgres)
   const image = postgres.image + '@' + postgres.manifest
@@ -141,6 +203,7 @@ await test('pg_restore preserves data and grants across clusters', { skip }, asy
   const from = await cluster(source, await testDatabase(source))
   const to = await cluster(target, await target.create())
   assert.notEqual(from.url.port, to.url.port)
+  const report = await reportBackup(from.db, from.client)
   await from.client.query(await readFile('deploy/agent-role.sql', 'utf8'))
   const dump = archive(from.url)
   assert.equal(dump.subarray(0, 5).toString(), 'PGDMP')
@@ -169,6 +232,12 @@ await test('pg_restore preserves data and grants across clusters', { skip }, asy
   assert.deepEqual((await to.client.query('SELECT epoch,paused FROM app.installation')).rows, [
     { epoch, paused: true },
   ])
+  await suite.test(
+    'replaying an account deletion removes restored replies and export bytes',
+    async () => {
+      await replayDeletion(await connect(new URL(to.db.urls.migrate)), report)
+    },
+  )
 
   // Tracking is a separate archive. Its old runtime grants must not travel.
   await from.events.query(`

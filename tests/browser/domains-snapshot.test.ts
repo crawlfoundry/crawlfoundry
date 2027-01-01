@@ -4,6 +4,7 @@ import { DomainSnapshot } from '@crawlfoundry/contracts/documents'
 import { rivalLimit } from '@crawlfoundry/contracts/keywords'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 await test('a domain import keeps comparable dates, ad coverage, traffic, brand gaps and ranking links across views', async () => {
   await using p = await product()
@@ -149,7 +150,7 @@ await test('a domain import keeps comparable dates, ad coverage, traffic, brand 
   await main.getByRole('combobox', { name: 'Suchabsicht', exact: true }).selectOption('informational')
   await visible('Organisch · 1 von 1 Keywords geprüft')
   await main.getByRole('button', { name: 'Domain-Übersicht', exact: true }).click()
-  await main.getByRole('heading', { name: 'Domain-Übersicht', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Domain-Übersicht', exact: true }).waitFor()
   assert.equal(context().get('marketDoc'), id)
   // The overview reads the domain profile. Back leads to the pinned snapshot.
   await page.goBack()
@@ -185,7 +186,7 @@ await test('a domain import keeps comparable dates, ad coverage, traffic, brand 
     await main.getByRole('table', { name: 'Domains im Direktvergleich' }).getByRole('row').count(),
     rivalLimit + 2,
   )
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await visible('Market data for shop.example')
   await click('Paid results')
   await visible('Paid results · 2 of 4 keywords checked')

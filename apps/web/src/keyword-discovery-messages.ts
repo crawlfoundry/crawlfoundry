@@ -1,6 +1,83 @@
 // Keyword research (keyword discovery). Market data stays neutral here, the
 // provider is named only in the operator's setup.
 export const keywordDiscoveryMessages = {
+  kdFoundBy: ['Gefunden von {sources}', 'Found by {sources}'],
+  kdBoth: ['Beide', 'Both'],
+  kdPart: ['Quelle {number}', 'Source {number}'],
+  kdSourceRunningTerms: ['{count} schon in Arbeit', '{count} already in progress'],
+  kdFreeTerms: ['{count} kostenlos vorhanden', '{count} already available for free'],
+  kdTariff: ['Tarif {number}', 'Rate {number}'],
+  kdTotalMaximum: ['Zusammen höchstens {price}', 'At most {price} in total'],
+  kdFirstPlaced: [
+    'Der erste Auftrag gilt. Prüfe den zweiten unter „Käufe“.',
+    'The first order stands. Check the second under Purchases.',
+  ],
+  kdPairFull: [
+    'Für beide reicht der Platz nicht. Wähle eine Quelle.',
+    'There is not enough room for both. Choose one source.',
+  ],
+  kdSharedSearches: ['Von mehreren KI-Modellen gesucht', 'Searched by multiple AI models'],
+  kdSharedBy: ['{count} Modelle', '{count} models'],
+  kdUntracked: ['Noch nicht beobachtet', 'Not tracked yet'],
+  kdUntrackedEmpty: [
+    'Keine offenen Suchanfragen auf Platz 4 bis 20',
+    'No untracked queries in positions 4 to 20',
+  ],
+  kdGoogleQuestions: ['Google-Fragen', 'Google questions'],
+  kdGoogleText: [
+    'Bis zu 100 Fragen je Suchbegriff, nach Suchen sortiert',
+    'Up to 100 questions per term, ordered by searches',
+  ],
+  kdGoogleLine: ['Bis zu {count} Google-Fragen', 'Up to {count} Google questions'],
+  kdEmptyCost: [
+    'Auch ohne Treffer zahlst du bis zu {price}.',
+    'Even with no results, you pay up to {price}.',
+  ],
+  kdEmptyFree: ['Ohne Treffer zahlst du nichts.', 'No results, no charge.'],
+  kdBroader: ['Kaum Suchen. Probiere einen allgemeineren Begriff.', 'Few searches. Try a broader term.'],
+  kdLong: [
+    'Für Zahlen sind {count} Begriffe zu lang. Kürze sie auf 80 Zeichen und 10 Wörter.',
+    '{count} terms are too long for metrics. Shorten them to 80 characters and 10 words.',
+  ],
+  kdOver: [
+    '{count} weitere Begriffe passen nicht in diesen Kauf.',
+    '{count} more terms exceed the purchase limit.',
+  ],
+  kdNoEligible: ['Für diese Auswahl gibt es nichts zu kaufen.', 'Nothing to buy for this selection.'],
+  invalidCharacter: ['Entferne das ungültige Zeichen.', 'Remove the invalid character.'],
+  kdSeedSize: [
+    'Nutze 2 bis 80 Zeichen pro Begriff. Fragen dürfen bis zu 180 Zeichen haben.',
+    'Use 2 to 80 characters per term. Questions can have up to 180.',
+  ],
+  kdSeedWords: [
+    'Nutze höchstens 10 Wörter pro Begriff oder 30 pro Frage.',
+    'Use up to 10 words per term or 30 per question.',
+  ],
+  kdReject: ['Ausgelassen', 'Left out'],
+  kdRejectEmpty: ['Kein lesbarer Text', 'No readable text'],
+  kdRejectNumeric: ['Nur Zahlen', 'Numbers only'],
+  kdRejectUrl: ['Adresse', 'Address'],
+  kdRejectSecret: ['Mögliche Zugangsdaten', 'Possible credentials'],
+  kdRejectLength: ['Zu kurz oder zu lang', 'Too short or too long'],
+  kdRejectWords: ['Zu viele Wörter', 'Too many words'],
+  kdRejectRun: ['Recherche voll', 'Research full'],
+  kdRejectUnrelated: ['Ohne Bezug zum Thema', 'Unrelated to the topic'],
+  kdRejectStatement: ['Keine Frage', 'Not a question'],
+  kdFilterText: [
+    'Gib für jeden Suchfilter mindestens einen Buchstaben oder eine Zahl ein.',
+    'Use at least one letter or number in each search filter.',
+  ],
+  kdSeedCount: [
+    'Teile deine Suche auf. Pro Recherche sind höchstens {limit} Begriffe möglich.',
+    'Split your search into groups of up to {limit} terms.',
+  ],
+  kdSeedLength: [
+    '{count, plural, one {Eine Eingabe ist} other {# Eingaben sind}} länger als 180 Zeichen. Kürze sie vor der Suche.',
+    '{count, plural, one {Shorten one entry} other {Shorten # entries}} to 180 characters before searching.',
+  ],
+  kdGroupUnknown: ['Noch ohne Zahlen', 'No figures yet'],
+  kdGroupLow: ['Kaum gesucht', 'Few searches'],
+  kdGroupUnrelated: ['Passt vermutlich nicht', 'Probably unrelated'],
   kdTabQuestions: ['Fragen', 'Questions'],
   kdEarlier: ['Frühere Recherchen', 'Earlier research'],
   kdEarlierCount: [
@@ -42,6 +119,7 @@ export const keywordDiscoveryMessages = {
     'Suchvolumen, Schwierigkeit, CPC und Trend, Aktuelles kostet nichts',
     'Search volume, difficulty, CPC and trend, current metrics are free',
   ],
+  kdFigures: ['Werte', 'Figures'],
   kdRelated: ['Verwandte', 'Related'],
   kdRelatedText: [
     'Je Suchbegriff, ähnliche Suchen und Ideen',
@@ -55,13 +133,25 @@ export const keywordDiscoveryMessages = {
   kdAi: ['KI-Suchanfragen', 'AI searches'],
   kdAiShort: ['KI-Suchen', 'AI searches'],
   kdAiText: [
-    'Welche Suchen KI-Modelle zu deinem Thema stellen',
-    'Which searches AI models run for your topic',
+    'Welche Suchen die KI ausführt oder zu deinem Thema vorschlägt',
+    'Searches AI runs or suggests for your topic',
   ],
   kdAiOff: ['Nicht verfügbar', 'Unavailable'],
   kdAiOffText: [
-    'Diese Installation bietet dafür derzeit keine KI-Modelle',
-    'This installation currently offers no AI models for this',
+    'Der KI-Zugang fehlt. Bitte den Betreiber, OpenRouter einzurichten.',
+    'AI access is missing. Ask the operator to set up OpenRouter.',
+  ],
+  kdAiConnectOff: [
+    'Connect bietet dir noch keine KI-Suchanfragen an. Lass den Zugang und die Version prüfen.',
+    'Connect does not offer AI searches here yet. Ask the operator to check access and the version.',
+  ],
+  kdAiCloudOff: [
+    'KI-Suchanfragen sind gerade gesperrt. Bitte den Support, den Zugang zu prüfen.',
+    'AI searches are unavailable. Ask support to check access.',
+  ],
+  kdAiPayer: [
+    'Connect zahlt aus dem Guthaben von {payer}. Verfügbar sind {amount}.',
+    'Connect uses the balance of {payer}. {amount} is available.',
   ],
   kdPriceLater: ['Preis nach der Suche', 'Price after the search'],
   kdPerDomain: ['Preis je Domain', 'Price per domain'],
@@ -106,6 +196,7 @@ export const keywordDiscoveryMessages = {
   kdSrcRelated: ['Verwandte', 'Related'],
   kdSrcCompetitor: ['Wettbewerber', 'Competitor'],
   kdSrcFanout: ['KI-Suche beobachtet', 'AI search observed'],
+  kdSrcAiAnswers: ['KI-Antworten', 'AI answers'],
   kdSrcFanoutStated: ['Vom KI-Modell genannt', 'Named by an AI model'],
   kdFilters: ['Filter', 'Filters'],
   kdContains: ['enthält', 'contains'],
@@ -154,14 +245,13 @@ export const keywordDiscoveryMessages = {
   kdCopy: ['Kopieren', 'Copy'],
   kdRunCollecting: ['läuft', 'running'],
   kdRunSpent: ['Ausgegeben', 'Spent'],
-  kdBoughtKind: ['Gekauft: {kind}', 'Bought: {kind}'],
   kdPurchaseMetrics: ['Kennzahlen', 'Metrics'],
   kdSelectedShort: ['{count} ausgewählt', '{count} selected'],
   kdSelectAllShort: ['Alle {count}', 'All {count}'],
   kdBarMetrics: ['Kennzahlen', 'Metrics'],
   kdBarRelated: ['Verwandte', 'Related'],
   kdBarAi: ['KI-Suchen', 'AI searches'],
-  kdBarTrack: ['Tracken', 'Track'],
+  kdBarTrack: ['Beobachten', 'Track'],
   kdBarList: ['Liste', 'List'],
   kdMoreActions: ['Weitere Aktionen', 'More actions'],
   kdAiSelected: ['KI-Suchen dazu', 'AI searches for these'],
@@ -170,11 +260,20 @@ export const keywordDiscoveryMessages = {
   kdPurchaseNumber: ['Kauf {n}', 'Purchase {n}'],
   kdShowNew: ['Neue Keywords zeigen', 'Show new keywords'],
   kdShowOrderResults: ['Ergebnisse dieses Kaufs zeigen', 'Show results of this purchase'],
+  kdExportOmitted: [
+    '{count, plural, one {Ein Keyword fehlt, weil du es nicht exportieren darfst.} other {# Keywords fehlen, weil du sie nicht exportieren darfst.}}',
+    '{count, plural, one {One keyword was} other {# keywords were}} left out because you lack permission to export them.',
+  ],
   kdExport: ['Exportieren', 'Export'],
   kdCopied: ['{count} Keywords kopiert.', '{count} keywords copied.'],
-  kdAllRuns: ['Alle Recherchen', 'All research'],
+  kdRunOf: ['Recherche {number}', 'Research {number}'],
   kdNoRuns: ['Noch keine Recherche', 'No research yet'],
   kdRunName: ['Recherche', 'Research'],
+  // After the first keyword, for the others of the same research.
+  kdRunMore: [
+    '+ {count, plural, one {# weiteres} other {# weitere}}',
+    '+ {count, plural, one {# more} other {# more}}',
+  ],
   kdRunKeywords: ['Keywords', 'Keywords'],
   kdRunMeasured: ['Mit Volumen', 'With volume'],
   kdUnselect: ['Aufheben', 'Clear'],
@@ -265,48 +364,6 @@ export const keywordDiscoveryMessages = {
     'The limit does not cover {price}, {rest} are left.',
   ],
   kdLimitReached: ['Für {price} reicht eine Grenze nicht.', 'A limit does not cover {price}.'],
-  kdBudgetAsk: [
-    'Der Betreiber der Installation kann die Grenze erhöhen.',
-    'The operator of the installation can raise the limit.',
-  ],
-  kdRaiseBudget: ['Grenze erhöhen', 'Raise the limit'],
-  kdLimitMember: [
-    'Dein Ausgaberecht reicht dafür nicht.',
-    'Your spending permission does not cover it.',
-  ],
-  kdLimitOrgMonthly: [
-    'Es greift die Monatsgrenze der Organisation.',
-    'The organization’s monthly limit applies.',
-  ],
-  kdLimitOrgDaily: [
-    'Es greift die Tagesgrenze der Organisation.',
-    'The organization’s daily limit applies.',
-  ],
-  kdLimitOrg: ['Es greift eine Grenze der Organisation.', 'An organization limit applies.'],
-  kdLimitHost: ['Es greift eine Grenze der Installation.', 'An installation limit applies.'],
-  kdLimitOther: ['Es greift eine Ausgabegrenze.', 'A spending limit applies.'],
-  kdLimitResets: ['Sie beginnt am {date} neu.', 'It starts over on {date}.'],
-  kdRaiseOwner: [
-    'Ein Inhaber der Organisation kann sie erhöhen.',
-    'An owner of the organization can raise it.',
-  ],
-  kdRaiseOwnerAdmin: [
-    'Inhaber und Admins der Organisation können sie erhöhen.',
-    'Owners and admins of the organization can raise it.',
-  ],
-  kdRaiseOthers: [
-    'Wer diese Grenze gesetzt hat, kann sie erhöhen.',
-    'Whoever set this limit can raise it.',
-  ],
-  kdRaiseNow: ['Verbraucht {used} von {maximum}.', 'Used {used} of {maximum}.'],
-  kdRaiseAmount: ['Neue Grenze in Euro', 'New limit in euros'],
-  kdRaiseCovers: ['Damit ist der Kauf über {price} gedeckt.', 'This covers the purchase of {price}.'],
-  kdRaiseShort: [
-    'Für diesen Kauf braucht es mindestens {amount}.',
-    'This purchase needs at least {amount}.',
-  ],
-  kdRaiseInvalid: ['Betrag in Euro, z. B. 80 oder 80,50.', 'Amount in euros, e.g. 80 or 80.50.'],
-  kdRaiseSave: ['Grenze speichern', 'Save limit'],
   kdSkipSmall: [
     'Bei Beträgen unter {limit} nicht mehr fragen',
     'Do not ask again for amounts below {limit}',
@@ -355,6 +412,10 @@ export const keywordDiscoveryMessages = {
   kdReasonBusy: [
     'Nicht alle Abfragen wurden beantwortet. Ein neuer Kauf lädt nur, was noch fehlt.',
     'Not every request was answered. A new purchase loads only what is still missing.',
+  ],
+  kdAiLimit: [
+    'Die nächste KI-Frage würde die Tages- oder Monatsgrenze überschreiten. Versuche es später erneut.',
+    'The next AI question would exceed the daily or monthly limit. Try again later.',
   ],
   kdReasonLimit: [
     'Diese Recherche ist voll. Lege für weitere Keywords eine neue Recherche an.',
@@ -416,7 +477,6 @@ export const keywordDiscoveryMessages = {
     '{count, plural, one {for one of your keywords} other {for # of your keywords}}',
   ],
   kdRivalBest: ['beste\u00a0Position\u00a0{position}', 'best\u00a0position\u00a0{position}'],
-  kdRivalsAll: ['Alle {count} zeigen', 'Show all {count}'],
   kdRivalPick: [
     'Wähle einen Wettbewerber oder gib eine Domain ein.',
     'Choose a competitor or enter a domain.',
@@ -430,8 +490,8 @@ export const keywordDiscoveryMessages = {
     'There are no purchases for this research yet.',
   ],
   kdReceiptHint: [
-    'Berechnet wird nur, was der Anbieter wirklich abgerechnet hat, höchstens der bestätigte Preis.',
-    'You pay only for what the provider actually billed, never more than the confirmed price.',
+    'Der Höchstbetrag ist der Preis, den du bestätigt hast. Nach der Abrechnung siehst du den tatsächlichen Betrag.',
+    'The maximum is the price you confirmed. You can see the final amount once the order is settled.',
   ],
   kdFound: [
     '{count, plural, one {ein Ergebnis} other {# Ergebnisse}}',
@@ -525,7 +585,7 @@ export const keywordDiscoveryMessages = {
   kdReceiptCharged: ['Berechnet', 'Charged'],
   kdReceiptMaximum: ['Höchstens', 'At most'],
   kdOperatorCost: ['Anbieterkosten, eigener Zugang', 'Provider cost, own access'],
-  kdFromBalance: ['aus dem Guthaben', 'from your balance'],
+  kdFromBalance: ['Guthaben deiner Organisation', 'Your organization pays from its balance'],
   kdBalanceShort: ['Für {price} reicht das Guthaben nicht.', 'The balance does not cover {price}.'],
   kdReceiptHeld: ['Reserviert', 'Held'],
   kdHeldUntil: ['bis {date}', 'until {date}'],
@@ -555,6 +615,7 @@ export const keywordDiscoveryMessages = {
   kdOwnNone: ['Noch nicht in deiner Google Search Console', 'Not in your Google Search Console yet'],
   kdQuickEasy: ['Leicht', 'Easy'],
   kdQuickVolume: ['100+ Suchen', '100+ searches'],
+  kdExcluded: ['Durch Ausschlusswörter ausgeblendet · {n}', 'Hidden by excluded terms · {n}'],
   kdQuickHidden: ['Ausgeblendet', 'Hidden'],
   kdHide: ['Ausblenden', 'Hide'],
   kdShowAgain: ['Wieder zeigen', 'Show again'],

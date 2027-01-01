@@ -2,7 +2,7 @@ import { ruleLevel, ruleVersion, type Finding, type Rule } from './evidence.ts'
 import type { GoogleReport, SearchResult } from './monitoring.ts'
 import { PagePath } from './fetch.ts'
 import { publicInspectionPage } from './google.ts'
-import { comparableClicks, searchCoverage, searchLoss } from './search-comparison.ts'
+import { lossEvidence } from './search-comparison.ts'
 
 // Match only observed pages of this site, preserving distinct URL paths and trailing slashes.
 export function sitePath(value: string, domain: string, origin?: string | null) {
@@ -53,18 +53,11 @@ export function searchWorkIndex(
   domain: string,
   origin?: string | null,
 ) {
-  if (
-    !comparableClicks(report) ||
-    !searchCoverage(report, group) ||
-    (report.partial && report.totals !== 'direct') ||
-    !searchLoss(row, row.previous).lost
-  )
-    return
   const rows: readonly (SearchResult & { page?: string })[] =
     (group === 'page' ? report.groups.page : report.queryPages) ?? []
   const index = rows.indexOf(row)
   const selected = rows[index]
-  if (!selected) return
+  if (!selected || !lossEvidence(report, group, index)) return
   const page = selected.page ?? selected.name
   if (publicInspectionPage(page, domain, origin || 'sc-domain:' + domain) !== page) return
   if (rows.some((item, i) => i !== index && item.name === selected.name && item.page === selected.page))
@@ -166,6 +159,13 @@ const rank: Record<Rule, number> = {
   device_links_missing: 89,
   mobile_alternate_invalid: 90,
   viewport_fixed: 91,
+  asset_broken: 92,
+  asset_large: 93,
+  asset_empty: 94,
+  asset_type: 95,
+  asset_cache: 96,
+  asset_slow: 97,
+  soft_404: 98,
 }
 
 export function firstIssue(issues: Rule[]) {

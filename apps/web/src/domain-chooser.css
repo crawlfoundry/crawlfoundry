@@ -1,0 +1,251 @@
+/* The window that chooses a domain: list, preview and foot keep their size in every state. */
+dialog.dw-window {
+  width: 840px;
+}
+.dw-stage {
+  display: grid;
+  grid-template-columns: 312px minmax(0, 1fr);
+  height: 396px;
+}
+.dw-list {
+  padding: 6px 0;
+  overflow: hidden;
+  border-right: 1px solid var(--line);
+}
+.dw-list h3 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 9px var(--pad) 3px;
+  color: var(--sub);
+  font-size: 0.89rem;
+  font-weight: 500;
+}
+.dw-list h3 small {
+  font-size: 0.86rem;
+  font-weight: 420;
+  font-variant-numeric: tabular-nums;
+}
+.dw-list > p {
+  margin: 0;
+  padding: 12px var(--pad);
+}
+.dw-list ul,
+.dw-parts {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.dw-list li {
+  display: flex;
+  align-items: center;
+  margin: 0 8px;
+  border-radius: 8px;
+}
+.dw-list li:hover {
+  background: var(--hover);
+}
+.dw-list li[data-on] {
+  background: var(--teal-bg);
+}
+.dw-pick {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 33px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.dw-pick bdi {
+  flex: 1;
+}
+.dw-pick b {
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.dw-pick small {
+  flex: none;
+  font-size: 0.89rem;
+}
+.dw-list li > .btn {
+  flex: none;
+  width: 30px;
+  min-height: 30px;
+  padding: 0;
+}
+.dw-window :is(b, small).good {
+  color: var(--viz-good-text);
+}
+.dw-window :is(b, small).warn {
+  color: var(--viz-warn-text);
+}
+.dw-window :is(b, small).bad {
+  color: var(--viz-bad-text);
+}
+.dw-view {
+  display: grid;
+  grid-template-rows: 48px auto 1fr;
+  align-content: start;
+  gap: 14px;
+  min-width: 0;
+  padding: 18px var(--pad);
+}
+.dw-view > .win-hint {
+  grid-row: 1 / -1;
+}
+.dw-who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.dw-who > .site-mark {
+  flex: none;
+  width: 34px;
+  height: 34px;
+}
+.dw-who > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  line-height: 1.35;
+}
+.dw-who strong {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 1.14rem;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.dw-who small {
+  font-size: 0.93rem;
+}
+.dw-path {
+  color: var(--teal);
+}
+.dw-figure {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.dw-figure b {
+  font-size: 1.2rem;
+  font-weight: 600;
+}
+.dw-figure svg {
+  flex: none;
+  width: 74px;
+  height: 26px;
+  overflow: visible;
+  fill: none;
+  stroke: var(--teal);
+  stroke-width: 1.6;
+}
+.dw-figure path {
+  vector-effect: non-scaling-stroke;
+}
+.dw-frame {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+}
+.dw-frame[data-kind='links'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.dw-frame .select,
+.dw-frame .select select {
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.dw-parts {
+  align-self: start;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.dw-parts li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 42px;
+  padding: 0 14px;
+}
+.dw-parts li + li {
+  border-top: 1px solid var(--line);
+}
+.dw-parts li > span {
+  flex: 1;
+  min-width: 0;
+}
+.dw-parts li > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--sub);
+}
+.dw-parts small {
+  font-size: 0.96rem;
+  font-variant-numeric: tabular-nums;
+}
+.dw-parts li[data-there] > svg {
+  color: var(--viz-good-text);
+}
+.dw-parts li[data-there] small {
+  color: var(--sub);
+}
+.dw-broken {
+  height: 212px;
+}
+@media (max-width: 699px) {
+  .dw-stage {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 182px 1fr;
+    height: 512px;
+  }
+  .dw-list {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .dw-view {
+    grid-template-rows: 44px auto 1fr;
+    gap: 10px;
+    padding: 12px var(--pad);
+  }
+  .dw-figure svg {
+    display: none;
+  }
+  .dw-frame {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .dw-frame > :first-child {
+    grid-column: 1 / -1;
+  }
+  .dw-parts li {
+    height: 32px;
+  }
+}
+.dw-list[aria-busy] {
+  display: grid;
+  align-content: start;
+  gap: 24px;
+  padding: 22px var(--pad);
+}
+.dw-list[aria-busy] > i {
+  width: 60%;
+}
+/* The figures stay in one column, with or without a button behind them. */
+.dw-list[data-kind='links'] li:not(:has(> .btn)) {
+  padding-inline-end: 30px;
+}

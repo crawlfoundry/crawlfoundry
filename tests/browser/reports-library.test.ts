@@ -5,12 +5,29 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Client } from 'pg'
+import { problemBody } from '@crawlfoundry/contracts/errors'
 import { ReportDeliveries } from '@crawlfoundry/contracts/shared-reports'
 import { ConnectResult } from '@crawlfoundry/contracts/sources'
+import { reportPage } from '../../apps/server/src/relay-page.ts'
+import { hash, key, role } from '../db/connect-link-fixture.ts'
 import { featureClient, ok } from '../features.ts'
 import { analyticsFixture } from '../tracking.ts'
-import { stepsFit, windowFits, windowSizes } from './checks.ts'
+import {
+  accessibility,
+  stepsFit,
+  verifyLayout,
+  windowEverywhere,
+  windowFits,
+  windowSizes,
+} from './checks.ts'
 import { product } from './product.ts'
+
+// Nothing leaves it: these tests run no worker.
+const ownMailServer = (admin: Client) =>
+  admin.query(
+    `INSERT INTO app.mail_setting(host,port,security,sender,version,updated_at)
+     VALUES('smtp.example',465,'tls','post@seo.example',1,1)`,
+  )
 
 await test('a report starts from a template, becomes a file and comes back from the trash', async () => {
   const { providers } = analyticsFixture()
@@ -31,6 +48,7 @@ await test('a report starts from a template, becomes a file and comes back from 
        VALUES($1,$2,'neu@kunde.example','neu@kunde.example','waiting',$3,$4)`,
       [a, org, owner.subject, Date.now()],
     )
+    await ownMailServer(admin)
   } finally {
     await admin.end()
   }
@@ -47,11 +65,13 @@ await test('a report starts from a template, becomes a file and comes back from 
     await page.setViewportSize({ width: 1440, height: 900 })
   }
   await page.setViewportSize({ width: 1440, height: 900 })
+  await page.route('**/report-builder/recipients', (route) => route.abort(), { times: 1 })
   await page.goto(site.origin + '/#/berichte?site=' + a)
   const dialog = page.getByRole('dialog')
   const button = (name: string) => dialog.getByRole('button', { name, exact: true })
 
   // A connection named an address. A person decides once, then the notice is gone.
+  await page.getByRole('main').getByRole('button', { name: 'Erneut versuchen' }).click()
   await page.getByText('Ein neuer Empfänger wartet auf Bestätigung').waitFor()
   await shot('waiting')
   await page.getByRole('button', { name: 'Empfänger prüfen' }).click()
@@ -181,6 +201,16 @@ await test('a report starts from a template, becomes a file and comes back from 
   await dialog.getByLabel('E-Mail-Adresse').fill('neu@kunde.example')
   await dialog.getByLabel('E-Mail-Adresse').press('Enter')
   await button('Später').click()
+  const time = dialog.getByLabel('Datum und Uhrzeit')
+  const plannedTime = await time.inputValue()
+  const zone = await page.context().newCDPSession(page)
+  await zone.send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Berlin' })
+  await time.fill('2037-03-29T02:30')
+  await dialog.getByText(/Diese Uhrzeit entfällt/).waitFor()
+  assert.ok(await button('Versand planen').isDisabled())
+  await zone.send('Emulation.setTimezoneOverride', { timezoneId: '' })
+  await zone.detach()
+  await time.fill(plannedTime)
   // Only the response is lost. Retrying must find the committed mail.
   await page.route(
     '**/report-builder/deliveries/*',
@@ -229,8 +259,16 @@ await test('a report starts from a template, becomes a file and comes back from 
     ['Öffentliche Links', 'links'],
     ['Versand an Kunden', 'plan'],
   ] as const) {
-    if (name === 'plan')
+    const schedules = Promise.withResolvers<void>()
+    if (name === 'plan') {
+      // The page may read the same list, so every request waits.
+      await page.route('**/workspaces/*/automation/schedules', async (route) => {
+        await schedules.promise
+        await route.fallback()
+      })
       await page.route('**/report-delivery/plan/*', (route) => route.abort(), { times: 1 })
+      await page.reload()
+    }
     await page.getByRole('main').getByRole('button', { name: open, exact: true }).click()
     if (name === 'plan') {
       const retry = button('Erneut versuchen')
@@ -242,7 +280,13 @@ await test('a report starts from a template, becomes a file and comes back from 
     await seen(name)
     if (name === 'plan') {
       // The schedule belongs to every area and has its own window.
-      await button('Weiter zum Zeitplan').click()
+      try {
+        await button('Weiter zum Zeitplan').click()
+        await dialog.getByRole('heading', { name: 'Zeitplan', exact: true }).waitFor()
+        assert.equal(await dialog.locator('.auto-numbers').count(), 0)
+      } finally {
+        schedules.resolve()
+      }
       await dialog.getByRole('heading', { name: /^Automatisierung · Berichte/ }).waitFor()
       await dialog.locator('.auto-numbers', { hasText: /\d/ }).waitFor()
       // Nothing to pay and little to set: one step without a trail.
@@ -273,4 +317,412 @@ await test('a report starts from a template, becomes a file and comes back from 
     .getByRole('button', { name: /SEO|Bericht/ })
     .first()
     .waitFor()
+})
+
+// The rules behind it are in tests/db/connect-relay-mail.ts and connect-installation.test.ts.
+await test('through Connect the window says who gets a report at once and who is asked first', async () => {
+  const { providers } = analyticsFixture()
+  await using p = await product(providers, undefined, undefined, { open: false })
+  const { site, page } = p
+  const preview = await page.context().newPage()
+  const path = site.origin + '/v1/mail/reports'
+  const posts: string[] = []
+  await preview.route(path, async (route) => {
+    if (route.request().method() === 'GET')
+      return route.fulfill({ contentType: 'text/html', body: String(await reportPage('de', 'test')) })
+    posts.push(route.request().postData() ?? '')
+    if (posts.length === 1) return route.fulfill({ status: 429, json: { error: 'slow_down' } })
+    return route.fulfill({ json: { domain: '<img src=x>', host: '<b>studio</b>' } })
+  })
+  await preview.goto(path + '#example')
+  await preview.getByText(/in ein paar Minuten erneut/).waitFor()
+  assert.equal(await preview.getByRole('button').count(), 0)
+  assert.doesNotMatch(await preview.locator('body').innerText(), /undefined/)
+  assert.equal(preview.url(), path)
+  await preview.goto('about:blank')
+  await preview.goto(path + '#stop-example')
+  await preview.getByRole('button', { name: 'Berichte abbestellen' }).waitFor()
+  assert.equal(await preview.getByRole('button').count(), 1)
+  assert.equal(await preview.locator('[data-domain]:visible').innerText(), '<img src=x>')
+  assert.equal(await preview.locator('[data-host]:visible').innerText(), '<b>studio</b>')
+  assert.deepEqual(posts, ['proof=example&answer=preview', 'proof=stop-example&answer=preview'])
+  await preview.close()
+
+  const { a, owner } = site.fixture
+  const client = await featureClient(site, 'owner')
+  ConnectResult.parse(
+    await ok(
+      await client.call('sources/connect', { request: randomUUID(), input: { provider: 'tracking' } }),
+    ),
+  )
+  // Every window fits in both looks without a scrollbar.
+  const seen = async (name: string) => {
+    await windowEverywhere(page, 'versand-' + name)
+    await verifyLayout(page, name)
+    await accessibility(page, 'dialog[open]')
+  }
+  const dialog = page.getByRole('dialog')
+  const button = (name: string) => dialog.getByRole('button', { name, exact: true })
+  const row = (address: string) =>
+    dialog.getByRole('list', { name: 'Empfänger' }).getByRole('listitem').filter({ hasText: address })
+  const add = async (...addresses: string[]) => {
+    for (const address of addresses) {
+      await dialog.getByLabel('E-Mail-Adresse').fill(address)
+      await dialog.getByLabel('E-Mail-Adresse').press('Enter')
+    }
+  }
+  const size = async () => {
+    const box = await dialog.boundingBox()
+    return [Math.round(box?.width ?? 0), Math.round(box?.height ?? 0)]
+  }
+  await using stack = new AsyncDisposableStack()
+  const admin = new Client({ connectionString: site.urls.migrate })
+  await admin.connect()
+  try {
+    await admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(site.origin + '/#/berichte?site=' + a)
+
+    // Nothing sends yet. The way on is right here, and the link still works.
+    const formats = page.waitForResponse('**/report-builder/files')
+    await page.route('**/report-builder/files', async (route) => {
+      const response = await route.fetch()
+      await route.fulfill({ response, json: { formats: ['pdf'] } })
+    })
+    await page.getByRole('button', { name: 'Bericht erstellen', exact: true }).first().click()
+    await button('Weiter').click()
+    await button('Weiter').click()
+    await dialog.getByText('Noch kein E-Mail-Versand').waitFor()
+    assert.deepEqual(await (await formats).json(), { formats: ['pdf'] })
+    assert.equal(await dialog.getByLabel('E-Mail-Adresse').count(), 0)
+    await seen('ohne')
+    await button('Eigener Mailserver').click()
+    await dialog
+      .last()
+      .getByRole('heading', { name: /E-Mail|Mailserver/ })
+      .first()
+      .waitFor()
+    await seen('mailserver')
+    await dialog.last().getByRole('button', { name: 'Schließen' }).first().click()
+
+    // Linked in another tab. The window goes on by itself.
+    const relay = randomUUID()
+    const { rows: installed } = await admin.query<{ epoch: string }>(
+      'SELECT epoch FROM app.installation',
+    )
+    const call = await role(stack, site.urls.app, installed[0]!.epoch)
+    await call(owner, 'billing.connect_local_store($1,$2)', [
+      {
+        id: relay,
+        installation: randomUUID(),
+        ...key('reports'),
+        monthlyLimit: 1000,
+        payer: 'Studio Nord',
+        origin: 'https://relay.example',
+      },
+      's'.repeat(80),
+    ])
+    await admin.query(
+      'UPDATE billing.connect_local SET status=$2,status_at=billing.now_ms() WHERE grant_id=$1',
+      [
+        relay,
+        {
+          state: 'active',
+          mailTemplates: ['code', 'known'],
+          mailReports: ['confirm', 'report'],
+          mailOrigin: hash(site.origin),
+        },
+      ],
+    )
+    await dialog.getByLabel('E-Mail-Adresse').waitFor()
+    // No field for what Connect does not send.
+    assert.equal(await dialog.getByRole('checkbox', { name: 'PDF anhängen' }).count(), 0)
+    assert.equal(await dialog.getByRole('textbox', { name: /Notiz/ }).count(), 0)
+    await dialog.getByText(/Notiz und PDF gehen mit eigenem Mailserver/).waitFor()
+    await add('ja@kunde.example', 'offen@kunde.example')
+    await row('ja@kunde.example').getByText('Wird zuerst einmal gefragt').waitFor()
+    await seen('erstellen')
+    await button('Erstellen und senden').click()
+    await row('ja@kunde.example')
+      .getByText(/^Frage ist unterwegs/)
+      .waitFor()
+    await seen('erstellt')
+    await button('Bericht öffnen').click()
+    await page.getByRole('main').getByRole('article').waitFor()
+
+    // What the relay answered in the meantime.
+    const answer = (address: string, values: string) =>
+      admin.query('UPDATE app.report_delivery_recipient SET ' + values + ' WHERE address=$1', [address])
+    await answer(
+      'ja@kunde.example',
+      "consent='confirmed',report_sent_at=billing.now_ms(),report_due=NULL",
+    )
+    const localDate = (at: number) =>
+      page.evaluate(
+        (time) =>
+          new Intl.DateTimeFormat('de', {
+            dateStyle: 'medium',
+            timeStyle: 'short',
+          }).format(time),
+        at,
+      )
+    const asked = Date.UTC(2025, 0, 3, 23, 45)
+    const askedLabel = await localDate(asked)
+    await answer('offen@kunde.example', "consent='asked',question_at=" + asked)
+    const open = async () => {
+      await page.getByRole('button', { name: 'Weitere Aktionen für den Bericht' }).click()
+      await page.getByRole('menuitem', { name: 'Per E-Mail senden', exact: true }).click()
+      await dialog.getByLabel('E-Mail-Adresse').waitFor()
+    }
+    const close = async () => {
+      await dialog.getByRole('button', { name: 'Schließen' }).first().click()
+      await dialog.waitFor({ state: 'detached' })
+    }
+    // Typed addresses are not lost without a question.
+    const discard = async () => {
+      await dialog.getByRole('button', { name: 'Schließen' }).first().click()
+      await button('Verwerfen').click()
+      await dialog.waitFor({ state: 'detached' })
+    }
+    await page.reload()
+    await open()
+    await add('ja@kunde.example')
+    await row('ja@kunde.example').getByText('Bekommt den Bericht sofort').waitFor()
+    await button('An 1 senden').waitFor()
+    const before = await size()
+    await add('offen@kunde.example', 'neu@kunde.example', 'nein@kunde.example', 'zu@kunde.example')
+    // The fourth address turned the page. Nothing scrolls and nothing jumps.
+    await dialog.getByText('2 von 2', { exact: true }).waitFor()
+    assert.deepEqual(await size(), before)
+    await button('Vorherige Seite').click()
+    await row('offen@kunde.example')
+      .getByText('Gefragt am ' + askedLabel + ' · Antwort offen', { exact: true })
+      .waitFor()
+    await row('neu@kunde.example').getByText('Wird zuerst einmal gefragt').waitFor()
+    await seen('empfaenger')
+    await button('Später').click()
+    await button('Versand planen').waitFor()
+    assert.deepEqual(await size(), before)
+    await seen('spaeter')
+    const zone = await page.context().newCDPSession(page)
+    await zone.send('Emulation.setTimezoneOverride', { timezoneId: 'Europe/Berlin' })
+    const time = dialog.getByLabel('Datum und Uhrzeit')
+    await time.fill('2037-03-29T02:30')
+    await dialog.getByText(/Diese Uhrzeit entfällt/).waitFor()
+    assert.ok(await button('Versand planen').isDisabled())
+    await time.fill('2037-03-29T03:30')
+    assert.ok(await button('Versand planen').isEnabled())
+    await zone.send('Emulation.setTimezoneOverride', { timezoneId: '' })
+    await zone.detach()
+    await button('Jetzt').click()
+
+    // A name that fits into no mail is named here, not after the fact.
+    const mails = '**/report-builder/deliveries/*'
+    const release = await page.evaluate(() =>
+      fetch('/api/v1/capabilities').then((answer) => answer.headers.get('X-Crawl-Release') ?? ''),
+    )
+    // The list of all mails is read there too.
+    await page.route(mails, (route) =>
+      route.request().method() === 'GET'
+        ? route.fallback()
+        : route.fulfill({
+            status: 400,
+            headers: { 'X-Crawl-Release': release },
+            json: problemBody('invalid_request', randomUUID(), {
+              fields: [{ path: 'domain', issue: 'invalid' }],
+            }),
+          }),
+    )
+    await button('Senden und fragen').click()
+    await dialog.getByText(/^Für diese Domain verschickt Connect keine Berichte/).waitFor()
+    assert.deepEqual(await size(), before)
+    await seen('fehler')
+    await page.unroute(mails)
+    await button('Senden und fragen').click()
+    await dialog.getByText(/^Abgeschickt am /).waitFor()
+    await row('ja@kunde.example').getByText('Bericht ist unterwegs').waitFor()
+    await row('offen@kunde.example')
+      .getByText('Gefragt am ' + askedLabel + '. Nach dem Ja kommt der Bericht von allein.', {
+        exact: true,
+      })
+      .waitFor()
+    await row('neu@kunde.example')
+      .getByText(/^Frage ist unterwegs/)
+      .waitFor()
+    await seen('verschickt')
+    // Without a clipboard the link stands in the window.
+    const sent = await size()
+    await button('Link kopieren').click()
+    await dialog.locator('input[value*="/r/"]').waitFor()
+    assert.deepEqual(await size(), sent)
+    await seen('link')
+    await button('Fertig').click()
+    await dialog.waitFor({ state: 'detached' })
+
+    // Each failure stands at its address with the reason and the next step.
+    const failed = [
+      ['ja@kunde.example', 'confirmed', 'access', /^Connect wurde getrennt/],
+      ['offen@kunde.example', 'asked', 'unavailable', /^Keine Antwort in 14 Tagen/],
+      ['neu@kunde.example', 'new', 'unavailable', /^Der Versand klappte 14 Tage lang nicht/],
+      ['nein@kunde.example', 'declined', 'recipients', /^Möchte keine E-Mails/],
+      ['zu@kunde.example', 'blocked', 'recipients', /^Hat E-Mails gesperrt/],
+    ] as const
+    for (const [address, consent, failure] of failed)
+      await answer(
+        address,
+        `consent='${consent}',report_failure='${failure}',report_sent_at=NULL,report_due=NULL`,
+      )
+    await page.reload()
+    await open()
+    await button('Bisher verschickt').click()
+    for (const [address, , , text] of failed) await row(address).getByText(text).waitFor()
+    await seen('fehlgeschlagen')
+    for (const [failure, text] of [
+      ['report', /^Für diese Domain verschickt Connect/],
+      ['not_shared', /^Die Freigabe wurde zurückgenommen/],
+      ['recipients', /^Ein neuerer Bericht ersetzt diesen/],
+      ['unresolved', /^Ob der Bericht ankam, blieb ungeklärt/],
+      ['server_changed', /^Du nutzt jetzt deinen eigenen Mailserver/],
+    ] as const) {
+      await answer('ja@kunde.example', `report_failure='${failure}'`)
+      await close()
+      await page.reload()
+      await open()
+      await button('Bisher verschickt').click()
+      await row('ja@kunde.example').getByText(text).waitFor()
+    }
+    await close()
+
+    // Nothing of this is a failure: moved to a later time, not certain yet, still unanswered.
+    await admin.query('UPDATE app.report_delivery SET created_at=created_at-3600000')
+    const waits = [
+      ['ja@kunde.example', "consent='confirmed',report_hash=repeat('a',64)", /^Zustellung noch unklar/],
+      [
+        'offen@kunde.example',
+        "consent='asked',report_wait='confirmation'",
+        /^Gefragt am .*\. Nach dem Ja/,
+      ],
+      [
+        'neu@kunde.example',
+        "consent='new',report_wait='limit'",
+        /^Die Tagesgrenze ist erreicht\. Nächster Versuch am /,
+      ],
+      [
+        'nein@kunde.example',
+        "consent='confirmed',report_wait='recipient_limit'",
+        /^Diese Adresse hat schon viele E-Mails erhalten\. Nächster Versuch am /,
+      ],
+      [
+        'zu@kunde.example',
+        "consent='confirmed',report_sent_at=billing.now_ms()",
+        /^Bericht verschickt am /,
+      ],
+    ] as const
+    const next = Date.UTC(2099, 6, 3, 23, 15)
+    for (const [address, values] of waits)
+      await answer(
+        address,
+        'report_failure=NULL,' +
+          (values.includes('sent_at')
+            ? 'report_due=NULL,'
+            : 'report_sent_at=NULL,report_due=' + next + ',') +
+          values,
+      )
+    await page.reload()
+    await open()
+    await button('Bisher verschickt').click()
+    for (const [address, , text] of waits) await row(address).getByText(text).waitFor()
+    const nextLabel = await localDate(next)
+    await row('neu@kunde.example')
+      .getByText('Nächster Versuch am ' + nextLabel)
+      .waitFor()
+    await row('ja@kunde.example')
+      .getByText('Nächste Prüfung am ' + nextLabel)
+      .waitFor()
+    assert.equal(await dialog.locator('.state-text.red').count(), 0)
+    await seen('unterwegs')
+    await button('Zurück').click()
+    // The report may be there already, so it does not leave twice.
+    await add('ja@kunde.example')
+    await row('ja@kunde.example').getByText('Unklar', { exact: true }).waitFor()
+    assert.ok(await dialog.locator('[type=submit]').isDisabled())
+    await seen('unklar')
+    await discard()
+    await answer('nein@kunde.example', "consent='declined',report_failure='recipients'")
+    await answer('zu@kunde.example', "consent='blocked',report_failure='recipients',report_sent_at=NULL")
+    await page.reload()
+    await open()
+    // Nobody is left who could get it.
+    await add('nein@kunde.example', 'zu@kunde.example')
+    await row('nein@kunde.example').getByText('Abgelehnt', { exact: true }).waitFor()
+    await row('zu@kunde.example').getByText('Gesperrt', { exact: true }).waitFor()
+    assert.ok(await dialog.locator('[type=submit]').isDisabled())
+    await seen('niemand')
+    await discard()
+
+    // The schedule names the same states and keeps no note Connect would refuse.
+    await admin.query(
+      "UPDATE app.report_delivery_recipient SET consent='confirmed',report_failure=NULL,report_hash=NULL WHERE address='ja@kunde.example'",
+    )
+    await page.getByRole('main').getByRole('button', { name: 'Versand an Kunden', exact: true }).click()
+    await dialog.getByLabel('E-Mail-Adresse').waitFor()
+    await add('ja@kunde.example', 'offen@kunde.example', 'nein@kunde.example')
+    await row('ja@kunde.example').getByText('Bekommt jede neue Ausgabe').waitFor()
+    assert.equal(await dialog.getByRole('textbox', { name: /Notiz/ }).count(), 0)
+    await seen('zeitplan')
+    await button('Empfänger speichern').click()
+    await dialog.getByRole('heading', { name: /^Automatisierung · Berichte/ }).waitFor()
+    await close()
+    const { rows } = await admin.query('SELECT note,pdf,recipients FROM app.report_plan')
+    assert.deepEqual(rows, [
+      {
+        note: null,
+        pdf: false,
+        recipients: ['ja@kunde.example', 'offen@kunde.example', 'nein@kunde.example'],
+      },
+    ])
+
+    // Without any way the schedule keeps its recipients and names the way on.
+    await admin.query('UPDATE billing.connect_local SET status=status||\'{"state":"paused"}\'')
+    await page.reload()
+    await page.getByRole('main').getByRole('button', { name: 'Versand an Kunden', exact: true }).click()
+    await dialog.getByText('Noch kein E-Mail-Versand').waitFor()
+    await dialog.getByText('ja@kunde.example').waitFor()
+    await seen('zeitplan-ohne')
+    await close()
+    // An own mail server takes over. What waited for Connect says so.
+    await admin.query(
+      "UPDATE app.report_delivery_recipient SET consent='confirmed',report_failure='server_changed',report_hash=NULL",
+    )
+    await ownMailServer(admin)
+    await page.reload()
+    await open()
+    await dialog
+      .getByText(/kunde\.example: Du nutzt jetzt deinen eigenen Mailserver/)
+      .first()
+      .waitFor()
+    await seen('gewechselt')
+    await close()
+    await admin.query('DELETE FROM app.mail_setting')
+
+    // Someone else runs the installation.
+    await admin.query(`INSERT INTO auth."user"(id,name,email,"emailVerified","createdAt","updatedAt")
+      VALUES('successor','Successor','successor@example.test',true,now(),now())`)
+    await admin.query("UPDATE app.installation SET operator_id='successor'")
+    await page.reload()
+    await page.getByRole('button', { name: 'Weitere Aktionen für den Bericht' }).click()
+    await page.getByRole('menuitem', { name: 'Per E-Mail senden', exact: true }).click()
+    await dialog.getByText(/^Der Betreiber dieser Installation richtet ihn ein/).waitFor()
+    await seen('ohne-recht')
+    await close()
+    // Existing Connect consents cannot override the current route for a non-operator.
+    await admin.query("UPDATE billing.connect_local SET status=jsonb_set(status,'{state}','\"active\"')")
+    await ownMailServer(admin)
+    await page.reload()
+    await open()
+    await dialog.getByRole('textbox', { name: /Notiz/ }).waitFor()
+    await close()
+  } finally {
+    await admin.end()
+  }
 })

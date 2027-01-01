@@ -4,7 +4,7 @@ import { Client } from 'pg'
 import { policy, startAudit, getOperation } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import type { samples } from '@crawlfoundry/worker/sample'
-import { openDatabase } from '@crawlfoundry/database'
+import { installation, openDatabase } from '@crawlfoundry/database'
 import { authorizedHttps } from '@crawlfoundry/database/testing'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
 import type { Local } from '../../tools/local.ts'
@@ -21,8 +21,10 @@ export async function auditInsights(
   cleanup.defer(() => admin.end())
   const worker = await openDatabase({ url: t.urls.worker, role: 'worker', epoch: t.epoch, policy })
   cleanup.defer(() => worker.close())
-  await authorizedHttps(t, admin, worker)
+  const profile = await authorizedHttps(t, admin, worker)
   const run = async () => {
+    // The crawler counts as down 45 seconds after its last sign of life.
+    await installation.heartbeat(worker, true, profile)
     const { operationId } = await startAudit(t.db, owner, a, randomUUID(), {
       mode: 'http',
       pageLimit: 25,

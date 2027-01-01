@@ -18,7 +18,7 @@ import {
 } from '@crawlfoundry/contracts/domain-checks'
 import type { Organization } from '@crawlfoundry/contracts/organization'
 import type { DomainCheckApi } from '@crawlfoundry/server/domain-checks'
-import { read, RequestError } from './api.ts'
+import { read, write, RequestError } from './api.ts'
 
 // Typed client of the checks an organization bought (docs/domain-checks.md).
 export function checksApi(
@@ -46,7 +46,7 @@ export function checksApi(
     page: (json: CheckPageQuery, signal?: AbortSignal) =>
       read(route.page.$post({ param, json }, until(signal)), CheckPage),
     stop: (number: number) => read(route.stop.$post({ param, json: { number } }), CheckChanged),
-    remove: (number: number) => read(route.remove.$post({ param, json: { number } }), CheckChanged),
+    remove: (number: number) => write(route.remove.$post({ param, json: { number } }), CheckChanged),
   }
 }
 
@@ -58,7 +58,7 @@ export async function adoptCheck(
 ) {
   const headers = { 'X-Crawl-Session': session, 'X-Crawl-Access': accessRevision }
   const route = hc<DomainCheckApi>('/', { headers }).api.v1.workspaces[':workspaceId']
-  const value = await read(
+  const value = await write(
     route['adopt-check'].$post({ param: { workspaceId }, json: { number } }),
     CheckAdopted,
   )

@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { LocalChange } from '@crawlfoundry/contracts/chat'
+import { connectLocalChat } from './providers/chat-model-local.ts'
 import {
   AiProviderKind,
   AiSettings,
@@ -39,6 +41,7 @@ import { checkAccount } from './providers/check-account.ts'
 import { operator, setupService } from './provider-setup.ts'
 import { checkNewKey, checkProvider, probeProvider, validKey } from './provider-check.ts'
 export { probeProvider }
+export { receiveGithubHook } from './github-hook.ts'
 import {
   candidateProfile,
   installationKeys,
@@ -198,6 +201,7 @@ export function providerHub(
       ? worker
       : worker?.providerKey
   let profile: InstallationProfile = { ai: {} }
+  let linkChecks = false
   // The account that was used before. It finishes the orders bought with it.
   let former: DataForSeoProfile | undefined
   let signature = ''
@@ -224,6 +228,8 @@ export function providerHub(
         row.version,
         row.sealed,
         row.agentReady,
+        row.checkAi,
+        row.checkApps,
         row.tariffs,
         row.tariffAt,
       ]),
@@ -234,6 +240,7 @@ export function providerHub(
       const models = rows.filter((row) => row.kind === 'openrouter')
       profile = { ...openProfile(rows), ai: openProfile(models, key).ai }
     } else profile = openProfile(rows, key, worker && marketProviders)
+    linkChecks = rows.some((row) => row.kind === 'dataforseo' && row.checkAi)
     if (
       !worker &&
       key &&
@@ -342,6 +349,17 @@ export function providerHub(
     // operator did not choose.
     suggestions: (files?: AutocompleteConfig) =>
       profile.autocomplete ?? (ownSuggestions ? undefined : files),
+    spendingRate: (org: string) => {
+      const own = profile.dataforseo
+      if (own)
+        return own.opened && !linked(own) && own.validUntil > Date.now()
+          ? own.settings.eurPerUsd
+          : undefined
+      const file = fallback.marketSupplier
+      if (file?.organizationId === org && file.validUntil > Date.now())
+        return file.dataforseo?.eurPerUsd ?? file.eurPerUsd
+      return undefined
+    },
     // The account whose prepaid balance pays for this organization. The key changes
     // with the account and its login, never with the secret itself.
     payingAccount(org: string) {
@@ -352,12 +370,13 @@ export function providerHub(
               key: ['installation', own.grantId, own.version].join(':'),
               login: own.settings.login,
               password: own.password,
+              eurPerUsd: own.settings.eurPerUsd,
             }
           : undefined
       const file = fallback.marketSupplier
       if (!file?.dataforseo || file.simulated || file.organizationId !== org) return undefined
-      const { login, password } = file.dataforseo
-      return { key: ['file', file.grantId, file.priceVersion].join(':'), login, password }
+      const { login, password, eurPerUsd } = file.dataforseo
+      return { key: ['file', file.grantId, file.priceVersion].join(':'), login, password, eurPerUsd }
     },
     supplier,
     rates,
@@ -386,13 +405,15 @@ export function providerHub(
         return { ...(validUntil > now && { current: own }), known: [own] }
       }
       const known = [profile.dataforseo, former].flatMap((account) => {
-        if (!account?.opened || linked(account)) return []
+        if (!account?.opened) return []
         const { login, eurPerUsd } = account.settings
         const { password, priceVersion, validUntil } = account
         const hash = installationAccount(account.grantId, login)
         const binding = store.priceBinding(account)
-        const orders = account === profile.dataforseo && account.settings.aiSearch && validUntil > now
-        const own = { hash, login, password, eurPerUsd, priceVersion, validUntil, binding }
+        const connect = linked(account)
+        const offered = connect ? account.checkApps : account.settings.aiSearch
+        const orders = account === profile.dataforseo && offered && validUntil > now
+        const own = { hash, login, password, eurPerUsd, priceVersion, validUntil, binding, connect }
         return [{ orders, own }]
       })
       return { current: known.find((row) => row.orders)?.own, known: known.map((row) => row.own) }
@@ -404,8 +425,15 @@ export function providerHub(
       const scope = { org: org ?? nil, site: nil, customer: nil }
       const own = profile.dataforseo
       if (hosted) return checkAccount(hosted.supplier(scope), true)
-      // Checks are not sold through Connect yet, so none is offered.
-      if (linked(own)) return undefined
+      if (own && linked(own)) {
+        const supplier = forScope(scope)?.supplier
+        if (supplier) return checkAccount(supplier, linkChecks)
+        if (!org) return checkAccount(collector(scope, true), linkChecks, true)
+        if (!linkChecks) return undefined
+        // A visibility-only link has no market tariff. Use the same isolated
+        // account as the collector, without publishing any keyword rates.
+        return checkAccount(collector(scope, true), true)
+      }
       if (own) return checkAccount(forScope(scope)?.supplier, own.settings.aiSearch)
       const file = fallback.marketSupplier
       return !org || file?.organizationId === org ? checkAccount(file, false) : undefined
@@ -788,7 +816,23 @@ export function providerSettingsService(
     await hub.refresh()
     return { outcome, settings: await visible(actor, settings) }
   }
+  async function localChat(actor: Principal, change?: LocalChange) {
+    if (!direct) throw new Fault('forbidden')
+    const who = operator(actor)
+    const current = () => store.localChat(db, who)
+    const before = await current()
+    if (!before) throw new Fault('forbidden')
+    if (!change) return before
+    const input = LocalChange.parse(change)
+    if (before.version !== input.version) throw new Fault('conflict')
+    const authorize = async () => (await current())?.version === input.version
+    const probe = input.endpoint && (await connectLocalChat(input.endpoint, authorize, send))
+    const result = await store.localChat(db, who, input, probe?.contextTokens)
+    if (!result) throw new Fault('conflict')
+    return result
+  }
   return {
+    localChat,
     view,
     suggestions: suggestionSetting,
     save,
@@ -826,7 +870,19 @@ export function installationVisibility(
     }
   }
   const account = profile.dataforseo
-  if (account?.opened && account.settings.aiSearch)
+  if (account?.opened && isLinkLogin(account.settings.login)) {
+    const { login, eurPerUsd } = account.settings
+    result.apps = account.checkApps
+      ? {
+          hash: installationAccount(account.grantId, login),
+          eurPerUsd,
+          priceVersion: account.priceVersion,
+          validUntil: account.validUntil,
+          binding: store.priceBinding(account),
+          connect: true,
+        }
+      : false
+  } else if (account?.opened && account.settings.aiSearch)
     result.dataforseo = {
       binding: store.priceBinding(account),
       login: account.settings.login,

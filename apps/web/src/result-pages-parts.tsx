@@ -21,9 +21,11 @@ export function OwnPosition({
   position,
   depth,
   unknown,
-}: Pick<ResultRow, 'position' | 'depth' | 'unknown'>) {
+  expired,
+}: Pick<ResultRow, 'position' | 'depth' | 'unknown' | 'expired'>) {
   const { t } = usePage()
   if (position !== null) return <Num text={String(position)} tone={positionTone(position)} />
+  if (expired) return <Num text="–" title={t('srpExpired')} />
   if (unknown?.length) return <Num text="–" title={t('srpUnreadable', { n: unknown[0]! })} />
   return depth > 0 ? (
     <Num text={t('srpOver', { depth })} tone="bad" title={t('srpNotFound', { depth })} />

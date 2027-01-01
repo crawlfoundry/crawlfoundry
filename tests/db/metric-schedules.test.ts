@@ -79,6 +79,24 @@ async function start(t: TestSystem) {
   return { a, org, manager, base, service, add, measured, ordered, agreed, rates, getRates }
 }
 
+await test('only one of two concurrent confirmations can buy the same figures', async () => {
+  await using t = await setup()
+  const { a, manager, service, add, measured, agreed } = await start(t)
+  await measured(await add('rosen kaufen'), 100)
+  const preview = () => service.preview(manager, a, { tool: 'metrics' })
+  const offers = await Promise.all([preview(), preview()])
+  const saved = await Promise.all(
+    offers.map(({ previewId }) => {
+      assert.ok(previewId)
+      return code(() => service.save(manager, a, { previewId }))
+    }),
+  )
+  assert.deepEqual(saved.sort(), ['conflict', 'ok'])
+  await assert.rejects(preview, { code: 'conflict' })
+  await agreed({ tool: 'metrics', scope: { kind: 'metrics', olderThanDays: 90 } })
+  await agreed({ tool: 'metrics', scope: { kind: 'metrics', olderThanDays: 27, market: 'DE' } })
+})
+
 await test('a schedule takes bought figures by their age and nothing else', async (suite) => {
   await using t = await setup()
   const worker = await t.worker()

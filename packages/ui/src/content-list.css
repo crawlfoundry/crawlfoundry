@@ -69,9 +69,10 @@
   border-radius: 2px 2px 0 0;
   background: var(--c);
 }
+/* Seven reasons in one row, or four above three. Every row reaches both edges. */
 .cx-why {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr)) minmax(max-content, 1fr);
 }
 .cx-why > button {
   appearance: none;
@@ -209,10 +210,10 @@
 /* Far down in a long list the details stay in sight. */
 .cx-page .cx-split > aside > .cx-card {
   position: sticky;
-  top: 72px;
+  top: calc(72px - var(--clear, 0px));
   height: auto;
   min-height: min(100%, calc(100dvh - 92px));
-  scroll-margin-top: 72px;
+  scroll-margin-top: calc(72px - var(--clear, 0px));
 }
 .cx-card .cx-top small {
   color: var(--sub);

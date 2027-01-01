@@ -1,3 +1,5 @@
+import { StudyId } from '@crawlfoundry/contracts/competitor-study'
+import { studyDetailOf, studyViews, studyActions, studyTools } from './competitor-study.ts'
 import type { z } from 'zod'
 import { instant, type Missing, sorted } from '@crawlfoundry/contracts/agent/common'
 import {
@@ -25,6 +27,7 @@ import {
   PoolInput,
   RankedKeywords,
   RankedKeywordsInput,
+  RemoveCompetitor,
   RemovedCompetitor,
   sample,
   SavedCompetitors,
@@ -43,7 +46,14 @@ import {
   LinkGapQuery,
   type KeywordGapFilter,
 } from '@crawlfoundry/contracts/competitor-insights'
-import { poolHost, poolLimit, poolPageSize, type PoolEntry } from '@crawlfoundry/contracts/competitors'
+import {
+  BrandQuery,
+  KnownBrand,
+  poolHost,
+  poolLimit,
+  poolPageSize,
+  type PoolEntry,
+} from '@crawlfoundry/contracts/competitors'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { rankingPageLimit, type RankingFilter } from '@crawlfoundry/contracts/rankings'
 import { addresses, agentContext, dataDays, Fault } from '../index.ts'
@@ -102,6 +112,24 @@ const entry = (row: PoolEntry, closed: boolean): z.output<typeof Competitor> => 
       : null,
   confirmedAt: row.confirmedAt ? instant(row.confirmedAt) : null,
   updatedAt: instant(row.updatedAt),
+})
+const knownBrand = capability({
+  id: 'competitors.brand',
+  right: 'read',
+  title: { de: 'Bekannter Markenname', en: 'Known brand name' },
+  text: {
+    de: 'Finde den bekannten Namen zu einer Domain, ohne sie hinzuzufügen.',
+    en: 'Look up the brand name of a domain without adding it.',
+  },
+  input: BrandQuery,
+  output: KnownBrand.omit({ workspaceId: true }),
+  rest: { method: 'GET', path: '/competitors/brand/lookup' },
+  untrusted: ['name'],
+  example: { domain: sample.rival },
+  async run({ db, actor, site }, input) {
+    const { domain, name } = await competitorPoolService(db).brand(actor, site.id, input)
+    return { data: { domain, name } }
+  },
 })
 const list = capability({
   id: 'competitors.list',
@@ -197,9 +225,11 @@ const add = capability({
   rest: { method: 'POST', path: '/competitors' },
   untrusted: ['competitor.label'],
   example: { domain: 'neuer-laden.example', label: 'Neuer Laden' },
-  async run(call, { domain, label, state = 'confirmed' }) {
+  async run(call, { domain, label, state = 'confirmed', expectedUpdatedAt }) {
     const { entry } = await competitorPoolService(call.db).change(call.actor, call.site.id, {
       ...{ domain, state },
+      expectedUpdatedAt:
+        typeof expectedUpdatedAt === 'string' ? Date.parse(expectedUpdatedAt) : expectedUpdatedAt,
       ...(label !== undefined && { label }),
     })
     return saved(call, entry)
@@ -219,12 +249,14 @@ const change = capability({
   rest: { method: 'PATCH', path: '/competitors/{domain}' },
   untrusted: ['competitor.label'],
   example: { domain: sample.suggested, state: 'confirmed' },
-  async run(call, { domain, label, state }) {
+  async run(call, { domain, label, state, expectedUpdatedAt }) {
     if (label === undefined && !state) throw wrong('state', 'required')
     const known = await find(call, domain)
+    if (!known && expectedUpdatedAt) throw new Fault('conflict', { reason: 'changed_since' })
     if (!known) throw new Fault('not_found')
     const { entry } = await competitorPoolService(call.db).change(call.actor, call.site.id, {
       ...{ domain, state: state ?? known.state },
+      expectedUpdatedAt: expectedUpdatedAt ? Date.parse(expectedUpdatedAt) : known.updatedAt,
       ...(label !== undefined && { label }),
     })
     return saved(call, entry)
@@ -265,36 +297,45 @@ const remove = capability({
     de: 'Nimmt eine Domain aus den Wettbewerbern. Rankt sie noch für beobachtete Keywords, bleibt sie ein Vorschlag.',
     en: 'Takes a domain out of the competitors. While it ranks for watched keywords it stays as a suggestion.',
   },
-  input: CompetitorOnly,
+  input: RemoveCompetitor,
   output: RemovedCompetitor,
   rest: { method: 'DELETE', path: '/competitors/{domain}' },
   example: { domain: sample.removable },
-  async run(call, { domain }) {
-    const { entry } = await competitorPoolService(call.db).remove(call.actor, call.site.id, { domain })
-    return { data: { domain: poolHost(domain), state: entry?.state ?? null }, link }
+  async run(call, { domain, expectedUpdatedAt }) {
+    const { entry } = await competitorPoolService(call.db).remove(call.actor, call.site.id, {
+      domain,
+      expectedUpdatedAt: expectedUpdatedAt ? Date.parse(expectedUpdatedAt) : undefined,
+    })
+    return {
+      data: {
+        domain: poolHost(domain),
+        state: entry?.state ?? null,
+        updatedAt: entry ? instant(entry.updatedAt) : null,
+      },
+      link,
+    }
   },
 })
 
 // ---------------------------------------------------------------- comparison
-type Chosen = {
-  search?: string | undefined
-  list?: RankingFilter['list']
-  topic?: RankingFilter['topic']
+type Chosen = z.output<typeof CompareInput>
+function comparisonMarket({ device, location, market, language }: Chosen) {
+  const place = marketOf({ market, language })
+  if (!place && (device || location)) throw wrong('market', 'required')
+  return place && { ...place, device: device ?? place.device, location: location ?? null }
 }
-const filterOf = ({ search, list, topic }: Chosen): RankingFilter => ({
-  tracked: true,
-  ...(search && { search }),
-  ...(list && { list }),
-  ...(topic && { topic }),
-})
+function filterOf(asked: Chosen): RankingFilter {
+  const { search, list, topic, intent, market, language, device, location } = asked
+  return { tracked: true, search, list, topic, intent, market, language, device, location }
+}
 const spanOf = (call: Call, asked: Parameters<typeof periodOf>[1]) =>
   periodOf(call, asked, '3m', reach.ranks)
-const tracked = (call: Call, asked: Parameters<typeof periodOf>[1] & Chosen) => ({
+const tracked = (call: Call, asked: Chosen) => ({
   period: spanOf(call, asked).period,
   filter: filterOf(asked),
 })
 // The own rank tracking of the website and its competitors.
-async function standing(call: Call, asked: Parameters<typeof periodOf>[1] & Chosen) {
+async function standing(call: Call, asked: Chosen) {
   const span = spanOf(call, asked)
   const closed = await withheld(call)
   const data = await competitorAnalysisService(call.db).analysis(call.actor, call.site.id, {
@@ -321,10 +362,11 @@ const overview = capability({
   rest: { method: 'GET', path: '/competitors/overview' },
   untrusted: ['domains.label'],
   example: { period: '3m' },
-  async run(call, { market, language, ...asked }) {
+  async run(call, asked) {
+    const market = comparisonMarket(asked)
     const { span, closed, data } = await standing(call, asked)
     const found = await competitorInsightService(call.db).market(call.actor, call.site.id, {
-      market: marketOf({ market, language }),
+      market,
       period: span.period,
     })
     const measured = new Map(data.hosts.map((host) => [marketDomain(host.host), host]))
@@ -498,14 +540,11 @@ const ranked = capability({
     }
   },
 })
-const historyQuery = (
-  call: Call,
-  { market, language, metric, ...asked }: z.output<typeof HistoryInput>,
-) =>
+const historyQuery = (call: Call, asked: z.output<typeof HistoryInput>) =>
   programInput(CompetitorHistoryQuery, {
-    market: marketOf({ market, language }),
+    market: comparisonMarket(asked),
     period: periodOf(call, asked, '12m', reach.window).period,
-    metric,
+    metric: asked.metric,
   })
 const history = capability({
   id: 'competitors.history',
@@ -613,7 +652,7 @@ const gapFilter = (asked: GapFilter): z.input<typeof KeywordGapFilter> => ({
   rivals: asked.rivals,
   search: asked.search,
   volume: range('volume', asked.volumeMin, asked.volumeMax),
-  difficulty: range('difficulty', undefined, asked.difficultyMax),
+  difficulty: range('difficulty', asked.difficultyMin, asked.difficultyMax),
   intents: asked.intents,
   minRivals: asked.minRivals,
   hidden: asked.hidden,
@@ -623,14 +662,11 @@ const ordered = <T extends string>(names: readonly T[], sort: string | undefined
   const { by, desc } = sorted(sort)
   return { sort: sortIn(names, by), direction: desc ? ('desc' as const) : ('asc' as const) }
 }
-const keywordGapQuery = (
-  _: Call,
-  { market, language, sort, ...asked }: z.output<typeof KeywordGapsInput>,
-) =>
+const keywordGapQuery = (_: Call, asked: z.output<typeof KeywordGapsInput>) =>
   programInput(KeywordGapQuery, {
-    market: marketOf({ market, language }),
+    market: comparisonMarket(asked),
     ...gapFilter(asked),
-    ...ordered(gapSorts.keywords, sort),
+    ...ordered(gapSorts.keywords, asked.sort),
   })
 const noCompetitors: Missing[] = [
   { fields: ['items'], reason: 'not_measured', next: 'Add a competitor first with competitors_save.' },
@@ -643,8 +679,8 @@ const keywordGaps = capability({
   usual: 10,
   title: { de: 'Keyword-Lücken', en: 'Keyword gaps' },
   text: {
-    de: 'Keywords, für die Wettbewerber ranken und die Website nicht oder schlechter.',
-    en: 'Keywords competitors rank for while the website does not, or ranks lower.',
+    de: 'Vergleiche Keywords aus gespeicherten Listen. Mit exclusive siehst du, wo nur deine Website erscheint.',
+    en: 'Compare keywords from saved lists. Use exclusive to see where only your website ranks.',
   },
   input: KeywordGapsInput,
   output: KeywordGaps,
@@ -663,6 +699,8 @@ const keywordGaps = capability({
         ...placeOf(found.market),
         compared: found.compared,
         unknown: found.missing,
+        unavailable: found.unavailable,
+        intentCounts: found.intentCounts,
         note: listed,
         // Only the first supplier sells these lists.
         items: found.rows.map(({ volumeDay, ...row }) => ({
@@ -784,7 +822,7 @@ const saveKeywords = capability({
       call.actor,
       call.site.id,
       {
-        market: marketOf(place),
+        market: comparisonMarket(place),
         selection: phrases
           ? { kind: 'phrases', phrases }
           : { kind: 'filter', filter: gapFilter(filter ?? {}), except },
@@ -797,8 +835,11 @@ const saveKeywords = capability({
       },
     )
     // A task needs the gap itself. A phrase that is none makes nothing.
-    if (!matched || (change === 'task' && !changed && !known))
+    if (!matched || (change === 'task' && !changed && !known)) {
+      if (change !== 'task' && filter?.kind && filter.kind !== 'missing')
+        return nothing(call, words, [own(call), ...(filter.rivals ?? [])], ['ranked'])
       return nothing(call, words, [own(call)], ['gap'])
+    }
     return { data: { matched, changed, known }, link }
   },
 })
@@ -828,11 +869,12 @@ const saveLinks = capability({
 })
 const tracks = (type: string) => trackedFiles.some((name) => name === type)
 const files = {
+  study: fileOf(StudyId, (_, asked) => asked),
   market: fileOf(
-    CompareInput.pick({ market: true, language: true, period: true, from: true, to: true }),
-    (call, { market, language, ...asked }) =>
+    CompareInput.omit({ intent: true, search: true, list: true, topic: true }),
+    (call, asked) =>
       programInput(CompetitorMarketQuery, {
-        market: marketOf({ market, language }),
+        market: comparisonMarket(asked),
         period: spanOf(call, asked).period,
       }),
   ),
@@ -857,14 +899,18 @@ const file = capability({
   right: 'read',
   title: { de: 'Wettbewerb als Datei', en: 'Competition as a file' },
   text: {
-    de: 'Marktzahlen, Verlauf, Lücken, Themen, Plätze je Keyword oder ein direkter Vergleich als CSV, Excel oder JSON mit denselben Filtern wie die Liste.',
-    en: 'Market figures, history, gaps, topics, places per keyword or a duel as CSV, Excel or JSON with the filters of the list.',
+    de: 'Marktzahlen, Verlauf, Lücken, Themen, Tiefenanalysen, Plätze je Keyword oder ein direkter Vergleich als CSV, Excel oder JSON mit denselben Filtern wie die Liste.',
+    en: 'Market figures, history, gaps, topics, deep analyses, places per keyword or a duel as CSV, Excel or JSON with the filters of the list.',
   },
   input: CompetitorExportInput,
   output: FileReady,
   rest: { method: 'GET', path: '/competitors/export' },
   example: { type: 'keyword_gaps', format: 'csv', kind: 'missing' },
   async run(call, { type, ...given }) {
+    if (type === 'study') {
+      await studyDetailOf(call, programInput(StudyId, { id: given.id }))
+      return { data: await written(call, 'competitors.study', files.study, given) }
+    }
     if (tracks(type)) {
       const closed = await withheld(call)
       const data = await written(call, 'competitors.' + type, files[type], given)
@@ -897,14 +943,14 @@ export const competitors = area(
           name: 'competitors_get',
           title: { de: 'Wettbewerber ansehen und vergleichen', en: 'Look at and compare competitors' },
           text: {
-            de: `Alles Gespeicherte zu den Wettbewerbern der Website. list: bis zu ${poolLimit} bestätigte, mit state suggested die Vorschläge aus den Suchergebnissen, one: einer davon. overlap und visibility sind Anteile von 0 bis 1: gemeinsame Keywords, und Klicks gemessen an Platz 1 für jedes beobachtete Keyword. overview, topics, keywords, history: die Website gegen ihre bestätigten Wettbewerber. duel: zwei Domains direkt. gaps: Keywords, die Wettbewerber haben und der Website fehlen. link_gaps: Domains, die nur auf Wettbewerber verlinken. Kostenlos.`,
-            en: `What is saved about the competitors of the website. list: up to ${poolLimit} confirmed ones, with state suggested those found in search results, one: a single one. overlap and visibility are shares from 0 to 1: keywords in common, and clicks measured against place 1 for every watched keyword. overview, topics, keywords, history: the website against its confirmed competitors, start with overview for "who is ahead of us". duel: two domains side by side. gaps: keywords competitors rank for and the website lacks. link_gaps: domains that link to competitors only. unknown names competitors without saved data for the comparison. Free. competitors_save confirms or hides competitors and takes gaps over, competitors_preview prices missing data. For any other domains use domains_compare.`,
+            de: `Alles Gespeicherte zu den Wettbewerbern der Website. list: bis zu ${poolLimit} bestätigte, mit state suggested die Vorschläge aus den Suchergebnissen, one: einer davon. overlap und visibility sind Anteile von 0 bis 1: gemeinsame Keywords, und Klicks gemessen an Platz 1 für jedes beobachtete Keyword. overview, topics, keywords, history: die Website gegen ihre bestätigten Wettbewerber. duel: zwei Domains direkt. gaps vergleicht gespeicherte Keywords. Mit exclusive siehst du, wo nur du erscheinst. link_gaps: Domains, die nur auf Wettbewerber verlinken. Kostenlos.`,
+            en: `What is saved about the competitors of the website. list: up to ${poolLimit} confirmed ones, with state suggested those found in search results, one: a single one. overlap and visibility are shares from 0 to 1: keywords in common, and clicks measured against place 1 for every watched keyword. overview, topics, keywords, history: the website against its confirmed competitors, start with overview for "who is ahead of us". duel: two domains side by side. gaps compares saved keywords. Use exclusive for keywords only the website ranks for. link_gaps: domains that link to competitors only. unknown names competitors without saved data for the comparison. Free. competitors_save confirms or hides competitors and takes gaps over, competitors_preview prices missing data. For any other domains use domains_compare.`,
           },
         },
         {
           view: {
-            ...{ list, one, overview, topics, keywords: ranked, history, duel },
-            ...{ gaps: keywordGaps, link_gaps: linkGaps },
+            ...{ list, ...studyViews, one, overview, topics, keywords: ranked, history, duel },
+            ...{ gaps: keywordGaps, link_gaps: linkGaps, brand: knownBrand },
           },
         },
       ),
@@ -919,11 +965,13 @@ export const competitors = area(
         },
         {
           action: {
+            ...studyActions,
             ...{ add, change, set: many, remove },
             ...{ gap_keywords: saveKeywords, gap_links: saveLinks, gap_link_tasks: gapTasks },
           },
         },
       ),
+      ...studyTools,
       competitorPreview,
     ],
     rest: [file],

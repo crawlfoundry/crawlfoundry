@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { ComputerOrder } from '@crawlfoundry/contracts/computer'
-import { catalogTools, type CatalogChannel } from '@crawlfoundry/core/agent-catalog'
+import { catalogTools, fileSpecs, type CatalogChannel } from '@crawlfoundry/core/agent-catalog'
+import { capabilities } from '@crawlfoundry/core/capabilities'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
@@ -26,6 +27,8 @@ import {
   StorageError,
 } from '@crawlfoundry/database'
 import type { ComputerStore } from '@crawlfoundry/core/agent-computer'
+
+const knownQueries = new Set<string>(capabilities.capabilities.map(({ id }) => id))
 
 // The database side of the Crawl Foundry agent in the worker. Every lease
 // write runs in its own transaction. A refused generation (42501) becomes
@@ -59,7 +62,7 @@ function asked(tool: string, raw: unknown) {
   return { capability: typeof id === 'string' ? id : '', input: { ...rest, ...fields } }
 }
 function catalogReads(db: Database, send: CatalogChannel): NonNullable<RunStore['catalog']> {
-  return async (lease) => {
+  return async (lease, project, filesOnly) => {
     const token = randomBytes(32).toString('hex')
     const proof = { ...lease, token }
     const hash = createHash('sha256').update(token).digest('hex')
@@ -72,27 +75,52 @@ function catalogReads(db: Database, send: CatalogChannel): NonNullable<RunStore[
         return { ok: false, error: 'unavailable' }
       }
     }
-    const offer = await request({ proof, callId: randomUUID(), capability: 'catalog', input: {} })
-    if (!offer.ok) return offer.error === 'unavailable' ? null : []
-    const tools = ComputerOrder.shape.tools.safeParse(offer.data)
-    if (!tools.success) return []
-    return tools.data.map((spec) => ({
+    const files =
+      project &&
+      (await request({
+        proof,
+        project,
+        callId: randomUUID(),
+        capability: 'project',
+        input: {},
+      }))
+    const available = files?.ok && files.data === true ? fileSpecs : []
+    if (filesOnly && files && !files.ok && files.error === 'unavailable') return null
+    const offer = filesOnly
+      ? { ok: true as const, data: [] }
+      : await request({ proof, callId: randomUUID(), capability: 'catalog', input: {} })
+    if (!offer.ok && !available.length) return offer.error === 'unavailable' ? null : []
+    const tools = ComputerOrder.shape.tools.safeParse(offer.ok ? offer.data : [])
+    const reads = tools.data?.filter(
+      (t) => t.name === catalogTools.query || t.name === catalogTools.describe,
+    )
+    return [...(reads ?? []), ...available].map((spec) => ({
       ...spec,
-      effect: 'read',
+      effect: spec.name === 'propose_change' ? 'platform' : 'read',
       untrusted: true,
       async run(_ctx, raw) {
         const callId = randomUUID()
         const started = performance.now()
-        const { capability, input } = asked(spec.name, raw)
-        const answer = await request({ proof, callId, capability, input })
+        const file = spec.name === 'read_files' || spec.name === 'propose_change'
+        const { capability, input } = file
+          ? { capability: spec.name, input: isRecord(raw) ? raw : { invalid: true } }
+          : asked(spec.name, raw)
+        const answer = await request({ proof, callId, capability, input, ...(file && { project }) })
         const trace = {
           // Free text of the model stays out of the event.
-          capability: /^[a-z0-9_.]{1,60}$/.test(capability) ? capability : spec.name,
+          capability: capability === 'catalog' || knownQueries.has(capability) ? capability : spec.name,
           generation: lease.generation,
           callId,
           milliseconds: Math.round(performance.now() - started),
           outcome: answer.ok ? 'ok' : answer.error,
         }
+        if (
+          answer.ok &&
+          spec.name === 'propose_change' &&
+          isRecord(raw) &&
+          typeof raw.summary === 'string'
+        )
+          return { ...answer, trace, finish: raw.summary }
         return { ...answer, trace }
       },
     }))
@@ -194,9 +222,9 @@ export function pricing(db: Database, channelOf: ChannelOf, connect = false): Pr
     })
     if (
       channel !== expected ||
-      (channel === 'cloud') !== !!price.cloud ||
+      (channel === 'cloud') !== !!(price.cloud || price.sale) ||
       (db.serviceMode === 'connect-local') !== !!price.connectMode ||
-      (price.direct && price.cloud)
+      (price.direct && (price.cloud || price.sale))
     )
       return null
     return {

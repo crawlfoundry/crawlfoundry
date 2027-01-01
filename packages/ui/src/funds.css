@@ -23,8 +23,12 @@ dialog:has(.billing-report) {
 }
 /* Dialogs moved to the body are outside of the container #root. */
 @media (max-width: 40rem) {
+  /* The longest month and its year need more room than the markup. */
   .br-controls {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+  .br-controls > :first-child {
+    grid-column: 1 / -1;
   }
   .billing-report th:first-child {
     width: 40%;
@@ -40,12 +44,9 @@ dialog:has(.billing-report) {
   padding: 10px var(--pad);
   margin: 0;
 }
-.funds-pages {
-  border-top: 1px solid var(--line);
-  justify-content: flex-end;
-}
-.funds-pages .sub {
-  margin-right: auto;
+/* The window already sets the distance between its parts. */
+.billing-report .funds-info {
+  padding-block: 0;
 }
 .funds-limit {
   padding: 14px var(--pad);

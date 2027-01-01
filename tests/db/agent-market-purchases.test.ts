@@ -1,12 +1,14 @@
+import { savedStudy } from '../capabilities/competitors.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { LinkPackages } from '@crawlfoundry/contracts/agent/backlinks'
 import { PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
 import { digest } from '@crawlfoundry/core'
 import { supplierScope } from '@crawlfoundry/core/market-supplier'
 import { marketProcessor } from '@crawlfoundry/worker/market'
-import type { Program, Reply } from '../agent.ts'
-import { buying, hosted } from '../purchases.ts'
+import { without, type Program, type Reply } from '../agent.ts'
+import { buying, hosted, samePendingOrder } from '../purchases.ts'
 import { setup } from '../setup.ts'
 import { marketReceipt, marketSupplier } from './market-channel-fixture.ts'
 import { supplier } from './market-dispatch-fixture.ts'
@@ -77,11 +79,23 @@ await test('a program buys the lists of a domain once and inside its budget', as
     { item: 'keywords', quantity: 100, unitPrice: '0.0004', fee: null, cents: 4 },
   ])
 
+  await suite.test('ads and losses have their own prices in MCP and REST', async () => {
+    for (const caller of [program, second]) {
+      const parts = ['paid_keywords', 'lost_keywords']
+      const extra = await t.price(caller, 'domains', { ...wish, parts })
+      assert.deepEqual(
+        extra.items.map(({ item, quantity }) => [item, quantity]),
+        parts.map((part) => [part, 100]),
+      )
+      assert.equal(extra.maximumCents, 8)
+    }
+  })
+
   await suite.test('confirming twice orders once', async () => {
     const bought = await t.confirm(program, offer.previewId)
     assert.deepEqual([bought.state, bought.runs.length], ['accepted', 1])
     assert.equal(bought.budget?.periodLeftCents, 1996)
-    assert.deepEqual(await t.confirm(program, offer.previewId), bought)
+    samePendingOrder(bought, await t.confirm(program, offer.previewId))
     assert.deepEqual(await t.wallet(), { balance: 1000, reserved: 4 })
     const [run] = bought.runs
     assert.ok(run)
@@ -157,7 +171,7 @@ await test('a program buys the lists of a domain once and inside its budget', as
       const bought = await t.confirm(program, offer.previewId)
       assert.equal(new Set(bought.runs).size, lists)
       assert.equal((await t.state(bought.runs[0] ?? ''))?.bundle, bundle)
-      assert.deepEqual(await t.confirm(program, offer.previewId), bought)
+      samePendingOrder(bought, await t.confirm(program, offer.previewId))
       assert.equal((await t.wallet())?.reserved, before + offer.maximumCents)
     }
   })
@@ -325,7 +339,7 @@ await test('REST and MCP price one copy per selected backlink package and reserv
   const bought = await t.confirm(program, offer.previewId)
   assert.equal(bought.runs.length, 10)
   assert.equal((await t.wallet())?.reserved, offer.maximumCents)
-  assert.deepEqual(await t.confirm(program, offer.previewId), bought)
+  samePendingOrder(bought, await t.confirm(program, offer.previewId))
   assert.equal((await t.price(api, 'backlinks', request)).maximumCents, 0)
 })
 
@@ -402,6 +416,26 @@ await test('a package that arrives in part costs what arrived and offers the res
     assert.equal(parts.find(({ part }) => part === 'links')?.state, 'fresh')
   }
   assert.deepEqual(views[0]?.body.data, views[1]?.body.data)
+  assert.match(JSON.stringify(views[0]?.body.data), /"maximumCents":/)
+  const rights = without('backlinks', 'buy')
+  const reader = await t.server.connect('api', { rights })
+  const limited = await t.server.connect('mcp', { rights })
+  const attention = await t.server.rest(reader, 'GET', `/api/v1/sites/${t.fixture.a}/orders/attention`)
+  assert.partialDeepStrictEqual(attention.body.data, {
+    groups: [{ charged: null, reports: [{ maximumCents: null }] }],
+  })
+  for (const reply of [
+    await t.server.rest(reader, 'GET', path),
+    await t.server.call(limited, 'backlinks_get', { site: t.fixture.a, view: 'packages', domain: shop }),
+  ]) {
+    assert.equal(reply.status, 200, reply.text)
+    const { packages } = LinkPackages.parse(reply.body.data)
+    assert.ok(packages.some((item) => item.parts.length))
+    for (const item of packages) {
+      assert.equal(item.maximumCents, null)
+      for (const part of item.parts) assert.equal(part.maximumCents, null)
+    }
+  }
 })
 
 await test('the links of one domain are priced alike for every caller', async () => {
@@ -430,4 +464,30 @@ await test('the links of one domain are priced alike for every caller', async ()
   ])
     for (const program of [mcp, api])
       assert.equal((await t.ask(program, 'backlinks', body)).status, 400, JSON.stringify(body))
+})
+
+await test('wording with a cloud wallet is closed through REST and MCP and never reserves money', async () => {
+  await using resources = new AsyncDisposableStack()
+  const t = await cloud(resources)
+  const { owner, a: site, org } = t.fixture
+  const { run } = await savedStudy({ ...t, site, owner, org })
+  const before = await t.wallet()
+  for (const channel of ['api', 'mcp'] as const) {
+    const program = await t.server.connect(channel)
+    const result =
+      channel === 'api'
+        ? await t.send(program, '/competitors/studies/' + run.id + '/wording-preview', {
+            language: 'de',
+          })
+        : await t.server.call(program, 'competitors_wording_preview', {
+            site,
+            id: run.id,
+            language: 'de',
+          })
+    const preview = PurchasePreview.parse(result.body.data)
+    assert.equal(preview.unavailable, 'closed')
+    assert.equal(preview.previewId, null)
+  }
+  assert.deepEqual(await t.wallet(), before)
+  assert.deepEqual(t.bought, [])
 })

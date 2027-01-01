@@ -9,6 +9,8 @@ import { Button, EmptyState, Icon, Popover, Share, Table } from '@crawlfoundry/u
 import { errorLabel, RequestError } from './api.ts'
 import { announce } from './closure-api.ts'
 import { GhostFacts, useFigures } from './content-parts.tsx'
+import { limitOf } from './budget-data.ts'
+import { payerText } from './balance-wording.ts'
 import { usePage } from './context.ts'
 import { useLocked } from './empty-state-owner.tsx'
 import { LoadProblem, useExpired } from './evidence.tsx'
@@ -173,9 +175,14 @@ export function CompareAction({ compare }: { compare: Comparing }) {
   const payer = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
   if (offer.blocked)
     return (
-      <OwnLimit needed={offer.maximumCents} available={found.availableCents}>
+      <OwnLimit
+        needed={offer.maximumCents}
+        available={found.availableCents}
+        limit={offer.blocked === 'limit' ? limitOf([offer]) : undefined}
+        raised={renew}
+      >
         {offer.blocked === 'balance' && payer ? (
-          <TopUpButton {...page} view={{ organization: payer }} />
+          <TopUpButton {...page} view={{ organization: payer }} renew={renew} />
         ) : (
           again
         )}
@@ -185,6 +192,7 @@ export function CompareAction({ compare }: { compare: Comparing }) {
   return (
     <span className="cx-buy">
       <Button
+        review={offer.maximumCents}
         icon={command.pending ? 'loading' : 'search'}
         disabled={command.pending}
         onClick={() => compare.confirm(offer)}
@@ -223,20 +231,24 @@ export function CompareTerms({ compare }: { compare: Comparing }) {
   if (compare.label === 'coFetchResults' && !offer) return null
   if (state === 'free' || (state === 'offer' && found && !offer)) return <>{t('coCompareFree')}</>
   if (state !== 'offer' || !found || !offer) return null
-  if (offer.blocked)
-    return (
-      <>
-        {t(offer.blocked === 'balance' ? 'lvNoBalance' : 'lvNoLimit', {
-          rest: euro(found.availableCents ?? 0, locale),
-        })}
-      </>
-    )
+  // The box of the action explains a limit.
+  if (offer.blocked === 'limit' && offer.limit) return null
+  if (offer.blocked) {
+    const wallet = offer.blocked === 'balance'
+    if (found.availableCents === null)
+      return (
+        <>
+          {t(wallet ? 'koNoBalance' : 'koNoBudget')}. {t('buHidden')}
+        </>
+      )
+    const rest = euro(found.availableCents, locale)
+    return <>{t(wallet ? 'lvNoBalance' : 'lvNoLimit', { rest })}</>
+  }
   const until = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' })
   return (
     <>
       {t('coOfferTerms', {
-        payer:
-          found.payer === 'supplier' ? t('ppOwnAccess') : t('ppBalanceOf', { name: site.organization }),
+        payer: payerText(t, found.payer, site.organization),
         time: until.format(offer.expiresAt),
       })}
     </>

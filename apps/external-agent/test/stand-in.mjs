@@ -50,8 +50,10 @@ if (args[0] === 'auth' || args[0] === 'login') {
     out('Successfully logged in')
     process.exit(0)
   }
-  if (kind === 'codex') out('Open https://provider.test/device and enter ABCD-1234')
-  else {
+  if (kind === 'codex') {
+    if (args[1] === '--device-auth') out('Open https://provider.test/device and enter ABCD-1234')
+    else out('Open https://provider.test/login')
+  } else {
     out('Open https://provider.test/oauth in your browser')
     const line = createInterface({ input: process.stdin, output: process.stdout })
     const code = await line.question('Paste code here if prompted > ')
@@ -79,7 +81,7 @@ if (kind === 'claude') {
   const server = JSON.parse(readFileSync(value('--mcp-config'), 'utf8')).mcpServers.crawlfoundry
   url = server.url
   bearer = bearerOf(server)
-  if (value('--tools') === '') builtin = []
+  if (value('--tools') === '') builtin = ['EndConversation']
 } else if (kind === 'codex') {
   if (args.includes('features.shell_tool=false')) builtin = []
 } else {
@@ -108,9 +110,14 @@ const tool = async (name, given) => {
 const clientInfo = { name: 'stand-in', version: '1' }
 await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo })
 const names = (await rpc('tools/list')).tools.map((entry) => 'mcp__crawlfoundry__' + entry.name)
-if (order.act === 'switch') builtin = ['Bash']
-if (kind === 'claude') out({ type: 'system', subtype: 'init', tools: [...builtin, ...names] })
-else if (kind === 'codex')
+if (order.act === 'switch') builtin.push('Bash')
+if (kind === 'claude') {
+  if (order.act === 'similar') builtin.push('EndConversationExtra')
+  out({ type: 'system', subtype: 'init', tools: [...builtin, ...names] })
+  const name = order.act === 'late' ? 'Read' : 'EndConversation'
+  if (order.act === 'late' || order.act === 'normal')
+    out({ type: 'assistant', message: { content: [{ type: 'tool_use', name }] } })
+} else if (kind === 'codex')
   for (const type of builtin.slice(0, 1))
     out({ type: 'item.completed', item: { type: 'command_execution', of: type } })
 else for (const tool_name of builtin.slice(0, 1)) out({ type: 'tool_use', tool_name, tool_id: '0' })
@@ -268,6 +275,8 @@ switch (order.act) {
     setInterval(() => {}, 1000)
     await new Promise(() => {})
     break
+  case 'late':
+  case 'similar':
   case 'switch':
     await new Promise((done) => setTimeout(done, 2500))
     await tool('propose_instruction', { summary: 'too late', steps: ['x'] })

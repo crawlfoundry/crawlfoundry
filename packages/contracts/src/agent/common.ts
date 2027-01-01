@@ -2,7 +2,9 @@ import { z } from 'zod'
 import { Phrase, time } from '../keyword-filters.ts'
 import type { FieldIssue } from '../errors.ts'
 import { DataSupplier } from '../data-suppliers.ts'
-import { calendarDay, shiftDay, windowDays } from '../period-data.ts'
+import { monthsBefore, shiftDay, windowDays } from '../period-data.ts'
+
+export { monthsBefore }
 
 // The shared parts of every capability for agents and API keys
 // (docs/adr/0020-agent-access.md). Schemas here carry no transforms, so each of
@@ -122,7 +124,7 @@ export const compareInput = { compare: Comparison.optional() }
 // For sources that keep every day: almost every question about them asks for the change.
 export const comparedInput = {
   compare: Comparison.optional().describe(
-    'previous if left out. Named together with interval it also brings the earlier course.',
+    'previous if left out. With interval, include the earlier course.',
   ),
 }
 export const intervalInput = { interval: Interval.optional() }
@@ -133,12 +135,6 @@ type PeriodChoice = {
   from?: string | undefined
   to?: string | undefined
   compare?: Comparison | undefined
-}
-// The same day n months earlier, or the last day of a shorter month.
-export function monthsBefore(day: string, n: number) {
-  const [year = 0, month = 1, date = 1] = day.split('-').map(Number)
-  const last = new Date(Date.UTC(year, month - n, 0)).getUTCDate()
-  return calendarDay(Date.UTC(year, month - 1 - n, Math.min(date, last)))
 }
 export function namedPeriod(name: PeriodName, to: string): Period {
   if (name === '7d') return { from: shiftDay(to, -6), to }
@@ -207,6 +203,7 @@ export type MissingReason = z.infer<typeof MissingReason>
 export const Missing = z.strictObject({
   fields: z.array(z.string().max(80)).min(1).max(40),
   reason: MissingReason,
+  availableFrom: Day.nullable().optional(),
   // What is behind it or what helps, in one or two sentences. Always there for not_connected and not_configured.
   next: z.string().max(300).optional(),
 })

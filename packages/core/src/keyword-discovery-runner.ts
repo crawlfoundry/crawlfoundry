@@ -2,10 +2,13 @@ import { createHash, randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
-import { runLimits, type ExpansionGroup } from '@crawlfoundry/contracts/keyword-discovery'
-import { AiProviderKind } from '@crawlfoundry/contracts/provider-settings'
+import {
+  runLimits,
+  type ExpansionGroup,
+  type Rejections,
+} from '@crawlfoundry/contracts/keyword-discovery'
 import { keywordDiscovery as store, suggestions, type Database, type Tx } from '@crawlfoundry/database'
-import { decimal, eurOfUsd, units } from './amount.ts'
+import { decimal, eurOfCents, eurOfUsd, units } from './amount.ts'
 import { apiRoot, products, reviewsResultRoot } from './providers/dataforseo-products.ts'
 import { dataAccount, refusalOf } from './providers/dataforseo-client.ts'
 import {
@@ -20,18 +23,18 @@ import {
 import { asksMarket } from './providers/dataforseo-orders.ts'
 import type { MarketSupplier } from './providers/market-supplier.ts'
 import type { DataForSeoProfile, ProviderScope } from './provider-settings.ts'
+import { connectedQuestion, questionPlan, type QuestionResult } from './discovery-questions.ts'
 import { askFanout } from './keyword-discovery-fanout.ts'
+import { expansions, fold, type Found } from './keyword-discovery-text.ts'
 import {
-  expansions,
-  fold,
-  merge,
-  questionOf,
-  relatesToSeed,
-  type Found,
-} from './keyword-discovery-text.ts'
-import { cacheDays, cacheKey, lookupSuggestions } from './keyword-discovery-sources.ts'
+  cacheDays,
+  cacheKey,
+  collectedSources,
+  lookupSuggestions,
+  suggestionsFor,
+} from './keyword-discovery-sources.ts'
 import { metricInput } from './keyword-discovery-enrich.ts'
-import { candidateInput, storeDiscoveryRows } from './keyword-discovery-rows.ts'
+import { saveFound, storeDiscoveryRows } from './keyword-discovery-rows.ts'
 import { discoverySupplier } from './keyword-discovery-grant.ts'
 import { suggestionGap, type DiscoveryDeps } from './keyword-discovery.ts'
 import { suggestionTransport } from './suggestions.ts'
@@ -99,6 +102,7 @@ function requestId(order: string, index: number) {
 
 export type RunnerDeps = Omit<DiscoveryDeps, 'channel'> & {
   collectOnly?: boolean
+  aiOnly?: boolean
   supplier: (scope: ProviderScope) => MarketSupplier | undefined
   // The account before a change of the source. It finishes started research.
   former?: () => DataForSeoProfile | undefined
@@ -118,7 +122,7 @@ type Lease = {
   // Steps that already have an intent from any generation. They never leave again.
   sent: Set<number>
   // Set when the module was switched off or the person lost write access.
-  flags: { revoked: boolean }
+  flags: { revoked: boolean; limited: boolean }
   purchase: Purchase
 }
 // What a purchase needs of its research. Other market data belongs to none and names it itself.
@@ -141,26 +145,29 @@ type Sent = {
   reading: DiscoveryReading
 }
 
-// Executes discovery tasks in the worker. Each transaction binds the claimed
+// The web server claims AI tasks and the market worker claims the rest. Each transaction binds the claimed
 // lease, so RLS confines writes to the task's workspace. A paid request
 // leaves only after its intent is committed. A takeover never repeats a step
 // with an intent: without a receipt it stays unresolved.
 export function discoveryRunner(db: Database, deps: RunnerDeps) {
   // Takes one task: the wanted one, or the next in fair order. Returns false
   // when nothing is due.
+  const transaction = deps.aiOnly ? db.entry : db.process
   const step = (wanted: string | null = null) => purchasing(db, (purchase) => next(wanted, purchase))
   async function next(wanted: string | null, purchase: Purchase): Promise<boolean> {
     const lease = randomUUID()
-    const claimed = await db.process((tx) => store.claim(tx, lease, wanted, deps.collectOnly))
+    const claimed = await transaction((tx) =>
+      store.claim(tx, lease, wanted, deps.collectOnly, deps.aiOnly),
+    )
     if (claimed === null) return false
     if (claimed === 'skipped') return true
     const task = claimed
     const inLease = <T>(work: (tx: Tx) => Promise<T>) =>
-      db.process(async (tx) => {
+      transaction(async (tx) => {
         if (!(await store.bindLease(tx, task.id, lease))) throw new LeaseLost()
         return work(tx)
       })
-    const flags = { revoked: false }
+    const flags = { revoked: false, limited: false }
     const base: Omit<Lease, 'run'> = {
       id: lease,
       task,
@@ -169,8 +176,11 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
       flags,
       purchase,
       intent: async (at, part, maximumEur) => {
-        const decision = await db.process((tx) => store.intent(tx, task.id, lease, at, part, maximumEur))
+        const decision = await transaction((tx) =>
+          store.intent(tx, task.id, lease, at, part, maximumEur),
+        )
         if (decision === 'revoked') flags.revoked = true
+        if (decision === 'limit') flags.limited = true
         if (decision === 'lost' || decision === 'sent') throw new LeaseLost()
         return decision === 'ok'
       },
@@ -198,7 +208,7 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
         await supplier({ ...base, run: Named.parse(task.plan) })
         return true
       }
-      const run = await inLease((tx) => store.runById(tx, task.workspaceId, runId))
+      const run = await inLease((tx) => store.runById(tx, task.workspaceId, runId, true))
       if (!run) {
         await close(base, { state: 'failed', found: 0, issue: null, progress: {} })
         return true
@@ -229,20 +239,6 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
     if (!closed) throw new LeaseLost()
   }
 
-  async function save(lease: Lease, found: Found[], current?: Tx) {
-    const { rows } = merge([], found)
-    if (!rows.length) return { inserted: 0, changed: false }
-    const insert = (tx: Tx) =>
-      store.upsertCandidates(
-        tx,
-        lease.task.workspaceId,
-        lease.run.id,
-        rows.map((row) => candidateInput(row, lease.run.language)),
-        Date.now(),
-        runLimits.candidates,
-      )
-    return current ? insert(current) : lease.inLease(insert)
-  }
   const beat = (lease: Buying, progress: object, found: number) =>
     lease.inLease(async (tx) => {
       if (!(await store.beat(tx, lease.task.id, lease.id, progress, found))) throw new LeaseLost()
@@ -262,11 +258,7 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
     const items = plan.seeds
       .flatMap((seed) => expansions(seed, language, plan.groups as ExpansionGroup[]))
       .slice(0, maxLookupsPerTask)
-    const state = {
-      autocomplete: { done: 0, total: 0, found: 0, failed: 0 },
-      questions: { done: 0, total: 0, found: 0, failed: 0 },
-    }
-    for (const item of items) state[item.group === 'questions' ? 'questions' : 'autocomplete'].total++
+    const state = collectedSources(task.progress.collected, items)
     const progress = (final: boolean) => {
       const out: Record<string, unknown> = {}
       for (const [source, s] of Object.entries(state)) {
@@ -308,23 +300,26 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
     let failuresInRow = 0
     const send = suggestionTransport(db.process, config, deps.send?.autocomplete)
     let batch: Found[] = []
+    let excluded: Rejections = {}
     const flush = async () => {
-      const { inserted, changed } = await save(lease, batch)
-      found = Math.min(runLimits.candidates, found + inserted)
-      batch = []
-      await beat(lease, {}, found)
-      await lease.inLease((tx) =>
-        store.updateRun(
+      await lease.inLease(async (tx) => {
+        await store.countRejected(tx, task.workspaceId, run.id, excluded)
+        const { inserted, changed } = await saveFound(tx, task.workspaceId, run, batch)
+        found = Math.min(runLimits.candidates, found + inserted)
+        if (!(await store.beat(tx, task.id, lease.id, { collected: state }, found)))
+          throw new LeaseLost()
+        await store.updateRun(
           tx,
           task.workspaceId,
           run.id,
           { sources: progress(false), resultsChanged: changed },
           Date.now(),
-        ),
-      )
+        )
+      })
+      excluded = {}
+      batch = []
     }
-    for (const item of items) {
-      // The next claim reads the answers so far from the cache.
+    for (const item of items.slice(state.autocomplete.done + state.questions.done)) {
       if (stop.aborted) throw new LeaseLost()
       const bucket = state[item.group === 'questions' ? 'questions' : 'autocomplete']
       const key = cacheKey(config, item.phrase, language, run.market)
@@ -347,7 +342,7 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
         if (stop.aborted) throw new LeaseLost()
         try {
           const fresh = await untilStop(
-            lookupSuggestions(config, item.phrase, language, run.market, send),
+            lookupSuggestions(config, item.phrase, language, run.market, send, excluded),
             stop,
             null,
           )
@@ -368,17 +363,9 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
         }
       }
       bucket.done++
-      const source = item.group === 'questions' ? 'questions' : 'autocomplete'
-      for (const phrase of list) {
-        // Questions only keep phrases that really are questions.
-        if (source === 'questions' && !questionOf(phrase, language)) continue
-        if (!relatesToSeed(phrase, item.seed, language)) continue
-        batch.push({
-          phrase,
-          provenance: { source, seed: item.seed, group: item.group, prompt: item.phrase },
-        })
-        bucket.found++
-      }
+      const accepted = suggestionsFor(list, item, language, excluded)
+      batch.push(...accepted)
+      bucket.found += accepted.length
       if (bucket.done % 20 === 0) await flush()
     }
     await flush()
@@ -450,7 +437,9 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
       // A stopping service buys nothing more. The next claim continues with this request.
       if (purchase.stop.aborted) throw new LeaseLost()
       full = !repeated && request.product !== 'metrics' && !asksMarket(request) && room < request.limit
-      if (full || Date.now() - startedAt > orderPatience) return false
+      // Leave seven minutes for the account check, the live answer and its receipt.
+      const patience = request.product === 'liveSerp' && !repeated ? 23 * 60000 : orderPatience
+      if (full || Date.now() - startedAt > patience) return false
       const sent = await send(lease, approved, { account, index, repeated, totalUsd, check })
       if (sent === 'stopped') return true
       if (typeof sent === 'string') {
@@ -493,7 +482,9 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
     const later = async (index: number, request: PaidRequest, ticket: string): Promise<boolean> => {
       const market = { market: run.market as 'DE' }
       const order = discoveryOrder(request, market, run.language, requestId(task.id, index))
-      const look = account.review(request.product, () => Promise.resolve(true))
+      const part = plan.relayParts?.[index]
+      const bound = part ? account.for({ ...part, part: index + 1 }) : account
+      const look = bound.review(request.product, () => Promise.resolve(true))
       const waits = deps.laterDelays ?? laterDelays
       for (let n = 0; Date.now() - startedAt <= orderPatience; n++) {
         await untilStop(delay(waits[Math.min(n, waits.length - 1)]), purchase.stop, undefined)
@@ -511,6 +502,7 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
       return false
     }
     // Rows and receipt commit together, so a takeover never buys them again.
+    let hasDemand = task.progress.hasDemand === true
     const keep = async (
       index: number,
       request: PaidRequest,
@@ -527,12 +519,18 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
             startedAt,
           )
           const next = Math.min(runLimits.candidates, found + count)
+          if (
+            task.plan.googleQuestions === true &&
+            reading.rows.some((row) => (row.stats?.volume ?? 0) > 0)
+          )
+            hasDemand = true
           const progress = {
+            ...(hasDemand && { hasDemand }),
             delivered: earlier + succeeded + 1,
             steps: [...steps, index],
             startedAt,
           }
-          if (!(await answer(tx)) || !(await store.beat(tx, task.id, lease.id, progress, next)))
+          if (!(await store.beat(tx, task.id, lease.id, progress, next)) || !(await answer(tx)))
             throw new LeaseLost()
           return { found: next, inserted }
         })
@@ -601,12 +599,15 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
     const part = account.for({
       operation: task.id,
       product: 'keywordDiscovery',
+      ...(task.plan.googleQuestions === true && { once: true }),
       part: index + 1,
       parts: plan.requests.length,
       totalUsd,
+      ...(plan.relayParts && { ...plan.relayParts[index]!, once: true }),
     })
+    const retrieve = () => part.review(request.product, async () => (allowed = await alive()))
     const prepared = repeated
-      ? part.review(request.product, async () => (allowed = await alive()))
+      ? retrieve()
       : await untilStop(
           check(() =>
             part.prepare(request.product, maximum, async () => (allowed = await permit(true)), alive),
@@ -622,10 +623,14 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
     const sentAt = Date.now()
     let raw: string | undefined
     try {
-      raw = await prepared({
-        method: 'POST',
+      const submitted = {
+        method: 'POST' as const,
         url: apiRoot + products[request.product].path,
         body: JSON.stringify([order.sent]),
+      }
+      raw = await prepared(submitted).catch(async (error: unknown) => {
+        if (!plan.relayParts || !allowed || repeated) throw error
+        return retrieve()(submitted)
       })
       if (!allowed) return 'stopped'
       const { domain } = Owned.parse(task.plan)
@@ -744,7 +749,7 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
     receipts: (tx: Tx) => Promise<unknown>,
     kind: store.Claimed['kind'],
   ) {
-    await db.process(receipts)
+    await transaction(receipts)
     if (error instanceof LeaseLost) throw error
     logError('discovery.store_failed', error, { kind })
     return null
@@ -820,6 +825,7 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
         ? { source: 'competitor', domain: request.domain, order: task.id }
         : {
             source: 'related',
+            ...(task.plan.googleQuestions === true && { group: 'questions' }),
             seed: 'keyword' in request ? request.keyword : (request.keywords[0] ?? ''),
             order: task.id,
           }
@@ -840,114 +846,88 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
   // AI fanout: one step per prompt and model, in the order of the quote.
   async function fanout(lease: Lease) {
     const { task, run, purchase } = lease
-    const plan = z
-      .object({
-        models: z
-          .array(
-            z.object({
-              provider: AiProviderKind,
-              model: z.string(),
-              maximumCents: z.int().positive(),
-              tariff: z.string(),
-            }),
-          )
-          .min(1),
-        prompts: z.array(z.object({ text: z.string(), seed: z.string() })).min(1),
-      })
-      .safeParse(task.plan).data
-    // Only stored cells prove delivery. A late invoice can settle a send
-    // after lease expiry without delivering the corresponding answer.
-    let delivered = z
-      .int()
-      .nonnegative()
-      .max(lease.sent.size)
-      .parse(task.progress.delivered ?? 0)
-    let exposed = z
-      .int()
-      .nonnegative()
-      .max(delivered)
-      .parse(task.progress.exposed ?? 0)
+    const { plan, progress } = questionPlan(task)
+    let { delivered, exposed } = progress
     let found = task.found
-    if (!plan || task.sends.some((s) => s.state === 'sent'))
-      return close(lease, {
-        state: delivered ? 'partial' : 'failed',
-        found,
-        issue: 'unavailable',
-        progress: {},
-      })
+    const connect = task.plan.channel === 'connect'
+    const pendingStep = task.sends.find((s) => s.state === 'sent')?.step
+    const stop = (issue: 'unavailable' | 'limit' | 'model_price') =>
+      close(lease, { state: delivered ? 'partial' : 'failed', found, issue, progress: {} })
+    if (!plan || (!connect && pendingStep !== undefined)) return stop('unavailable')
 
     const profile = deps.profile()
     const cells = plan.prompts.flatMap((prompt) => plan.models.map((model) => ({ prompt, model })))
     for (const [cell, { prompt, model }] of cells.entries()) {
-      if (lease.sent.has(cell)) continue
+      if (lease.sent.has(cell) && pendingStep !== cell) continue
       if (purchase.stop.aborted) throw new LeaseLost()
-      const result = await askFanout(
-        profile,
-        deps.meter,
-        model,
-        { ...prompt, market: run.market as Prompt['market'], language: run.language },
-        requestId(task.id, cell),
-        async (part, maximumEur) => {
-          if (!purchase.leave()) throw new LeaseLost()
-          return lease.intent(cell, part, maximumEur)
-        },
-        deps.send?.ai,
-      )
-      const next = {
-        delivered: delivered + Number(result.state !== 'failed'),
-        exposed: exposed + Number(result.state !== 'failed' && result.state !== 'not_exposed'),
+      const authorize = async (part: number, maximumEur: string) => {
+        if (!purchase.leave()) throw new LeaseLost()
+        return lease.intent(cell, part, maximumEur)
       }
-      const pending = result.parts.some((p) => p.costEur === null)
-      const answers = (tx: Tx) =>
-        Promise.all(
-          result.parts.map((p) =>
-            store.answer(tx, task.id, lease.id, cell, p.part, p.costEur, p.receipt),
-          ),
-        )
-      const identity = {
-        prompt: prompt.text,
-        seed: prompt.seed,
-        provider: model.provider,
-        model: model.model,
-      }
-      const candidates = result.queries.map((phrase): Found => ({
-        phrase,
-        provenance: {
-          source: result.state === 'stated' ? 'fanout_stated' : 'fanout',
-          ...identity,
-          order: task.id,
-        },
-      }))
-      // A receipt, matrix cell and candidate list become visible together.
-      const stored = await lease
-        .inLease(async (tx) => {
-          const recorded = await answers(tx)
-          if (!pending && recorded.includes(false)) throw new Error('Unconfirmed discovery receipt')
-          await store.insertFanout(
-            tx,
-            task.workspaceId,
-            run.id,
-            task.id,
-            {
-              ...identity,
-              state: result.state,
-              queries: result.queries.slice(0, 25),
-              language: run.language,
-            },
-            Date.now(),
+      const stored = connect && cell === pendingStep && task.progress.savedStep === cell
+      const result: QuestionResult = connect
+        ? await connectedQuestion(
+            deps.connect,
+            task.plan.binding,
+            model,
+            { question: prompt.text, market: run.market, language: run.language },
+            requestId(task.id, cell),
+            cell === pendingStep,
+            () => authorize(0, eurOfCents(model.maximumCents)),
+            () => transaction((tx) => store.currentQuestion(tx, task.id, lease.id, cell)),
+            stored,
           )
-          const { inserted, changed } = await save(lease, candidates, tx)
-          if (changed)
-            await store.updateRun(tx, task.workspaceId, run.id, { resultsChanged: true }, Date.now())
-          const total = Math.min(runLimits.candidates, found + inserted)
-          if (!(await store.beat(tx, task.id, lease.id, next, total))) throw new LeaseLost()
-          return total
-        })
-        .catch((error: unknown) => unstored(error, answers, task.kind))
-      if (stored === null) break
-      found = stored
-      ;({ delivered, exposed } = next)
+        : await askFanout(
+            profile,
+            deps.meter,
+            model,
+            { ...prompt, market: run.market as Prompt['market'], language: run.language },
+            requestId(task.id, cell),
+            authorize,
+            deps.send?.ai,
+          )
+      if (lease.flags.limited || (task.plan.channel === 'cloud' && result.limited)) return stop('limit')
+      const pending = result.parts.some((p) => p.costEur === null)
+      if (connect && pending) throw new LeaseLost()
+      const saved = stored ? task.progress.savedAnswer === true : result.state !== 'failed'
+      if (!stored) {
+        const next = {
+          delivered: delivered + Number(saved),
+          exposed: exposed + Number(saved && result.state !== 'not_exposed'),
+          ...(connect && { savedStep: cell, savedAnswer: saved }),
+        }
+        const total = await saveCell(
+          lease,
+          result,
+          cell,
+          { ...prompt, provider: model.provider, model: model.model },
+          next,
+          found,
+        )
+        if (total === null) break
+        found = total
+        ;({ delivered, exposed } = next)
+      }
+      if (result.settle) {
+        const receipt = await result.settle(saved)
+        if (
+          !receipt ||
+          !(await lease.inLease((tx) =>
+            store.settleQuestion(
+              tx,
+              task.id,
+              lease.id,
+              cell,
+              receipt.sale,
+              receipt.cents,
+              receipt.state,
+            ),
+          ))
+        )
+          throw new LeaseLost()
+      }
       if (pending || lease.flags.revoked) break
+      if (result.reason) return stop(result.reason)
     }
     const done = delivered === cells.length
     await close(lease, {
@@ -956,6 +936,71 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
       issue: lease.flags.revoked ? 'unavailable' : !done ? 'busy' : exposed ? null : 'not_exposed',
       progress: {},
     })
+  }
+
+  async function saveCell(
+    lease: Lease,
+    result: QuestionResult,
+    cell: number,
+    prompt: { text: string; seed: string; provider: string; model: string },
+    next: object,
+    found: number,
+  ) {
+    const { task, run } = lease
+    const answers = (tx: Tx) =>
+      Promise.all(
+        result.parts.map((p) => store.answer(tx, task.id, lease.id, cell, p.part, p.costEur, p.receipt)),
+      )
+    const identity = {
+      prompt: prompt.text,
+      seed: prompt.seed,
+      provider: prompt.provider,
+      model: prompt.model,
+    }
+    const candidates = result.queries.map((phrase): Found => ({
+      phrase,
+      provenance: {
+        source: result.state === 'stated' ? 'fanout_stated' : 'fanout',
+        ...identity,
+        order: task.id,
+      },
+    }))
+    return lease
+      .inLease(async (tx) => {
+        if (
+          result.settle &&
+          result.state !== 'failed' &&
+          !(await store.currentQuestion(tx, task.id, lease.id, cell))
+        )
+          throw new LeaseLost()
+        await store.insertFanout(
+          tx,
+          task.workspaceId,
+          run.id,
+          task.id,
+          {
+            ...identity,
+            state: result.state,
+            queries: result.queries.slice(0, 25),
+            language: run.language,
+          },
+          Date.now(),
+          !!result.settle,
+        )
+        const recorded = await answers(tx)
+        if (recorded.includes(false) && !result.parts.some((p) => p.costEur === null))
+          throw new Error('Unconfirmed discovery receipt')
+        const { inserted, changed } = await saveFound(tx, task.workspaceId, run, candidates)
+        if (changed)
+          await store.updateRun(tx, task.workspaceId, run.id, { resultsChanged: true }, Date.now())
+        const total = Math.min(runLimits.candidates, found + inserted)
+        if (!(await store.beat(tx, task.id, lease.id, next, total))) throw new LeaseLost()
+        return total
+      })
+      .catch((error: unknown) => {
+        if (result.settle) throw new LeaseLost()
+        return unstored(error, answers, task.kind)
+      })
   }
 
   // Housekeeping: expired quotes, released holds, old suggestions.

@@ -48,6 +48,13 @@ export const users = auth.table('user', {
   updatedAt: instant('updatedAt').notNull(),
   twoFactorEnabled: boolean().notNull().default(false),
 })
+export const alertOptOut = app
+  .table('alert_opt_out', {
+    userId: text('user_id')
+      .primaryKey()
+      .references(() => users.id, { onDelete: 'cascade' }),
+  })
+  .enableRLS()
 export const appearance = app
   .table(
     'appearance',
@@ -62,7 +69,7 @@ export const appearance = app
     (t) => [
       check(
         'appearance_values',
-        sql`(${t.locale} is null and ${t.theme} is null) or (${t.locale} is not null and ${t.theme} is not null and ${t.locale} in ('de','en') and ${t.theme} in ('light','dark'))`,
+        sql`(${t.locale} is null and ${t.theme} is null) or (${t.locale} is not null and ${t.theme} is not null and ${t.locale} in ('de','en') and ${t.theme} in ('light','dark','system'))`,
       ),
     ],
   )
@@ -124,6 +131,10 @@ export const installation = app.table(
   {
     id: boolean().primaryKey().default(true),
     epoch: uuid().notNull(),
+    chatgptHost: uuid('chatgpt_host'),
+    chatgptClient: text('chatgpt_client'),
+    localChat: jsonb('local_chat'),
+    localChatVersion: integer('local_chat_version').notNull().default(0),
     serviceMode: text('service_mode').notNull().default('selfhost'),
     policy: text().notNull(),
     paused: boolean().notNull().default(false),
@@ -132,6 +143,7 @@ export const installation = app.table(
     allowRegistration: boolean('allow_registration').notNull().default(false),
     registrationMode: text('registration_mode'),
     imprintUrl: text('imprint_url'),
+    mailOrigin: text('mail_origin'),
     setupProgress: jsonb('setup_progress'),
     defaultsRevision: integer('defaults_revision').notNull().default(0),
     moduleDefaults: text('module_defaults').array(),
@@ -208,6 +220,7 @@ export const organizations = app.table(
     name: text().notNull(),
     slugChangedAt: millis('slug_changed_at'),
     slugCorrected: boolean('slug_corrected').notNull().default(false),
+    chatSettings: jsonb('chat_settings'),
     // IANA name for agent schedules. app.set_time_zone checks it against pg_timezone_names.
     timeZone: text('time_zone').notNull().default('Europe/Berlin'),
   },
@@ -215,8 +228,13 @@ export const organizations = app.table(
 )
 export const customers = app.table(
   'customer',
-  { id: uuid().primaryKey(), organizationId: organization(), name: text() },
-  (t) => [unique().on(t.organizationId, t.id)],
+  {
+    id: uuid().primaryKey(),
+    organizationId: organization(),
+    name: text(),
+    markupBps: integer('markup_bps'),
+  },
+  (t) => [unique().on(t.organizationId, t.id), check('customer_markup', sql`${t.markupBps}>=0`)],
 )
 export const workspaces = app
   .table(
@@ -246,6 +264,7 @@ export const workspaces = app
       offline: boolean().notNull().default(false),
       revision: integer().notNull().default(0),
       accessRevision: integer('access_revision').notNull().default(0),
+      actionsReviewed: boolean('actions_reviewed').notNull().default(true),
     },
     (t) => [
       unique().on(t.organizationId, t.domain),
@@ -265,6 +284,47 @@ export const workspaces = app
     ],
   )
   .enableRLS()
+export const recentSearch = app
+  .table(
+    'recent_search',
+    {
+      organizationId: organization(),
+      workspaceId: workspace(),
+      userId: text('user_id')
+        .notNull()
+        .references(() => users.id, { onDelete: 'cascade' }),
+      kind: text().notNull(),
+      target: uuid().notNull(),
+      openedAt: millis('opened_at').notNull(),
+    },
+    (t) => [
+      primaryKey({ columns: [t.workspaceId, t.userId, t.kind, t.target] }),
+      check('recent_search_kind', sql`${t.kind} in ('keyword','page','task','report')`),
+      index('recent_search_expiry').on(t.openedAt),
+    ],
+  )
+  .enableRLS()
+
+export const domainVisits = data
+  .table(
+    'domain_visit',
+    {
+      workspaceId: uuid('workspace_id')
+        .notNull()
+        .references(() => workspaces.id, { onDelete: 'cascade' }),
+      organizationId: organization(),
+      userId: text('user_id')
+        .notNull()
+        .references(() => users.id, { onDelete: 'cascade' }),
+      domain: text().notNull(),
+      lastAt: millis('last_at').notNull(),
+    },
+    (t) => [
+      primaryKey({ columns: [t.workspaceId, t.organizationId, t.userId, t.domain] }),
+      index('domain_visit_recent').on(t.workspaceId, t.organizationId, t.userId, t.lastAt.desc()),
+    ],
+  )
+  .enableRLS()
 export const auditPreferences = app
   .table(
     'audit_preferences',
@@ -281,6 +341,33 @@ export const auditPreferences = app
         'audit_preferences_bounds',
         sql`${t.revision}>0 and jsonb_typeof(${t.options})='object' and octet_length(${t.options}::text)<=16384`,
       ),
+    ],
+  )
+  .enableRLS()
+export const trackingSettings = data
+  .table(
+    'tracking_settings',
+    {
+      workspaceId: uuid('workspace_id')
+        .$type<WorkspaceId>()
+        .primaryKey()
+        .references(() => workspaces.id, { onDelete: 'cascade' }),
+      organizationId: organization(),
+      device: text().notNull(),
+      place: text(),
+      depth: integer().notNull(),
+      excludeTerms: text('exclude_terms').array().notNull(),
+      revision: integer().notNull(),
+    },
+    (t) => [
+      check('tracking_device', sql`${t.device} in ('desktop','mobile','both')`),
+      check(
+        'tracking_place',
+        sql`${t.place} is null or (length(${t.place}) between 1 and 64 and ${t.place}=btrim(${t.place}) and ${t.place} !~ '[[:cntrl:]]')`,
+      ),
+      check('tracking_depth', sql`${t.depth} between 10 and 100 and ${t.depth}%10=0`),
+      check('tracking_terms', sql`cardinality(${t.excludeTerms})<=100`),
+      check('tracking_revision', sql`${t.revision}>0`),
     ],
   )
   .enableRLS()
@@ -328,6 +415,7 @@ export const invitations = app
       expiresAt: millis('expires_at').notNull(),
       // What the invited person may spend per month, 0 nothing.
       spendCents: money('spend_cents'),
+      requiresCode: boolean('requires_code').notNull().default(false),
     },
     (t) => [
       check('invitation_spending', sql`${t.spendCents}>=0`),

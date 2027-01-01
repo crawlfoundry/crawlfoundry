@@ -87,7 +87,7 @@ await test('backlink situation: parts arriving during a fetch never shift the la
     while (sampling) {
       frames.push(
         await page.evaluate(() =>
-          [...document.querySelectorAll('main h1, main h2')].flatMap((h) => {
+          [...document.querySelectorAll('.trail h1, main h2')].flatMap((h) => {
             const box = h.getBoundingClientRect()
             return box.height ? [h.textContent?.trim() + '@' + Math.round(box.top + window.scrollY)] : []
           }),
@@ -97,7 +97,7 @@ await test('backlink situation: parts arriving during a fetch never shift the la
     }
   })()
   const first = await page.evaluate(() =>
-    [...document.querySelectorAll('main h1, main h2')].flatMap((h) => {
+    [...document.querySelectorAll('.trail h1, main h2')].flatMap((h) => {
       const box = h.getBoundingClientRect()
       return box.height ? [h.textContent?.trim() + '@' + Math.round(box.top + window.scrollY)] : []
     }),

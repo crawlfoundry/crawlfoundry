@@ -85,7 +85,7 @@ export function OpenRow({
   const { t } = useSessionPage()
   const row = useRef<HTMLFormElement>(null)
   useEffect(() => {
-    row.current?.querySelector<HTMLElement>('input, select')?.focus()
+    row.current?.querySelector<HTMLElement>('input, select, [aria-pressed="true"]')?.focus()
   }, [])
   const dismiss = () => {
     if (!busy) close()

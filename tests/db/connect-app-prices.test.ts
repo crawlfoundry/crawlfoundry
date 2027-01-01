@@ -157,6 +157,7 @@ await test('a purchase through Connect names euros from the price to the receipt
   await suite.test('a domain, once and as a series', async () => {
     const selection = market()
     const quote = await app.post(MarketQuote, '/documents/quote-market', { selection, refresh: true })
+    assert.equal(quote.payer, 'connect')
     assert.deepEqual([quote.pricing, dollars(quote)], [undefined, []])
     const { id, priceVersion, maximumCents } = quote
     const consent = { id, priceVersion, maximumCents, confirmed: true }
@@ -165,11 +166,17 @@ await test('a purchase through Connect names euros from the price to the receipt
     await linked.upkeep()
     const { charged } = await linked.sale(order.id)
     const listed = await app.order(order.id)
-    assert.partialDeepStrictEqual(listed.detail, { channel: 'market', chargedCents: charged })
+    assert.equal(order.payer, 'connect')
+    assert.partialDeepStrictEqual(listed.detail, {
+      channel: 'market',
+      payer: 'connect',
+      chargedCents: charged,
+    })
     assert.deepEqual([dollars(order), dollars(listed)], [[], []])
 
     const request = { selection, cadence: 'weekly', maximumRuns: 2, firstAt: null }
     const series = await app.post(MarketSeries, '/documents/preview-market-series', request)
+    assert.equal(series.payer, 'connect')
     assert.deepEqual([series.totalCents, series.totalExternalUsd], [series.maximumCents * 2, null])
     const { version, totalCents, totalExternalUsd } = series
     const started = await app.post(MarketSeries, '/documents/change-market-series', {
@@ -192,6 +199,7 @@ await test('a purchase through Connect names euros from the price to the receipt
       app.post(AreaScheduleResult, '/documents/change-area-schedule', body)
     const { item } = await change({ action: 'save', ...request })
     const quote = await app.post(AreaQuote, '/documents/preview-area-schedule', request)
+    assert.equal(quote.channel, 'connect')
     assert.ok(item && quote.priced && quote.availability?.budget?.maximumCents)
     const { offerId, priceVersion, maximumCents, totalCents, externalUsd, totalExternalUsd } = quote
     const active = await change({
@@ -211,6 +219,7 @@ await test('a purchase through Connect names euros from the price to the receipt
     const quote = await app.post(DiscoveryQuote, run + '/quotes', {
       ...{ kind: 'related', modes: ['related'] },
     })
+    assert.equal(quote.payer, 'connect')
     assert.ok(rival.maximumCents > 0 && quote.maximumCents > 0)
     const { id, maximumCents, priceVersion } = quote
     const consent = { id, maximumCents, priceVersion, confirmed: true }

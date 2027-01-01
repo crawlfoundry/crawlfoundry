@@ -1,5 +1,10 @@
+import { directMarkets } from './providers/dataforseo-questions.ts'
+import type { CheckAccounts } from './domain-checks.ts'
+import { broaderSeed, discoveryPage } from './keyword-discovery-groups.ts'
 import { z } from 'zod'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
+import type { QuestionSources } from '@crawlfoundry/contracts/connect-link'
+import { clientOf, isLinkLogin, LinkSecret } from './connect-relay/account.ts'
 import {
   CandidateDetail,
   CandidatePage,
@@ -15,6 +20,7 @@ import {
   FanoutModels,
   LiveSuggest,
   LiveSuggestions,
+  StartMarket,
   SearchConsoleStarts,
   Topics,
   runLimits,
@@ -47,7 +53,9 @@ import type { InstallationProfile, ProviderScope } from './provider-settings.ts'
 import type { MarketSupplier } from './providers/market-supplier.ts'
 import type { Transport } from './providers/provider-http.ts'
 import type { VisibilityMeter } from './providers/visibility-providers.ts'
-import { fanoutModels, queryOrigin } from './keyword-discovery-fanout.ts'
+import type { TextAccess } from './connect-texts.ts'
+import { questionOffer } from './discovery-questions.ts'
+import { queryOrigin } from './keyword-discovery-fanout.ts'
 import { candidateDetail, receiptOf } from './keyword-discovery-detail.ts'
 import { currentRun, discoveryRuns, findRun } from './keyword-discovery-runs.ts'
 import { saveCandidates } from './keyword-discovery-save.ts'
@@ -117,9 +125,11 @@ const livePatience = 2000
 export { suggestionGap }
 
 export type DiscoveryDeps = {
+  checkAccounts?: CheckAccounts
   profile: () => InstallationProfile
   autocomplete: () => AutocompleteConfig | undefined
   meter: VisibilityMeter
+  connect?: TextAccess
   // Sales channel of the workspace. Without Connect it is self-hosted.
   channel?: (scope: ProviderScope) => RateCard['channel']
   // The hosted account of the Cloud, paid from the balance of the customer.
@@ -193,6 +203,13 @@ function order(run: Run, t: store.TaskRow): DiscoveryOrder {
     heldCents: t.held_cents,
     heldUntil: t.held_cents > 0 ? t.held_until : null,
     found: t.found,
+    ...(t.plan.googleQuestions === true && {
+      googleQuestions: true,
+      ...(t.state === 'completed' &&
+        !t.progress.hasDemand && {
+          broaderSeed: broaderSeed(t.plan.subjects, run),
+        }),
+    }),
     createdAt: t.created_at,
     acceptedAt: t.accepted_at,
     finishedAt: t.finished_at,
@@ -211,15 +228,23 @@ async function townOf(tx: Tx, run: Run, place: number) {
 
 export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
   const now = () => Date.now()
-  const quotes = discoveryQuotes(db, deps)
+  async function supportsVolume(actor: Principal, site: WorkspaceId): Promise<boolean> {
+    // Older relay clients have no capability lookup.
+    const features: {
+      candidates: typeof candidates
+      questionSources?: (actor: Principal, site: WorkspaceId) => Promise<{ googleQuestions: boolean }>
+    } = service
+    return (await features.questionSources?.(actor, site))?.googleQuestions === true
+  }
+  const quotes = discoveryQuotes(db, deps, supportsVolume)
 
   function candidates(actor: Principal, site: WorkspaceId, number: number, raw: unknown) {
     const query = candidateFilter(raw)
     return currentRun(db, actor, site, number, CandidatePage, async (tx, s, run) => {
-      const page = await store.candidatePage(tx, s.site, run, query)
+      const page = await discoveryPage(tx, s.site, run, query)
       const sources = Object.fromEntries(
         DiscoverySource.options.map((k) => [k, page.sources[k] ?? 0]),
-      ) as Record<string, number>
+      ) as Record<DiscoverySource, number>
       // Purchases that delivered candidates, newest first.
       const purchases = (await store.tasks(tx, s.site, run.id))
         .filter((t) => ['related', 'competitor', 'fanout'].includes(kindOf(t)))
@@ -235,8 +260,10 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
         total: page.total,
         page: query.page,
         pageSize: query.pageSize,
-        rows: page.rows.map(toCandidate),
+        rows: page.rows,
+        ...('groups' in page && { groups: page.groups }),
         counts: {
+          excluded: page.excluded,
           tabs: page.tabs,
           sources,
           intents: Object.fromEntries(Intent.options.map((k) => [k, page.intents[k] ?? 0])) as Record<
@@ -287,7 +314,7 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
       const canBuy =
         actor.kind === 'session'
           ? (await settings.preferences(tx, s)).canBuy
-          : actor.kind !== 'own_agent'
+          : actor.kind === 'api' || actor.kind === 'mcp'
       const tasks = canBuy ? await store.tasks(tx, s.site, run.id) : []
       return {
         run: run.number,
@@ -313,17 +340,14 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
       const run = await findRun(tx, s, number)
       const t = await store.task(tx, s.site, consent.id)
       if (!t || t.run_id !== run.id || t.kind === 'collect') throw new Fault('not_found')
-      if (t.state === 'quoted') await requireMarketService(db, tx)
+      if (t.state === 'quoted' && t.kind !== 'fanout') await requireMarketService(db, tx)
       if (t.state === 'quoted' && quietCents !== undefined) {
         if (quietCents !== t.maximum_cents) throw new Fault('conflict')
         await checkQuietPurchase(tx, quietCents, t.maximum_cents)
       }
       // A changed tariff since the quote never buys at the old price.
       // The database checks account and price of the second supplier itself (data.supplier_funded).
-      const second = t.kind === 'supplier_ideas'
-      const tariff = second
-        ? t.plan
-        : quotes.tariff(t.plan.meter === 'dataforseo' ? 'dataforseo' : 'ai', s)
+      const tariff = t.kind === 'supplier_ideas' || t.kind === 'fanout' ? t.plan : quotes.tariff(s)
       if (t.state === 'quoted' && !tariff && t.plan.channel !== 'selfhost')
         throw new Fault('not_configured')
       if (t.state === 'quoted' && (!tariff || tariff.priceVersion !== t.plan.priceVersion))
@@ -335,29 +359,122 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
       if (decision === 'conflict' || decision === 'expired') throw new Fault('conflict')
       if (decision === 'ok') {
         await checkPurchase(tx, s, run, t)
+        // Every admission needs a delivery. Only the server can claim AI tasks.
         await store.enqueue(tx, queue, { id: t.id, workspaceId: s.site, organizationId: s.org })
       }
       return order(run, (await store.task(tx, s.site, t.id))!)
     })
   }
 
+  async function directSources(
+    actor: Principal,
+    site: WorkspaceId,
+    visibility: Principal,
+  ): Promise<QuestionSources> {
+    const account = deps.profile().dataforseo
+    const empty: QuestionSources = {
+      googleQuestions: !!account?.settings.keywords || !!deps.hosted,
+      aiMarkets: [],
+      aiUnavailable: 'unavailable',
+    }
+    const scope = async () => {
+      const org = await moduleQuery('keywords', db, actor, site, z.string(), (_, s) =>
+        Promise.resolve(s.org),
+      )
+      const same = await moduleQuery('visibility', db, visibility, site, z.boolean(), (_, s) =>
+        Promise.resolve(s.org === org),
+      )
+      if (!same) throw new Fault('forbidden')
+      return deps.checkAccounts?.(org)
+    }
+    const source = await scope()
+    if (!source?.ai || source.relay || !source.config.dataforseo || source.config.validUntil <= now())
+      return empty
+    const aiMarkets = await directMarkets(
+      source.config.dataforseo,
+      deps.send?.dataforseo ?? source.send,
+    ).catch(() => [])
+    const current = await scope()
+    if (!current?.ai || current.scope !== source.scope || current.config.validUntil <= now())
+      return empty
+    return {
+      googleQuestions: !!account?.settings.keywords || !!deps.hosted,
+      aiMarkets,
+      ...(!aiMarkets.length && { aiUnavailable: 'unavailable' as const }),
+    }
+  }
+  async function questionSources(actor: Principal, site: WorkspaceId, visibility?: Principal) {
+    const empty: QuestionSources = { googleQuestions: false, aiMarkets: [] }
+    const account = deps.profile().dataforseo
+    const link = account?.opened && isLinkLogin(account.settings.login) ? account.grantId : null
+    if (!link && visibility) return directSources(actor, site, visibility)
+    const access = async () => {
+      const offered = (who: Principal, feature: 'keywords' | 'visibility') =>
+        moduleQuery(feature, db, who, site, z.boolean(), async (tx, s) =>
+          link ? store.questionSource(tx, s, link, feature === 'visibility') : false,
+        )
+      const google = await offered(actor, 'keywords')
+      const ai = !!visibility && (await offered(visibility, 'visibility'))
+      const current = deps.profile().dataforseo
+      if (
+        !current?.opened ||
+        current.settings.login !== account?.settings.login ||
+        current.grantId !== link ||
+        current.validUntil <= now()
+      )
+        return { google: false, ai: false }
+      return { google: google && !!current.settings.keywords, ai: ai && !!current.checkAi }
+    }
+    const allowed = await access()
+    if (!account || !link || account.validUntil <= now() || (!allowed.ai && !allowed.google))
+      return empty
+    let reply: QuestionSources | null
+    try {
+      const key = LinkSecret.parse(JSON.parse(account.password))
+      if (key.link !== link) throw new Fault('unavailable')
+      const timeout = 15_000
+      const deadline = now() + timeout
+      const signal = AbortSignal.timeout(timeout)
+      reply = await clientOf(account.password, key).questionSources(allowed.ai, signal)
+      if (signal.aborted || now() >= deadline) throw new Fault('unavailable')
+    } catch {
+      if (!visibility) throw new Fault('unavailable')
+      return { ...empty, aiUnavailable: 'unavailable' as const }
+    }
+    const current = await access()
+    if (!reply && allowed.ai && current.ai) return { ...empty, aiUnavailable: 'unavailable' as const }
+    if (!reply || account.validUntil <= now()) return empty
+    return {
+      googleQuestions: allowed.google && current.google && reply.googleQuestions,
+      aiMarkets: allowed.ai && current.ai ? reply.aiMarkets : [],
+      ...(current.ai &&
+        allowed.ai &&
+        (reply.aiUnavailable || !reply.aiMarkets.length) && { aiUnavailable: 'unavailable' as const }),
+    }
+  }
+
   // Selectable fanout models. Members see names and maximums, never keys.
-  function models(actor: Principal, site: WorkspaceId) {
-    return moduleQuery('keywords', db, actor, site, FanoutModels, () =>
-      Promise.resolve({
-        models: fanoutModels(deps.profile()).map((m) => ({
+  async function models(actor: Principal, site: WorkspaceId) {
+    const offer = await questionOffer(db, deps, actor, site)
+    return FanoutModels.parse({
+      ...(!offer.models.length && { unavailable: offer.reason }),
+      models: offer.models.map((m) => {
+        const origin = offer.channel === 'connect' ? 'stated' : queryOrigin(m.provider, m.model)
+        return {
           label: m.label,
           provider: m.provider,
           model: m.model,
-          maximumCents: m.maximumCents,
-          exposesQueries: queryOrigin(m.provider, m.model).startsWith('observed'),
-          queryOrigin: queryOrigin(m.provider, m.model),
-        })),
+          maximumCents: offer.display(m),
+          exposesQueries: origin.startsWith('observed'),
+          queryOrigin: origin,
+        }
       }),
-    )
+    })
   }
-  const starts = (actor: Principal, site: WorkspaceId) =>
-    moduleQuery('keywords', db, actor, site, SearchConsoleStarts, searchStarts)
+  const starts = (actor: Principal, site: WorkspaceId, region?: StartMarket) =>
+    moduleQuery('keywords', db, actor, site, SearchConsoleStarts, (tx, s) =>
+      searchStarts(tx, s, region && StartMarket.parse(region)),
+    )
 
   // Known competitors of the website from data already stored. Free.
   function competitors(actor: Principal, site: WorkspaceId) {
@@ -462,15 +579,20 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
   const save = (actor: Principal, site: WorkspaceId, number: number, raw: unknown) =>
     saveCandidates(db, actor, site, number, raw)
 
-  async function exportCsv(actor: Principal, site: WorkspaceId, number: number, raw: unknown) {
+  async function exportFile(actor: Principal, site: WorkspaceId, number: number, raw: unknown) {
     const query = candidateFilter({ ...(raw as object), page: 1, pageSize: runLimits.pageSize })
-    const { rows, town } = await currentRun(
+    const { rows, town, omitted } = await currentRun(
       db,
       actor,
       site,
       number,
-      z.object({ rows: z.array(z.custom<store.CandidateRow>()), town: z.string().optional() }),
+      z.object({
+        rows: z.array(z.custom<store.CandidateRow>()),
+        town: z.string().optional(),
+        omitted: z.int().nonnegative(),
+      }),
       async (tx, s, run) => {
+        await keywords.exportingQuestions(tx)
         const selected = await store.candidateList(tx, s.site, run, query)
         const allowed = await keywords.discoveryExportKeys(
           tx,
@@ -482,14 +604,15 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
           query.place === undefined ? { place: null } : await townOf(tx, run, query.place)
         return {
           rows: selected.filter((row) => allowed.has(row.key)),
+          omitted: selected.length - allowed.size,
           ...(place && { town: place.town }),
         }
       },
     )
-    return researchCsv(rows.map(toCandidate), town)
+    return { text: researchCsv(rows.map(toCandidate), town), omitted }
   }
 
-  return {
+  const service = {
     ...discoveryRuns(db, deps),
     candidates,
     detail,
@@ -502,6 +625,7 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
     receipt,
     confirm,
     budget,
+    questionSources,
     models,
     starts,
     competitors,
@@ -510,9 +634,11 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
     live,
     questions,
     save,
-    exportCsv,
+    exportFile,
+    exportCsv: async (...args: Parameters<typeof exportFile>) => (await exportFile(...args)).text,
     applyRows,
   }
+  return service
 }
 export type KeywordDiscovery = ReturnType<typeof keywordDiscoveryService>
 

@@ -147,7 +147,7 @@
 }
 .kl-toast {
   position: fixed;
-  left: 50%;
+  left: calc(50% - var(--dock, 0px) / 2);
   bottom: 84px;
   transform: translateX(-50%);
   background: var(--fg);
@@ -513,6 +513,16 @@
 @media (max-width: 760px) {
   .kt-phrase {
     max-width: 9rem;
+  }
+}
+@container page (max-width: 1485px) {
+  .kt:has(th.kt-col-aiRequests) {
+    & :is(th, td):not(.kt-check) {
+      padding-inline: 5px;
+    }
+    & .kt-phrase {
+      max-width: clamp(6.5rem, 15.5cqw, 14rem);
+    }
   }
 }
 .kt-sum :is(th, td) {

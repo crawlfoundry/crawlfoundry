@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { UrlId } from '../access.ts'
 import { RuleLocale } from '../audit-export.ts'
-import { AuditRef, PageRecordSections, recordedSections, RunRef } from './audit.ts'
+import { AuditRef, PageHost, PageRecordSections, recordedSections, RunRef } from './audit.ts'
 import { Unmeasured } from './measurement.ts'
 import { IndexedPage, PageSearch } from './search.ts'
 import { MissingReason, Period } from './common.ts'
@@ -82,7 +82,7 @@ export const PageDetailsQuery = z
 export type PageDetailsQuery = z.infer<typeof PageDetailsQuery>
 export const PageDetails = z.strictObject({
   run: RunRef,
-  page: z.strictObject({ urlId: UrlId, path: z.string() }),
+  page: z.strictObject({ urlId: UrlId, path: z.string(), host: PageHost }),
   sections: PageRecordSections.extend(z.strictObject(measuredSections).partial().shape),
 })
 export type PageDetails = z.infer<typeof PageDetails>

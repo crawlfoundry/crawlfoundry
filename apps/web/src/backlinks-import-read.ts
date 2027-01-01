@@ -19,6 +19,8 @@ export type SearchFile = {
   // Whether name and content belong to the website.
   site: 'match' | 'mismatch' | 'unknown'
   skipped: number
+  overLimit?: number
+  invalidCounts?: boolean
 } & (
   | { kind: 'sites'; rows: SearchSite[] }
   | { kind: 'links'; rows: SearchLink[] }
@@ -71,8 +73,11 @@ export function parseCsv(text: string): string[][] {
 }
 
 const count = (value: string | undefined) => {
-  const digits = (value ?? '').replace(/[^\d]/gu, '')
-  return digits ? Number(digits) : null
+  const text = value?.trim()
+  if (!text) return null
+  if (!/^(?:\d+|\d{1,3}([., \u00a0\u202f])\d{3}(?:\1\d{3})*)$/u.test(text)) return undefined
+  const n = Number(text.replace(/[., \u00a0\u202f]/gu, ''))
+  return Number.isSafeInteger(n) ? n : undefined
 }
 const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
 const germanMonths = ['jan', 'feb', 'mar', 'apr', 'mai', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dez']
@@ -122,6 +127,7 @@ export function readSearchFile(name: string, text: string, domain: string): Sear
   const linkingPages = column(head, /^linking pages$/u, /^verweisende seiten$/u)
   let found: SearchFile | null = null
   let skipped = 0
+  let invalidCounts = false
   const fromName = (() => {
     const lower = name.toLowerCase().replace(/\.(csv|zip)(?= |$)/gu, '')
     const host = /(?:^|[\s_/])(?:www\.)?((?:[a-z0-9-]+\.)+[a-z]{2,})(?=[-_ ]|$)/u.exec(lower)?.[1]
@@ -151,9 +157,13 @@ export function readSearchFile(name: string, text: string, domain: string): Sear
     for (const row of body) {
       const url = page(row[at >= 0 ? at : 0])
       const links = count(row[incoming])
-      if (!url || links === null) skipped++
+      const domains = count(row[sites])
+      if (links == null || domains === undefined) {
+        invalidCounts = true
+        skipped++
+      } else if (!url) skipped++
       else if (domainKey(url) !== own) foreign++
-      else rows.push({ url, links, domains: sites >= 0 ? count(row[sites]) : null })
+      else rows.push({ url, links, domains })
     }
     skipped += foreign
     const site = foreign > 0 && rows.length === 0 ? 'mismatch' : rows.length ? 'match' : fromName
@@ -177,19 +187,21 @@ export function readSearchFile(name: string, text: string, domain: string): Sear
           .replace(/[/:].*$/u, '')
           .replace(/\.+$/u, ''),
       )
-      if (!host.success || domainKey(host.data) === own) skipped++
-      else
-        rows.push({
-          domain: host.data.replace(/^www\./u, ''),
-          pages: count(row[linkingPages]),
-          targets: targets >= 0 ? count(row[targets]) : null,
-        })
+      const pages = count(row[linkingPages])
+      const targetCount = count(row[targets])
+      if (pages === undefined || targetCount === undefined) {
+        invalidCounts = true
+        skipped++
+      } else if (!host.success || domainKey(host.data) === own) skipped++
+      else rows.push({ domain: host.data.replace(/^www\./u, ''), pages, targets: targetCount })
     }
     found = { kind: 'sites', rows, name, date, site: fromName, skipped }
   }
   if (!found) return null
+  if (invalidCounts) found.invalidCounts = true
   if (found.rows.length > searchImportRows) {
-    found.skipped += found.rows.length - searchImportRows
+    found.overLimit = found.rows.length - searchImportRows
+    found.skipped += found.overLimit
     found.rows.length = searchImportRows
   }
   return found

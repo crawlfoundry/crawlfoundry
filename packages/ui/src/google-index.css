@@ -14,6 +14,11 @@
 .gi-form .stack:last-child > .feature-row {
   justify-content: flex-end;
 }
+/* The window of a phone has room for both columns, so the path breaks. */
+.gi-pick table :is(th, td):is(.col-path, .col-state) {
+  min-width: 0;
+  white-space: normal;
+}
 .gi-check {
   border-top: 1px solid var(--line);
 }

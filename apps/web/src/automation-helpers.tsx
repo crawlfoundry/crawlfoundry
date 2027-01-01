@@ -102,6 +102,7 @@ const reasons = {
   no_quote: 'autoReasonNoQuote',
   not_supported: 'autoReasonNotSupported',
   site_crawl_unscheduled: 'autoReasonSiteCrawl',
+  crawl_scope_invalid: 'autoAuditInvalid',
   offline_workspace: 'autoReasonSiteCrawl',
   site_busy: 'autoReasonSiteBusy',
   missed: 'autoReasonMissed',

@@ -1,6 +1,7 @@
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { files } from './history.ts'
 import { results, operations, pages, urls } from './schema.ts'
+import { linkHosts } from './audit-reader.ts'
 import { captureInfo, hasDetails, retention, withOrigin } from './audit.ts'
 import { z } from 'zod'
 import type { AuditId, UrlId } from '@crawlfoundry/contracts/access'
@@ -87,6 +88,42 @@ const windowSchema = z.strictObject({
   stats: InventoryStats,
   rows: z.array(PageInsight.omit({ graph: true }).extend({ ordinal })).max(pageSizes.api.most),
 })
+const rowsSchema = windowSchema.omit({ stats: true })
+export async function inventoryRows(
+  tx: Tx,
+  s: Scope,
+  id: AuditId,
+  filter: Extract<AuditInsightQuery, { part: 'inventory' }>,
+) {
+  const { rows } =
+    await tx.execute(sql`SELECT data.inventory_rows(${s.site},${id},${filter.kind ?? 'all'},
+    ${filter.order ?? 'path'},${filter.direction === 'desc'},${Number(filter.page ?? 1)},${filter.structure ?? 'all'},
+    ${filter.term ?? null},${filter.criterion ?? null},${filter.folder ?? null},${filter.markupType ?? null}) AS value`)
+  return rows[0]?.value == null ? undefined : rowsSchema.parse(rows[0].value)
+}
+// Keep bulky observations inside the existing, permission-checked inventory window.
+export async function priorityRows(tx: Tx, s: Scope, id: AuditId, page: number) {
+  const { rows } = await tx.execute(sql`
+    SELECT (p->>'ordinal')::int AS ordinal, p->>'urlId' AS "urlId", p->>'path' AS path,
+      (p->>'status')::int AS status,
+      (p#>>'{facts,noindex}')::boolean AS noindex, p#>>'{facts,technical,canonical}' AS canonical,
+      (p#>>'{facts,technical,response,ttfb}')::int AS ttfb,
+      coalesce(p->'facts' ? 'renderFailure' OR
+        p#>'{facts,render}' ?| ARRAY['failure','deadline','redirect'],false) AS failed,
+      coalesce(p#>'{facts,relations,peers}','[]'::jsonb) AS peers, p->'issues' AS issues
+    FROM jsonb_array_elements(data.inventory_rows(${s.site},${id},'all','path',false,
+      ${page}::int,'all',NULL,NULL,NULL,NULL)->'rows') p`)
+  return rows
+}
+
+// The file reader covers fifty source pages. Project only identities, never anchor text.
+export async function navigation(tx: Tx, s: Scope, id: AuditId, start: number) {
+  const { rows } = await tx.execute<{ source: UrlId; target: UrlId }>(sql`
+    SELECT DISTINCT e#>>'{source,urlId}' AS source,e#>>'{target,urlId}' AS target
+    FROM jsonb_array_elements(data.links_from(${s.site},${id},${start}::int,'navigation','all')->'rows') e`)
+  return rows
+}
+
 export async function inventory(
   tx: Tx,
   s: Scope,
@@ -202,7 +239,7 @@ const metricRow = z.tuple([
   z.int().min(0).max(1000).nullable(),
   z.boolean(),
 ])
-const metricsSchema = z.discriminatedUnion('state', [
+export const metricsSchema = z.discriminatedUnion('state', [
   z.strictObject({ state: z.literal('missing') }),
   z.strictObject({ state: z.literal('overflow') }),
   z.strictObject({
@@ -246,5 +283,8 @@ export async function links(
     await tx.execute(sql`SELECT data.insight_links(${s.site},${id},${query.focus ?? null},${query.side ?? null},
     ${query.area ?? null},${query.rel ?? 'all'},${Number(query.page ?? 1)},${query.term ?? null}) AS value`)
   const value = result.rows[0]?.value
-  return value == null ? undefined : linkWindow.parse(value)
+  if (value == null) return undefined
+  const window = linkWindow.parse(value)
+  await linkHosts(tx, s, id, window)
+  return window
 }

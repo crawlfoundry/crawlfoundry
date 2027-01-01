@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { PackageId } from '@crawlfoundry/contracts/access'
 import type { StartQuote } from '@crawlfoundry/contracts/agents'
-import { Button, Dialog, Notice } from '@crawlfoundry/ui'
+import { Button, Dialog, Notice, SourcedValue } from '@crawlfoundry/ui'
 import { useAgentCommands, useAgentModels, useAgents } from './action-api.ts'
 import { modelName } from './agent-models.tsx'
 import { AgentProblem } from './agent-problem.tsx'
@@ -10,13 +10,13 @@ import { AgentStateNotice, useAgentState } from './agent-state.tsx'
 import { agentName, euro, when } from './agents-labels.ts'
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
-import { useCommand, useExpired } from './evidence.tsx'
+import { ProblemReference, useCommand, useExpired } from './evidence.tsx'
 import { useSiteQuery } from './feature-state.tsx'
 import type { Label } from './messages.ts'
-import { decimal } from './order-money.tsx'
+import { decimal, euroOf, unitPrice } from './order-money.tsx'
 
 // A value may carry a detail for its tooltip.
-type Row = [label: Label, value: string, detail?: string]
+type Row = [label: Label, value: ReactNode, detail?: string]
 function Rows({ rows }: { rows: Row[] }) {
   const { t } = usePage()
   return (
@@ -37,6 +37,15 @@ function Rows({ rows }: { rows: Row[] }) {
 const unclear = (error: unknown) =>
   error instanceof RequestError && ['network', 'proxy', 'unavailable'].includes(error.code)
 
+function startRefusal(error: unknown): AgentState | undefined {
+  if (error instanceof RequestError) {
+    if (error.reason === 'sale_closed') return { reason: 'cloud_unreleased' }
+    if (error.reason === 'insufficient_funds') return { reason: 'wallet_balance' }
+    if (error.code === 'forbidden' && !error.reason) return { reason: 'start_forbidden' }
+  }
+  return refusedState(error)
+}
+
 // The price is asked once per opened window and never starts anything. The key belongs to the
 // shown price: a repeated confirmation keeps it, a new price gets a new one.
 function useOffer(packageId: PackageId) {
@@ -45,14 +54,18 @@ function useOffer(packageId: PackageId) {
   const start = useCommand('start')
   const [key, renew] = useState(() => crypto.randomUUID())
   const offer: StartQuote | undefined = quote.isError ? undefined : quote.data
-  const terms = offer?.direct ?? offer?.connect
+  const terms = offer?.wallet ?? offer?.direct ?? offer?.connect
   const expired = useExpired(terms?.expiresAt ?? Number.MAX_SAFE_INTEGER)
   const team = useAgentState()
   const lost = unclear(start.error)
+  const error = quote.error ?? start.error
+  const refusal = startRefusal(error)
+  const daily = error instanceof RequestError && error.reason === 'ai_day'
   // The first of them keeps the start back, and it is known before anybody confirms.
   const state: AgentState | undefined =
-    refusedState(quote.error) ??
-    refusedState(start.error) ??
+    (refusal?.reason === 'cloud_unreleased' && team.state?.reason.startsWith('service_')
+      ? team.state
+      : refusal) ??
     (offer?.reason ? { reason: offer.reason, agentId: offer.agentId } : undefined) ??
     // A repeated confirmation asks for the start of before, whose price was still valid.
     (expired && !start.busy && !lost ? { reason: 'preview_expired' } : undefined) ??
@@ -65,8 +78,9 @@ function useOffer(packageId: PackageId) {
     lost,
     waiting: team.waiting,
     loading: quote.isFetching || team.checking,
-    error: quote.error ?? start.error,
-    refused: !!refusedState(quote.error) || !!refusedState(start.error),
+    error,
+    daily,
+    refused: !!refusal,
     price: () => {
       start.dismiss()
       renew(crypto.randomUUID())
@@ -88,22 +102,38 @@ export function StartNow({
   // After the start, where the page behind does not show the run itself.
   done?: () => void
 }) {
-  const { t } = usePage()
-  const { offer, start, state, lost, waiting, loading, error, refused, price, confirm } =
+  const { t, locale } = usePage()
+  const [returned, setReturned] = useState(false)
+  const { offer, start, state, lost, waiting, loading, error, daily, refused, price, confirm } =
     useOffer(packageId)
   const renewing = state && 'fix' in stateText(state.reason) && loading
+  const topUp = {
+    open: !returned,
+    back: () => {
+      setReturned(true)
+      price()
+    },
+  }
   return (
     <Dialog title={t('acStartTitle')} closeLabel={t('close')} close={() => !start.busy && close()}>
       <div className="stack ac-start">
         <p className="sub">{title}</p>
         {/* What stands in the way comes before the price it would cost. */}
-        {state ? (
+        {daily ? (
+          <Notice
+            tone="amber"
+            alert
+            title={t('awDayLimit')}
+            description={<ProblemReference error={error} />}
+          />
+        ) : state ? (
           !renewing && (
             <AgentStateNotice
               state={state}
               {...(refused && { error })}
               task={{ packageId, title }}
               act={{ price, start: price }}
+              {...(state.reason === 'wallet_balance' && { topUp })}
             />
           )
         ) : lost ? (
@@ -130,7 +160,7 @@ export function StartNow({
             />
           )
         )}
-        {offer && !offer.reason ? (
+        {offer && !offer.reason && !(offer.wallet && (state || error)) ? (
           <Offer offer={offer} ready={!state && !lost} />
         ) : (
           loading && <p className="sub">{t('loading')}</p>
@@ -140,17 +170,21 @@ export function StartNow({
             {t('cancel')}
           </Button>
           <Button
+            review={offer?.maximumCents}
             variant="primary"
             icon={start.busy ? 'loading' : 'play'}
-            disabled={!offer || !!state || lost || loading || start.busy}
-            onClick={() =>
+            disabled={!offer || !!state || !!error || loading || start.busy}
+            onClick={() => {
+              setReturned(false)
               confirm(() => {
                 close()
                 done?.()
               })
-            }
+            }}
           >
-            {t('acStartNow')}
+            {offer?.wallet && !state && !error
+              ? t('acWalletStart', { price: euro(locale, offer.maximumCents) })
+              : t('acStartNow')}
           </Button>
         </div>
       </div>
@@ -166,13 +200,56 @@ function Offer({ offer, ready }: { offer: StartQuote; ready: boolean }) {
   const models = useAgentModels(!!terms)
   const planned = offer.plannedAt ? when(t, locale, offer.plannedAt) : undefined
   const rows: Row[] = [['acAgentRow', name]]
+  const rates = offer.wallet?.rates ?? offer.connect?.rates ?? offer.direct
+  const tokenPrice = (value: string, rate: string) =>
+    euroOf(value, rate, locale) + ' (' + unitPrice(value, locale) + ')'
+  const prices =
+    rates &&
+    t('acConnectPrices', {
+      input: tokenPrice(rates.inputUsdPer1M, rates.eurPerUsd),
+      output: tokenPrice(rates.outputUsdPer1M, rates.eurPerUsd),
+      rate: decimal(rates.eurPerUsd, locale),
+    })
+  if (offer.wallet) {
+    const { model, markupPercent, expiresAt } = offer.wallet
+    rows.push([
+      'payer',
+      <SourcedValue key="wallet" mark tip={{ title: model, rows: [], note: prices }}>
+        {t('orgFunds')}
+      </SourcedValue>,
+    ])
+    return (
+      <div className="stack compact">
+        <Rows rows={rows} />
+        <p>{t('acWalletCost', { price: euro(locale, offer.maximumCents) })}</p>
+        <p className="sub">
+          {t('acWalletRate', {
+            percent: markupPercent,
+            budget: euro(locale, offer.availableCents),
+            until: when(t, locale, expiresAt),
+          })}{' '}
+          {t('acWalletZero')}
+        </p>
+      </div>
+    )
+  }
   if (terms) {
     // The name takes the place kept for it as soon as the list is here.
     const model = models.isPending ? '' : modelName(models.data?.models, terms.model)
     rows.push([offer.direct ? 'acOwnModel' : 'agModel', model, terms.model])
   }
   if (planned) rows.push(['acPlannedStart', t('acSkipped', { time: planned })])
-  rows.push(['acCostRow', t('acRunUpTo', { price: euro(locale, offer.maximumCents) })])
+  const most = t('acRunUpTo', { price: euro(locale, offer.maximumCents) })
+  rows.push([
+    'acCostRow',
+    terms && prices ? (
+      <SourcedValue key="cost" mark tip={{ title: terms.model, rows: [], note: prices }}>
+        {most}
+      </SourcedValue>
+    ) : (
+      most
+    ),
+  ])
   return (
     <>
       {ready && (
@@ -181,23 +258,7 @@ function Offer({ offer, ready }: { offer: StartQuote; ready: boolean }) {
       <div className="stack compact">
         <Rows rows={rows} />
         {offer.direct && (
-          <p className="sub">
-            {t('acOwnRate', {
-              input: decimal(offer.direct.inputUsdPer1M, locale),
-              output: decimal(offer.direct.outputUsdPer1M, locale),
-              rate: decimal(offer.direct.eurPerUsd, locale),
-              until: when(t, locale, offer.direct.expiresAt),
-            })}
-          </p>
-        )}
-        {offer.connect?.rates && (
-          <p className="sub">
-            {t('acConnectPrices', {
-              input: decimal(offer.connect.rates.inputUsdPer1M, locale),
-              output: decimal(offer.connect.rates.outputUsdPer1M, locale),
-              rate: decimal(offer.connect.rates.eurPerUsd, locale),
-            })}
-          </p>
+          <p className="sub">{t('acOwnRate', { until: when(t, locale, offer.direct.expiresAt) })}</p>
         )}
         {offer.connect && (
           <p className="sub">

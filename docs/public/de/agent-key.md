@@ -73,6 +73,10 @@ Lege dasselbe Passwort einzeilig in `$dir/secrets/agent` ab. Das Installationsve
 
 ## Starten und stoppen
 
+Für den Verkauf in der Cloud liest du nach dem Schlüsseltest mit `model-account` die Kontokennung aus, trägst die Vereinbarung ein und führst vor `agent-start` den Befehl `open-sales` aus (`close-sales` stoppt neue Verkäufe).
+
+Mit `agent-start --slots 4` stellst du dauerhaft vier gleichzeitige Läufe ein (1 bis 8, voreingestellt sind 2). Organisationen wechseln sich ab. Handstarts haben Vorrang, bis ein geplanter Lauf fünf Minuten wartet. Dann zählt auch für ihn die bisherige Wartezeit. Solange eine andere Organisation wartet, darf deine höchstens die Hälfte der Plätze belegen, abgerundet auf ganze Plätze und mindestens einen.
+
 ```sh
 node dist/cf.mjs agent-start --home "$dir" --confirm
 node dist/cf.mjs status --home "$dir"
@@ -86,6 +90,12 @@ Prüfe `agent.state` in der Statusausgabe. Ein laufender Prozess belegt noch kei
 Agenten, die in Crawl Foundry laufen, können weitere gespeicherte Daten der Website aus ihrem Auftrag nachschlagen. So kann dein Wächter einzelne Audit-Befunde prüfen und dein Agent für Inhalte die Vorgaben für einen Artikel nachlesen. Welche Ansichten verfügbar sind, hängt von der Aufgabe des Agenten und den eingeschalteten Bereichen ab. Für gekaufte Zahlen brauchst du dieselbe Freigabe wie bei MCP.
 
 Über diese Abfragen können Agenten nichts ändern, löschen, kaufen oder exportieren. Die zusätzlichen Werkzeugbeschreibungen zählen bei den Modellkosten mit. Fällt eine Abfrage aus, kann der Agent mit seinen bisherigen Werkzeugen weiterarbeiten. Für Connect, deinen eigenen Computer und einzelne Anweisungen in der Cloud bleibt alles wie bisher.
+
+### Dateiänderungen prüfen
+
+Wenn Agentenläufe für dich freigeschaltet sind, kann der ausführende Agent erlaubte Dateien lesen und eine Änderung vorschlagen. Das gilt in der Cloud, mit Connect und im Eigenbetrieb. Dazu muss das GitHub-Projekt deiner Website Vorschläge zulassen. Ohne Verbindung oder passende Dateien kann der Agent weiter eine Anleitung schreiben.
+
+Das Modell sieht den Inhalt der ausgewählten Dateien. Lesen und Vorschlagen kosten nichts extra. Die zusätzliche Eingabe zählt zum bestätigten Höchstbetrag des Laufs. Der Agent führt die Änderungen nicht aus. Prüfe den Vorschlag mit dem Hinweis **nicht getestet**, bevor du ihn freigibst. Ob ihr die Änderung auf GitHub einreicht und übernehmt, entscheiden weiterhin Menschen.
 
 ## Einen Lauf bezahlen
 

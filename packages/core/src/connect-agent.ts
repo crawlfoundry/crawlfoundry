@@ -8,6 +8,8 @@ import { ConnectAgentReply } from '@crawlfoundry/contracts/connect'
 import { orderable, type AgentModelCatalog } from '@crawlfoundry/contracts/agent-model-catalog'
 import { agentModels, connect, type Database } from '@crawlfoundry/database'
 import { loopLimits } from './agent-loop.ts'
+import { fileHistory } from './model-round.ts'
+import { fileSpecs } from './agent-catalog.ts'
 import { playbook, playbookVersion } from './agent-roles.ts'
 import { toolSpecs, toolsFor, type EvidenceReader } from './agent-tools.ts'
 import { modelTariff, offeringRules, publishCatalog } from './platform-catalog.ts'
@@ -53,8 +55,17 @@ export function agentRequest(call: Extract<ConnectAgentCall, { action: 'agent-tu
       direct: true,
     }),
   )
-  const messages: ChatMessage[] = [{ role: 'system', content: playbook(profile) }, ...call.messages]
-  return { model: profile.model, messages, tools }
+  const files = profile.files === true && profile.role === 'maker'
+  if (files) tools.push(...fileSpecs)
+  const messages: ChatMessage[] = [
+    { role: 'system', content: playbook(profile, files) },
+    ...call.messages,
+  ]
+  return {
+    model: profile.model,
+    messages: files ? fileHistory(messages, loopLimits.toolChars) : messages,
+    tools,
+  }
 }
 
 export type AgentRelay = (db: Database, request: RelayRequest, keyHash: string) => Promise<unknown>
@@ -214,7 +225,9 @@ export function agentRelay(
                 outputTokens: usage.outputTokens,
               },
             }
-          : { state: outcome && !outcome.ok && outcome.confirmedUnbilled ? 'failed' : 'lost' },
+          : outcome && !outcome.ok && outcome.confirmedUnbilled
+            ? { state: 'failed', ...(outcome.reason === 'model_price' && { reason: outcome.reason }) }
+            : { state: 'lost' },
       ),
     )
     return view()

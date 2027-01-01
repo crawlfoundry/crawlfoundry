@@ -176,7 +176,7 @@ await test('directory authorizes by organization, protects versioned writes and 
   const collect = [...first.rows]
   await pg.client.query(
     `INSERT INTO app.organization_event(organization_id,at,action,actor,subject,target)
-    VALUES($1,3000,'rename',$2,$3,'later MÜLLER Straße')`,
+    VALUES($1,3000,'rename',$2,$3,'later MÜLVOX Straße')`,
     [t.fixture.org, principal.subject, a],
   )
   for (const more of [true, false]) {
@@ -195,7 +195,7 @@ await test('directory authorizes by organization, protects versioned writes and 
   assert.equal((await feed({ ...query, term: 'GARTEN.EXAMPLE' })).total, 81)
   assert.equal((await feed({ ...query, term: '%' })).total, 0)
   assert.equal((await feed({ ...query, term: 'later' })).total, 1)
-  assert.equal((await feed({ ...query, term: 'müller STRASSE' })).total, 1)
+  assert.equal((await feed({ ...query, term: 'mülvox STRASSE' })).total, 1)
   const sharedId = randomUUID()
   await pg.client.query(
     `INSERT INTO data.work_package(workspace_id,id,creator,fingerprint,created_at)

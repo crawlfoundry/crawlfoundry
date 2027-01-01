@@ -144,6 +144,24 @@ await test('domain overview states, lists and surfaces', async (suite) => {
     })
     const of = (module: string) => status.modules.find((m) => m.module === module)
     assert.deepEqual([of('linkDays')?.state, of('linkDays')?.reason], ['failed', 'busy'])
+    assert.equal(of('linkDays')?.chargedCents, 0)
+    const read = await profile.status(t.fixture.reader, a, {
+      domain: 'garten.example',
+      group: 'backlinks',
+      market,
+    })
+    assert.partialDeepStrictEqual(
+      read.modules.find((m) => m.module === 'linkDays'),
+      {
+        state: 'failed',
+        reason: 'busy',
+        chargedCents: null,
+        retryCents: null,
+        price: null,
+      },
+    )
+    assert.equal(read.dueCents, null)
+    assert.equal(read.reuse.savedCents, null)
     assert.equal(of('linkHistory')?.state, 'running')
     assert.deepEqual([of('anchors')?.state, of('anchors')?.partial], ['ready', true])
     assert.equal(of('referrers')?.state, 'missing')
@@ -307,6 +325,54 @@ await test('domain overview states, lists and surfaces', async (suite) => {
     )
     assert.equal(list.source, 'pool')
   })
+
+  await suite.test(
+    'recent domains belong to the person and website, including empty profiles',
+    async () => {
+      const { editor, reader } = t.fixture
+      const open = (domain: string) => profile.open(owner, a, { domain, surface: 'domainOverview' })
+      for (let i = 0; i < 21; i++) await open(`site${i}.example`)
+      await open('site0.example')
+      const recent = await profile.recent(owner, a, { market })
+      assert.equal(recent.items.length, 20)
+      assert.equal(new Set(recent.items.map((row) => row.domain)).size, 20)
+      assert.equal(recent.items[0]?.domain, 'site0.example')
+      assert.ok(recent.items.every((r, i) => !i || r.opened <= recent.items[i - 1]!.opened))
+      assert.ok(recent.items.every((r) => r.day === null && r.visits === null && !r.trend.length))
+      const domain = 'site0.example'
+      const rows = Array.from({ length: 14 }, (_, i) => {
+        const month = new Date()
+        month.setUTCDate(1)
+        month.setUTCMonth(month.getUTCMonth() - 14 + i)
+        return { month: month.toISOString().slice(0, 10), organic: { traffic: 100 + i } }
+      })
+      await save(t, a, 'domainReport', 0, {
+        domain,
+        delivery: 'purchase',
+        report: { type: 'history', rows },
+      })
+      const saved = (await profile.recent(owner, a, { market })).items[0]!
+      assert.equal(saved.day, date(0))
+      assert.equal(saved.visits, 113)
+      assert.deepEqual(
+        saved.trend,
+        rows.slice(-12).map((row) => row.organic.traffic),
+      )
+      const foreign = { market: { ...market, market: 'AT' as const } }
+      assert.equal((await profile.recent(owner, a, foreign)).items[0]?.visits, null)
+      assert.deepEqual((await profile.recent(editor, a, { market })).items, [])
+      assert.deepEqual((await profile.recent(reader, a, { market })).items, [])
+      assert.deepEqual((await profile.recent(owner, b, { market })).items, [])
+      await assert.rejects(profile.recent(other, a, { market }), { code: 'not_found' })
+      await assert.rejects(profile.recent(reader, b, { market }), { code: 'not_found' })
+      await assert.rejects(
+        profile.open(reader, a, { domain: 'other.example', surface: 'domainOverview' }),
+        {
+          code: 'forbidden',
+        },
+      )
+    },
+  )
 
   await suite.test(
     'a surface opens only after its own fetch and stays inside the customer',

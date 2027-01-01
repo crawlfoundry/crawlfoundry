@@ -34,6 +34,13 @@ const automatic = (change: Partial<AutomaticBackup> = {}): AutomaticBackup => ({
 // Without the automatic service the backups made by hand count.
 const byHand = automatic({ state: 'unavailable', backupAt: null, verifiedAt: null, nextAt: null })
 const mail: MailSettings = {
+  kinds: [
+    { kind: 'codes', way: 'off', reason: 'mail_unavailable', today: 0, limit: null },
+    { kind: 'notices', way: 'off', reason: 'mail_unavailable', today: 0, limit: null },
+    { kind: 'invitations', way: 'link', today: 0, limit: null },
+    { kind: 'alerts', way: 'off', reason: 'mail_unavailable', today: 0, limit: null },
+    { kind: 'reports', way: 'link', today: 0, limit: null },
+  ],
   configured: false,
   version: 0,
   host: null,
@@ -244,6 +251,37 @@ await test('providers report a refused access and a reached limit, never a delib
   )
   assert.equal(providerState(undefined, true).state, 'prvFile')
   assert.equal(mailState(mail).state, 'prvOff')
+  const kinds = mail.kinds.map((row) =>
+    row.kind === 'codes' ? { kind: row.kind, way: 'connect' as const, today: 0, limit: 100 } : row,
+  )
+  assert.deepEqual(mailState({ ...mail, kinds }), { state: 'mailViaConnect', tone: 'teal' })
+})
+
+await test('a failed Connect test appears on the desk only for the active mail route', () => {
+  const failed: MailSettings = {
+    ...mail,
+    connectTest: true,
+    kinds: mail.kinds.map((row) =>
+      row.kind === 'codes' ? { kind: row.kind, way: 'connect', today: 1, limit: 100 } : row,
+    ),
+    test: {
+      id: '00000000-0000-4000-8000-000000000001',
+      state: 'failed',
+      failure: 'unavailable',
+      attempts: 1,
+      createdAt: now - 1000,
+      finishedAt: now,
+    },
+  }
+  const check = (mail: MailSettings) =>
+    adminChecks({ backup: byHand, status: healthy, providers: read(), mail }, now)
+  const result = check(failed)
+  assert.deepEqual(result.mail, { state: 'adMailFailed', tone: 'amber' })
+  assert.deepEqual(
+    result.problems.map(({ id, at }) => [id, at]),
+    [['mail', now]],
+  )
+  assert.deepEqual(check({ ...failed, connectTest: false }).problems, [])
 })
 
 await test('a stopped balance names its own reason and never asks for money without need', () => {

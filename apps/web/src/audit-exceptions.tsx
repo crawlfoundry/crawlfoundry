@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Button, Dialog, Field, Notice, Segments } from '@crawlfoundry/ui'
+import { Button, Dialog, Field, Notice, Segments, ToolButton } from '@crawlfoundry/ui'
 import { isActive, SaveException, type AuditException } from '@crawlfoundry/contracts/audit-preferences'
 import type { Rule } from '@crawlfoundry/contracts/evidence'
 import { errorLabel } from './api.ts'
@@ -10,6 +10,7 @@ import { useLocalHidden } from './audit-preferences.tsx'
 import { auditTime } from './audit-time.ts'
 import { usePage } from './context.ts'
 import { useCommand } from './evidence.tsx'
+import { Paged } from './paged.tsx'
 import { useBinned } from './trash-api.ts'
 
 // Exceptions live on the server for the whole team. Rules hidden in this browser
@@ -48,9 +49,11 @@ export function RuleExceptions({ rule }: { rule: Rule }) {
   if (!own.length && !site.canStart) return null
   return (
     <>
-      <Button variant="ghost" onClick={() => setOpen(true)}>
-        {own.length ? t('axTitleCount', { count: own.length }) : t('axTitle')}
-      </Button>
+      <ToolButton
+        icon="unwatch"
+        label={own.length ? t('axTitleCount', { count: own.length }) : t('axTitle')}
+        onClick={() => setOpen(true)}
+      />
       {open && (
         <ExceptionDialog rule={rule} own={own} queryKey={queryKey} close={() => setOpen(false)} />
       )}
@@ -113,26 +116,34 @@ function ExceptionDialog({
     >
       <div className="stack">
         <p className="sub">{t('axInfo')}</p>
-        {own.map((item) => (
-          <ExceptionLine
-            key={item.exceptionId}
-            item={item}
-            busy={busy}
-            remove={() =>
-              run(
-                () => api.remove(item.exceptionId),
-                () => {
-                  binned({
-                    kind: 'audit.exception',
-                    items: [item.exceptionId],
-                    name: t(rule) + (item.path ? ' ' + item.path : ''),
-                  })
-                  refresh()
-                },
-              )
-            }
-          />
-        ))}
+        {own.length > 0 && (
+          <Paged items={own}>
+            {(shown) => (
+              <div>
+                {shown.map((item) => (
+                  <ExceptionLine
+                    key={item.exceptionId}
+                    item={item}
+                    busy={busy}
+                    remove={() =>
+                      run(
+                        () => api.remove(item.exceptionId),
+                        () => {
+                          binned({
+                            kind: 'audit.exception',
+                            items: [item.exceptionId],
+                            name: t(rule) + (item.path ? ' ' + item.path : ''),
+                          })
+                          refresh()
+                        },
+                      )
+                    }
+                  />
+                ))}
+              </div>
+            )}
+          </Paged>
+        )}
         {site.canStart && (
           <form
             className="stack"
@@ -188,12 +199,12 @@ function ExceptionLine({
   const active = isActive(item, Date.now())
   const place = item.path ?? t('axSite')
   return (
-    <div className="toolbar audit-view">
+    <div className="ax-line">
       <div>
         <strong>
           <bdi>{place}</bdi>
         </strong>
-        <p>
+        <p className="truncate" title={item.reason}>
           <bdi>{item.reason}</bdi>
         </p>
         <p className="sub">

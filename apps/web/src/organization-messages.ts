@@ -140,6 +140,7 @@ export const organizationMessages = {
   orgAccessBilling: ['Finanzrecht', 'Billing permission'],
   orgEventCreated: ['Organisation angelegt', 'Organization created'],
   orgEventRename: ['Organisation umbenannt', 'Organization renamed'],
+  orgEventDomain: ['Domain korrigiert', 'Domain corrected'],
   orgEventSite: ['Website angelegt', 'Website created'],
   orgEventClient: ['Kunde angelegt', 'Client created'],
   orgEventClientRename: ['Kunde umbenannt', 'Client renamed'],

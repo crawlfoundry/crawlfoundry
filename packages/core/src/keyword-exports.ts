@@ -1,3 +1,4 @@
+import { isQuestion } from '@crawlfoundry/contracts/question-text'
 import { z } from 'zod'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { answerLimit, nextOffset } from '@crawlfoundry/contracts/keyword-answer'
@@ -72,6 +73,7 @@ const sources = {
   search_console: ['Search Console', 'Search Console'],
   audit: ['Site Audit', 'Site audit'],
   domains: ['Domainanalyse', 'Domain analysis'],
+  ai_answers: ['KI-Fragen', 'AI questions'],
   ideas: ['Keyword-Ideen', 'Keyword ideas'],
 } as const
 const stages = {
@@ -97,6 +99,7 @@ type Figures = Pick<Statistics, 'volume' | 'difficulty' | 'competition' | 'inten
 function figureColumns<R>(
   figures: (row: R) => Figures | null | undefined,
   at: (row: R) => number | null,
+  searches?: (row: R) => number | null | undefined,
 ) {
   const column = columnsOf<R>()
   return [
@@ -105,7 +108,7 @@ function figureColumns<R>(
       ['Suchvolumen im Monat', 'Monthly searches'],
       'number',
       22,
-      (r) => figures(r)?.volume ?? null,
+      (r) => figures(r)?.volume ?? searches?.(r) ?? null,
     ),
     column(
       'difficulty',
@@ -162,10 +165,58 @@ function localColumns<R>(local: (row: R) => Local) {
   ]
 }
 
+function demandColumns<R extends Pick<KeywordRow, 'aiRequests' | 'citations'>>() {
+  const column = columnsOf<R>()
+  return [
+    column(
+      'ai_requests',
+      ['KI-Anfragen, geschätzt', 'AI requests, estimated'],
+      'number',
+      24,
+      (r) => r.aiRequests?.estimate ?? null,
+    ),
+    column(
+      'ai_month',
+      ['Monat', 'Month'],
+      'text',
+      12,
+      (r) => iso(r.aiRequests?.observedAt)?.slice(0, 7) ?? null,
+    ),
+    column(
+      'cited_in',
+      ['Zitiert in', 'Cited in'],
+      'text',
+      22,
+      (r) => r.citations?.map((c) => c.engine).join(' | ') || null,
+    ),
+    column(
+      'citation_place',
+      ['Platz', 'Place'],
+      'text',
+      14,
+      (r) => r.citations?.map((c) => c.place).join(' | ') || null,
+    ),
+    column(
+      'citation_date',
+      ['Stand', 'Observed'],
+      'text',
+      30,
+      (r) => r.citations?.map((c) => iso(c.observedAt)?.slice(0, 10)).join(' | ') || null,
+    ),
+  ]
+}
 const saved = columnsOf<KeywordRow>()
 // stages: the names of the board columns, also of those a website added.
 const keywordColumns = (stages: Partial<Record<string, Words>>) => [
   saved('keyword', ['Keyword', 'Keyword'], 'text', 34, (r) => r.phrase),
+  saved(
+    'question',
+    ['Frage', 'Question'],
+    'text',
+    12,
+    (r) => flag(isQuestion(r.phrase, r.language)),
+    yesNo,
+  ),
   saved('topic', ['Thema', 'Topic'], 'text', 20, (r) => r.topic),
   saved('target_page', ['Zielseite', 'Target page'], 'text', 34, (r) => r.targetPage ?? null),
   saved('status', ['Status', 'Status'], 'text', 16, (r) => r.status ?? null, stages),
@@ -188,6 +239,7 @@ const keywordColumns = (stages: Partial<Record<string, Words>>) => [
   ...figureColumns<KeywordRow>(
     (r) => r.metrics?.value,
     (r) => r.metrics?.observedAt ?? null,
+    (r) => r.volume,
   ),
   saved(
     'metrics_source',
@@ -217,6 +269,7 @@ const keywordColumns = (stages: Partial<Record<string, Words>>) => [
   saved('position_at', ['Position vom', 'Position from'], 'date', 20, (r) =>
     iso(r.position?.observedAt),
   ),
+  ...demandColumns<KeywordRow>(),
   saved('source', ['Herkunft', 'Origin'], 'text', 18, (r) => r.source, sources),
   saved('source_at', ['Übernommen am', 'Added on'], 'date', 20, (r) => iso(r.adoptedAt)),
 ]
@@ -224,6 +277,7 @@ const found = columnsOf<ResearchRow>()
 const researchColumns = [
   found('keyword', ['Keyword', 'Keyword'], 'text', 34, (r) => r.phrase),
   found('question', ['Fragewort', 'Question word'], 'text', 14, (r) => r.question),
+  ...demandColumns<ResearchRow>(),
   found('sources', ['Quellen', 'Sources'], 'text', 26, (r) => r.sources.join(' | ')),
   found('saved', ['Gespeichert', 'Saved'], 'text', 13, (r) => flag(r.saved), yesNo),
   ...figureColumns<ResearchRow>(
@@ -247,6 +301,7 @@ async function* savedKeywords(db: Database, actor: Principal, site: WorkspaceId,
   for (let page = 1, left = true; left; page++) {
     const part = await moduleQuery('keywords', db, actor, site, z.custom<Part>(), async (tx, s) => {
       const query = { ...filter, order: 'phrase', desc: false, page, size: largestPage } as const
+      await keywords.exportingQuestions(tx)
       const { items, total } = await keywords.library(tx, s, query)
       const ids = items.map(({ id }) => id)
       if (ids.length && !(await keywords.rankingExportAllowed(tx, s, ids))) throw new Fault('forbidden')
@@ -283,6 +338,7 @@ async function* candidates(
       number,
       z.custom<{ rows: ResearchRow[]; next: number | null }>(),
       async (tx, s, run) => {
+        await keywords.exportingQuestions(tx)
         const { rows, total } = await store.candidatePage(tx, s.site, run, query)
         // As in the download of the page, only the figures of single keywords can be withheld.
         const allowed = await keywords.discoveryExportKeys(

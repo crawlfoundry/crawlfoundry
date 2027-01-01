@@ -12,6 +12,7 @@ export const ErrorCode = z.enum([
   'forbidden',
   'not_found',
   'conflict',
+  'content_conflict',
   // A name or entry that must be unique already exists.
   'duplicate',
   // A capacity is full: entries, parallel runs or a budget. Waiting does not help.
@@ -51,6 +52,7 @@ export const errorRules = {
   forbidden: { status: 403, retry: 'no', title: 'Not permitted' },
   not_found: { status: 404, retry: 'no', title: 'Not found' },
   conflict: { status: 409, retry: 'reload', title: 'State changed' },
+  content_conflict: { status: 409, retry: 'no', title: 'Confirmed fact conflicts with text' },
   duplicate: { status: 409, retry: 'no', title: 'Already exists' },
   limit_reached: { status: 409, retry: 'no', title: 'Limit reached' },
   spending_limit: { status: 403, retry: 'no', title: 'Spending not permitted' },
@@ -104,11 +106,30 @@ export type FieldIssue = z.infer<typeof FieldIssue>
 // changed_since: somebody changed it after the version that was sent.
 // consent_missing: only with not_shared. The operator has not allowed programs to use bought data. The
 // field supplier names the second supplier if it is about that one.
+const prerequisites = [
+  'domain_unavailable',
+  'site_price',
+  'confirm_competitor',
+  'prompt_answered',
+  'schedule_exists',
+  'no_open_steps',
+  'ended',
+  'grid_single',
+  'grid_inactive',
+  'not_connected',
+  'claim_required',
+  'question_pending',
+  'lab_text_missing',
+  'lab_not_ready',
+  'lab_gap_missing',
+] as const
 export const ConflictReason = z.enum([
+  ...prerequisites,
   ...AgentStartReason.options,
   ...(['already_sent', 'sale_closed', 'needs_purchase', 'consent_missing', 'report_private'] as const),
-  ...(['already_bought', 'insufficient_funds'] as const),
-  ...(['ended', 'already_running', 'changed_since'] as const),
+  ...(['already_bought', 'insufficient_funds', 'ai_day', 'ai_month'] as const),
+  ...(['already_running', 'changed_since', 'budget_held'] as const),
+  ...(['no_rivals', 'missing_list', 'partial_list'] as const),
 ])
 export type ConflictReason = z.infer<typeof ConflictReason>
 // What stands in the way when a program changes the watched keywords.
@@ -132,13 +153,18 @@ export const Problem = z.strictObject({
   error: ErrorCode,
   requestId: z.uuid(),
   retry: Retry.optional(),
-  retryAfter: z.int().min(1).max(3600).optional(),
+  retryAfter: z.int().min(1).max(86400).optional(),
   // The tool to call instead when a compact caller has the wrong kind.
   callWith: z.string().max(40).optional(),
   // Only with invalid_request, with not_found for a website the connection does not reach, with
   // duplicate for new questions that exist already, with not_shared for the second supplier and
   // with unavailable for an entry that could not be checked.
   fields: z.array(FieldIssue).min(1).max(20).optional(),
+  // MCP only. Saved names can come from another person or program.
+  untrusted: z
+    .array(z.enum(['fields.matches.name', 'watching.schedule']))
+    .length(1)
+    .optional(),
   // Start refusals keep the existing status and carry the reason separately.
   reason: ConflictReason.optional(),
   start: StartDetails.optional(),
@@ -176,7 +202,8 @@ export function problemBody(
   const start =
     AgentStartReason.safeParse(extra.reason).success &&
     ['conflict', 'forbidden', 'not_found', 'spending_limit', 'unavailable'].includes(code)
-  const reason = reasoned || start ? extra.reason : undefined
+  const textLimit = code === 'rate_limited' && extra.reason === 'ai_day'
+  const reason = reasoned || start || textLimit ? extra.reason : undefined
   const watching = code === 'forbidden' || code === 'limit_reached' ? extra.watching : undefined
   return {
     type: problemType + code,
@@ -184,7 +211,7 @@ export function problemBody(
     status: rule.status,
     error: code,
     requestId,
-    retry: rule.retry,
+    retry: code === 'conflict' && prerequisites.some((item) => item === reason) ? 'no' : rule.retry,
     ...(retryAfter ? { retryAfter } : {}),
     ...(fields ? { fields } : {}),
     ...(code === 'invalid_request' && extra.callWith && { callWith: extra.callWith }),

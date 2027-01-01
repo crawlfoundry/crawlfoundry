@@ -32,6 +32,12 @@ await test('GeoNames contains postal areas, not large customer codes or city qua
   assert.deepEqual((await lookup('50667')).items[0]?.center, { lat: 50.9387, lon: 6.9547 })
   const towns = (await lookup('Neustadt')).items.filter((row) => row.country === 'DE')
   assert.ok(new Set(towns.map((row) => row.district)).size > 1)
+  const index = await places()
+  assert.ok(index)
+  const term = towns[0]!.name.toLowerCase()
+  assert.ok(index.exact(term, 'DE'))
+  assert.equal(index.exact(term), undefined)
+  assert.equal(index.exact(postal.items[0]!.name.toLowerCase(), 'US'), undefined)
   assert.ok(!towns.some(({ center }) => center.lat === 53.55196 && center.lon === 9.98558))
 })
 

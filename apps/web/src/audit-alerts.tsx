@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Badge, Button, Check, Dialog, Field, Notice, Panel, Select } from '@crawlfoundry/ui'
+import { Badge, Button, Check, Field, Notice, Panel, Select, StepDialog } from '@crawlfoundry/ui'
 import {
   AuditAlertRule,
   type AuditNotice,
@@ -84,9 +84,19 @@ function RuleEditor({
   const label = t(series ? 'aaScheduleRule' : 'aaWebsiteRule')
   const findings = value.triggers.includes('findings')
   const invalidThreshold = !AuditAlertRule.shape.threshold.safeParse(value.threshold).success
+  const threshold = ((value.enabled && findings) || invalidThreshold) && (
+    <Field
+      label={t('aaThreshold')}
+      type="text"
+      value={String(value.threshold || '')}
+      maxLength={5}
+      change={(text) => {
+        if (/^\d*$/.test(text)) change({ ...value, threshold: Number(text) })
+      }}
+    />
+  )
   return (
     <div className="stack compact" role="group" aria-label={label}>
-      <strong>{label}</strong>
       <Check
         label={t('aaEnable')}
         checked={value.enabled}
@@ -94,60 +104,57 @@ function RuleEditor({
       />
       {value.enabled && (
         <>
-          <div className="field">
-            <span>{t('aaAudience')}</span>
-            <Select
-              label={t('aaAudience')}
-              value={value.recipients}
-              options={AuditAlertRule.shape.recipients.options.map((id) => ({
-                value: id,
-                label: t(recipients[id]),
-              }))}
-              change={(recipients) => change({ ...value, recipients })}
-            />
-          </div>
-          <strong>{t('aaWhen')}</strong>
-          {AuditAlertRule.shape.triggers.element.options.map((id) => (
-            <Check
-              key={id}
-              label={t(triggers[id])}
-              checked={value.triggers.includes(id)}
-              change={(add) =>
-                change({
-                  ...value,
-                  triggers: add ? [...value.triggers, id] : value.triggers.filter((v) => v !== id),
-                })
-              }
-            />
-          ))}
-          {!value.triggers.length && <Notice tone="amber" title={t('aaTriggerRequired')} />}
-          {findings && (
-            <div className="field">
-              <span>{t('aaCount')}</span>
-              <Select
-                label={t('aaCount')}
-                value={value.severity}
-                options={[
-                  { value: 'error', label: t('aaErrors') },
-                  { value: 'warning', label: t('aaWarnings') },
-                ]}
-                change={(severity) => change({ ...value, severity })}
-              />
+          <div className="as-rule">
+            <div className="stack compact">
+              <strong>{t('aaWhen')}</strong>
+              {AuditAlertRule.shape.triggers.element.options.map((id) => (
+                <Check
+                  key={id}
+                  label={t(triggers[id])}
+                  checked={value.triggers.includes(id)}
+                  change={(add) =>
+                    change({
+                      ...value,
+                      triggers: add ? [...value.triggers, id] : value.triggers.filter((v) => v !== id),
+                    })
+                  }
+                />
+              ))}
+              {!value.triggers.length && <Notice tone="amber" title={t('aaTriggerRequired')} />}
             </div>
-          )}
+            <div className="stack compact">
+              <div className="field">
+                <span>{t('aaAudience')}</span>
+                <Select
+                  label={t('aaAudience')}
+                  value={value.recipients}
+                  options={AuditAlertRule.shape.recipients.options.map((id) => ({
+                    value: id,
+                    label: t(recipients[id]),
+                  }))}
+                  change={(recipients) => change({ ...value, recipients })}
+                />
+              </div>
+              {findings && (
+                <div className="field">
+                  <span>{t('aaCount')}</span>
+                  <Select
+                    label={t('aaCount')}
+                    value={value.severity}
+                    options={[
+                      { value: 'error', label: t('aaErrors') },
+                      { value: 'warning', label: t('aaWarnings') },
+                    ]}
+                    change={(severity) => change({ ...value, severity })}
+                  />
+                </div>
+              )}
+              {threshold}
+            </div>
+          </div>
         </>
       )}
-      {((value.enabled && findings) || invalidThreshold) && (
-        <Field
-          label={t('aaThreshold')}
-          type="text"
-          value={String(value.threshold || '')}
-          maxLength={5}
-          change={(text) => {
-            if (/^\d*$/.test(text)) change({ ...value, threshold: Number(text) })
-          }}
-        />
-      )}
+      {!value.enabled && threshold}
       {invalidThreshold && <Notice tone="amber" title={t('aaThresholdInvalid')} />}
     </div>
   )
@@ -173,61 +180,67 @@ function AlertDialog({
   const valid =
     AuditAlertRule.safeParse(alerts).success &&
     (!override || AuditAlertRule.safeParse(seriesAlerts).success)
+  const problem = stale ? (
+    <Notice alert tone="amber" title={t('aaChanged')} />
+  ) : (
+    error !== undefined && <Notice alert tone="red" title={t(errorLabel(error))} />
+  )
   return (
-    <Dialog
+    <StepDialog
       title={t('aaManage')}
       closeLabel={t('close')}
-      close={() => {
-        if (!busy) close()
+      close={close}
+      busy={busy}
+      wide
+      steps={[
+        {
+          id: 'website',
+          label: t('aaWebsiteRule'),
+          ready: !stale && AuditAlertRule.safeParse(alerts).success,
+          content: (
+            <>
+              <p className="sub">
+                <bdi>{site.domain}</bdi> · {t('aaInfo')}
+              </p>
+              <RuleEditor value={alerts} change={setAlerts} series={false} />
+            </>
+          ),
+        },
+        {
+          id: 'series',
+          label: t('aaScheduleRule'),
+          content: (
+            <>
+              <Check
+                label={t('aaOverride')}
+                checked={override}
+                change={(enabled) => {
+                  if (enabled && !scheduled) setScheduled(alerts)
+                  setOverride(enabled)
+                }}
+              />
+              <p className="sub">{t(override ? 'aaSeparate' : 'aaInherit')}</p>
+              {override && <RuleEditor value={seriesAlerts} change={setScheduled} series />}
+              {problem}
+            </>
+          ),
+        },
+      ]}
+      finish={{
+        label: t('save'),
+        ready: !stale && !query.isPlaceholderData && valid,
+        run: () =>
+          save(
+            {
+              revision,
+              profiles: settings.profiles,
+              alerts,
+              ...(override && { seriesAlerts }),
+            },
+            close,
+          ),
       }}
-    >
-      <div className="stack fa-confirm">
-        <strong>
-          <bdi>{site.domain}</bdi>
-        </strong>
-        <p>{t('aaInfo')}</p>
-        <fieldset className="settings-fields" disabled={busy || stale}>
-          <RuleEditor value={alerts} change={setAlerts} series={false} />
-          <Check
-            label={t('aaOverride')}
-            checked={override}
-            change={(enabled) => {
-              if (enabled && !scheduled) setScheduled(alerts)
-              setOverride(enabled)
-            }}
-          />
-          <p className="sub">{t(override ? 'aaSeparate' : 'aaInherit')}</p>
-          {override && <RuleEditor value={seriesAlerts} change={setScheduled} series />}
-        </fieldset>
-        {stale ? (
-          <Notice alert tone="amber" title={t('aaChanged')} />
-        ) : (
-          error !== undefined && <Notice alert tone="red" title={t(errorLabel(error))} />
-        )}
-        <div className="actions end">
-          <Button disabled={busy} onClick={close}>
-            {t('cancel')}
-          </Button>
-          <Button
-            variant="primary"
-            disabled={busy || stale || query.isPlaceholderData || !valid}
-            onClick={() =>
-              save(
-                {
-                  revision,
-                  profiles: settings.profiles,
-                  alerts,
-                  ...(override && { seriesAlerts }),
-                },
-                close,
-              )
-            }
-          >
-            {t('save')}
-          </Button>
-        </div>
-      </div>
-    </Dialog>
+    />
   )
 }
 

@@ -2,6 +2,10 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { json } from 'node:stream/consumers'
+import { DocumentId } from '@crawlfoundry/contracts/documents'
+import { changeModule, saveOwnBrand, storeDocument } from '@crawlfoundry/core'
+import { aiCheckExports } from '../../packages/core/src/ai-check-report.ts'
 import type { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { CheckRequest, LinkCheck } from '@crawlfoundry/contracts/domain-checks'
 import { organizations, type Database, type Principal } from '@crawlfoundry/database'
@@ -9,6 +13,7 @@ import { checkRunner } from '../../packages/core/src/domain-check-runner.ts'
 import { domainCheckService } from '../../packages/core/src/domain-checks.ts'
 import { checkAccount, type CheckAccount } from '../../packages/core/src/providers/check-account.ts'
 import { MarketSupplier } from '../../packages/core/src/providers/market-supplier.ts'
+import { aiCheck } from '../capabilities/ai-visibility.ts'
 import { setup } from '../setup.ts'
 
 function supplier(organizationId: string, lose?: string) {
@@ -61,6 +66,56 @@ async function work(db: Database, account: CheckAccount, done: () => Promise<boo
   for (let turn = 0; turn < 12 && !(await done()); turn++)
     await checkRunner(db, () => account, new AbortController().signal)()
 }
+
+await test('topic checks respect the customer and a disabled comparison', async () => {
+  await using t = await setup()
+  const { owner, org, a, customerA, customerB } = t.fixture
+  await saveOwnBrand(t.app, owner, a, { version: null, names: ['GartenHaus'], excludes: [] })
+  await storeDocument(t.app, owner, a, {
+    id: DocumentId.parse(randomUUID()),
+    title: 'Rosen',
+    version: null,
+    maximumCents: 0,
+    body: {
+      kind: 'competitor',
+      domain: 'rosen.example',
+      market: 'DE',
+      note: null,
+      brand: 'Wildrosen',
+    },
+  })
+  // Both customers checked the same domain and received the same answer.
+  const prepared = { admin: t.admin, owner, org, site: a }
+  await aiCheck({ ...prepared, customer: customerA }, { number: 1, mentions: true })
+  await aiCheck({ ...prepared, customer: customerB }, { number: 2, mentions: true })
+  const checks = domainCheckService(t.app, () => assert.fail('Unexpected account lookup'))
+  const findings = async (number: number) => {
+    const actor = await as(t.app, owner, org)
+    return (await checks.page(actor, org, { number, module: 'storedAnswers', page: 1 })).findings
+  }
+  const own = { brandStatus: 'not_mentioned', brandReason: null, mentioned: false }
+  assert.deepEqual(await findings(1), [{ ...own, competitors: ['rosen.example'] }])
+  assert.deepEqual(await findings(2), [
+    { brandStatus: 'unknown', brandReason: 'no_site', mentioned: null, competitors: null },
+  ])
+  await changeModule(t.app, owner, a, {
+    feature: 'competition',
+    level: 'organization',
+    version: 0,
+    enabled: false,
+  })
+  assert.deepEqual(await findings(1), [{ ...own, competitors: null }])
+  const { body } = await aiCheckExports(t.app)[0]!.open(
+    {
+      actor: await as(t.app, owner, org),
+      owner: { org },
+      locale: 'en',
+      filter: { check: 1, competitor: 'rosen.example' },
+    },
+    'json',
+  )
+  assert.deepEqual(await json(body), [])
+})
 
 await test('any domain is priced, confirmed, delivered and billed once', async (suite) => {
   await using resources = new AsyncDisposableStack()
@@ -299,7 +354,7 @@ await test('a refusal is never billed and repeated only when it cost nothing', a
     assert.ok(number)
     assert.deepEqual(await wallet(), { ...before, reserved: before.reserved + maximumCents })
 
-    const entry = () => checks.entry(owner, org, { number, site: null })
+    const entry = () => checks.entry(owner, org, { number, site: request.site ?? null })
     await work(worker, refusing, async () => (await entry()).state !== 'running')
     const { state, reason, cost, modules } = await entry()
     const { rows } = await t.admin.query<{ state: string; charged: number; usd: number }>(
@@ -328,6 +383,130 @@ await test('a refusal is never billed and repeated only when it cost nothing', a
       parts: Object.keys(modules ?? {}),
     }
   }
+  await suite.test(
+    'filtered checks reuse empty results, reject unusable rows and respect the cap',
+    async () => {
+      const site = t.fixture.a
+      const domain = (
+        await t.admin.query<{ domain: string }>('SELECT domain FROM app.workspace WHERE id=$1', [site])
+      ).rows[0]!.domain
+      const ask = (topic: string): CheckRequest => ({
+        site,
+        place: { market: 'DE', language: 'de' },
+        check: { kind: 'mentions', domain, topic, rows: 1, engine: 'chatgpt' },
+      })
+      const empty = ask('Kakteen')
+      const result = await buy(empty, {
+        status: 20000,
+        cost: 0.1,
+        result: [{ total_count: 0, items: [] }],
+      })
+      assert.equal(result.state, 'complete')
+      assert.ok(result.charged > 0)
+      assert.equal((await result.checks.quote(owner, org, empty)).state, 'current')
+      assert.equal(result.paths.length, 1)
+      const row = {
+        platform: 'chat_gpt',
+        question: 'Was kostet das?',
+        answer: 'Antwort',
+        ai_search_volume: 12,
+      }
+      for (const [topic, cost, item] of [
+        ['Efeu', 0.102, row],
+        ['Lilien', 0.101, {}],
+        ['Moos', 0.101, { ...row, platform: 'google' }],
+      ] as const) {
+        const failed = await buy(ask(topic), {
+          status: 20000,
+          cost,
+          result: [{ total_count: 1, items: [item] }],
+        })
+        assert.equal(failed.state, 'failed')
+        assert.equal(failed.charged, 0)
+        assert.equal(failed.paths.length, 1)
+      }
+      const reader = await as(t.app, t.fixture.reader, org)
+      await assert.rejects(result.checks.quote(reader, org, empty))
+      await assert.rejects(result.checks.quote(owner, org, { ...empty, site: t.fixture.c }))
+      await assert.rejects(
+        result.checks.quote(owner, org, { ...empty, place: { market: 'AT', language: 'de' } }),
+      )
+      assert.equal(result.paths.length, 1)
+    },
+  )
+  await suite.test(
+    'stored topic checks compare the current site names without another purchase',
+    async () => {
+      const site = t.fixture.a
+      const domain = (
+        await t.admin.query<{ domain: string }>('SELECT domain FROM app.workspace WHERE id=$1', [site])
+      ).rows[0]!.domain
+      const item = {
+        platform: 'chat_gpt',
+        question: 'Welche Blumen?',
+        answer: 'Gärtnerei Nord und Beet & Blatt.',
+        ai_search_volume: 12,
+        sources: [{ domain: 'quelle.example' }],
+      }
+      const { checks, number, paths } = await buy(
+        {
+          site,
+          place: { market: 'DE', language: 'de' },
+          check: { kind: 'mentions', domain, topic: 'Blumen', rows: 1, engine: 'chatgpt' },
+        },
+        { status: 20000, cost: 0.101, result: [{ total_count: 1, items: [item] }] },
+      )
+      const page = { number, module: 'storedAnswers', page: 1 }
+      const before = await wallet()
+      await saveOwnBrand(t.app, t.fixture.owner, site, {
+        version: null,
+        names: ['Nord', 'Gärtnerei Nord'],
+        excludes: [],
+      })
+      await storeDocument(t.app, t.fixture.owner, site, {
+        ...{ id: DocumentId.parse(randomUUID()), title: 'Beet', version: null, maximumCents: 0 },
+        body: {
+          kind: 'competitor',
+          domain: 'beet.example',
+          market: 'DE',
+          note: null,
+          brand: 'Beet & Blatt',
+        },
+      })
+      const found = await checks.page(owner, org, page)
+      assert.deepEqual(found.findings, [
+        {
+          brandStatus: 'without_link',
+          brandReason: null,
+          mentioned: true,
+          competitors: ['beet.example'],
+        },
+      ])
+      const other = await as(t.app, t.fixture.other, t.fixture.foreignOrg)
+      await assert.rejects(checks.page(other, org, page))
+      const { body } = await aiCheckExports(t.app)[0]!.open(
+        {
+          actor: owner,
+          owner: { org },
+          locale: 'en',
+          filter: { check: number, brandStatus: 'without_link', competitor: 'beet.example' },
+        },
+        'json',
+      )
+      assert.partialDeepStrictEqual(await json(body), [
+        {
+          question: item.question,
+          brand_status: 'without_link',
+          competitors: 'beet.example',
+          searches: null,
+          ai_requests: 12,
+          cited: 'no',
+        },
+      ])
+      assert.equal(paths.length, 1)
+      assert.deepEqual(await wallet(), before)
+    },
+  )
   const refused = async (request: CheckRequest, refusal: Refusal) => {
     const { state, reason, paths, charged, usd, parts } = await buy(request, refusal)
     return { state, reason, charged, usd, parts, sent: paths.length }
@@ -335,6 +514,15 @@ await test('a refusal is never billed and repeated only when it cost nothing', a
   const failed = { state: 'failed', reason: 'rejected', charged: 0, parts: [] }
   const free = { status: 50000, cost: 0 }
   const paid = { status: 40501, cost: 0.004 }
+
+  await suite.test('a topic without a research run or engine stops at 100 rows', async () => {
+    const checks = domainCheckService(t.app, () => assert.fail('Unexpected account lookup'))
+    for (const rows of [101, 250]) {
+      const check = { kind: 'mentions', domain: 'pflanzen.example', topic: 'Moose', rows } as const
+      const place = { market: 'DE', language: 'de' } as const
+      await assert.rejects(checks.quote(owner, org, { check, place }), { code: 'invalid_request' })
+    }
+  })
 
   await suite.test('stored answer months survive the year boundary and a gap', async () => {
     const row = { platform: 'google', answer: 'Eine Antwort', sources: null }

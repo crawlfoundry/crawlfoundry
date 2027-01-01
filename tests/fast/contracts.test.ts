@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { Hono } from 'hono'
+import { CandidatePage } from '@crawlfoundry/contracts/keyword-discovery'
+import { discovery } from '../browser/keyword-discovery-fixture.ts'
 import { AuditSummary, JobMessage, StartInput } from '@crawlfoundry/contracts/audit'
 import { Cents, Problem, Signal } from '@crawlfoundry/contracts/access'
 import { inspectHtml, reconciliation } from '@crawlfoundry/core/worker'
@@ -124,8 +126,23 @@ await test('both ICU catalogs render the same set of variables and support real 
     'n',
     'x',
   ])
-  for (const [key, [de, en]] of Object.entries(messages))
+  for (const [key, [de, en]] of Object.entries(messages)) {
     assert.deepEqual(variables(de, 'de'), variables(en, 'en'), key)
+    assert.doesNotMatch(de + en, /;/, key)
+  }
   assert.equal(translator('de')('count', { sites: 1, orgs: 2 }), '1 Website · 2 Organisationen')
   assert.equal(translator('en')('rows', { count: 0 }), '0 jobs')
+})
+
+await test('the keyword research table fixture satisfies the browser contract on every page', () => {
+  const { page } = discovery(randomUUID(), 'test')
+  for (let number = 1; number <= 5; number++) {
+    const data = page({ page: number, pageSize: 200 })
+    const parsed = CandidatePage.parse(data)
+    assert.equal(parsed.rows.length, 200)
+    const counts = { ...data.counts, excluded: undefined }
+    const stale = CandidatePage.safeParse({ ...data, counts })
+    assert.ok(!stale.success)
+    assert.deepEqual(stale.error.issues[0]?.path, ['counts', 'excluded'])
+  }
 })

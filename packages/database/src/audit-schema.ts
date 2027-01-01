@@ -226,6 +226,7 @@ export const publicHttpsSchedules = app
       // Fixed for every slot of this series. Older series keep both defaults.
       scope: jsonb().$type<CrawlScope>(),
       sitemap: boolean().notNull().default(false),
+      assets: boolean().notNull().default(false),
     },
     (t) => [
       check(
@@ -435,7 +436,7 @@ export const pages = data
         columns: [t.workspaceId, t.urlId],
         foreignColumns: [urls.workspaceId, urls.id],
       }),
-      check('page_status', sql`${t.status}=200 or ${t.status} between 400 and 599`),
+      check('page_status', sql`${t.status}=200 or ${t.status}=204 or ${t.status} between 400 and 599`),
       check('page_ordinal', sql`${t.ordinal}>=0`),
     ],
   )

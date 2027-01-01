@@ -209,7 +209,7 @@ export function readStated(json: unknown) {
   let parsed: z.infer<typeof Stated> | undefined
   try {
     const text = (data.choices[0]?.message.content ?? '').trim()
-    parsed = Stated.safeParse(JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/gu, ''))).data
+    parsed = Stated.safeParse(JSON.parse(text.replace(/^```(?:json)?|```$/gu, '').trim())).data
   } catch {
     parsed = undefined
   }

@@ -7,9 +7,24 @@ import {
   type TeamView,
 } from '@crawlfoundry/contracts/organization'
 import type { AccessRequest } from '@crawlfoundry/contracts/access-requests'
+import type { Translate } from './messages.ts'
 
 export type Access = Pick<Member, 'role' | 'level' | 'scope' | 'targets' | 'billing'>
 type Scope = Permission['scope']
+const role = { owner: 'tmOwner', admin: 'tmAdmin' } as const
+export const levelLabel = {
+  manage: 'tmManage',
+  edit: 'tmEdit',
+  read: 'tmRead',
+  customer: 'tmCustomer',
+} as const
+export function roleLabel(
+  access: Pick<Access, 'role' | 'scope' | 'level'> & Partial<Access>,
+  t: Translate,
+) {
+  if (access.role !== 'member') return t(role[access.role])
+  return t(access.scope === 'none' ? 'tmNone' : levelLabel[access.level])
+}
 export const administrator: Permission = {
   role: 'admin',
   scope: 'all',

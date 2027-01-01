@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Dialog, Loading, Notice, Select } from '@crawlfoundry/ui'
+import { Dialog, Loading, Notice, Select } from '@crawlfoundry/ui'
 import {
   answerExportLimit,
   type AnswerExportQuery,
@@ -19,26 +19,8 @@ type Scope = Omit<AnswerExportQuery, 'page' | 'upto'>
 
 // The answers of the watched questions as a file. One provider that forbids passing its answers on
 // blocks the whole file, so the dialog can leave it out.
-export function ExportAnswers({ prompts }: { prompts: DocumentId[] }) {
-  const { t } = usePage()
-  const [open, set] = useState(false)
-  return (
-    <>
-      <Button
-        variant="ghost"
-        icon="download"
-        className="icon-only"
-        aria-label={t('klExport')}
-        title={t('klExport')}
-        onClick={() => set(true)}
-      />
-      {open && <AnswerFile prompts={prompts} close={() => set(false)} />}
-    </>
-  )
-}
-
-function AnswerFile({
-  prompts,
+export function ExportAnswers({
+  prompts: visible,
   close,
 }: {
   // The questions of the visible page.
@@ -46,6 +28,8 @@ function AnswerFile({
   close: () => void
 }) {
   const { t, locale, client, site } = usePage()
+  // Keep the page chosen at opening while new answers can reorder the list.
+  const [prompts] = useState(visible)
   const [source, choose] = useState<VisibilityProvider>()
   const chosen = source ? { source } : {}
   const page = { ...chosen, prompts: prompts.slice(0, 100) }

@@ -1,3 +1,4 @@
+import { answerLab } from '@crawlfoundry/core/answer-lab'
 // The measurements over all assistants: what counts, what is compared and where the answers come from.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -33,7 +34,11 @@ await test('website defaults for the assistants', async (suite) => {
       await assert.rejects(assistantDefaults(t.app, reader, a, ai, []), { code: 'forbidden' })
       await assert.rejects(assistantDefaults(t.app, other, a, ai))
       await assert.rejects(assistantDefaults(t.app, other, a, ai, ['chatgpt_app']))
-      await assert.rejects(assistantDefaults(t.app, owner, a, ai, ['perplexity']), { code: 'conflict' })
+      const allowed = (await ai.assistants(owner, a)).map((item) => item.provider).slice(0, 20)
+      await assert.rejects(assistantDefaults(t.app, owner, a, ai, ['perplexity']), {
+        code: 'not_configured',
+        details: { fields: [{ path: 'providers', issue: 'not_configured', allowed }] },
+      })
       assert.deepEqual(await assistantDefaults(t.app, reader, a, ai), choice)
     },
   )
@@ -424,4 +429,50 @@ await test('programs read the same measurements as the app', async (suite) => {
     assert.equal((await server.rest(looking, 'PUT', defaults, { providers: [] })).status, 403)
     assert.equal((await server.rest(api, 'PUT', defaults, { providers: [] })).status, 200)
   })
+})
+
+await test('lab recounts real questions once and requires an advantage over all three alternatives', async () => {
+  await using t = await setup()
+  const { a, b, owner } = t.fixture
+  const rows = visibilityRows(t)
+  const lab = answerLab(t.app)
+  const now = Date.now() - 10000
+  const ids = []
+  for (let i = 0; i < 30; i++) {
+    const prompt = await rows.question(a, 'Gartenbank ' + i)
+    if (!i) await rows.answer(a, prompt, 'openai', now - 1, nobody)
+    ids.push(await rows.answer(a, prompt, 'openai', now, own))
+  }
+  await rows.count()
+  const read = async () => (await lab(owner, a, 'check', {})).checks[0]!
+  assert.equal((await read()).updating, true)
+  const update = (answers: string[], length: number) =>
+    t.admin.query(
+      `UPDATE data.answer_lab_check SET k=1,m=2,hits=jsonb_build_object('lab',1,'bm25',0,'length',$2::int),
+     pairs=jsonb_build_object('lab',1,'bm25',0,'length',$2::int),dirty=false,checked_at=billing.now_ms(),
+     expires_at=billing.now_ms()+86400000 WHERE answer=ANY($1::uuid[]) AND workspace_id=$3`,
+      [answers, length, a],
+    )
+  await update(ids.slice(1), 0)
+  assert.deepEqual((await read()).result, { needed: 30, questions: 29, verdict: 'tooFew' })
+  await update(ids, 0)
+  const result = (await read()).result
+  assert.equal(result.verdict, 'better')
+  if (result.verdict === 'better') assert.equal(result.baselines[0]?.hitRate, 0.5)
+  await update(ids, 1)
+  assert.equal((await read()).result.verdict, 'notBetter')
+  await t.admin.query(
+    `UPDATE data.answer_lab_check SET hits=jsonb_set(hits,'{lab}','0'),pairs=jsonb_set(pairs,'{lab}','0')
+     WHERE answer=ANY($1::uuid[]) AND workspace_id=$2`,
+    [ids, a],
+  )
+  const loss = (await read()).result
+  assert.equal(loss.verdict, 'notBetter')
+  if (loss.verdict === 'notBetter') assert.equal(loss.lab.hitRate, 0)
+  await t.admin.query('UPDATE data.visibility_answer SET counted_at=counted_at+1 WHERE answer=$1', [
+    ids[0],
+  ])
+  assert.equal((await read()).updating, true)
+  assert.equal((await read()).result.questions, 29)
+  assert.ok((await lab(owner, b, 'check', {})).checks.every((row) => !row.result.questions))
 })

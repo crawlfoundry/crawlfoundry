@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { DomainSnapshot } from '@crawlfoundry/contracts/documents'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
+import { switchLanguage } from './language.ts'
 
 await test('discover confirmed gaps, filter by intent and inspect the pages against a different reference', async () => {
   await using p = await product(undefined, undefined, undefined, { open: false })
@@ -87,7 +88,7 @@ await test('discover confirmed gaps, filter by intent and inspect the pages agai
   await click('Gemeinsame Keywords · shop.example · 1')
   await dialog.getByText('Rosen pflegen', { exact: true }).waitFor()
   await page.keyboard.press('Escape')
-  await click('Sprache wechseln · EN')
+  await switchLanguage(page, 'EN')
   await click('66.7% · Keywords with matches · shop.example · 4')
   await dialog.getByRole('combobox', { name: 'Select matches' }).selectOption('dmFound')
   await dialog.getByText('Offene Messung', { exact: true }).waitFor()

@@ -1,36 +1,13 @@
 import { searchPosition } from './search-position.ts'
-import { sql } from 'drizzle-orm'
+import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import { AgentArea } from '@crawlfoundry/contracts/agent/common'
-import { Order, OrderConnection, OrderOrigin } from '@crawlfoundry/contracts/orders'
-import { Run, RunState, type RunQuery } from '@crawlfoundry/contracts/runs'
+import { Purchase, OrderConnection, OrderOrigin } from '@crawlfoundry/contracts/orders'
+import { Run, RunState, Work, work, type RunQuery } from '@crawlfoundry/contracts/runs'
 import type { Scope } from './access.ts'
 import type { Tx } from './connection.ts'
 
-// The kinds that are no Order share one detail (jobs.work_entries, jobs.check_entries,
-// jobs.link_check_entries).
-export const work = ['area', 'discovery', 'agent', 'domainCheck', 'linkCheck'] as const
-const Work = z.strictObject({
-  kind: z.enum(work),
-  detail: z.strictObject({
-    subject: z.string().nullable(),
-    // Null: a looked-up result page belongs to no research.
-    number: z.int().positive().nullish(),
-    step: z.string().optional(),
-    taskId: z.uuid().nullable().optional(),
-    scheduleId: z.uuid().optional(),
-    finishedAt: z.int().nullable(),
-    done: z.int().optional(),
-    total: z.int().optional(),
-    maximumCents: z.int().nullable(),
-    chargedCents: z.int().nullable(),
-    heldCents: z.int(),
-    reason: z.string().nullable(),
-    nextCheckAt: z.int().nullable().optional(),
-    cancellable: z.boolean(),
-    stopping: z.boolean().nullable().optional(),
-  }),
-})
+export { work }
 const Row = z.object({
   id: z.uuid(),
   state: RunState,
@@ -48,7 +25,7 @@ const Row = z.object({
   second: Run.shape.second,
   // Of the kinds below. The others carry it in their detail.
   supplierUsd: Run.shape.cost.shape.supplierUsd,
-  entry: z.union([Work, Order]),
+  entry: z.union([Work, Purchase]),
 })
 export type RunRow = z.infer<typeof Row>
 export type WorkEntry = z.infer<typeof Work>
@@ -61,6 +38,58 @@ export type RunFilter = Omit<z.output<typeof RunQuery>, 'cursor' | 'limit'> & {
 }
 
 const columns = sql`operation_id,kind,status,created_at,mine,origin,terms,detail,grant_id,grant_client,grant_kind`
+type Selection = Pick<RunFilter, 'from' | 'to' | 'kinds'> & {
+  ids?: SQL
+  brief?: boolean
+  briefRuns?: boolean
+  open?: boolean
+}
+export function entries(
+  scope: Scope | { org: string },
+  id: string | null,
+  search: boolean,
+  selection: Selection,
+) {
+  const site = 'site' in scope ? scope.site : null
+  const { kinds, from, to, ids, brief, open } = selection
+  const selectionArgs = sql`${ids ?? sql.param(id ? [id] : null)}::uuid[],${sql.param(kinds ?? null)}::text[],
+    ${from ?? 0}::bigint,${to ?? null}::bigint,${!!open}`
+  const filter = sql`${selectionArgs},${!!brief}`
+  const sources: SQL[] = []
+  const include = (...names: string[]) => !kinds || kinds.some((kind) => names.includes(kind))
+  if (site) {
+    if (include('audit', 'visibility'))
+      sources.push(
+        sql`jobs.run_entries(${site}::uuid,${selectionArgs},${!!brief || !!selection.briefRuns})`,
+      )
+    if (
+      include(
+        'metrics',
+        'serp',
+        'tracking',
+        'domainSnapshot',
+        'marketLinks',
+        'companyBrief',
+        'reviewAnswer',
+        'websiteAnalysis',
+        'answerLab',
+        'studyWording',
+        'contentComparison',
+        'localVolume',
+      )
+    )
+      sources.push(sql`jobs.purchase_entries(${site}::uuid,${id}::uuid,${search},${filter})`)
+    if (include('area', 'agent', 'discovery'))
+      sources.push(sql`jobs.work_entries(${site}::uuid,${filter})`)
+    if (include('linkCheck')) sources.push(sql`jobs.link_check_entries(${site}::uuid,${filter})`)
+  }
+  if (!site || include('domainCheck'))
+    sources.push(sql`jobs.check_entries(${scope.org}::uuid,${site}::uuid,${filter})`)
+  return sql.join(
+    sources.map((source) => sql`SELECT ${columns} FROM ${source}`),
+    sql` UNION ALL `,
+  )
+}
 const endedAt = sql`(detail->>'finishedAt')::bigint`
 // Their supplier's bill is read for the rows of the page only.
 const billed = [...work, 'visibility'] as const
@@ -69,22 +98,43 @@ const billed = [...work, 'visibility'] as const
 // the areas it may read, and nothing that belongs to no website.
 export async function list(tx: Tx, scope: Scope | { org: string }, f: RunFilter) {
   const site = 'site' in scope ? scope.site : null
-  const source = site
-    ? sql`SELECT ${columns} FROM jobs.run_entries(${site}::uuid)
-     UNION ALL SELECT ${columns} FROM jobs.purchase_entries(${site}::uuid,${f.id ?? null}::uuid,${f.q !== undefined})
-     UNION ALL SELECT ${columns} FROM jobs.work_entries(${site}::uuid)
-     UNION ALL SELECT ${columns} FROM jobs.link_check_entries(${site}::uuid)
-     UNION ALL SELECT ${columns} FROM jobs.check_entries(${scope.org}::uuid,${site}::uuid)`
-    : sql`SELECT ${columns} FROM jobs.check_entries(${scope.org}::uuid,NULL)`
+  // Audit and visibility searches use terms. Only schedule and end filters need their details.
+  const briefRuns =
+    !!site &&
+    !!f.q &&
+    !f.agentId &&
+    !f.scheduleId &&
+    !f.ended &&
+    (!f.kinds || f.kinds.some((k) => k === 'audit' || k === 'visibility'))
+  const source = entries(scope, f.id ?? null, f.q !== undefined, {
+    ...f,
+    briefRuns,
+    ...(f.agentId && { kinds: ['agent'] }),
+    ...(f.before && { to: Math.min(f.to ?? Infinity, f.before.at + 1) }),
+  })
   const text = (value: string | undefined) => sql`${value ?? null}::text`
   const order = f.ended ? sql`${endedAt},operation_id` : sql`created_at DESC,operation_id DESC`
   const { after = null, until = null, id: last = null } = f.ended ?? {}
   const list = (values: readonly string[] | undefined) => sql`${sql.param(values ?? null)}::text[]`
+  // Compare the recorded grant with the live customer grant, never a caller-supplied ID.
+  const own = f.ownConnection
+    ? sql`AND grant_id=(SELECT app.caller_grant() WHERE app.grant_allows(${site}::uuid,'sites','read'))`
+    : sql``
+  const page = briefRuns
+    ? sql`SELECT p.operation_id,p.kind,p.status,p.created_at,p.mine,p.origin,p.grant_id,p.grant_client,
+          p.grant_kind,p.state,p.area,p.running,coalesce(r.detail,p.detail) AS detail
+        FROM picked p LEFT JOIN (${entries(scope, null, false, {
+          kinds: ['audit', 'visibility'],
+          ids: sql`ARRAY(SELECT operation_id FROM picked WHERE kind IN ('audit','visibility'))`,
+        })}) r USING (operation_id,kind)`
+    : sql`SELECT * FROM picked`
   const result = await tx.execute(sql`
  WITH reach AS MATERIALIZED (SELECT app.granted_areas(${site}::uuid,'read') AS shown,app.granted_areas(${site}::uuid,'run') AS running),
  entries AS (SELECT e.*,jobs.run_state(e.status) AS state,jobs.run_area(e.kind,e.detail->>'step') AS area,r.shown,r.running
-   FROM (${source}) e CROSS JOIN reach r), page AS (
+   FROM (${source}) e CROSS JOIN reach r), picked AS (
    SELECT * FROM entries WHERE (shown IS NULL OR area=ANY(shown)) AND (${f.id ?? null}::uuid IS NULL OR operation_id=${f.id ?? null}::uuid)
+     ${own}
+     AND (${text(f.agentId)} IS NULL OR (kind='agent' AND detail->>'agentId'=lower(${text(f.agentId)})))
      AND (${list(f.kinds)} IS NULL OR kind=ANY(${list(f.kinds)}))
      AND (${list(f.states)} IS NULL OR state=ANY(${list(f.states)}))
      AND (${text(f.origin)} IS NULL OR origin=${text(f.origin)})
@@ -96,7 +146,7 @@ export async function list(tx: Tx, scope: Scope | { org: string }, f: RunFilter)
      AND created_at>=coalesce(${f.from ?? null}::bigint,0) AND (${f.to ?? null}::bigint IS NULL OR created_at<${f.to ?? null}::bigint)
      AND (${f.before?.at ?? null}::bigint IS NULL OR (created_at,operation_id)<(${f.before?.at ?? null}::bigint,${f.before?.id ?? null}::uuid))
    ORDER BY ${order} LIMIT ${f.size}
- )
+ ), page AS (${page})
  SELECT coalesce(jsonb_agg(jsonb_build_object('id',operation_id,'state',state,'mine',mine,'origin',origin,'createdAt',created_at,
    'agent',CASE WHEN grant_id IS NOT NULL THEN jsonb_build_object('id',grant_id,'client',app.grant_name(grant_client),'kind',grant_kind) END,
    'bundleId',detail->'bundle'->>'id','supplier',billing.supplier_shown(operation_id),'area',area,'runnable',area=ANY(running),
@@ -119,6 +169,11 @@ export const member = async (tx: Tx, org: string) =>
 // May this person, or a connection with the right to run, stop what others started?
 export const manager = async (tx: Tx, org: string) =>
   (await tx.execute(sql`SELECT app.cancel_manager(${org}::uuid) AS value`)).rows[0]?.value === true
+
+export async function stopCheck(tx: Tx, team: string, number: number, run: string) {
+  const result = await tx.execute(sql`SELECT jobs.stop_check_run(${team},${number},${run}) AS value`)
+  return z.boolean().nullable().parse(result.rows[0]?.value)
+}
 
 const Stopped = z.enum(['ok', 'ended', 'already_sent', 'forbidden', 'not_found'])
 const functions = {

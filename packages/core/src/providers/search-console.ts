@@ -13,7 +13,7 @@ import {
 import { shortText } from '@crawlfoundry/contracts/documents'
 import { Inspection, Inspect, propertyReach, publicInspectionPage } from '@crawlfoundry/contracts/google'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
-import { shiftDay } from '@crawlfoundry/contracts/monitoring'
+import { shiftDay, windowEnding, yearLimit } from '@crawlfoundry/contracts/monitoring'
 import type {
   GoogleReport,
   DashboardSpan,
@@ -33,8 +33,10 @@ import {
   type SearchDays,
 } from '../impact-reading.ts'
 import { ProviderError, problem } from '../sources.ts'
-import { result, asJson, ProviderResponse, type Transport } from './provider-http.ts'
+import { result, asJson, type Transport } from './provider-http.ts'
 import { batch, dayName, dayMs, dashboardWindows, lastDay } from './periods.ts'
+import { googleAi, optionalSearchFailure } from './search-ai.ts'
+import { searchAiStart, type SearchAiDays } from '@crawlfoundry/contracts/monitoring'
 import { inspected } from './search-console-inspection.ts'
 import { collectTermDays, termDayCount, termRowLimit, type TermRequest } from './search-console-terms.ts'
 
@@ -159,8 +161,13 @@ function historyStart(now: number) {
   const last = new Date(Date.UTC(end.getUTCFullYear(), month + 1, 0)).getUTCDate()
   return dayName(Date.UTC(end.getUTCFullYear(), month, Math.min(last, end.getUTCDate())))
 }
-export function searchRowWindows(span: SearchRowSpan, now: number) {
-  const { current, previous } = dashboardWindows(lastDay(now), span)
+export function searchRowWindows(
+  span: SearchRowSpan,
+  now: number,
+  compare: 'previous' | 'year' = 'previous',
+) {
+  if (compare === 'year' && span > yearLimit) throw new ProviderError('invalid')
+  const { current, previous } = windowEnding(Date.parse(lastDay(now)), span, compare)
   const earliest = historyStart(now)
   const clipped = current.from < earliest
   const prior = span >= 365 || previous.from < earliest ? null : previous
@@ -451,11 +458,7 @@ export function searchConsole(accessToken: string, send: Transport) {
       try {
         return await load()
       } catch (e) {
-        if (!(
-          e instanceof ProviderError &&
-          (e.issue === 'unavailable' || (e instanceof ProviderResponse && e.status === 400))
-        ))
-          throw e
+        optionalSearchFailure(e)
         unavailable.add(section)
         return null
       }
@@ -524,11 +527,7 @@ export function searchConsole(accessToken: string, send: Transport) {
         if (rows.length >= dayLimit || rows.some((row) => row.keys?.length !== 2)) return null
         return rows
       } catch (e) {
-        if (!(
-          e instanceof ProviderError &&
-          (e.issue === 'unavailable' || (e instanceof ProviderResponse && e.status === 400))
-        ))
-          throw e
+        optionalSearchFailure(e)
         return null
       }
     }
@@ -567,7 +566,7 @@ export function searchConsole(accessToken: string, send: Transport) {
           : await optional('previous', () => read(previous))
       return { current: a, previous: b }
     }
-    return { query, byDay, periods, detail, domain, optional, limited, unavailable }
+    return { query, byDay, periods, detail, domain, optional, limited, unavailable, url }
   }
 
   async function history(
@@ -601,7 +600,12 @@ export function searchConsole(accessToken: string, send: Transport) {
     }
   }
 
-  async function report(target: string, website: string, now: number): Promise<GoogleReport> {
+  async function report(
+    target: string,
+    website: string,
+    now: number,
+    saved: SearchAiDays = [],
+  ): Promise<GoogleReport> {
     const source = await measurements(target, website, 'report')
     const { current, previous } = dashboardWindows(lastDay(now), 30)
     const data = await source.periods(current, previous, finalDay(now))
@@ -612,7 +616,17 @@ export function searchConsole(accessToken: string, send: Transport) {
       deliveredPart(previous, current, finalDay(now)),
     )
     const sitemaps = await readSitemaps(target, source.domain).catch(() => null)
-    return { kind: 'search', ...data, ...breakdown, sitemaps }
+    const to = finalDay(now)
+    const searchAi =
+      to < searchAiStart
+        ? undefined
+        : await googleAi(request, source.url, siteFilter(target, source.domain)).report(
+            to,
+            historyStart(now),
+            saved,
+            (raw) => page(raw, source.domain, target, accessToken),
+          )
+    return { kind: 'search', ...data, ...breakdown, sitemaps, ...(searchAi && { searchAi }) }
   }
 
   async function sections(
@@ -775,11 +789,7 @@ export function searchConsole(accessToken: string, send: Transport) {
       try {
         return await load()
       } catch (e) {
-        if (!(
-          e instanceof ProviderError &&
-          (e.issue === 'unavailable' || (e instanceof ProviderResponse && e.status === 400))
-        ))
-          throw e
+        optionalSearchFailure(e)
         unavailable.add(section)
         return null
       }
@@ -967,6 +977,11 @@ export function searchConsole(accessToken: string, send: Transport) {
     const reading = impactReading(windows, await days([whole]), await days(expressions))
     if (reading.before.days < impactDays || reading.after.days < impactDays)
       return { ...reading, terms: null }
+    const ai = await googleAi(request, url, siteFilter(target, domain)).impact(windows, expressions)
+    if (ai && reading.before.metrics && reading.after.metrics) {
+      reading.before.metrics.searchAi = ai.before
+      reading.after.metrics.searchAi = ai.after
+    }
     // Search terms the pages were not shown for before the change.
     const after = await collect((e) => read(windows.after, 'query', e, 1000), expressions)
     const before = after.size

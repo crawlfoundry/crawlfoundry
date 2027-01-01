@@ -87,14 +87,8 @@ export const picked = (
 const Origin = z.object({ origin: AnswerOrigin, recent: n, answers: n, waiting: n, before: n })
 // The answers of the period, and how many of it and of the period before are not counted yet.
 export async function origins(tx: Tx, s: Scope, r: Reader) {
-  const { rows } = await tx.execute(sql`SELECT w.origin,count(*) FILTER (WHERE w.recent) AS recent,
-      count(*) FILTER (WHERE w.recent AND w.mentioned IS NOT NULL) AS answers,
-      count(*) FILTER (WHERE w.recent AND w.open) AS waiting,count(*) FILTER (WHERE NOT w.recent AND w.open) AS before
-    FROM (SELECT a.origin,a.mentioned,a.measured_at>=${r.since} AS recent,a.counted_at IS NULL
-        OR (c.workspace_id IS NOT NULL AND (c.reached IS NULL OR a.answer>c.reached)) AS open
-      FROM data.visibility_answer a LEFT JOIN data.visibility_recount c ON c.workspace_id=a.workspace_id
-      WHERE ${inside(s, r)} AND a.measured_at>=${r.before} AND a.measured_at<${r.until}) w
-    GROUP BY w.origin ORDER BY 3 DESC,1`)
+  const { rows } = await tx.execute(sql`SELECT origin,recent,answers,waiting,"before"
+    FROM data.visibility_origins(${s.site},${JSON.stringify(r)}::jsonb) ORDER BY answers DESC,origin`)
   return z.array(Origin).parse(rows)
 }
 

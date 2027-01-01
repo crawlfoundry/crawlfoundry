@@ -135,6 +135,7 @@ await test('backlinks: empty start, own sources, Search Console import, earlier 
   }
   await dialog.getByText(/2 übernommen · 1 ausgelassen/).waitFor()
   await dialog.getByText(/4 übernommen · 0 ausgelassen/).waitFor()
+  await dialog.getByRole('button', { name: 'Weiter', exact: true }).click()
   await dialog.getByText('passt').waitFor()
   await dialog.getByText(/\+\d+ neue Domains/).waitFor()
   await dialog.getByText('Neue Domain').first().waitFor()
@@ -214,11 +215,14 @@ await test('backlinks: empty start, own sources, Search Console import, earlier 
   await page.goto(start)
   const other = page.getByRole('button', { name: 'Andere Domain ansehen' })
   await other.click()
-  const earlier = dialog.getByRole('region', { name: 'Schon geprüft' })
-  await earlier.getByRole('button', { name: rivals[0]!, exact: true }).first().click()
+  await dialog.locator('.dw-pick').filter({ hasText: rivals[0]! }).first().click()
+  await dialog.locator('.dw-who').getByText(rivals[0]!, { exact: true }).waitFor()
+  await dialog.getByRole('button', { name: 'Ansehen', exact: true }).click()
   await dialog.waitFor({ state: 'detached' })
   await page.waitForURL(/[?&]of=gartenwelt\.example/)
-  const back = page.getByRole('button', { name: rivals[0]!, exact: true })
+  // The title names the whole domain, one icon leads home.
+  await page.getByRole('heading', { level: 1, name: 'Backlinks ' + rivals[0]!, exact: true }).waitFor()
+  const back = page.getByRole('button', { name: 'Zurück zu ' + own.domain, exact: true })
   await back.waitFor()
   // Its own chances belong to the own website, and its lists are one click away.
   await page.getByRole('navigation', { name: 'Backlinks' }).getByText('Chancen', { exact: true }).click()
@@ -256,7 +260,7 @@ await test('backlinks: empty start, own sources, Search Console import, earlier 
   // Deleting a check moves its documents to the trash.
   const count = BacklinkChecks.parse(await (await api('checks', {})).json()).checks.length
   await other.click()
-  await earlier
+  await dialog
     .getByRole('button', { name: /^Prüfung von .* löschen$/ })
     .last()
     .click()

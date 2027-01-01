@@ -7,6 +7,7 @@ import { AreaQuote, buildAreaPoints, MeasureShown } from '@crawlfoundry/contract
 import { exampleRates } from '../keyword-orders.ts'
 import { altona, day, localRecords, mapsGrid, ranksOf, resultsOf, webGrid } from '../local-fixture.ts'
 import { accessibility, verifyLayout } from './checks.ts'
+import { switchLanguage } from './language.ts'
 import { product } from './product.ts'
 import { theme } from './ranking-fixture.ts'
 
@@ -218,7 +219,7 @@ await test('a stored grid is measured from its list, for all keywords or for som
   await verifyLayout(page, 'local list 390')
   await accessibility(page)
   await page.setViewportSize({ width: 1440, height: 1000 })
-  await page.getByRole('button', { name: /· EN$/ }).click()
+  await switchLanguage(page, 'EN')
   await page.getByRole('button', { name: 'Measure all' }).waitFor()
   await page.getByText('No result').first().waitFor()
   p.clean()

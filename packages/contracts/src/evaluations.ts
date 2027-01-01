@@ -1,3 +1,4 @@
+import { GoogleInvoice, payWith, personal, textPayer } from './ai-payer.ts'
 import { TextConsent, TextPreview } from './connect-installation.ts'
 import { z } from 'zod'
 import { Cents } from './access.ts'
@@ -9,6 +10,7 @@ import {
   CandidateRow,
   CandidatesInput,
   CheckedFilter,
+  CheckList,
   CheckedInput,
 } from './agent/bulk-checks.ts'
 import { sortBy } from './agent/common.ts'
@@ -33,7 +35,7 @@ import {
   TrendsInput,
   TrendsPreview,
 } from './agent/search-trends.ts'
-import { DecimalAmount } from './order-money.ts'
+import { Payer, PurchaseLimit, DecimalAmount } from './order-money.ts'
 import {
   DiscoveryIssue,
   DiscoveryOrder,
@@ -74,7 +76,7 @@ export type EvaluationItem = z.infer<typeof EvaluationItem>
 export const EvaluationQuote = z.strictObject({
   kind: EvaluationKind,
   // supplier: the installation pays its own account there.
-  payer: z.enum(['wallet', 'supplier']),
+  payer: Payer,
   // Left in the balance, or in the limits of this person with an own account.
   availableCents: Cents.nullable(),
   // Current values that cost nothing.
@@ -99,6 +101,7 @@ export const EvaluationQuote = z.strictObject({
         }),
       ),
       usd: z.strictObject({ total: DecimalAmount, rate: DecimalAmount }).nullable(),
+      limit: PurchaseLimit.nullable().optional(),
       blocked: z.enum(['limit', 'balance']).nullable(),
     })
     .nullable(),
@@ -142,7 +145,7 @@ export const evaluationRunning = ({ state }: Pick<EvaluationOrder, 'state'>) =>
 export const EvaluationTrash = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('research.trend'), items: z.array(z.uuid()).min(1).max(100) }),
   // A list by its name. The server knows its checks, the page can be behind by one.
-  z.strictObject({ kind: z.literal('domains.check'), list: z.string().min(1).max(200) }),
+  z.strictObject({ kind: z.literal('domains.check'), list: CheckList }),
 ])
 export type EvaluationTrash = z.infer<typeof EvaluationTrash>
 export const EvaluationTrashed = z.strictObject({ ids: z.array(z.uuid()) })
@@ -242,7 +245,7 @@ export const CheckPage = z.strictObject({
   // Without the filter.
   all: count,
   measuredAt: instant.nullable(),
-  // Checks of the same name, newest first. One without a name is called # and its number.
+  // Checks of the same name, newest first. Use the returned key for filtering and removal.
   lists: z.array(
     z.strictObject({
       name: z.string(),
@@ -379,13 +382,20 @@ export const AnswerOffer = z.strictObject({
   open: z.boolean(),
   offer: z
     .strictObject({
-      maximumCents: z.int().positive(),
+      ...textPayer,
+      google: GoogleInvoice.optional(),
+      maximumCents: z.int().nonnegative(),
       connect: TextPreview.optional(),
       // The balance of the organization or the provider account of the installation.
       payer: z.enum(['balance', 'account']),
       // The balance does not cover it.
       short: z.boolean(),
     })
+    .refine(
+      ({ way, planStamp, maximumCents, connect, google }) =>
+        (way === 'gemini_key') === !!google &&
+        (personal(way) ? maximumCents === 0 && !!planStamp && !connect : !planStamp),
+    )
     .nullable(),
   // Why there is no offer. right: this person may not buy. setup: nobody set up a model.
   // limit: a limit is used up. account: the provider account of the installation takes no request
@@ -393,18 +403,27 @@ export const AnswerOffer = z.strictObject({
   missing: z.enum(['right', 'setup', 'limit', 'account', 'closed']).nullable(),
 })
 export type AnswerOffer = z.infer<typeof AnswerOffer>
-export const WriteAnswer = z.strictObject({
-  connect: TextConsent.optional(),
-  // The same request never pays twice.
-  request: z.uuid().toLowerCase(),
-  // The price the person saw. A higher one is refused.
-  maximumCents: z.int().positive().max(100),
-})
+export const WriteAnswer = z
+  .strictObject({
+    ...textPayer,
+    payWith,
+    connect: TextConsent.optional(),
+    // The same request never pays twice.
+    request: z.uuid().toLowerCase(),
+    // The price the person saw. A higher one is refused.
+    maximumCents: z.int().nonnegative().max(100),
+  })
+  .refine((v) =>
+    personal(v.way)
+      ? !v.payWith && !v.connect && !!v.planStamp && v.maximumCents === 0
+      : !v.planStamp && v.maximumCents > 0,
+  )
 export type WriteAnswer = z.infer<typeof WriteAnswer>
 export const WrittenAnswer = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('ready'), text: AnswerOffer.shape.text.unwrap() }),
   // little: no text that keeps to the rules. free: nothing was charged.
   z.strictObject({ status: z.enum(['little', 'failed']), free: z.boolean() }),
+  z.strictObject({ status: z.literal('model_price'), free: z.literal(true) }),
   z.strictObject({ status: z.literal('open') }),
 ])
 export type WrittenAnswer = z.infer<typeof WrittenAnswer>

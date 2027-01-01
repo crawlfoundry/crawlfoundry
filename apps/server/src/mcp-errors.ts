@@ -22,6 +22,29 @@ const advice: Record<Retry, (seconds?: number) => string> = {
 const again = 'Call the same preview tool again and confirm its new previewId.'
 // What happened and what to do now, where the code alone leaves it open.
 const reasonAdvice: Partial<Record<ConflictReason, string>> = {
+  start_forbidden:
+    'This connection cannot start the agent. Ask a signed-in person to open the task and confirm the price in the app.',
+  ai_day: 'The daily limit for pending or unusable AI texts would be exceeded. Try later.',
+  ai_month: 'The remaining monthly AI budget cannot cover this purchase. Try next month.',
+  domain_unavailable:
+    'This domain cannot be added here. Check the client and any pending site removal with the owner.',
+  site_price: 'Ask the owner to check the price of adding a website in the app.',
+  confirm_competitor: 'Confirm the domain in the competitor list first.',
+  prompt_answered:
+    'This question has answers. Create another question to change its wording, brand, country or language.',
+  schedule_exists: 'Use the existing schedule for this website or report.',
+  no_open_steps: 'There are no open steps for a new task.',
+  grid_single: 'Use a one-off measurement or save a grid with at least two runs.',
+  grid_inactive: 'Only a draft can start. Only paused or blocked grids can resume.',
+  not_connected: 'Connect Search Console and load data for this website first.',
+  claim_required: 'Claim the open task before reporting work or asking a question.',
+  question_pending: 'Wait for the answer to the previous question.',
+  lab_text_missing: 'Supply your own text again. No current draft is available.',
+  lab_not_ready: 'Wait for the lab run to finish or refresh the passages before selecting them.',
+  lab_gap_missing: 'Choose an open gap from the current lab result.',
+  no_rivals: 'Choose a competitor before exporting the comparison.',
+  missing_list: 'A required list is missing. Check the market and the selected competitors.',
+  partial_list: 'A competitor list is incomplete. Only complete lists can establish absence.',
   report_private:
     'Custom text can also contain purchased figures. Check that all data is cleared for this website’s client and every recipient belongs to that client.',
   needs_purchase:
@@ -52,6 +75,17 @@ function watchingAdvice({ by, room }: WatchingIssue) {
     : ` ${name} has a confirmed limit per run. ${room} more keywords fit, nothing was changed. A person can raise the limit of the schedule in the app.`
 }
 
+function toolAdvice(tool: string, { error, reason, fields }: ReturnType<typeof problemBody>) {
+  if (error === 'invalid_request' && fields?.some(({ issue }) => issue === 'visible_text_required'))
+    return 'Enter the answer with visible text.'
+  if (error === 'not_found' && fields?.some(({ issue }) => issue === 'not_watched'))
+    return 'No watched keywords match. Check rankings_keywords or start watching keywords before buying.'
+  if (reason === 'already_bought' && tool === 'schedules_preview')
+    return 'A schedule already covers this selection. Use schedules_list and edit the existing schedule.'
+  if (reason === 'changed_since' && !tool.startsWith('schedules_')) return undefined
+  return reason && reasonAdvice[reason]
+}
+
 // The one shape of a failed MCP tool call (docs/adr/0013-errors.md). The model
 // reads the text line, programs read structuredContent with the same fields
 // as an HTTP problem. Server faults are logged under the same request ID.
@@ -63,7 +97,9 @@ export function toolFailure(error: unknown, tool: string, elsewhere?: string) {
   const requestId = logContext().requestId ?? randomUUID()
   logFailure('tool', error, { requestId, status: rule.status, code, tool })
   const problem = problemBody(code, requestId, error instanceof Fault ? error.details : {})
-  const why = problem.reason && reasonAdvice[problem.reason]
+  if (problem.fields?.some((field) => field.matches?.length)) problem.untrusted = ['fields.matches.name']
+  else if (problem.watching?.schedule) problem.untrusted = ['watching.schedule']
+  const why = toolAdvice(tool, problem)
   const next =
     (problem.callWith ? 'Call ' + problem.callWith + ' instead.' : undefined) ??
     why ??
@@ -83,16 +119,18 @@ export function toolFailure(error: unknown, tool: string, elsewhere?: string) {
               ? problem.fields.some(({ path }) => path === 'site')
                 ? 'sites_list names the websites this connection reaches. For others a person has to add them to the connection.'
                 : 'Nothing here has this ID. It was deleted or is of something else. Read the list it came from again.'
-              : advice[rule.retry](problem.retryAfter))
+              : advice[problem.retry ?? rule.retry](problem.retryAfter))
   const fields = problem.fields
     ?.map(({ path, issue, allowed, matches, minimum, maximum, unit }) => {
-      const ids = matches?.map(({ id, name }) => `${id} is ${name}`).join(', ')
+      const names = matches?.length
+        ? ', choose an ID from untrusted matches: ' + JSON.stringify(matches)
+        : ''
       const choice = allowed ? `, allowed: ${allowed.join(', ')}` : ''
       const room = [
         ...(minimum === undefined ? [] : ['at least ' + String(minimum)]),
         ...(maximum === undefined ? [] : ['at most ' + String(maximum)]),
       ].map((end) => `, ${end}${unit ? ' ' + unit : ''}`)
-      return `${path || 'input'} (${issue}${choice}${room.join('')}${ids ? `, use one of these IDs: ${ids}` : ''})`
+      return `${path || 'input'} (${issue}${choice}${room.join('')}${names})`
     })
     .join(', ')
   return {

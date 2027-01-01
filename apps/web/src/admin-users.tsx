@@ -1,6 +1,16 @@
 import { useState } from 'react'
 import type { OperatorUsers } from '@crawlfoundry/contracts/operator-users'
-import { Button, DataTable, Field, Loading, Pager, Panel, Segments, State } from '@crawlfoundry/ui'
+import {
+  Button,
+  type Column,
+  DataTable,
+  Field,
+  Loading,
+  Pager,
+  Panel,
+  Segments,
+  State,
+} from '@crawlfoundry/ui'
 import { InviteDialog } from './admin-dialogs.tsx'
 import { StateText, Two } from './admin-parts.tsx'
 import { peoplePageSize, signIn, useSearch, useUsers } from './admin-people.ts'
@@ -25,13 +35,58 @@ export function AdminUsers({ admin }: { admin: Admin }) {
     ...(state === 'all' ? {} : { state }),
   })
   const { data } = query
+  const channels = data?.users.some((person) => person.cloudUsed !== undefined)
+  const spending = (person: User) =>
+    person.cloudCents === undefined || person.connectCents === undefined ? (
+      '—'
+    ) : (
+      <Two
+        top={t('adCloudSpend', { amount: euro(person.cloudCents, locale) })}
+        sub={t('adConnectSpend', { amount: euro(person.connectCents, locale) })}
+      />
+    )
+  const usage: Column<User>[] = channels
+    ? [
+        {
+          id: 'channels',
+          title: t('adChannels'),
+          mobile: true,
+          display: (person) => {
+            if (
+              person.cloudUsed === undefined ||
+              person.connectLinks === undefined ||
+              person.connectCents === undefined ||
+              person.cloudCents === undefined
+            )
+              return '—'
+            const cloud = person.cloudUsed || person.cloudCents > 0
+            const connect = person.connectLinks > 0 || person.connectCents > 0
+            return (
+              <>
+                <Two
+                  top={t(cloud ? (connect ? 'adBoth' : 'adCloud') : connect ? 'adConnect' : 'adNeither')}
+                  sub={t('adPaired', { count: person.connectLinks })}
+                />
+                <span className="ad-small-usage">{spending(person)}</span>
+              </>
+            )
+          },
+        },
+        {
+          id: 'channelSpend',
+          title: t('adChannelSpend'),
+          numeric: true,
+          display: spending,
+        },
+      ]
+    : []
   return (
     <>
       <Panel
         title={t('adUsers')}
-        className="ad-list"
+        className={channels ? 'ad-list ad-cloud-users' : 'ad-list'}
         tools={
-          admin.mail?.configured && (
+          (admin.mail?.configured || data?.invitation) && (
             <Button variant="primary" icon="plus" onClick={() => setInvite(true)}>
               {t('adInvite')}
             </Button>
@@ -87,14 +142,21 @@ export function AdminUsers({ admin }: { admin: Admin }) {
                 mobile: true,
                 sort: (user) => user.name,
                 display: (user) => (
-                  <Button
-                    variant="link"
-                    className="ad-name"
-                    href={href('/betreiber', { s: 'users', entry: user.id })}
-                    onClick={() => go('/betreiber', { s: 'users', entry: user.id })}
-                  >
-                    <Two top={user.name} sub={user.email} />
-                  </Button>
+                  <>
+                    <Button
+                      variant="link"
+                      className="ad-name"
+                      href={href('/betreiber', { s: 'users', entry: user.id })}
+                      onClick={() => go('/betreiber', { s: 'users', entry: user.id })}
+                    >
+                      <Two top={user.name} sub={user.email} />
+                    </Button>
+                    {channels && (
+                      <span className="ad-small-state">
+                        <StateText check={signIn(user.state)} />
+                      </span>
+                    )}
+                  </>
                 ),
               },
               {
@@ -103,6 +165,7 @@ export function AdminUsers({ admin }: { admin: Admin }) {
                 numeric: true,
                 display: (user) => user.organizations.toLocaleString(locale),
               },
+              ...usage,
               {
                 id: 'lastLoginAt',
                 title: t('adLastLogin'),
@@ -120,12 +183,13 @@ export function AdminUsers({ admin }: { admin: Admin }) {
               {
                 id: 'state',
                 title: t('adSignIn'),
-                mobile: true,
+                mobile: !channels,
                 display: (user) => <StateText check={signIn(user.state)} />,
               },
             ]}
           />
         )}
+        {channels && <p className="sub ad-channel-help">{t('adChannelHelp')}</p>}
         {data && data.total > peoplePageSize && (
           <Pager
             page={search.page}
@@ -137,7 +201,7 @@ export function AdminUsers({ admin }: { admin: Admin }) {
           />
         )}
       </Panel>
-      {invite && <InviteDialog close={() => setInvite(false)} />}
+      {invite && <InviteDialog copy={data?.invitation === 'copy'} close={() => setInvite(false)} />}
     </>
   )
 }

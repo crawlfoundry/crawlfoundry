@@ -17,7 +17,6 @@ export const resultPagesMessages = {
   srpNotFound: ['Nicht unter den ersten {depth} Treffern', 'Not among the first {depth} results'],
   srpOnWay: ['Unterwegs', 'On its way'],
   srpBack: ['Alle Phrasen', 'All phrases'],
-  srpToHits: ['Zurück zu den Treffern', 'Back to the results'],
   srpHits: [
     '{count, plural, one {Der erste Treffer} other {Die ersten # Treffer}}',
     '{count, plural, one {The first result} other {The first # results}}',
@@ -80,6 +79,15 @@ export const resultPagesMessages = {
     'Höchstens {count} andere Websites auf einmal. Schalte erst eine ab.',
     'At most {count} other websites at a time. Switch one off first.',
   ],
+  srpUnknownPlaces: [
+    'Auf folgenden Plätzen ist die Website unbekannt ({places}).',
+    'The website is unknown at the following positions ({places}).',
+  ],
+  srpUnknown: ['Platz unbekannt', 'Position unknown'],
+  srpCourseGaps: [
+    'Bei Monaten mit ? bleibt ein fehlender Platz unbekannt. Grau markiert Monate ohne Abruf.',
+    'In months marked ?, a missing position is unknown. Grey months were not fetched.',
+  ],
   srpSiteNone: [
     'In diesem Zeitraum nicht unter den ersten zehn',
     'Not among the first ten in this period',
@@ -122,15 +130,16 @@ export const resultPagesMessages = {
   ],
   srpCompareStart: ['Vergleichen', 'Compare'],
   srpCompareAgain: ['Neu vergleichen', 'Compare again'],
-  srpCompareNoHits: ['Zuerst die Treffer nachschlagen', 'Look up the results first'],
+  srpCompareFirst: ['Zuerst die Treffer nachschlagen', 'Look up the results first'],
+  srpCompareNoHits: ['Keine lesbaren Treffer zum Vergleichen', 'No readable results to compare'],
   srpCompareNoHitsHint: [
     'Verglichen wird mit den ersten zehn Treffern dieser Suche',
     'The comparison uses the first ten results of this search',
   ],
   srpWhichPage: ['Welche Seite vergleichen?', 'Which page to compare?'],
   srpWhichPageHint: [
-    'Unter den Treffern dieser Suche steht keine eigene Seite',
-    'None of your pages is among the results of this search',
+    'Wir konnten dir keinen Treffer zuordnen.',
+    'We could not identify a result for your website.',
   ],
   srpChoosePage: ['Seite wählen', 'Choose a page'],
   srpFindPage: ['Titel oder Adresse', 'Title or address'],
@@ -155,7 +164,7 @@ export const resultPagesMessages = {
   srpUnreadOther: ['Nicht lesbar', 'Not readable'],
   srpAgainst: ['Deine Seite und die Treffer', 'Your page and the results'],
   srpAtPlace: ['Deine Seite auf Platz {position}', 'Your page, ranked {position}'],
-  srpNoPlace: ['Deine Seite, nicht unter den Treffern', 'Your page, not among the results'],
+  srpNoPlace: ['Deine Seite, kein Platz gefunden', 'Your page, no position found'],
   srpOtherPage: ['Andere Seite', 'Another page'],
   srpBasis: ['Womit vergleichen', 'What to compare with'],
   srpOnlyOffer: ['Nur Produktseiten ({count})', 'Product pages only ({count})'],
@@ -263,6 +272,10 @@ export const resultPagesMessages = {
   srpCount: [
     '{count, plural, =0 {Bis zu 100 Phrasen} one {Eine Phrase} other {# Phrasen}}',
     '{count, plural, =0 {Up to 100 phrases} one {One phrase} other {# phrases}}',
+  ],
+  srpTooLong: [
+    '{count, plural, one {Eine Zeile ausgelassen} other {# Zeilen ausgelassen}}. Höchstens 180 Zeichen pro Phrase.',
+    '{count, plural, one {One line skipped} other {# lines skipped}}. Use up to 180 characters per phrase.',
   ],
   srpTooMany: ['{count} Phrasen, höchstens 100 auf einmal', '{count} phrases, at most 100 at a time'],
   srpDevice: ['Gerät', 'Device'],

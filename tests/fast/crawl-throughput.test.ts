@@ -108,7 +108,7 @@ await test('a rate limited host is paused and asked again instead of ending the 
   assert.equal(result.coverage, 'complete')
   assert.equal(result.crawl.mode, 'links')
   assert.equal(result.crawl.throttled, limited)
-  assert.ok(result.crawl.paused >= 20 * limited)
+  assert.ok(result.crawl.paused !== null && result.crawl.paused >= 20 * limited)
   // The repeated page records its tries.
   assert.ok(result.crawl.log.some((entry) => entry && entry[3] > 1))
 })

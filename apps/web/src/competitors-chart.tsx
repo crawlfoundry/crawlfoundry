@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { shortHost, type Shape, type Side } from './competitors-data.ts'
 
 // The shape of a domain as second channel beside its colour.
@@ -187,14 +187,14 @@ export function LineChart({
   const [at, setAt] = useState<number>()
   const [ref, width] = useWidth(initial)
   const all = lines.flatMap((l) => l.values.filter((v): v is number => v !== null))
-  const useLog = log && all.length > 0
+  const useLog = log && !axis && all.some((v) => v > 0) && all.every((v) => v >= 0)
   const zero = useLog && all.includes(0)
   const positive = all.filter((v) => v > 0)
   const start = positive.length ? Math.floor(Math.log10(Math.min(...positive))) : 0
   const [low, high] = axis
     ? [axis.low, axis.high]
     : useLog
-      ? [10 ** start, 10 ** Math.max(start, Math.ceil(Math.log10(Math.max(...all))))]
+      ? [10 ** start, 10 ** Math.max(start + 1, Math.ceil(Math.log10(Math.max(...positive))))]
       : niceRange(all, invert)
   const left = Math.min(
     64,
@@ -408,7 +408,7 @@ export function ValueBar({
   value: number | null | undefined
   max: number
   side: Side
-  text: string
+  text: ReactNode
   // For positions: a smaller value fills more.
   invert?: boolean
 }) {

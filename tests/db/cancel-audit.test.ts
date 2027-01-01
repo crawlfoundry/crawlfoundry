@@ -46,8 +46,9 @@ await test('concurrent cancellation of one queued job releases every hold once a
       code: 'forbidden',
     })
   }
-  await assert.rejects(cancelAudit(t.app, other, c, operationId, confirmed), { code: 'forbidden' })
-  await assert.rejects(cancelAudit(t.app, owner, b, operationId, confirmed), { code: 'forbidden' })
+  // A run of another website answers like one that does not exist.
+  await assert.rejects(cancelAudit(t.app, other, c, operationId, confirmed), { code: 'not_found' })
+  await assert.rejects(cancelAudit(t.app, owner, b, operationId, confirmed), { code: 'not_found' })
   await assert.rejects(
     cancelAudit(t.app, { ...editor, expectedAccess: 'stale' }, a, operationId, confirmed),
     { code: 'forbidden' },

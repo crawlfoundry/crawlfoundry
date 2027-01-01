@@ -7,8 +7,18 @@ import {
   type ScorePart,
 } from '@crawlfoundry/contracts/agent/content'
 import { readingChecks } from '@crawlfoundry/contracts/content-signals'
-import { Button, EmptyState, Field, Loading, Panel, Segments, urlPath } from '@crawlfoundry/ui'
+import {
+  Button,
+  EmptyState,
+  Field,
+  Loading,
+  Panel,
+  Segments,
+  ToolButton,
+  urlPath,
+} from '@crawlfoundry/ui'
 import { contentKey, useContentApi } from './content-api.ts'
+import { useComparisonEntry } from './content-comparison-entry.ts'
 import {
   CompareAction,
   CompareGate,
@@ -460,6 +470,7 @@ export function Evidence(context: Context) {
   const { t } = usePage()
   const { part, score, compare, row, ask, data } = context
   const [wanted, want] = useState<Source>()
+  const compareQuestion = useComparisonEntry()
   const own = part.value !== null
   const source: Source = compare.done && (wanted !== 'own' || !own) ? 'first' : 'own'
   const phrase = compare.subject?.phrase
@@ -502,21 +513,30 @@ export function Evidence(context: Context) {
         </>
       }
       tools={
-        part.part === 'topics' && compare.done && own ? (
-          <Segments<Source>
-            label={t('coEvidenceFrom')}
-            value={source}
-            change={want}
-            options={[
-              { value: 'first', label: t('coFirstPage') },
-              { value: 'own', label: t('coOwnQueries') },
-            ]}
-          />
-        ) : (
-          (part.part === 'topics' || part.part === 'intent') &&
-          compare.done &&
-          phrase && <span className="sub">{t('coFirstFor', { phrase })}</span>
-        )
+        <>
+          {part.part === 'topics' && compare.done && own ? (
+            <Segments<Source>
+              label={t('coEvidenceFrom')}
+              value={source}
+              change={want}
+              options={[
+                { value: 'first', label: t('coFirstPage') },
+                { value: 'own', label: t('coOwnQueries') },
+              ]}
+            />
+          ) : (
+            (part.part === 'topics' || part.part === 'intent') &&
+            compare.done &&
+            phrase && <span className="sub">{t('coFirstFor', { phrase })}</span>
+          )}
+          {part.part === 'topics' && phrase && compareQuestion && (
+            <ToolButton
+              icon="compare"
+              label={t('cvOpen')}
+              onClick={() => compareQuestion({ phrase, own: score.url })}
+            />
+          )}
+        </>
       }
     >
       <div className="cx-fill">

@@ -142,6 +142,11 @@ await test('keyword discovery endpoints follow their contract', async () => {
     true,
   )
 
+  const questions = () => call('questions', { phrase: 'tomaten', market: 'DE', language: 'de' })
+  const ideas = LiveSuggestions.parse(await ok(await questions()))
+  assert.ok(ideas.suggestions.length > 0 && ideas.suggestions.length <= 20)
+  assert.deepEqual(LiveSuggestions.parse(await ok(await questions())), { ...ideas, cached: true })
+
   // Purchases: no supplier configured, no consent, no query strings.
   await expectProblem(await call('runs/1/quotes', { kind: 'metrics' }), 409, 'not_configured')
   await expectProblem(

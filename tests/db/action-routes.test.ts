@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { Client } from 'pg'
 import { PackageId, type WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   AgentId,
@@ -9,10 +10,26 @@ import {
   type ConfigureAgent,
   type WorkBrief,
 } from '@crawlfoundry/contracts/agents'
-import { digest, Fault } from '@crawlfoundry/core'
-import { agents, listScopes, organizations, type Principal } from '@crawlfoundry/database'
+import { DocumentId } from '@crawlfoundry/contracts/documents'
+import {
+  changeDataWork,
+  countAnswers,
+  dataWorkList,
+  digest,
+  Fault,
+  policy,
+  storeDocument,
+} from '@crawlfoundry/core'
+import { answerLab } from '@crawlfoundry/core/answer-lab'
+import { bindConnect } from '@crawlfoundry/database/operator'
+import { seed } from '@crawlfoundry/database/testing'
+import { sharedPostgres } from '../../tools/shared-postgres.ts'
+import { comparisonId, comparisonRows } from '../capabilities/content.ts'
+import { bought, labId, labRows } from '../capabilities/ai-visibility.ts'
+import { agents, listScopes, openDatabase, organizations, type Principal } from '@crawlfoundry/database'
 import { createApp } from '@crawlfoundry/server/app'
 import type { Sessions } from '@crawlfoundry/server/auth'
+import { agentServer } from '../agent.ts'
 import { setup } from '../setup.ts'
 
 // Routes of the Action Center agents (A4): roles, tenants, sessions only,
@@ -36,6 +53,69 @@ function agent(type: ConfigureAgent['type'], budgetCents: number, workspaceId: W
     model: type === 'strategist' ? fixed : { policy: 'auto' },
   } satisfies ConfigureAgent
 }
+
+for (const serviceMode of ['cloud', 'connect-local', 'connect-cloud'] as const)
+  await test('free lab access and no billable lab preview in ' + serviceMode, async () => {
+    await using stack = new AsyncDisposableStack()
+    const pg = stack.use(await sharedPostgres())
+    const { urls, epoch } = await pg.live(serviceMode === 'cloud' ? 'cloud' : 'selfhost')
+    const fixture = await seed(urls.migrate, epoch)
+    const { owner, a } = fixture
+    const admin = new Client({ connectionString: urls.migrate })
+    await admin.connect()
+    try {
+      await admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
+    } finally {
+      await admin.end()
+    }
+    if (serviceMode !== 'cloud') await bindConnect(urls.migrate, epoch, serviceMode)
+    const db = await openDatabase({ url: urls.app, role: 'app', epoch, policy, serviceMode })
+    stack.defer(() => db.close())
+    const server = stack.use(
+      await agentServer(
+        { app: db, fixture },
+        {
+          origin: 'https://crawl.example',
+          connectDisabled: serviceMode !== 'cloud',
+        },
+      ),
+    )
+    const api = await server.connect('api')
+    const mcp = await server.connect('mcp')
+    const lab = answerLab(db)
+    const { id, revision } = await lab(owner, a, 'start', {
+      request: randomUUID(),
+      question: { text: 'Wann blühen Rosen?' },
+      own: { kind: 'text', text: 'Rosen blühen ab Juni.' },
+    })
+    assert.equal((await lab(owner, a, 'read', { id })).id, id)
+    for (const purpose of ['answers', 'rewrite'] as const) {
+      const input = { revision, purpose, count: purpose === 'answers' ? 5 : 1 }
+      const closed = {
+        previewId: null,
+        unavailable: 'closed',
+        state: 'check_unavailable',
+        maximumCents: 0,
+        items: [],
+      }
+      assert.partialDeepStrictEqual(await lab(owner, a, 'preview', { id, ...input }), closed)
+      const retired = await server.rest(
+        api,
+        'POST',
+        '/api/v1/sites/' + a + '/ai/lab/' + id + '/preview',
+        input,
+      )
+      assert.equal(retired.status, 404)
+      assert.equal(
+        (await server.call(mcp, 'ai_preview', { site: a, action: 'lab', id, ...input })).status,
+        400,
+      )
+    }
+    await assert.rejects(lab(owner, a, 'confirm', { previewId: randomUUID(), maximumCents: 0 }), {
+      code: 'conflict',
+    })
+    await lab(owner, a, 'stop', { id })
+  })
 
 await test('action center routes', async (suite) => {
   await using t = await setup()
@@ -180,6 +260,127 @@ await test('action center routes', async (suite) => {
         at[who === owner ? 'owner' : who === editor ? 'editor' : 'reader'],
         init,
       )
+
+    await suite.test(
+      'a lab gap opens a single task and the draft returns only the own text',
+      async () => {
+        const sample = { ...t, owner, site: a, org: team, customer: t.fixture.customerA }
+        await labRows(sample)
+        const prompt = DocumentId.parse(randomUUID())
+        const text = 'Wann blühen die Wildrosen?'
+        await storeDocument(t.app, owner, a, {
+          id: prompt,
+          title: text,
+          version: null,
+          maximumCents: 0,
+          body: { kind: 'prompt', text, brand: 'Garten', market: 'DE', language: 'de', tracked: false },
+        })
+        const measure = async (citations: string[]) => {
+          const id = randomUUID()
+          await bought(
+            sample,
+            { id, prompt, provider: 'openai', model: 'gpt-5', at: Date.now() },
+            { response: 'Wildrosen blühen im Juni.', citations },
+          )
+          await countAnswers(t.app, new AbortController().signal)
+          return id
+        }
+        const baseline = await measure([])
+        await t.admin.query(
+          `UPDATE data.answer_lab r SET created_at=v.measured_at, sources=jsonb_set(r.sources,'{answers}',jsonb_build_object(v.answer::text,v.version))
+         FROM data.visibility_answer v WHERE r.workspace_id=$1 AND r.id=$2 AND v.workspace_id=r.workspace_id AND v.answer=$3`,
+          [a, labId, baseline],
+        )
+        const key = { id: labId, revision: 1 }
+        const lab = answerLab(t.app)
+        const draft = await lab(owner, a, 'draft', key)
+        assert.deepEqual(draft, {
+          text: 'Das hängt bei Wildrosen von der Sorte ab.',
+          title: 'Wann blühen die Wildrosen?',
+          target: 'https://garten.example/rosen',
+        })
+        const open = () => lab(owner, a, 'task', { ...key, gap: 0 })
+        const task = PackageId.parse((await open()).packageId)
+        assert.equal((await open()).packageId, task)
+        await assert.rejects(lab(owner, a, 'task', { ...key, revision: 2, gap: 0 }), {
+          code: 'conflict',
+        })
+        await assert.rejects(lab(owner, a, 'draft', { ...key, revision: 2 }), { code: 'conflict' })
+        const before = await site(owner, '/tasks/' + task)
+        assert.equal(before.status, 200, before.text)
+        assert.match(before.text, /answer_lab/)
+        assert.doesNotMatch(before.text, /"outcome":"(?:improved|worse|unchanged)"/)
+        const { packages } = await dataWorkList(t.app, owner, a)
+        const item = packages.find((row) => row.packageId === task)
+        assert.ok(item?.before.state === 'retained' && item.before.snapshot.source === 'answer_lab')
+        assert.equal(item.before.snapshot.cited, false)
+        const target = { workspaceId: a, packageId: task }
+        const applied = await changeDataWork(t.app, owner, target, {
+          action: 'applied',
+          revision: item.revision,
+        })
+        const check = () =>
+          changeDataWork(t.app, owner, target, { action: 'measure', revision: applied.revision })
+        await assert.rejects(check(), { code: 'conflict' })
+        await measure(['https://garten.example/rosen'])
+        const result = await check()
+        assert.equal(result.state, 'improved')
+        assert.ok(result.after?.state === 'retained' && result.after.snapshot.source === 'answer_lab')
+        assert.equal(result.after.snapshot.cited, true)
+      },
+    )
+
+    await suite.test('comparison requests stay with the signed-in person and one website', async () => {
+      const send = (op: string, body: unknown, who = owner) =>
+        site(who, '/documents/comparisons/' + op, { method: 'POST', body })
+      await comparisonRows({ admin: t.admin, owner, site: a })
+      const id = comparisonId
+      const { number } = (await send('read', { id })).json
+      assert.equal((await send('read', { number })).json.id, id)
+      assert.equal((await send('read', { id, number })).status, 400)
+      assert.equal((await send('read?text=x', { id })).status, 400)
+      const stale = await call(owner, '/workspaces/' + a + '/documents/comparisons/read', 'stale', {
+        method: 'POST',
+        body: { id },
+      })
+      assert.equal(stale.status, 403)
+      assert.equal(
+        (
+          await site(owner, '/documents/comparisons/read', {
+            method: 'POST',
+            body: { id },
+            headers: { Authorization: 'Bearer cf_live_example' },
+          })
+        ).status,
+        403,
+      )
+      assert.equal((await send('fill', { id, entries: {} }, reader)).status, 403)
+      assert.equal((await send('remove', { id }, reader)).status, 403)
+      const foreign = await call(
+        other,
+        '/workspaces/' + c + '/documents/comparisons/read',
+        await stamp(other, c),
+        {
+          method: 'POST',
+          body: { id },
+        },
+      )
+      assert.equal(foreign.status, 404)
+      assert.equal((await send('stop', { id }, reader)).status, 403)
+      assert.equal((await send('remove', { id }, editor)).status, 403)
+      assert.equal((await send('fill', { id, entries: {} }, editor)).status, 200)
+      const task = { id, topic: 'price' }
+      assert.equal((await send('task', task)).status, 400)
+      const draft = await send('draft', { id, topics: ['price'] })
+      assert.deepEqual(draft.json.missing, ['amount'])
+      assert.match(String(draft.json.text), /\[dein Preis\]/)
+      assert.equal((await send('fill', { id, entries: { amount: '40 Euro' } })).status, 200)
+      const opened = await send('task', task)
+      assert.equal(opened.status, 200, opened.text)
+      assert.equal((await send('task', task)).json.packageId, opened.json.packageId)
+      assert.equal((await send('remove', { id })).json.removed, true)
+      assert.equal((await send('read', { id })).status, 404)
+    })
 
     await suite.test('the task page shows the brief summary, never the brief', async () => {
       const detail = await site(owner, `/tasks/${marked}`)
