@@ -9,7 +9,7 @@ type Server = Awaited<ReturnType<typeof disposablePostgres | typeof sharedPostgr
 // Only this helper may unpause an empty, disposable predecessor automatically.
 export async function testDatabase(pg: Server) {
   const upgrade = process.env.CF_TEST_UPGRADE === '1'
-  if (!upgrade && 'installed' in pg) return pg.installed()
+  if ('tested' in pg) return pg.tested()
   const db = await pg.create()
   if (!upgrade) {
     await migrate(db.urls.migrate, db.epoch, policy)

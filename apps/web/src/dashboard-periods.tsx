@@ -27,6 +27,8 @@ async function retrieve(session: string, target: Target, refresh: boolean, signa
 // period answers from its store, a running one refuses a second lease.
 const attempted = new Set<string>()
 const parallel = 2
+// Waits while a refresh of the source or another window reads the same source.
+const waits = [20_000, 20_000, 5_000, 1_500]
 const identity = (target: Target) =>
   [target.site.workspaceId, target.field, target.request.key, target.request.span].join('/')
 
@@ -156,8 +158,8 @@ export function useDashboardPeriods(
         if (!signal.aborted) label = errorLabel(error)
       }
       if (again && !signal.aborted) {
-        // A source refresh or another window holds the lease for a moment.
-        await new Promise((resolve) => setTimeout(resolve, 20000))
+        // Most reads end within seconds, so the first waits are short.
+        await new Promise((resolve) => setTimeout(resolve, waits[left - 1]))
         if (!signal.aborted) return load(target, key, left - 1)
       }
       if (signal.aborted) {
@@ -182,10 +184,13 @@ export function useDashboardPeriods(
       })
       if (!queue.length) return
       setBusy((list) => new Set([...list, ...queue.map(({ target }) => identity(target))]))
+      // A source gives one report at a time. Two at once would make the second one wait.
+      const sources = Map.groupBy(queue, ({ target }) => target.site.workspaceId + '/' + target.field)
+      const lanes = [...sources.values()]
       let next = 0
       const worker = async () => {
-        for (let item = queue[next++]; item && !signal.aborted; item = queue[next++])
-          await load(item.target, item.key, 3)
+        for (let lane = lanes[next++]; lane && !signal.aborted; lane = lanes[next++])
+          for (const item of lane) await load(item.target, item.key, waits.length)
       }
       Promise.all(Array.from({ length: parallel }, worker))
         .catch(() => undefined)

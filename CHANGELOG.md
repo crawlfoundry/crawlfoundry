@@ -4,6 +4,7 @@ Crawl Foundry has a [Docker preview](README.md) and no stable release yet. The n
 
 ## Unreleased
 
+- The dashboard and client pages no longer wait an extra 20 seconds when they load two reports of the same source, for example for the comparison with the year before. The figures at the top of a client page keep their height while they load.
 - In [AI visibility](docs/public/visibility.md#measure-a-question), **Measure now** opens one window where you choose which AI answers: a single one, several or all, each with its usual price. The button that buys names the maximum. If one AI can cost far more than the others, you see the maximum without it.
 - In Cloud, you can start tasks on your own computer without reserving or spending Crawl Foundry credit.
 - A maker running on your computer can read files from the website’s connected repository and propose a change for your approval.
@@ -352,6 +353,7 @@ Crawl Foundry has a [Docker preview](README.md) and no stable release yet. The n
 
 ## Unveröffentlicht
 
+- Dashboard und Kundenseiten warten nicht mehr 20 Sekunden zusätzlich, wenn sie zwei Berichte derselben Quelle laden, etwa für den Vergleich mit dem Vorjahr. Die Zahlen oben auf einer Kundenseite behalten beim Laden ihre Höhe.
 - In der [KI-Sichtbarkeit](docs/public/de/visibility.md#eine-frage-messen) öffnet **Jetzt messen** ein Fenster. Dort wählst du, welche KI antwortet: eine allein, mehrere oder alle, jede mit ihrem üblichen Preis. Der Kaufknopf nennt den Höchstpreis. Kann eine KI deutlich teurer werden als die anderen, siehst du den Höchstpreis ohne sie.
 - In der Cloud kannst du Aufgaben auf deinem Computer starten, ohne Guthaben bei Crawl Foundry zu reservieren oder auszugeben.
 - Ein Maker auf deinem Computer kann Dateien aus dem verbundenen Repository der Website lesen und dir eine Änderung zur Freigabe vorschlagen.

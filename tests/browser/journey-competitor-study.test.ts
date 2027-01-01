@@ -403,6 +403,7 @@ await test('a competitor that refuses half way leaves a partial result that says
   assert.equal(await main.getByText('weit weg', { exact: false }).count(), 0)
   // After the refusal nothing more is asked.
   assert.equal(read().length, 9)
+  await map(p).locator('.cst-dot').first().waitFor()
   assert.equal(await map(p).locator('.cst-dot').count(), listed.length)
   await main.getByText('Noch kein klarer Unterschied').waitFor()
   await pictures(page, 'partial')

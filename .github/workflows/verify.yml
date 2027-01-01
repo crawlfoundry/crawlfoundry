@@ -17,15 +17,23 @@ jobs:
       matrix:
         include:
           - suite: checks
-          - { suite: db, part: 1/2 }
-          - { suite: db, part: 2/2 }
+          - suite: contracts
+          - { suite: db, part: 1/3 }
+          - { suite: db, part: 2/3 }
+          - { suite: db, part: 3/3 }
           - { suite: db-restore, part: 1/3 }
           - { suite: db-restore, part: 2/3 }
           - { suite: db-restore, part: 3/3 }
-          - { suite: browser, part: 1/2 }
-          - { suite: browser, part: 2/2 }
-          - { suite: browser-restore, part: 1/2 }
-          - { suite: browser-restore, part: 2/2 }
+          - { suite: browser, part: 1/5 }
+          - { suite: browser, part: 2/5 }
+          - { suite: browser, part: 3/5 }
+          - { suite: browser, part: 4/5 }
+          - { suite: browser, part: 5/5 }
+          - { suite: browser-restore, part: 1/5 }
+          - { suite: browser-restore, part: 2/5 }
+          - { suite: browser-restore, part: 3/5 }
+          - { suite: browser-restore, part: 4/5 }
+          - { suite: browser-restore, part: 5/5 }
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     env:
@@ -60,7 +68,7 @@ jobs:
       - name: Allow the browser sandbox
         if: startsWith(matrix.suite, 'browser')
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: Check code and contracts before and after upgrade
+      - name: Check code
         if: matrix.suite == 'checks'
         env:
           NODE_OPTIONS: --max-old-space-size=4096
@@ -69,12 +77,14 @@ jobs:
           corepack pnpm measure:types
           corepack pnpm check
           corepack pnpm types:reference
-          corepack pnpm build
-          corepack pnpm test:contracts
-          node tools/test.mjs contracts --upgrade
       # Report files are written with the built page, as in the image.
       - if: matrix.suite != 'checks'
         run: corepack pnpm build
+      - name: Check contracts before and after upgrade
+        if: matrix.suite == 'contracts'
+        run: |
+          corepack pnpm test:contracts
+          node tools/test.mjs contracts --upgrade
       - if: matrix.suite == 'db'
         run: corepack pnpm test:db --part=${{ matrix.part }}
       - if: matrix.suite == 'db-restore'

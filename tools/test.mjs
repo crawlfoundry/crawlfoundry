@@ -1,6 +1,7 @@
 // node tools/test.mjs [fast|contracts|db|release|browser|file ...] [--parallel=n] [--part=i/n] [--upgrade] [--web]
 // A few long-lived processes run all files, each against its own copy of the shared test
-// database. A file that fails there runs again on its own, and only that result counts.
+// database. A file that fails there runs again on its own once all others have finished, and
+// only that result counts.
 // --parallel is the number of processors to keep busy. Without it, one in ten stays free, so
 // no test runs into a time limit, and free memory limits them as well. --web builds the web
 // app first. --part takes every n-th file, so several computers can share the work.
@@ -211,7 +212,7 @@ function reuse(file) {
 // Node returns little memory, so a process that has grown is replaced.
 const grown = 700e6
 async function run(file) {
-  let begin = performance.now()
+  const begin = performance.now()
   if (file.endsWith('.ts')) {
     const current = reuse(file) ?? host()
     current.browser ||= inBrowser(file)
@@ -230,8 +231,12 @@ async function run(file) {
     await writeFile(log, text)
     retried.push({ file, log, output: text })
     console.log(`redo ${((performance.now() - begin) / 1000).toFixed(1).padStart(6)}s ${file}`)
-    begin = performance.now()
+    return
   }
+  await alone(file)
+}
+async function alone(file) {
+  const begin = performance.now()
   const own = host('alone')
   const { passed } = await ask(own, file)
   await end(own)
@@ -255,6 +260,8 @@ async function runAll() {
       running.add(task)
     } else await Promise.race(running)
   }
+  // Beside other files the second run would only measure the same crowded computer.
+  for (const { file } of retried) await alone(file)
   for (const { child } of idle) if (child.connected) child.disconnect()
 }
 

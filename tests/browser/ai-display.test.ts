@@ -80,10 +80,13 @@ await test('who hides AI sees no chat, suggestion or agent until it is shown aga
     await page.goto(site.origin + '/account')
     await choice.waitFor()
     assert.equal(await choice.isChecked(), !on)
+    const open = await dock.count()
     const before = await heights()
     await choice.click()
     await row.getByRole('status').getByText('Gespeichert.', { exact: true }).waitFor()
-    assert.deepEqual(await heights(), before)
+    // An open chat leaves with its switch and gives its width back, so lines may break differently.
+    if (open) await dock.waitFor({ state: 'detached' })
+    else assert.deepEqual(await heights(), before)
     assert.equal(await choice.isChecked(), on)
   }
   const openSearch = async (name: 'Suchen' | 'Suchen oder fragen') => {
@@ -99,6 +102,9 @@ await test('who hides AI sees no chat, suggestion or agent until it is shown aga
   }
 
   await t.test('everything is there from the start', async () => {
+    // Without an open chat no row of the account changes its height.
+    await switched(false)
+    await switched(true)
     await page.goto(base + '/actions')
     await main.getByRole('button', { name: 'Aufgabe anlegen', exact: true }).click()
     await dialog.getByRole('textbox', { name: 'Was soll passieren?' }).fill(goal)

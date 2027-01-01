@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { test } from 'node:test'
-import type { Page } from 'playwright'
+import type { Page, Request } from 'playwright'
 import { PeriodRequest, PeriodResult } from '@crawlfoundry/contracts/sources'
 import { featureClient } from '../features.ts'
 import { googleFixture } from '../google.ts'
@@ -74,6 +74,20 @@ await test('one icon compares the whole overview, the dashboard and a client wit
       : { reason: 'no_comparison', availableFrom: day(Date.now() - 200 * 86400000) }
     await route.fulfill({ response, json: result })
   })
+  // A source gives one report at a time. A second request meanwhile would wait for it.
+  const reading = new Map<Request, string>()
+  const doubled: string[] = []
+  page.on('request', (request) => {
+    if (!/\/sources\/period$/.test(request.url())) return
+    const { feature, refresh } = PeriodRequest.parse(request.postDataJSON())
+    if (!refresh) return
+    const source = request.url() + ' ' + feature
+    if ([...reading.values()].includes(source)) doubled.push(source)
+    reading.set(request, source)
+  })
+  const ended = (request: Request) => void reading.delete(request)
+  page.on('requestfinished', ended)
+  page.on('requestfailed', ended)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto(site.origin + '/#/uebersicht?tab=google&zeit=30&site=' + site.fixture.a)
   const compare = comparison(page)
@@ -215,6 +229,8 @@ await test('one icon compares the whole overview, the dashboard and a client wit
     await compared(page, 'year')
     await looks(page, 'vergleich-' + name)
   }
+
+  assert.deepEqual(doubled, [])
 
   // A reader compares too, without starting any load.
   const reader = await context.request.post(site.origin + '/api/v1/demo', {

@@ -178,9 +178,12 @@ export function MetricTabs({
                   <span key={index}>
                     <span className="sub">{t(heading(key, index))}</span>
                     <strong>{number(board, key, index, values(key)[index] ?? null, limited)}</strong>
-                    {info && info.changes[index] == null && board.loads?.(key).loading ? (
-                      // Keep the line of the change while it loads, or the head grows.
-                      <span className="db-delta equal" aria-hidden="true">
+                    {info && info.changes[index] == null ? (
+                      // The line of the change keeps its place, or the head grows once it arrives.
+                      <span
+                        className={'db-delta ' + (board.loads?.(key).loading ? 'equal' : 'none')}
+                        aria-hidden="true"
+                      >
                         {'\u00a0'}
                       </span>
                     ) : (

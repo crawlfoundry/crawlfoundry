@@ -8,7 +8,7 @@ import { promisify } from 'node:util'
 import { Client } from 'pg'
 import type { ServiceMode } from '@crawlfoundry/contracts/provider-settings'
 import { policy } from '@crawlfoundry/core/policy'
-import { migrate, type Connections } from '@crawlfoundry/database/migrate'
+import { migrate, restore, type Connections } from '@crawlfoundry/database/migrate'
 import { schemaLevel } from '../packages/database/src/history.ts'
 import { closeKept, keepConnections, keptConnections } from './kept-connections.mjs'
 import { newCluster, keys, Keys, root, runningCluster } from './postgres.ts'
@@ -335,6 +335,37 @@ const current = (profile: Profile, serviceMode: ServiceMode, upgrade = false): K
   },
 })
 const sample = current('test', 'selfhost')
+// The same installation after it was restored from the previous schema and upgraded. Every test
+// of an upgrade run gets a copy, as going through all steps takes several seconds each time.
+// Their suffix has no underscore, or the stock of the sample would include them.
+const upgraded: Kind = {
+  profile: 'test',
+  suffix: 'upgraded',
+  from: {
+    profile: 'test',
+    suffix: 'before',
+    build: (url) => migrate(url, randomUUID(), policy, { baseline: true }),
+  },
+  async build(url) {
+    const epoch = await restore(url, policy)
+    const db = new Client({ connectionString: url })
+    await db.connect()
+    try {
+      // Only an empty predecessor may be unpaused automatically.
+      const resumed = await db.query(
+        `UPDATE app.installation SET paused=false WHERE paused AND epoch=$1
+        AND NOT EXISTS (SELECT FROM auth."user") AND NOT EXISTS (SELECT FROM jobs.operation)
+        AND NOT EXISTS (SELECT FROM app.organization)`,
+        [epoch],
+      )
+      if (resumed.rowCount !== 1) throw new Error('Invalid upgrade rehearsal')
+      await grantAgent(db)
+    } finally {
+      await db.end()
+    }
+  },
+}
+const stocked = () => (process.env.CF_TEST_UPGRADE === '1' ? upgraded : sample)
 const notesOf = async (admin: Client, template: string) =>
   (
     await admin.query<{ notes: unknown }>('SELECT notes FROM template_state WHERE template=$1', [
@@ -522,13 +553,13 @@ export async function sharedPostgres() {
     }
   }
   // Renaming is atomic and fails while another process is connected. The test runner keeps
-  // stock of the sample only.
+  // stock of the kind that its tests use.
   async function takeReady(source: string, kind: Kind) {
     const { rows } = await admin.query<{ datname: string }>(
       `SELECT datname FROM pg_database d WHERE ($3 AND starts_with(datname,$1))
         OR (starts_with(shobj_description(oid,'pg_database'),$2)
           AND NOT EXISTS(SELECT FROM pg_stat_activity a WHERE a.datid=d.oid)) ORDER BY random()`,
-      [ready(source), released(source), kind === sample],
+      [ready(source), released(source), kind === stocked()],
     )
     for (const { datname } of rows) {
       const name = fresh(kind.profile)
@@ -544,7 +575,7 @@ export async function sharedPostgres() {
   }
   // The test runner keeps copies in stock, so a test does not wait for its own.
   async function stock(count: number) {
-    const source = await template()
+    const source = await template(stocked())
     const prefix = ready(source)
     const { rows } = await admin.query('SELECT FROM pg_database WHERE starts_with(datname,$1)', [prefix])
     for (let missing = count - rows.length; missing > 0; missing--) {
@@ -556,6 +587,8 @@ export async function sharedPostgres() {
   }
   // A migrated, empty installation. Only its identity differs from a direct migration.
   const installed = () => lease(sample)
+  // The same, or in an upgrade run the one that began with the previous schema.
+  const tested = () => lease(stocked())
   // The same without the test profile, so the rules for real money apply. An upgrade run
   // gets an installation that began with the previous schema.
   const live = (serviceMode: ServiceMode = 'selfhost') =>
@@ -640,6 +673,7 @@ export async function sharedPostgres() {
   return {
     create,
     installed,
+    tested,
     live,
     prepare,
     stock,
