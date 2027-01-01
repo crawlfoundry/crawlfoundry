@@ -196,14 +196,14 @@ await test('only read the immutable installer after checking its signer, reposit
     verify(issuer, repository, workflow, 'c'.repeat(64)),
   ])
     assert.throws(
-      () => imagePredecessors('0.0.7', history, listing.split('\n')[0]!, run),
+      () => imagePredecessors('0.0.8', history, listing.split('\n')[0]!, run),
       /Rejected signature/,
     )
   for (const target of ['0.0.5', '0.0.6'])
     assert.throws(() => imagePredecessors(target, history, listing, verify()))
-  assert.throws(() => imagePredecessors('0.0.7', history, '', verify()))
+  assert.throws(() => imagePredecessors('0.0.8', history, '', verify()))
   assert.deepEqual(reads, [])
-  const sources = imagePredecessors('0.0.7', history, listing, verify())
+  const sources = imagePredecessors('0.0.8', history, listing, verify())
   assert.deepEqual(
     sources.map((p) => [p.version, p.schema]),
     [
@@ -214,7 +214,7 @@ await test('only read the immutable installer after checking its signer, reposit
   assert.equal(sources[1]?.publication.installer, ref('crawlfoundry'))
   assert.equal(compatibleWeb(sources), '')
   const withLab = (lab: string) =>
-    imagePredecessors('0.0.7', history, listing, verify(issuer, repository, workflow, digest, lab))
+    imagePredecessors('0.0.8', history, listing, verify(issuer, repository, workflow, digest, lab))
   assert.throws(() => withLab(ref('app')), /Unexpected published installer/)
   assert.equal(withLab(ref('lab'))[0]?.publication.lab, ref('lab'))
   assert.equal(
@@ -232,7 +232,7 @@ await test('only read the immutable installer after checking its signer, reposit
     [first],
     [{ ...first, digest: 'c'.repeat(64) }, history[1]!],
   ])
-    assert.throws(() => imagePredecessors('0.0.7', changed, listing, verify()), /migration history/)
+    assert.throws(() => imagePredecessors('0.0.8', changed, listing, verify()), /migration history/)
 })
 
 async function publishedInstallation(t: TestContext, suggestions = false) {
@@ -269,7 +269,7 @@ async function publishedInstallation(t: TestContext, suggestions = false) {
   }
   const save = (data: object) => writeFileSync(config, JSON.stringify(data))
   save(before)
-  write('0.0.7')
+  write('0.0.8')
   if (suggestions) {
     for (const dir of [home, join(dirname(caller), 'templates')])
       writeFileSync(join(dir, 'github.yaml'), 'github.yaml')
@@ -298,7 +298,7 @@ await test('published updates skip a version, reject drift and resume only the v
   save(before)
   write('0.0.4')
   assert.match((await attempt(1)).err, /Downgrades are not supported/)
-  write('0.0.7')
+  write('0.0.8')
   for (const [name, image] of Object.entries(images)) {
     save({
       ...before,
@@ -317,7 +317,7 @@ await test('published updates skip a version, reject drift and resume only the v
   assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')), before)
   write('0.0.8')
   assert.doesNotMatch((await attempt(1)).log, /operator.migrate/)
-  write('0.0.7')
+  write('0.0.8')
   assert.doesNotMatch((await attempt(1, 'history')).log, /operator.migrate/)
   const resumed = await attempt(0)
   assert.doesNotMatch(resumed.log, /dump/)
@@ -325,7 +325,7 @@ await test('published updates skip a version, reject drift and resume only the v
   assert.equal(existsSync(marker), false)
   assert.equal(existsSync(archive), true)
   assert.ok(readFileSync(config, 'utf8').includes(target.images.app))
-  assert.ok(resumed.out.includes('"from":"0.0.5","version":"0.0.7"'))
+  assert.ok(resumed.out.includes('"from":"0.0.5","version":"0.0.8"'))
 })
 
 await test('installer update validates language, immutable image and interrupted controller status offline', () => {
@@ -376,7 +376,7 @@ await test('installer update validates language, immutable image and interrupted
     return { status: local.exitCode, text: output.join('\n'), controller }
   }
   const image = ref('crawlfoundry')
-  for (const invalid of ['ghcr.io/crawlfoundry/crawlfoundry:0.0.7', ref('app'), image.slice(0, -1)]) {
+  for (const invalid of ['ghcr.io/crawlfoundry/crawlfoundry:0.0.8', ref('app'), image.slice(0, -1)]) {
     const denied = invoke('de', invalid, 0)
     assert.equal(denied.status, 1)
     assert.match(denied.text, /vollständigen Kennung/)
@@ -548,7 +548,7 @@ for (const platform of ['linux/amd64', 'linux/arm64']) {
       }
       assert.equal(installed.id, before.id)
       assert.equal(installed.epoch, before.epoch)
-      assert.equal(installed.version, '0.0.7')
+      assert.equal(installed.version, '0.0.8')
       assert.equal(installed.images.CF_APP_IMAGE, target.images.app)
       assert.equal(installed.rendererState, platform === 'linux/arm64' ? 'platform' : undefined)
       const env = {
@@ -557,7 +557,7 @@ for (const platform of ['linux/amd64', 'linux/arm64']) {
         CF_RELEASE_EVIDENCE: undefined,
         CRAWLFOUNDRY_IMAGE: ref('crawlfoundry'),
       }
-      await checkSnapshot(setup, home, env, '0.0.7', 3)
+      await checkSnapshot(setup, home, env, '0.0.8', 3)
 
       // Exercise the current recovery logic with the predecessor's image and schema metadata.
       const { schema, publication } = previous

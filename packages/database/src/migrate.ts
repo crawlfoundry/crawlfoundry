@@ -337,7 +337,13 @@ export async function migrate(url: string, epoch: string, policy: string, option
   const conn = new Client({ connectionString: url })
   await conn.connect()
   try {
-    const lock = await conn.query("SELECT WHERE pg_try_advisory_lock(hashtext('cf.schema'))")
+    // Every write of the running services shares cf.schema. Online work only excludes other
+    // schema work, so it neither fails on an open write nor blocks the services meanwhile.
+    const keys = options.online === 'finish' ? ['cf.schema.online'] : ['cf.schema', 'cf.schema.online']
+    const lock = await conn.query(
+      'SELECT FROM unnest($1::text[]) key HAVING bool_and(pg_try_advisory_lock(hashtext(key)))',
+      [keys],
+    )
     if (!lock.rowCount) throw new Error('Migration already running')
     const who = await conn.query<{ ok: boolean }>("SELECT current_user='cf_migrate' AS ok")
     if (!who.rows[0]?.ok) throw new Error('Use the separate migration role')

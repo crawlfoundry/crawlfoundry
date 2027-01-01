@@ -355,7 +355,7 @@ await test('the overview settles what waits without leaving the list', async () 
   await row(/Version 0\.0\.7 ist bereit/).click()
   await everywhere(page, 'pult-version')
   await open('/admin/system')
-  await main.getByText('Version 0.0.7 ist bereit').waitFor()
+  await main.getByText('Version 0.0.8 ist bereit').waitFor()
   await main
     .locator('code')
     .filter({ hasText: /update --home/ })

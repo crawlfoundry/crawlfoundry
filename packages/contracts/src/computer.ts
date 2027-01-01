@@ -172,7 +172,7 @@ export const ComputerEnded = z.strictObject({ ended: z.literal(true) })
 
 // The personal starter has no access to organization computers. Without a code the command opens it again.
 // The version of package.json, checked by tests/fast/ai-connect.test.ts.
-export const starterPath = '/starter-0.0.7.tgz'
+export const starterPath = '/starter-0.0.8.tgz'
 export function starterCommand(origin: string) {
   return `npx --yes --allow-remote=all ${origin}${starterPath}`
 }

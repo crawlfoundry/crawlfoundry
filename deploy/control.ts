@@ -219,7 +219,10 @@ export function refreshAgentRole(i: Installation) {
 export function requireMigrationIdle(i: Installation) {
   operatorSlot(i)
   if (!compose(i, ['ps', '-q', '--status', 'running', 'postgres'])) return
-  const idle = psql(i, ["SELECT pg_try_advisory_lock(hashtext('cf.schema'));"])
+  // Services that already run share the first lock. Only schema work holds it alone.
+  const idle = psql(i, [
+    "SELECT pg_try_advisory_lock_shared(hashtext('cf.schema')) AND pg_try_advisory_lock(hashtext('cf.schema.online'));",
+  ])
   if (idle !== 't') throw new Error(working)
 }
 export function control(i: Installation, cmd: Record<string, unknown>) {

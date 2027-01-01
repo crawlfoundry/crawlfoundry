@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { Client } from 'pg'
 import { policy } from '@crawlfoundry/core'
 import { migrate, schemaLevel, validateHistory } from '@crawlfoundry/database/migrate'
 import { beforeMigration } from './before-migration.ts'
@@ -473,13 +475,16 @@ await test('703 excludes a concurrent attempt and resumes online work after a lo
   const finish = () => migrate(urls.migrate, epoch, policy, { online: 'finish' })
   const before = await inventory(former)
 
-  await db.query("BEGIN; SELECT pg_advisory_xact_lock(hashtext('cf.schema'))")
-  try {
-    await assert.rejects(upgrade(), /Migration already running/)
-    await assert.rejects(finish(), /Migration already running/)
-    assert.equal((await validateHistory(db)).existing, 703)
-  } finally {
-    await db.query('ROLLBACK')
+  for (const key of ['cf.schema', 'cf.schema.online']) {
+    await db.query('BEGIN')
+    await db.query('SELECT pg_advisory_xact_lock(hashtext($1))', [key])
+    try {
+      await assert.rejects(upgrade(), /Migration already running/)
+      if (key !== 'cf.schema') await assert.rejects(finish(), /Migration already running/)
+      assert.equal((await validateHistory(db)).existing, 703)
+    } finally {
+      await db.query('ROLLBACK')
+    }
   }
 
   await upgrade()
@@ -516,7 +521,24 @@ await test('703 excludes a concurrent attempt and resumes online work after a lo
   await assert.rejects(finish(), { code: '42P07' })
   assert.equal((await validateHistory(db, { exact: true })).existing, schemaLevel)
   await db.query('DROP INDEX data.rank_point_latest_features')
-  await finish()
+  // The services already run. Every write of theirs holds the shared schema lock, and
+  // new ones must get it while the indexes are built.
+  const writer = new Client({ connectionString: urls.app })
+  resources.defer(() => writer.end())
+  await writer.connect()
+  const write = async () => {
+    await writer.query("BEGIN; SELECT pg_advisory_xact_lock_shared(hashtext('cf.schema'))")
+    await delay(40)
+    await writer.query('COMMIT')
+  }
+  await writer.query("BEGIN; SELECT pg_advisory_xact_lock_shared(hashtext('cf.schema'))")
+  let finishing = true
+  const finished = finish().finally(() => (finishing = false))
+  finished.catch(() => undefined)
+  await delay(1500)
+  await writer.query('COMMIT')
+  while (finishing) await write()
+  await finished
   const index = async () =>
     (
       await db.query<{ id: string }>(`SELECT indexrelid::text AS id FROM pg_index

@@ -1,6 +1,6 @@
 {
-  "version": "0.0.7",
-  "published": "2026-12-31",
+  "version": "0.0.8",
+  "published": "2027-01-01",
   "automation": "manual",
   "downtimeMinutes": 0,
   "en": {
@@ -14,6 +14,7 @@
       "Where Connect offers visitor measurement, confirm the domain and data location once. Your own installation can stay private."
     ],
     "fixes": [
+      "Updates no longer stop at the last step when the app or a background job is writing at that moment.",
       "Audits read more sitemap entries and more deeply nested pages. A linked page that is too large no longer stops the crawl.",
       "AI answers keep link labels when an address contains square brackets.",
       "The provider list shows successful Google and Bing sign-in checks for the current credentials.",
@@ -43,6 +44,7 @@
       "Wenn Connect die Besuchermessung anbietet, bestätigst du einmal Domain und Speicherort. Deine eigene Installation kann privat bleiben."
     ],
     "fixes": [
+      "Updates brechen nicht mehr im letzten Schritt ab, wenn die App oder ein Hintergrunddienst gerade etwas speichert.",
       "Die Prüfung liest mehr Adressen aus Sitemaps und tiefer verschachtelte Seiten. Eine zu große verlinkte Seite hält den Crawl nicht mehr an.",
       "In KI-Antworten bleiben Linktexte auch bei eckigen Klammern in der Adresse lesbar.",
       "Die Anbieterliste zeigt erfolgreiche Probeanmeldungen bei Google und Bing für die aktuellen Zugangsdaten.",
