@@ -283,14 +283,14 @@ const nothing = { features: [], steps: [], fixes: [], security: [], breaking: []
 export const offer = (now: number): UpdateNotice => ({
   status: 'available',
   current: '0.0.6',
-  target: '0.0.8',
+  target: '0.0.7',
   schema: 1,
   targetSchema: 2,
   checkedAt: now - hour,
   sequence: 7,
   expiresAt: now + 20 * day,
   notes: {
-    version: '0.0.8',
+    version: '0.0.7',
     automation: 'feature',
     downtimeMinutes: 2,
     published: new Date(now - 2 * day).toISOString().slice(0, 10),
