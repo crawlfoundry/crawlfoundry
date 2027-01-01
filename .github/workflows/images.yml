@@ -26,7 +26,7 @@ jobs:
     # Protect this environment with a required reviewer.
     environment: published-images
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 105
     permissions:
       actions: read
       contents: read
@@ -44,12 +44,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs?branch=main&head_sha=$GITHUB_SHA" |
-            jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
-              first(.workflow_runs[] | select(
-                .head_sha == $sha and .head_branch == "main" and .head_repository.full_name == $repo and
-                (.event == "push" or .event == "workflow_dispatch")
-              )) | .status == "completed" and .conclusion == "success"'
+          # The approval may come while Verify still runs. Nothing is built before it succeeded.
+          for _ in {1..60}; do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs?branch=main&head_sha=$GITHUB_SHA" |
+              jq -er --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+                first(.workflow_runs[] | select(
+                  .head_sha == $sha and .head_branch == "main" and .head_repository.full_name == $repo and
+                  (.event == "push" or .event == "workflow_dispatch")
+                )) | if .status == "completed" then .conclusion else "running" end')
+            [[ "$state" == running ]] || break
+            sleep 60
+          done
+          test "$state" = success
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false

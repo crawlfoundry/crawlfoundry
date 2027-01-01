@@ -85,6 +85,9 @@ jobs:
         run: |
           corepack pnpm test:contracts
           node tools/test.mjs contracts --upgrade
+      # Publishing builds the same package. Find a missing file here instead.
+      - if: matrix.suite == 'contracts'
+        run: node tools/package.mjs
       - if: matrix.suite == 'db'
         run: corepack pnpm test:db --part=${{ matrix.part }}
       - if: matrix.suite == 'db-restore'

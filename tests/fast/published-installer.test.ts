@@ -981,7 +981,9 @@ await test('publishing waits for main verification and exercises both published 
   assert.ok(
     preview > images.indexOf('corepack pnpm package') && preview < images.indexOf('Build and push'),
   )
-  assert.match(images, /\.head_sha == \$sha[\s\S]*\.conclusion == "success"/)
+  // The approval may come early. The build still waits for a successful run on this commit.
+  assert.match(images, /\.head_sha == \$sha[\s\S]*then \.conclusion[\s\S]*test "\$state" = success/)
+  assert.ok(images.indexOf('test "$state" = success') < images.indexOf('actions/checkout@'))
   assert.match(
     images,
     /runner: \[ubuntu-24.04, ubuntu-24.04-arm\]\s+source: \[fresh, '0.0.5', '0.0.6'\]/,

@@ -106,7 +106,11 @@ const components = {
     operator: 'apps/server/src/operator.ts',
     backup: 'deploy/backup-main.ts',
   },
-  worker: { main: 'apps/worker/src/start.ts', 'report-page': 'packages/core/src/report-page.ts' },
+  worker: {
+    main: 'apps/worker/src/start.ts',
+    'read-document': 'packages/core/src/read-document.ts',
+    'report-page': 'packages/core/src/report-page.ts',
+  },
   browser: { main: 'apps/worker/src/browser.ts', preview: 'apps/worker/src/preview.ts' },
 }
 const release = {

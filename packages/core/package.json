@@ -64,7 +64,6 @@
     "./purchase-stop": "./src/purchase-stop.ts",
     "./providers": "./src/providers/providers.ts",
     "./worker": "./src/worker.ts",
-    "./html-charset": "./src/html-charset.ts",
     "./github-forge": "./src/github-forge.ts",
     "./github-accounts": "./src/github-accounts.ts",
     "./mail": "./src/mail.ts",
