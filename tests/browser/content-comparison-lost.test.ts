@@ -22,15 +22,19 @@ async function honest(page: Page) {
   for (const claim of claims) assert.doesNotMatch(text, claim)
 }
 // The same page for somebody who runs this installation and for somebody who does not.
+// Its answer is replaced once. Removing that while a request is under way would break the request.
+const operators = new WeakMap<Page, boolean>()
 async function runs(page: Page, operator: boolean) {
-  await page.unroute('**/api/v1/dashboard')
+  const prepared = operators.has(page)
+  operators.set(page, operator)
+  if (prepared) return
   await page.route('**/api/v1/dashboard', async (route) => {
     const response = await route.fetch().catch(() => undefined)
     if (!response) return
     const data = (await response.json()) as { directory?: object }
     await route.fulfill({
       response,
-      json: { ...data, directory: { ...data.directory, operator } },
+      json: { ...data, directory: { ...data.directory, operator: operators.get(page) } },
     })
   })
 }
