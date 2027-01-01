@@ -315,7 +315,7 @@ await test('published updates skip a version, reject drift and resume only the v
   assert.match(stopped.log, /dump[\s\S]*restore[\s\S]*operator.migrate/)
   assert.equal(existsSync(marker), true)
   assert.deepEqual(JSON.parse(readFileSync(config, 'utf8')), before)
-  write('0.0.8')
+  write('0.0.9')
   assert.doesNotMatch((await attempt(1)).log, /operator.migrate/)
   write('0.0.8')
   assert.doesNotMatch((await attempt(1, 'history')).log, /operator.migrate/)
