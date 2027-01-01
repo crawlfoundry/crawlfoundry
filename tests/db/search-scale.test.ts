@@ -49,6 +49,8 @@ await test('website search with 50,000 keywords and 5,000 pages', async (ctx) =>
     assert.equal(result.page?.length, text === 'missing' ? 0 : text === '4999' ? 1 : 4)
     assert.ok(elapsed < 400, `${text} took ${elapsed.toFixed(1)} ms`)
   }
+  // Three pages have the word only in the domain, which every page shares.
+  const found = 4997
   // The bar opens once, not with every letter. The last page is as quick as the first.
   for (const [kind, page] of [
     [undefined, 1],
@@ -63,13 +65,14 @@ await test('website search with 50,000 keywords and 5,000 pages', async (ctx) =>
     ctx.diagnostic(`${kind ?? 'all'}, page ${page}: ${elapsed.toFixed(1)} ms`)
     assert.deepEqual(result.incomplete, [])
     if (kind !== 'page') assert.equal(result.keyword?.total, 50_000)
-    if (kind !== 'keyword') assert.equal(result.page?.total, 5000)
-    assert.equal(result[kind ?? 'page']?.items.length, 8)
-    assert.equal(new Set(result[kind ?? 'page']?.items.map(({ id }) => id)).size, 8)
+    if (kind !== 'keyword') assert.equal(result.page?.total, found)
+    const length = page === 625 ? found - 624 * 8 : 8
+    assert.equal(result[kind ?? 'page']?.items.length, length)
+    assert.equal(new Set(result[kind ?? 'page']?.items.map(({ id }) => id)).size, length)
     assert.ok(elapsed < 1500, `${kind ?? 'all'} took ${elapsed.toFixed(1)} ms`)
   }
   const pages = (page: number) => searchPages(t.app, reader, a, { text: 'garten', kind: 'page', page })
-  assert.deepEqual((await pages(626)).page, { total: 5000, items: [] })
+  assert.deepEqual((await pages(626)).page, { total: found, items: [] })
   const disable = async (feature: 'content' | 'keywords') => {
     const { organizationVersion } = await getModules(t.app, owner, a)
     await changeModule(t.app, owner, a, {

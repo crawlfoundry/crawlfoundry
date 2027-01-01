@@ -241,7 +241,29 @@ await test('compact chat displays are isolated and read-only', async (suite) => 
       })
       await card.getByText(phrase, { exact: true }).first().waitFor()
       assert.equal(await card.locator('img, a').count(), 0)
-      assert.equal(await card.locator('html').evaluate((node) => node.scrollWidth - node.clientWidth), 0)
+      const overflow = () => card.locator('html').evaluate((node) => node.scrollWidth - node.clientWidth)
+      assert.equal(await overflow(), 0)
+      // In any font a long keyword gives way and its missing value stays inside.
+      const long = {
+        ...ready,
+        name: 'keywords',
+        answer: {
+          ...frame,
+          data: {
+            items: [
+              { phrase: 'rosen', volume: 90 },
+              { phrase, volume: null },
+            ],
+          },
+        },
+      }
+      await show(long, { width: 380 })
+      const value = card.locator('figure > p b')
+      await value.waitFor()
+      const { x, width } = (await value.boundingBox()) ?? assert.fail()
+      const frameBox = (await element.boundingBox()) ?? assert.fail()
+      assert.ok(x + width <= frameBox.x + frameBox.width)
+      assert.equal(await overflow(), 0)
     })
     await suite.test('empty, denied and failed answers stay in the card', async () => {
       await show({ ...ready, answer: rankings.leer!.answered })

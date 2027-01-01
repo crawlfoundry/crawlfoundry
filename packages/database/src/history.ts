@@ -850,6 +850,7 @@ export const files = [
   '0133_comparison_refusals.sql',
   'comparison_refusals.sql',
   'computer_project.sql',
+  'search_speed.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

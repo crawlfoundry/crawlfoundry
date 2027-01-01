@@ -182,7 +182,7 @@ export function columns(view: View, { label, points, values, format }: ColumnOpt
   const show = (index = last) => {
     const value = values[index] ?? null
     readout.replaceChildren(
-      `${points[index] ?? ''} `,
+      h('span', null, `${points[index] ?? ''} `),
       h('b', null, value === null ? none(view) : format(value)),
     )
   }

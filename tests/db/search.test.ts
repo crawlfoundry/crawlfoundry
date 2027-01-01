@@ -114,6 +114,12 @@ await test('search limits each group, ranks words and never records typing', asy
       [text + 'b'],
     )
   assert.equal((await find('öl')).keyword?.[0]?.name, 'Ölung')
+  // A word start counts wherever it stands, after any letter it is the middle of a word.
+  await words(t, a, ['äkat', 'akat', 'akat KAT', '(kat)'])
+  assert.deepEqual(
+    (await find('kat')).keyword?.map((row) => row.name),
+    ['(kat)', 'akat KAT', 'akat', 'äkat'],
+  )
   assert.equal((await find('gestalten')).page?.[0]?.name, '/balkon')
   // Every page carries the domain. Only a pasted address is compared with it.
   assert.deepEqual((await find('garten.example')).page, [])

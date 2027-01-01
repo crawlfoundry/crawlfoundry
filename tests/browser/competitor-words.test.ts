@@ -320,6 +320,7 @@ await test('details and offers follow the selected rivals, even after hiding a p
   await pane.getByRole('button', { name: 'Einzelheiten schließen' }).click()
   await view.getByRole('button', { name: 'Seite 3' }).click()
   await view.getByText('21 bis 24 von 24').waitFor()
+  await settled()
   await view.getByRole('checkbox', { name: 'Alle auf dieser Seite auswählen' }).check()
   const bar = page.getByRole('region', { name: 'Auswahl' })
   await bar.getByRole('button', { name: 'Ausblenden' }).click()

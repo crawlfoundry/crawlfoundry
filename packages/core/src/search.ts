@@ -26,7 +26,7 @@ import {
 } from '@crawlfoundry/database'
 import { Fault, resolveScope, workspaceQuery } from './access.ts'
 import type { Call } from './capabilities/registry.ts'
-import { contentPages, optional } from './content.ts'
+import { optional } from './content.ts'
 import { keywordView } from './keyword-orders.ts'
 import { moduleQuery } from './modules.ts'
 import { listTasks } from './task-work.ts'
@@ -156,20 +156,16 @@ export async function searchWebsite(
   })
 }
 
-// Which rows of a kind stand on a page. Pages and tasks come from the services of their lists.
+// Which rows of a kind stand on a page. Tasks come from the service of their list.
 async function matching(
   db: Database,
   actor: Principal,
   site: WorkspaceId,
-  kind: SearchKind,
+  kind: Exclude<SearchKind, 'page'>,
   text: string,
   offset: number,
 ) {
   const limit = searchPageSize
-  if (kind === 'page') {
-    const { total, items } = await contentPages(db, actor, site, { search: text, limit, offset })
-    return { total, ids: items.map(({ pageId }) => pageId) }
-  }
   if (kind === 'task') {
     const { total, items } = await listTasks(db, actor, site, { q: text, limit, cursor: String(offset) })
     return { total, ids: items.map(({ packageId }) => packageId) }
@@ -193,10 +189,10 @@ export async function searchPages(
     (only ? [only] : SearchKind.options).map(async (kind) => {
       const reader = access ? access[kind] : actor
       if (!reader) return { kind, hits: undefined }
-      if (access && kind !== 'keyword') {
+      if (kind === 'page' || (access && kind !== 'keyword')) {
         const hits = await reached(() =>
           moduleQuery(features[kind], db, reader, site, search.HitPage, (tx, s) =>
-            search.programPage(tx, s, kind, text, page),
+            search.hitPage(tx, s, kind, text, page),
           ),
         )
         return { kind, hits }

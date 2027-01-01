@@ -115,6 +115,18 @@ button:focus-visible span {
   flex-wrap: nowrap;
   font-size: 12px;
 }
+/* A long name gives way, its value stays. */
+.chart > p {
+  display: flex;
+  gap: 4px;
+}
+.chart > p b {
+  flex: none;
+}
+/* Keeps the hidden words for screen readers inside. */
+.none {
+  position: relative;
+}
 .chart .legend {
   min-width: 0;
   max-width: 70%;
@@ -124,6 +136,7 @@ button:focus-visible span {
 .chart .legend span,
 .chart .readout > span,
 .chart p,
+.chart p > span,
 .ends span,
 th,
 td,
